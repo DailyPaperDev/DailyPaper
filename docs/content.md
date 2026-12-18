@@ -75,6 +75,18 @@ uv run dailypaper build
 
 同步不会删除或覆盖读者的 `feedback`、`favorites`、笔记、译文、PDF 缓存或 `daily_recommendations`。
 
+### 自动采集入池（DP-001）
+
+`uv run dailypaper collect --apply`（或设置页“立即采集并入池”）会把公开来源发现的新候选追加到 `pool`：
+
+- 候选必须具备 `id`、`title`、`doi`、`journal`、`journalGroup`、`published`、`abstract`（≥ `minAbstractChars`）、非空 `tags`，并带 `collectedDate`；不满足者被丢弃，不会伪造 method/contribution。
+- `journal` 必须在 `journals` 名单中；若使用设置页新勾选的期刊，apply 时会先把该期刊补进 `core`/`extended`，再执行校验。
+- `published` 必须不晚于最新 run 日期，否则跳过（`skippedLate`）。
+- 按规范化 DOI 与标题对现有 `papers`/`pool`、`runtime/collector-state.json` 及本批次去重，重复运行同一窗口不会重复入池。
+- 所有运行文件在 `runtime/`（被忽略）：`collector-state.json`（状态/游标）、`collector-journals.json`（期刊筛选）、`collector/latest.json`（暂存）。
+
+`config/collector.json` 是公开配置（检索词、期刊+ISSN、窗口、每源上限、定时），不含密钥；联系邮箱可用 `DAILYPAPER_COLLECTOR_EMAIL` 环境变量提供。
+
 ## 隐私红线
 
 不要把以下内容写入 `content/` 或任何受版本控制的文件：

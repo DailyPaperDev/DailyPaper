@@ -77,7 +77,21 @@ uv run dailypaper status                查看论文、每日推荐、评分和�
 uv run dailypaper hints                 输出偏好提示（供下一次采集使用）
 uv run dailypaper set-feedback ID 4     设置一篇论文的 1–5 档评分
 uv run dailypaper clear-feedback        清空评分（仅供本地调试）
+uv run dailypaper collect --dry-run     采集候选论文，仅预览+暂存，不改内容
+uv run dailypaper collect --apply       采集并将通过校验的候选写入 pool
+uv run dailypaper collect --source pubmed --since 2026-12-01
 ```
+
+### 论文自动采集（DP-001）
+
+采集器从公开、无需密钥的 Europe PMC 与 PubMed E-utilities 发现候选论文，标准化后按规范化 DOI 与标题去重，写入 git-ignored 的 `runtime/collector/` 暂存；`--apply` 只把符合 `content.py` 校验的候选作为 `poolOnly` 追加到 `content/papers.json` 的 `pool`，**不生成** method/contribution，也不触碰读者评分、收藏、笔记、译文或推荐快照。
+
+- 采集配置在 `config/collector.json`（公开、无密钥）：检索词、期刊清单（含 ISSN）、日期窗口、每源上限、超时/重试/限流，以及定时任务开关与小时。联系邮箱可用环境变量 `DAILYPAPER_COLLECTOR_EMAIL` 提供，不写入仓库。
+- 期刊清单分 `core`（正刊+方法学/基因组旗舰）与 `extended`（生命科学子刊+领域顶刊），共 77 种；可在设置页勾选子集，选择存于 `runtime/collector-journals.json`（私有）。未勾选时采集全部期刊。
+- 定时任务在后端启动时注册（默认每天 06:00 Asia/Shanghai），也可在设置页手动触发“立即采集并入池 / 预览采集”。单来源失败会被隔离并在报告中列出，不影响其他来源。
+- 状态与去重游标写在 `runtime/collector-state.json`；所有运行产物都在 `runtime/`，不进入版本控制。
+
+相关 API：`GET /api/collect/status`、`POST /api/collect/run`、`GET /api/collect/history`、`GET/POST /api/collect/journals`。
 
 ## 项目结构
 
@@ -92,7 +106,10 @@ DailyPaper/
 │  ├─ api.py             FastAPI 应用与路由（仅 API）
 │  ├─ ai.py              按需摘要翻译
 │  ├─ pdf.py             开放获取 PDF/全文查找
-│  └─ cli.py             `dailypaper` 命令入口
+│  ├─ collector/         公开文献采集：providers/normalize/http/state/scheduler/service
+│  └─ cli.py             `dailypaper` 命令入口（含 collect）
+├─ config/
+│  └─ collector.json     公开采集配置：检索词、期刊清单、窗口、定时
 ├─ frontend/
 │  ├─ src/
 │  │  ├─ App.vue         根布局与 RouterView 拼装

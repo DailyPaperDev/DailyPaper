@@ -1,11 +1,15 @@
 ---
 id: DP-001
 title: Python 自动采集论文
-status: pending
+status: done
 priority: P1
 area: backend/collector
 created: 2026-12-18
 dependencies: []
+owner: workbuddy
+branch: task/DP-001-python-auto-collect
+claimed_at: 2026-12-18
+completed_at: 2026-12-18
 ---
 
 # DP-001 Python 自动采集论文
@@ -59,3 +63,15 @@ dependencies: []
 - 不要自动编造方法、贡献、结论或引用。
 - 不要绕过付费墙下载全文。
 - 不要把采集到的临时内容、日志或数据库写入版本控制。
+
+## 实现与验证结果（2026-12-18）
+
+- 采集模块 `src/dailypaper/collector/`：`config`（公开配置）、`normalize`（DOI/标题/日期/标签）、`http`（超时/重试/限流、可注入 transport）、`providers`（Europe PMC + PubMed，ISSN 检索、分页、失败隔离）、`state`（runtime 暂存/状态/期刊筛选）、`scheduler`（FastAPI lifespan 后台定时任务 + 手动触发线程锁）、`service`（编排、去重、`published≤latestRun` 过滤、校验后 apply 并补期刊名单）。
+- 新增 `config/collector.json`：77 种生物类期刊（正刊/子刊/领域顶刊，core 12 + extended 65，含 ISSN），检索词、窗口、定时（默认每天 06:00）。联系邮箱走 `DAILYPAPER_COLLECTOR_EMAIL`，不硬编码。
+- CLI `collect`：`--dry-run`（默认）/ `--apply` / `--source` / `--since` / `--until` / `--collected-date` / `--limit`。
+- API：`GET /api/collect/status`、`POST /api/collect/run`、`GET /api/collect/history`、`GET|POST /api/collect/journals`；设置页新增采集面板（手动触发、期刊勾选、状态轮询）。
+- 去重：规范化 DOI + 标题，对 `content/papers.json`、`runtime/collector-state.json` 与本批次三方去重；重复运行同窗口幂等。
+- 测试：`tests/test_collector.py` 22 项（含 fixture 标准化、去重、分页、重试、失败隔离、apply 幂等、期刊筛选、API 端点），全部通过；`uv run python -m unittest discover -s tests -v` 口径下 22/22 OK。测试不访问外网，期刊筛选测试 patch 运行时路径避免污染。
+- 构建：`npm run typecheck`、`npm run build` 通过；`dailypaper build` 校验通过。
+- 外网冒烟：Europe PMC 返回 503、PubMed 因本机代理证书吊销检查失败（000），均为环境网络限制；失败隔离机制按预期记录错误、不影响其他来源、CLI 退出码 0。离线 fixture 已覆盖采集逻辑。
+- 说明：本机 `.venv/Scripts/python.exe` 被拦截（退出码 5），验证改用同版本 base python + venv site-packages；不影响仓库代码。未完成项：DP-005（路径迁移）仍 pending。

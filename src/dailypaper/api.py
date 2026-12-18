@@ -10,6 +10,7 @@ import asyncio
 import json
 import sys
 import traceback
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,15 @@ class ApiSettingsIn(BaseModel):
     clear: bool = False
 
 
+class CollectIn(BaseModel):
+    apply: bool = True
+    source: str | None = None
+
+
+class JournalsIn(BaseModel):
+    journals: list[str]
+
+
 def _clean_paper_id(value: str) -> str:
     paper_id = (value or "").strip()
     if not paper_id:
@@ -71,8 +81,36 @@ def _clean_paper_id(value: str) -> str:
 
 def create_app(db_path: Path) -> FastAPI:
     db_path = db_path.resolve()
-    app = FastAPI(title="DailyPaper API", version="0.4.0", docs_url="/api/docs", redoc_url=None)
+
+    from dailypaper.collector.config import load_config
+    from dailypaper.collector.scheduler import CollectorManager
+    from dailypaper.collector.state import (
+        load_journal_selection as load_journal_selection_state,
+        load_state as load_collector_state,
+        save_journal_selection,
+    )
+    from dailypaper.content import build_content
+
+    collector_config = load_config()
+    collector_manager = CollectorManager(
+        collector_config,
+        content_sync=lambda: build_content(db_path),
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        collector_manager.start()
+        try:
+            yield
+        finally:
+            collector_manager.stop()
+
+    app = FastAPI(
+        title="DailyPaper API", version="0.4.0", docs_url="/api/docs", redoc_url=None,
+        lifespan=lifespan,
+    )
     app.state.db_path = db_path
+    app.state.collector_manager = collector_manager
     translation_locks: dict[str, asyncio.Lock] = {}
     app.add_middleware(
         CORSMiddleware,
@@ -280,6 +318,52 @@ def create_app(db_path: Path) -> FastAPI:
                 "ok": True, "paperId": paper_id, "text": translated, "cached": False,
                 "model": AI_MODEL,
             }
+
+    # ---------- 论文自动采集：定时任务 + 手动触发 ----------
+    @app.get("/api/collect/status")
+    def collect_status() -> dict[str, Any]:
+        return collector_manager.status()
+
+    @app.post("/api/collect/run")
+    def collect_run(payload: CollectIn | None = None) -> dict[str, Any]:
+        source = payload.source if payload else None
+        apply = payload.apply if payload else True
+        if source is not None and source not in ("pubmed", "europepmc"):
+            raise HTTPException(status_code=400, detail="source 只能是 pubmed 或 europepmc")
+        result = collector_manager.trigger(apply=apply, source=source)
+        if not result.get("ok"):
+            raise HTTPException(status_code=409, detail=result["error"])
+        return {"ok": True, **result}
+
+    @app.get("/api/collect/history")
+    def collect_history() -> dict[str, Any]:
+        state = load_collector_state()
+        return {"ok": True, "runs": state.get("runs", []), "lastRunAt": state.get("lastRunAt")}
+
+    @app.get("/api/collect/journals")
+    def collect_journals_get() -> dict[str, Any]:
+        available = collector_config.all_journals
+        selected = load_journal_selection_state()
+        if selected is None:
+            selected = list(available)
+        return {
+            "ok": True,
+            "available": available,
+            "selected": [name for name in selected if name in available],
+            "modified": load_journal_selection_state() is not None,
+        }
+
+    @app.post("/api/collect/journals")
+    def collect_journals_save(payload: JournalsIn) -> dict[str, Any]:
+        available = set(collector_config.all_journals)
+        cleaned = list(dict.fromkeys(name.strip() for name in payload.journals if name.strip()))
+        unknown = [name for name in cleaned if name not in available]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"未知期刊：{', '.join(unknown)}")
+        if len(cleaned) > 200:
+            raise HTTPException(status_code=400, detail="期刊数量不能超过 200")
+        save_journal_selection(cleaned)
+        return {"ok": True, "selected": cleaned, "available": list(available), "modified": True}
 
     return app
 

@@ -31,7 +31,14 @@ content/papers.json
 | `api.py` | FastAPI `create_app`、请求模型、API 路由、异常处理、首次 seed、CORS |
 | `ai.py` | pydantic-ai / OpenAI Responses 的按需摘要翻译 |
 | `pdf.py` | OpenAlex / Unpaywall 的开放获取 PDF 查询 |
-| `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback` |
+| `collector/` | 公开文献采集：`config`（公开配置）、`normalize`（DOI/标题/日期规范化与去重键）、`http`（超时/重试/限流、可注入 transport）、`providers`（Europe PMC / PubMed）、`state`（runtime 暂存与状态）、`scheduler`（FastAPI 生命周期后台定时任务 + 手动触发）、`service`（编排、去重、校验后 apply） |
+| `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback`、`collect` |
+
+### 采集数据流
+
+`config/collector.json`（公开检索词、期刊+ISSN、窗口、定时）→ `collector.service` 按来源采集 → `normalize` 标准化并过滤（缺 DOI / 摘要过短 / 期刊不在清单 / `published` 晚于最新 run 均丢弃）→ 按规范化 DOI + 标题对 `content/papers.json`、`runtime/collector-state.json` 与本次批次去重 → 暂存 `runtime/collector/latest.json` → `--apply` 时把选定期刊补进 `journals` 名单后经 `content.validate` 校验，再把 `poolOnly` 候选追加进 `pool`。全过程不写读者数据库；单来源失败隔离并记录在报告 `sources[].error`。
+
+期刊筛选前端存 `runtime/collector-journals.json`（私有）；未配置时采集全部期刊。定时任务由 `create_app` 的 lifespan 启停，默认每天 06:00（Asia/Shanghai），与手动触发共用 `CollectorManager` 的线程锁，同一时刻只跑一个采集。
 
 ### 数据库访问约束
 
@@ -92,8 +99,9 @@ content/papers.json
 | `src/stores/favorites.ts` | 收藏、笔记、PDF、提示词、Markdown 导出 |
 | `src/stores/reading.ts` | 摘要展开、中英文切换、按需翻译 |
 | `src/stores/settings.ts` | AI 设置读取/保存/清除 |
+| `src/stores/collector.ts` | 采集状态、手动触发、期刊勾选与保存、运行轮询 |
 | `src/stores/ui.ts` | toast、隐藏开关、当前页面名 |
-| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content） |
+| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector） |
 | `src/domain/*.ts` | 类型化纯逻辑：format/ranking/prompt/signature/dom/constants |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
 | `src/components/layout/` | `AppTabs`（页签导航）、`ToastHost`（全局提示） |
@@ -137,6 +145,10 @@ content/papers.json
 | GET / POST | `/api/ai/settings` | 读取掩码/配置或清除 API Key |
 | POST | `/api/translate` | 点击“中文”后按需翻译并缓存 |
 | GET | `/api/preferences/export` | 导出评分 JSON |
+| GET | `/api/collect/status` | 采集器状态：启用/运行中/定时小时/上次与下次运行、上次报告 |
+| POST | `/api/collect/run` | 手动触发采集（`{apply, source}`）；运行中返回 409 |
+| GET | `/api/collect/history` | 采集运行历史 |
+| GET / POST | `/api/collect/journals` | 读取/保存采集期刊筛选（私有 `runtime/`） |
 
 后端不提供 `/`、HTML 或静态资源路由。Vite 开发服务器默认 `http://127.0.0.1:5173/`，`server.proxy` 把 `/api` 代理到 `VITE_API_PROXY_TARGET`（默认 `http://127.0.0.1:8765`）。
 

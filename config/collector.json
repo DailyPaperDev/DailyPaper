@@ -1,0 +1,618 @@
+{
+  "version": 1,
+  "contactEmail": "",
+  "userAgent": "DailyPaper-collector/0.5.0",
+  "timeoutSeconds": 30,
+  "retries": 2,
+  "backoffSeconds": 1.0,
+  "rateLimitSeconds": 0.5,
+  "maxPerSource": 25,
+  "windowDays": 7,
+  "minAbstractChars": 80,
+  "schedule": {
+    "enabled": true,
+    "hour": 6
+  },
+  "keywords": [
+    "genome sequencing",
+    "variant calling",
+    "genome assembly",
+    "pangenome",
+    "structural variant",
+    "single-cell sequencing",
+    "genome annotation",
+    "genomic foundation model"
+  ],
+  "journals": {
+    "core": [
+      "Nature",
+      "Science",
+      "Cell",
+      "Proceedings of the National Academy of Sciences",
+      "Nature Methods",
+      "Nature Biotechnology",
+      "Nature Genetics",
+      "Nature Communications",
+      "Science Advances",
+      "Genome Biology",
+      "Nucleic Acids Research",
+      "Bioinformatics"
+    ],
+    "extended": [
+      "Nature Structural & Molecular Biology",
+      "Nature Cell Biology",
+      "Nature Chemical Biology",
+      "Nature Microbiology",
+      "Nature Ecology & Evolution",
+      "Nature Medicine",
+      "Nature Metabolism",
+      "Nature Aging",
+      "Nature Neuroscience",
+      "Nature Immunology",
+      "Nature Plants",
+      "Nature Computational Science",
+      "Nature Machine Intelligence",
+      "Nature Protocols",
+      "Nature Reviews Genetics",
+      "Nature Reviews Molecular Cell Biology",
+      "Nature Reviews Microbiology",
+      "Nature Reviews Bioengineering",
+      "Nature Reviews Methods Primers",
+      "Cell Genomics",
+      "Cell Systems",
+      "Cell Reports Methods",
+      "Cell Reports",
+      "Cell Stem Cell",
+      "Molecular Cell",
+      "Cell Metabolism",
+      "Cell Host & Microbe",
+      "Current Biology",
+      "Immunity",
+      "Neuron",
+      "Developmental Cell",
+      "Cancer Cell",
+      "Cell Discovery",
+      "Cell Research",
+      "Protein & Cell",
+      "iScience",
+      "Science Translational Medicine",
+      "Science Immunology",
+      "Science Signaling",
+      "Genome Research",
+      "Genome Medicine",
+      "Bioinformatics Advances",
+      "Briefings in Bioinformatics",
+      "PLOS Computational Biology",
+      "BMC Bioinformatics",
+      "Molecular Biology and Evolution",
+      "GigaScience",
+      "DNA Research",
+      "NAR Genomics and Bioinformatics",
+      "Computational and Structural Biotechnology Journal",
+      "Genomics, Proteomics & Bioinformatics",
+      "Systematic Biology",
+      "eLife",
+      "The EMBO Journal",
+      "EMBO Reports",
+      "Genes & Development",
+      "Microbiome",
+      "The ISME Journal",
+      "Plant Cell",
+      "Molecular Plant",
+      "Trends in Genetics",
+      "Trends in Cell Biology",
+      "Annual Review of Biochemistry",
+      "Annual Review of Genetics",
+      "Annual Review of Genomics and Human Genetics"
+    ]
+  },
+  "journalIssns": {
+    "Nature": [
+      "0028-0836",
+      "1476-4687"
+    ],
+    "Science": [
+      "0036-8075",
+      "1095-9203"
+    ],
+    "Cell": [
+      "0092-8674",
+      "1097-4172"
+    ],
+    "Proceedings of the National Academy of Sciences": [
+      "0027-8424",
+      "1091-6490"
+    ],
+    "Nature Methods": [
+      "1548-7091",
+      "1548-7105"
+    ],
+    "Nature Biotechnology": [
+      "1087-0156",
+      "1546-1696"
+    ],
+    "Nature Genetics": [
+      "1061-4036",
+      "1546-1718"
+    ],
+    "Nature Communications": [
+      "2041-1723"
+    ],
+    "Science Advances": [
+      "2375-2548"
+    ],
+    "Genome Biology": [
+      "1474-760X",
+      "1465-6906"
+    ],
+    "Nucleic Acids Research": [
+      "0305-1048",
+      "1362-4962"
+    ],
+    "Bioinformatics": [
+      "1367-4803",
+      "1367-4811"
+    ],
+    "Nature Structural & Molecular Biology": [
+      "1545-9993",
+      "1545-9942"
+    ],
+    "Nature Cell Biology": [
+      "1465-7392",
+      "1476-4679"
+    ],
+    "Nature Chemical Biology": [
+      "1552-4450",
+      "1552-4469"
+    ],
+    "Nature Microbiology": [
+      "2058-5276"
+    ],
+    "Nature Ecology & Evolution": [
+      "2397-334X"
+    ],
+    "Nature Medicine": [
+      "1078-8956",
+      "1546-170X"
+    ],
+    "Nature Metabolism": [
+      "2522-5812"
+    ],
+    "Nature Aging": [
+      "2662-8465"
+    ],
+    "Nature Neuroscience": [
+      "1097-6256",
+      "1546-1728"
+    ],
+    "Nature Immunology": [
+      "1529-2908",
+      "1546-170X"
+    ],
+    "Nature Plants": [
+      "2055-026X"
+    ],
+    "Nature Computational Science": [
+      "2662-8457"
+    ],
+    "Nature Machine Intelligence": [
+      "2522-5839"
+    ],
+    "Nature Protocols": [
+      "1754-2189",
+      "1754-2189"
+    ],
+    "Nature Reviews Genetics": [
+      "1471-0056",
+      "1471-0064"
+    ],
+    "Nature Reviews Molecular Cell Biology": [
+      "1471-0072",
+      "1471-0080"
+    ],
+    "Nature Reviews Microbiology": [
+      "1740-1526",
+      "1740-1534"
+    ],
+    "Nature Reviews Bioengineering": [
+      "2731-6092"
+    ],
+    "Nature Reviews Methods Primers": [
+      "2662-8449"
+    ],
+    "Cell Genomics": [
+      "2666-979X"
+    ],
+    "Cell Systems": [
+      "2405-4712",
+      "2405-4720"
+    ],
+    "Cell Reports Methods": [
+      "2667-2375"
+    ],
+    "Cell Reports": [
+      "2211-1247"
+    ],
+    "Cell Stem Cell": [
+      "1934-5909",
+      "1875-9777"
+    ],
+    "Molecular Cell": [
+      "1097-2765",
+      "1097-4164"
+    ],
+    "Cell Metabolism": [
+      "1550-4131",
+      "1932-7420"
+    ],
+    "Cell Host & Microbe": [
+      "1931-3128",
+      "1934-6069"
+    ],
+    "Current Biology": [
+      "0960-9822",
+      "1879-0445"
+    ],
+    "Immunity": [
+      "1074-7613",
+      "1097-4181"
+    ],
+    "Neuron": [
+      "0896-6273",
+      "1097-4197"
+    ],
+    "Developmental Cell": [
+      "1534-5807",
+      "1878-1551"
+    ],
+    "Cancer Cell": [
+      "1535-6108",
+      "1878-3686"
+    ],
+    "Cell Discovery": [
+      "2056-5968"
+    ],
+    "Cell Research": [
+      "1001-0602",
+      "1748-7838"
+    ],
+    "Protein & Cell": [
+      "1674-800X",
+      "1674-8018"
+    ],
+    "iScience": [
+      "2589-0042"
+    ],
+    "Science Translational Medicine": [
+      "1946-6234",
+      "1946-6242"
+    ],
+    "Science Immunology": [
+      "2470-9468"
+    ],
+    "Science Signaling": [
+      "1937-9145"
+    ],
+    "Genome Research": [
+      "1088-9051",
+      "1549-5469"
+    ],
+    "Genome Medicine": [
+      "1756-994X"
+    ],
+    "Bioinformatics Advances": [
+      "2635-0041"
+    ],
+    "Briefings in Bioinformatics": [
+      "1467-5463",
+      "1477-4054"
+    ],
+    "PLOS Computational Biology": [
+      "1553-7358",
+      "1553-734X"
+    ],
+    "BMC Bioinformatics": [
+      "1471-2105"
+    ],
+    "Molecular Biology and Evolution": [
+      "0737-4038",
+      "1537-1719"
+    ],
+    "GigaScience": [
+      "2047-217X"
+    ],
+    "DNA Research": [
+      "1340-2838",
+      "1756-1663"
+    ],
+    "NAR Genomics and Bioinformatics": [
+      "2631-9268"
+    ],
+    "Computational and Structural Biotechnology Journal": [
+      "2001-0370"
+    ],
+    "Genomics, Proteomics & Bioinformatics": [
+      "1672-0229",
+      "2210-3244"
+    ],
+    "Systematic Biology": [
+      "1063-5157",
+      "1076-836X"
+    ],
+    "eLife": [
+      "2050-084X"
+    ],
+    "The EMBO Journal": [
+      "0261-4189",
+      "1460-2075"
+    ],
+    "EMBO Reports": [
+      "1469-221X",
+      "1469-3178"
+    ],
+    "Genes & Development": [
+      "0890-9369",
+      "1549-5477"
+    ],
+    "Microbiome": [
+      "2049-2618"
+    ],
+    "The ISME Journal": [
+      "1751-7362",
+      "1751-7370"
+    ],
+    "Plant Cell": [
+      "1040-4651",
+      "1532-0987"
+    ],
+    "Molecular Plant": [
+      "1674-2052",
+      "1752-9867"
+    ],
+    "Trends in Genetics": [
+      "0168-9525",
+      "1460-2210"
+    ],
+    "Trends in Cell Biology": [
+      "0962-8924",
+      "1879-3088"
+    ],
+    "Annual Review of Biochemistry": [
+      "0066-4154",
+      "1545-4509"
+    ],
+    "Annual Review of Genetics": [
+      "0066-4162",
+      "1545-4495"
+    ],
+    "Annual Review of Genomics and Human Genetics": [
+      "1527-8204",
+      "1545-4496"
+    ]
+  },
+  "tagRules": [
+    {
+      "tag": "长读长",
+      "keywords": [
+        "long-read",
+        "long read",
+        "nanopore",
+        "pacbio",
+        "hifi",
+        "oxford nanopore"
+      ]
+    },
+    {
+      "tag": "变异检测",
+      "keywords": [
+        "variant calling",
+        "variant detection",
+        "variant discovery",
+        "snv",
+        "indel",
+        "somatic variant",
+        "germline variant",
+        "mutation detection",
+        "variant-to-gene"
+      ]
+    },
+    {
+      "tag": "结构变异",
+      "keywords": [
+        "structural variant",
+        "structural variation"
+      ]
+    },
+    {
+      "tag": "拷贝数变异",
+      "keywords": [
+        "copy number",
+        "copy-number",
+        "cnv"
+      ]
+    },
+    {
+      "tag": "泛基因组",
+      "keywords": [
+        "pangenome",
+        "pan-genome",
+        "pangenomic"
+      ]
+    },
+    {
+      "tag": "基因组组装",
+      "keywords": [
+        "genome assembly",
+        "assembler",
+        "assembly",
+        "scaffold"
+      ]
+    },
+    {
+      "tag": "序列比对",
+      "keywords": [
+        "alignment",
+        "aligner",
+        "aligning"
+      ]
+    },
+    {
+      "tag": "基因组注释",
+      "keywords": [
+        "annotation",
+        "annotate",
+        "gene prediction"
+      ]
+    },
+    {
+      "tag": "重复序列",
+      "keywords": [
+        "repeat",
+        "transpos",
+        "mobile element",
+        "retrotranspos",
+        "insertion sequence"
+      ]
+    },
+    {
+      "tag": "表观遗传",
+      "keywords": [
+        "methylation",
+        "epigen",
+        "chromatin",
+        "histone",
+        "enhancer",
+        "promoter"
+      ]
+    },
+    {
+      "tag": "单细胞测序",
+      "keywords": [
+        "single-cell dna",
+        "single-cell sequencing",
+        "single cell dna",
+        "single-cell rna",
+        "scrna-seq"
+      ]
+    },
+    {
+      "tag": "宏基因组",
+      "keywords": [
+        "metagenom"
+      ]
+    },
+    {
+      "tag": "系统发育",
+      "keywords": [
+        "phylogen",
+        "coevolution",
+        "evolutionary tree"
+      ]
+    },
+    {
+      "tag": "基因组基础模型",
+      "keywords": [
+        "foundation model",
+        "genomic language",
+        "dna language model",
+        "genome language model"
+      ]
+    },
+    {
+      "tag": "深度学习",
+      "keywords": [
+        "deep learning",
+        "neural network",
+        "transformer",
+        "attention",
+        "autoencoder",
+        "machine learning",
+        "self-supervised"
+      ]
+    },
+    {
+      "tag": "k-mer",
+      "keywords": [
+        "k-mer",
+        "kmer",
+        "minhash",
+        "fracminhash",
+        "sketching",
+        "sketch"
+      ]
+    },
+    {
+      "tag": "数据库资源",
+      "keywords": [
+        "database",
+        "resource",
+        "atlas",
+        "repository",
+        "browse"
+      ]
+    },
+    {
+      "tag": "基准评测",
+      "keywords": [
+        "benchmark",
+        "benchmarking",
+        "comparison of",
+        "assessment of",
+        "systematic evaluation",
+        "evaluation framework"
+      ]
+    },
+    {
+      "tag": "流程与软件",
+      "keywords": [
+        "pipeline",
+        "workflow",
+        "software",
+        "toolkit",
+        "platform",
+        "framework",
+        "tool",
+        "package"
+      ]
+    },
+    {
+      "tag": "病毒基因组",
+      "keywords": [
+        "virus",
+        "viral",
+        "sars-cov-2",
+        "phage",
+        "pathogen"
+      ]
+    },
+    {
+      "tag": "单倍型分析",
+      "keywords": [
+        "haplotype",
+        "phasing",
+        "genotype",
+        "genotyping"
+      ]
+    },
+    {
+      "tag": "质控",
+      "keywords": [
+        "quality control",
+        "quality assessment",
+        "preprocessing",
+        "error correction",
+        "read rescue"
+      ]
+    }
+  ],
+  "sources": {
+    "europepmc": {
+      "enabled": true,
+      "baseUrl": "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+    },
+    "pubmed": {
+      "enabled": true,
+      "baseUrl": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    }
+  }
+}
