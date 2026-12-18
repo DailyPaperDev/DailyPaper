@@ -1,11 +1,14 @@
 ---
 id: DP-001
 title: Python 自动采集论文
-status: pending
+status: in_progress
 priority: P1
 area: backend/collector
 created: 2026-12-18
 dependencies: []
+owner: workbuddy
+branch: task/DP-001-python-auto-collect
+claimed_at: 2026-12-18
 ---
 
 # DP-001 Python 自动采集论文
