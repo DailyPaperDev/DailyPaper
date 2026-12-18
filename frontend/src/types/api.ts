@@ -196,3 +196,45 @@ export interface ToastState {
   isError: boolean;
   visible: boolean;
 }
+
+export interface CollectorSourceStatus {
+  source: string;
+  ok: boolean;
+  requests: number;
+  rawHits: number;
+  newCandidates: number;
+  error: string | null;
+}
+
+export interface CollectorReport {
+  dryRun: boolean;
+  since: string;
+  until: string;
+  collectedDate: string;
+  startedAt: string;
+  sources: CollectorSourceStatus[];
+  rawHits: number;
+  deduplicated: number;
+  skippedLate: number;
+  newCount: number;
+  applied: number;
+  stagingPath: string;
+}
+
+export interface CollectorStatus {
+  ok: boolean;
+  enabled: boolean;
+  running: boolean;
+  scheduledHour: number;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  lastReport: CollectorReport | null;
+  lastError: string | null;
+}
+
+export interface CollectorJournalsResponse {
+  ok: boolean;
+  available: string[];
+  selected: string[];
+  modified: boolean;
+}

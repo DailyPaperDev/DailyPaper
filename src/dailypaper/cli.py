@@ -96,6 +96,22 @@ def _cmd_clear_feedback(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_collect(args: argparse.Namespace) -> int:
+    from dailypaper.collector.service import run_collection
+
+    if args.apply and args.dry_run:
+        print("collect: --apply 与 --dry-run 不能同时使用", file=sys.stderr)
+        return 2
+    report = run_collection(args)
+    mode = "APPLY" if args.apply else "DRY-RUN"
+    print(f"DailyPaper collect [{mode}]  {report.since} .. {report.until}  采集日 {report.collected_date}")
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    failed = [source for source in report.sources if not source.ok]
+    if failed:
+        print(f"失败来源 {len(failed)}：{', '.join(source.source for source in failed)}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dailypaper", description="DailyPaper local paper recommendation app")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -124,6 +140,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_clear = sub.add_parser("clear-feedback", help="delete all reader ratings")
     p_clear.set_defaults(func=_cmd_clear_feedback)
+
+    p_collect = sub.add_parser(
+        "collect",
+        help="discover candidate papers from public sources (dry-run by default)",
+    )
+    p_collect.add_argument("--dry-run", action="store_true", help="collect and stage candidates without editing content")
+    p_collect.add_argument("--apply", action="store_true", help="append validated new candidates to content/papers.json pool")
+    p_collect.add_argument("--source", choices=["pubmed", "europepmc"], default=None, help="limit to one source")
+    p_collect.add_argument("--since", default=None, help="window start YYYY-MM-DD (default: latest run minus windowDays)")
+    p_collect.add_argument("--until", default=None, help="window end YYYY-MM-DD (default: latest run)")
+    p_collect.add_argument("--collected-date", default=None, help="pool collectedDate YYYY-MM-DD (default: today)")
+    p_collect.add_argument("--limit", type=int, default=None, help="max candidates per source")
+    p_collect.set_defaults(func=_cmd_collect)
     return parser
 
 
