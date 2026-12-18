@@ -23,8 +23,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from sqlalchemy import func, select
 
-from dailypaper import pdf, store
-from dailypaper.ai import translate_abstract
+from dailypaper import aiproviders, pdf, store
+from dailypaper.ai import TranslationError, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, CORS_ORIGINS
 from dailypaper.db import Paper, open_session
 from dailypaper.recommend import RATING_LABELS
@@ -61,6 +61,16 @@ class PaperIdIn(BaseModel):
 class ApiSettingsIn(BaseModel):
     apiKey: str | None = None
     clear: bool = False
+
+
+class AiProviderIn(BaseModel):
+    name: str | None = None
+    providerType: str | None = None
+    baseUrl: str | None = None
+    model: str | None = None
+    apiKey: str | None = None
+    isDefault: bool | None = None
+    clearApiKey: bool = False
 
 
 class CollectIn(BaseModel):
@@ -268,25 +278,92 @@ def create_app(db_path: Path) -> FastAPI:
         )
         return {"ok": True, "found": found, "cached": False, "pdfUrl": pdf_url, "oaUrl": oa_url, "message": message, **state}
 
-    # ---------- AI：API Key 配置与按需翻译 ----------
+    # ---------- AI：provider 配置与按需翻译 ----------
+    def _provider_error(exc: aiproviders.ProviderError) -> HTTPException:
+        return HTTPException(status_code=400, detail=exc.message if hasattr(exc, "message") else str(exc))
+
     @app.get("/api/ai/settings")
     def ai_settings() -> dict[str, Any]:
-        return {"ok": True, **store.get_ai_settings_public(db_path)}
+        """Backward-compatible summary plus provider list for the settings page."""
+        return {"ok": True, **aiproviders.legacy_settings(db_path), **aiproviders.list_providers(db_path)}
 
     @app.post("/api/ai/settings")
     def ai_settings_save(payload: ApiSettingsIn) -> dict[str, Any]:
-        if payload.clear:
-            store.set_api_key(None, db_path)
-        elif payload.apiKey is not None:
-            key = payload.apiKey.strip()
-            if not key:
-                raise HTTPException(status_code=400, detail="API Key 不能为空")
-            if len(key) > 500:
-                raise HTTPException(status_code=400, detail="API Key 过长")
-            store.set_api_key(key, db_path)
-        else:
-            raise HTTPException(status_code=400, detail="缺少 apiKey；清空请传 clear=true")
-        return {"ok": True, **store.get_ai_settings_public(db_path)}
+        """Legacy single-key endpoint: update the default provider in place."""
+        try:
+            active = aiproviders.ensure_default(db_path)
+            if active is None:
+                raise aiproviders.ProviderError("请先创建一个 provider")
+            updates: dict[str, Any] = {}
+            if payload.clear:
+                updates["clearApiKey"] = True
+            elif payload.apiKey is not None:
+                key = payload.apiKey.strip()
+                if not key:
+                    raise aiproviders.ProviderError("API Key 不能为空")
+                if len(key) > 500:
+                    raise aiproviders.ProviderError("API Key 过长")
+                updates["apiKey"] = key
+            else:
+                raise aiproviders.ProviderError("缺少 apiKey；清空请传 clear=true")
+            aiproviders.update_provider(active["id"], updates, db_path)
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+        return {"ok": True, **aiproviders.legacy_settings(db_path)}
+
+    @app.get("/api/ai/providers")
+    def ai_providers_list() -> dict[str, Any]:
+        return {"ok": True, **aiproviders.list_providers(db_path)}
+
+    @app.post("/api/ai/providers")
+    def ai_providers_create(payload: AiProviderIn) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True, exclude_none=True)
+        try:
+            created = aiproviders.create_provider(body, db_path)
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+        return {"ok": True, "provider": created, **aiproviders.list_providers(db_path)}
+
+    @app.patch("/api/ai/providers/{provider_id}")
+    def ai_providers_update(provider_id: str, payload: AiProviderIn) -> dict[str, Any]:
+        body = payload.model_dump(exclude_unset=True)
+        try:
+            updated = aiproviders.update_provider(provider_id, body, db_path)
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+        return {"ok": True, "provider": updated, **aiproviders.list_providers(db_path)}
+
+    @app.delete("/api/ai/providers/{provider_id}")
+    def ai_providers_delete(provider_id: str) -> dict[str, Any]:
+        try:
+            result = aiproviders.delete_provider(provider_id, db_path)
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+        return {"ok": True, **result}
+
+    @app.post("/api/ai/providers/{provider_id}/default")
+    def ai_providers_set_default(provider_id: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, **aiproviders.set_default_provider(provider_id, db_path)}
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+
+    @app.post("/api/ai/providers/{provider_id}/test")
+    async def ai_providers_test(provider_id: str) -> dict[str, Any]:
+        """Test connectivity with a tiny prompt; never changes the default provider."""
+        try:
+            # Test uses this provider's own config; it never changes the default.
+            private = aiproviders.get_private(provider_id, db_path)
+            if not private["apiKey"]:
+                raise TranslationError("key", "该 provider 尚未配置 API Key")
+            await translate_abstract("Reply with the single word: ok", private)
+        except aiproviders.ProviderError as exc:
+            raise _provider_error(exc) from exc
+        except TranslationError as exc:
+            return {"ok": False, "category": exc.category, "error": exc.message}
+        except Exception:  # noqa: BLE001 - never leak provider details
+            return {"ok": False, "category": "unknown", "error": "连接测试失败，请检查配置"}
+        return {"ok": True, "message": "连接成功"}
 
     @app.post("/api/translate")
     async def translate(payload: PaperIdIn) -> dict[str, Any]:
@@ -305,18 +382,17 @@ def create_app(db_path: Path) -> FastAPI:
             source = (paper.get("abstract") or "").strip()
             if not source:
                 raise HTTPException(status_code=400, detail="这篇论文没有英文摘要可翻译")
-            api_key = store.get_api_key(db_path)
-            if not api_key:
-                raise HTTPException(status_code=400, detail="请先在“设置”中配置 OpenCode Go API Key")
+            provider = aiproviders.get_active(db_path)
+            if provider is None or not provider["apiKey"]:
+                raise HTTPException(status_code=400, detail="请先在“设置”中配置启用的 provider 与 API Key")
             try:
-                translated = await translate_abstract(source, api_key)
-            except Exception as exc:  # 不把 API Key 或请求头写进响应/日志
-                print(f"[translate] {type(exc).__name__}: {str(exc)[:240]}", file=sys.stderr)
-                raise HTTPException(status_code=502, detail="翻译服务暂时不可用，请稍后重试") from None
-            store.set_abstract_translation(paper_id, translated, AI_MODEL, db_path)
+                translated = await translate_abstract(source, provider)
+            except TranslationError as exc:
+                raise HTTPException(status_code=400 if exc.category == "key" else 502, detail=exc.message) from None
+            store.set_abstract_translation(paper_id, translated, provider["model"], db_path)
             return {
                 "ok": True, "paperId": paper_id, "text": translated, "cached": False,
-                "model": AI_MODEL,
+                "model": provider["model"],
             }
 
     # ---------- 论文自动采集：定时任务 + 手动触发 ----------

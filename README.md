@@ -20,7 +20,8 @@ DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面
 - **完成态自动展开**：当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”；两组不重复，合起来覆盖全部非“不感兴趣”论文。
 - **偏好与隐藏**：1–5 档评分、1 档隐藏、可临时显示隐藏论文；评分后当前卡片原地更新，不重排、不跳动。
 - **收藏夹与阅读工具**：收藏、笔记、开放获取 PDF/全文查找、AI 解读提示词、Markdown 导出。
-- **按需摘要翻译**：只有点击“中文”才把当前摘要发给 OpenCode Go；未点击不翻译，译文缓存到本地 SQLite。
+- **按需摘要翻译**：只有点击“中文”才把当前摘要发给当前启用的 provider；未点击不翻译，译文缓存到本地 SQLite。
+- **多 AI provider**：设置页可新增/编辑/删除 provider，修改 Base URL、模型与 API Key，切换默认或测试连接；支持 OpenAI-compatible（含 OpenCode Go）、Anthropic、Gemini。旧单 Key 配置升级后自动生成默认 provider，原有 Key/Base URL/模型不丢失；任何接口都不返回明文 Key。
 - **内容与读者数据分离**：`content/papers.json` 是可公开的编辑内容；`runtime/radar.db` 是本地私有数据库，不进入版本控制。
 
 ## 快速开始
@@ -104,7 +105,8 @@ DailyPaper/
 │  ├─ recommend.py       可解释的 TF-IDF 内容推荐算法
 │  ├─ content.py         内容校验与 ORM 同步
 │  ├─ api.py             FastAPI 应用与路由（仅 API）
-│  ├─ ai.py              按需摘要翻译
+│  ├─ ai.py              按需摘要翻译（多 provider 适配器、错误分类）
+│  ├─ aiproviders.py     本地 provider 配置：CRUD、旧 Key 迁移、掩码、URL 校验
 │  ├─ pdf.py             开放获取 PDF/全文查找
 │  ├─ collector/         公开文献采集：providers/normalize/http/state/scheduler/service
 │  └─ cli.py             `dailypaper` 命令入口（含 collect）
@@ -144,8 +146,8 @@ DailyPaper/
 ## 数据与隐私
 
 - **不要提交 `runtime/`、`.venv/`、`node_modules/`、`dist/`、日志、数据库或备份**：它们已被 `.gitignore` 排除。
-- `runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的 OpenCode Go API Key。
-- API Key 只保存在本地 SQLite 的 `app_settings` 表，通过设置页输入；接口只返回尾号掩码，不写入源码、内容 JSON 或日志。
+- `runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的各 provider API Key。
+- API Key 只保存在本地 SQLite 的 `ai_providers` 表（旧 `app_settings` 条目仅用于兼容镜像），通过设置页输入；接口只返回尾号掩码，不写入源码、内容 JSON 或日志。旧单 Key 会自动迁移为默认 provider。
 - 翻译是显式点击触发的按需操作，不会预先批量上传摘要。
 - `content/papers.json` 只包含公开论文元数据、摘要、方法/贡献与资源链接，不含读者评分或密钥。
 - 需要迁移旧数据库时，把备份放到 `runtime/radar.db` 即可；同步内容不会删除评分、收藏、译文或每日推荐。
