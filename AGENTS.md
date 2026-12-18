@@ -77,7 +77,68 @@
 
 文档中的路径必须指向真实存在的文件或目录；如果删除/重命名了页面、组件、store 或脚本，必须同时修正 README 和架构文档，不能留下旧文件名。
 
-## 5. 运行与验证
+## 5. 任务认领与协作流程
+
+待开发任务位于 `.agent/tasks/`。每次开发都必须先同步远程，再认领任务；**不要直接在 `main` 上开发任务**，也不要在没有成功推送认领提交的情况下开始实现。
+
+### 5.1 开发前先 `git pull`
+
+每次开始开发（包括继续已有任务）前，先确认工作区干净并同步远程：
+
+```powershell
+git status --short
+git switch main
+git pull --ff-only
+```
+
+- 有未提交改动时，先提交到自己的任务分支或妥善暂存，不要用 `pull` 覆盖工作。
+- `git pull` 失败、有冲突或远程不可达时，先解决 Git 问题；不要跳过同步直接开发。
+- 在任务分支继续开发前，也要同步本分支并合入最新 `main`：
+
+```powershell
+git pull --rebase
+git fetch origin
+git merge --no-edit origin/main
+```
+
+### 5.2 先认领任务
+
+1. 只选择 `.agent/tasks/` 中 `status: pending` 的任务；先检查远程是否已有同名任务分支，已有 `task/DP-<id>-*` 分支或任务已是 `in_progress` 时不得重复认领。
+2. 从最新 `main` 创建任务分支，例如：
+
+```powershell
+git switch main
+git pull --ff-only
+git switch -c task/DP-001-python-auto-collect
+```
+
+3. 立即修改对应任务文件 front matter，明确表示“已认领、正在该分支开发”：
+
+```yaml
+status: in_progress
+owner: <你的名字>
+branch: task/DP-001-python-auto-collect
+claimed_at: 2026-12-18
+```
+
+4. 立即提交并推送认领提交：
+
+```powershell
+git add .agent/tasks/DP-001-python-auto-collect.md
+git commit -m "Claim DP-001: Python 自动采集论文"
+git push -u origin task/DP-001-python-auto-collect
+```
+
+**认领成功的标志是：任务文件已显示 `status: in_progress`，并且远程任务分支已可见。** 推送成功后，其他人都不得再认领该任务或基于该任务开发；如果推送失败，任务尚未成功认领，不要开始开发，先解决 Git 权限/网络问题。不要把认领提交直接推到 `main`。
+
+### 5.3 开发、提交与完成
+
+- 只在认领时创建的任务分支上开发；每次开发前执行 5.1 的同步步骤，提交和推送都带上任务 ID。
+- 任务进行中保持任务文件为 `in_progress`，并在提交说明或分支中保留 `DP-<id>`，让其他人能看出任务已被认领。
+- 完成后把任务文件改为 `status: done`，更新相关文档和验证结果，提交并推送到同一任务分支；通过 PR/维护者确认后合入 `main`，不要绕过协作流程直接推任务代码到 `main`。
+- 如果放弃或暂停任务，把任务恢复为 `status: pending`，清空 `owner` / `branch` 并写明原因，提交并推送，让其他人可以重新认领。
+
+## 6. 运行与验证
 
 Windows 推荐用根目录的 `start.cmd`，或：
 
