@@ -1,7 +1,10 @@
 ---
 id: DP-004
 title: 统一文章卡片布局与中英文、展开交互
-status: pending
+status: in_progress
+owner: workbuddy
+branch: task/DP-004-unified-paper-card
+claimed_at: 2026-12-18
 priority: P1
 area: frontend/paper card content
 created: 2026-12-18
