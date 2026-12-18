@@ -1,0 +1,21 @@
+# DailyPaper 待开发任务
+
+本目录记录已经明确方向、但**尚未实现**的改进任务。`status: pending` 的任务只代表待开发，不代表已经授权直接修改代码；开始实现前先确认范围和优先级。
+
+## 约定
+
+- 一个任务一个 Markdown 文件，文件名使用 ASCII。
+- 每个任务包含 front matter、目标、当前基线、范围、验收标准、待确认项。
+- 状态值：`pending`（待开发）、`in_progress`（开发中）、`blocked`（被阻塞）、`done`（已完成）。
+- 任务描述中的路径是当前仓库的相对路径；实现后同步更新 `README.md`、`docs/architecture.md`、`docs/content.md` 和 `AGENTS.md`（如适用）。
+- 不把 API Key、读者数据库、下载的 PDF、日志或临时文件写入本目录。
+
+## 任务索引
+
+| ID | 任务 | 优先级 | 状态 |
+| --- | --- | --- | --- |
+| [DP-001](DP-001-python-auto-collect.md) | Python 自动采集论文 | P1 | pending |
+| [DP-002](DP-002-ai-providers-endpoint.md) | 前端支持更多 AI provider，并可修改 API endpoint | P1 | pending |
+| [DP-003](DP-003-pdf-download-viewer.md) | 自动下载开放获取 PDF，并在前端打开 PDF | P1 | pending |
+| [DP-004](DP-004-unified-paper-card.md) | 统一文章卡片布局与中英文、展开交互 | P1 | pending |
+| [DP-005](DP-005-configurable-paths-migration.md) | 支持配置数据库/论文下载位置与迁移 | P1 | pending |
