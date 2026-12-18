@@ -1,41 +1,32 @@
-<script setup>
-import { onMounted, watchEffect } from "vue";
-import AppTabs from "./components/AppTabs.vue";
-import DailyView from "./components/DailyView.vue";
-import FavoritesView from "./components/FavoritesView.vue";
-import PreferencesView from "./components/PreferencesView.vue";
-import RecommendView from "./components/RecommendView.vue";
-import SettingsView from "./components/SettingsView.vue";
-import ToastHost from "./components/ToastHost.vue";
-import { documentTitle, init, state } from "./store";
+<script setup lang="ts">
+import { onMounted } from "vue";
+import AppTabs from "./components/layout/AppTabs.vue";
+import ToastHost from "./components/layout/ToastHost.vue";
+import { useDocumentTitle } from "./composables/useDocumentTitle";
+import { useAppStore } from "./stores/app";
 
-function reload() {
+const app = useAppStore();
+useDocumentTitle();
+onMounted(() => app.init());
+
+function reload(): void {
   window.location.reload();
 }
-
-onMounted(() => init());
-watchEffect(() => {
-  document.title = documentTitle();
-});
 </script>
 
 <template>
-  <div v-if="state.fatalError" class="page-width">
+  <div v-if="app.fatalError" class="page-width">
     <div id="app-state" role="alert">
       <strong>无法连接本地论文日报服务。</strong><br>
-      {{ state.fatalError }}<br>
+      {{ app.fatalError }}<br>
       请确认本地服务正在运行：后端执行 <code>uv run dailypaper serve</code>，前端执行 <code>npm run dev</code>；或使用项目根目录的 <code>start.cmd</code>。
       <br><button type="button" class="text-btn" id="retry-button" @click="reload">重新加载</button>
     </div>
   </div>
-  <template v-else-if="state.ready">
+  <template v-else-if="app.ready">
     <AppTabs />
     <main class="page-width">
-      <RecommendView v-show="state.tab === 'recommend'" />
-      <FavoritesView v-show="state.tab === 'favorites'" />
-      <DailyView v-show="state.tab === 'daily'" />
-      <PreferencesView v-show="state.tab === 'preferences'" />
-      <SettingsView v-show="state.tab === 'settings'" />
+      <router-view />
     </main>
     <ToastHost />
   </template>

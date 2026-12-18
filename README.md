@@ -7,7 +7,7 @@ DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面
 前后端分离：
 
 - **后端**：`src/dailypaper`，Python 3.12 + FastAPI + SQLAlchemy 2 ORM + SQLite，只提供 `/api/*`。
-- **前端**：`frontend/`，Vue 3 单文件组件 + Vite，组件化实现原有界面与交互。
+- **前端**：`frontend/`，Vue 3 + TypeScript + Pinia + Vue Router + Vite；页面、组件、状态、服务、领域逻辑分层实现。
 - **内容**：`content/`，公开论文 JSON、每日报告和台账；通过 `dailypaper build` 同步到后端数据库。
 - **运行时**：`runtime/radar.db` 保存读者评分、收藏、笔记、译文和 API Key，不进入版本控制。
 
@@ -95,15 +95,22 @@ DailyPaper/
 │  └─ cli.py             `dailypaper` 命令入口
 ├─ frontend/
 │  ├─ src/
-│  │  ├─ App.vue         页面拼装
-│  │  ├─ components/     导航、推荐、论文卡片、归档、收藏、偏好、设置等组件
-│  │  ├─ store.js        Vue 响应式状态与操作
-│  │  ├─ api.js          fetch API 封装
-│  │  ├─ utils.js        排序、搜索、高亮等纯函数
+│  │  ├─ App.vue         根布局与 RouterView 拼装
+│  │  ├─ main.ts         应用、Pinia、Router 启动入口
+│  │  ├─ pages/          路由页面（薄层，只负责组合组件与生命周期）
+│  │  ├─ components/     小型 UI 组件（layout/paper/recommend/archive/preferences/settings）
+│  │  ├─ stores/         Pinia 状态：app/content/recommendation/archive/preferences/favorites/reading/settings/ui
+│  │  ├─ services/       HTTP 与各领域 API 操作函数
+│  │  ├─ domain/         类型化纯逻辑：格式化、排序、搜索、提示词、签名
+│  │  ├─ router/         vue-router 路由与页面映射
+│  │  ├─ composables/    组合式函数（文档标题）
+│  │  ├─ types/          API 数据模型
+│  │  ├─ env.d.ts        Vite 环境类型
 │  │  └─ styles.css      与旧界面一致的样式
 │  ├─ package.json
 │  ├─ package-lock.json
-│  ├─ vite.config.js
+│  ├─ tsconfig.json
+│  ├─ vite.config.ts
 │  └─ index.html
 ├─ content/
 │  ├─ papers.json        公开内容源
@@ -147,6 +154,7 @@ uv sync --locked
 uv run python -m unittest discover -s tests -v
 
 cd frontend
+npm run typecheck
 npm run build
 ```
 

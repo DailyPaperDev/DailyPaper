@@ -1,0 +1,198 @@
+export type Rating = 1 | 2 | 3 | 4 | 5;
+export type JournalGroup = "core" | "extended";
+export type Availability = "verified" | "partial" | "unverified";
+export type ArchiveScope = "day" | "all";
+export type ArchiveSort = "interest" | "curated" | "published" | "journal";
+
+export interface LinkItem {
+  label: string;
+  url: string;
+}
+
+export interface Paper {
+  id: string;
+  shortTitle?: string;
+  runDate: string;
+  published: string;
+  journal: string;
+  journalGroup: JournalGroup;
+  title: string;
+  doi: string;
+  method: string;
+  contribution: string;
+  dataCode: string;
+  availability: Availability;
+  links: LinkItem[];
+  tags: string[];
+  abstract?: string;
+  poolOnly?: boolean;
+  poolAddedAt?: string;
+  collectedDate?: string;
+  pdfUrl?: string | null;
+  oaUrl?: string | null;
+  pdfCheckedAt?: string | null;
+  abstractZh?: string;
+  translatedAt?: string;
+  translationModel?: string;
+}
+
+export interface CheckedJournal {
+  name: string;
+  group: string;
+  records: number;
+  new: number;
+}
+
+export interface RunWindow {
+  start: string;
+  end: string;
+  label: string;
+}
+
+export interface Run {
+  date: string;
+  label: string;
+  runAt: string;
+  window: RunWindow;
+  summary: string;
+  conclusion: string;
+  sourcesNote: string;
+  checkedJournals: CheckedJournal[];
+}
+
+export interface DailyRecommendation {
+  date: string;
+  poolCount: number;
+  poolIds: string[];
+  recommendedIds: string[] | null;
+  createdAt: string | null;
+  completed: boolean;
+}
+
+export interface FeedbackState {
+  ratings: Record<string, number>;
+  updatedAt: string | null;
+  ratingsLabels: Record<string, string>;
+}
+
+export interface RecommendationSource {
+  paperId: string;
+  rating: number;
+}
+
+export interface RecommendationScore {
+  score: number;
+  match: number;
+  tone: string;
+  signal?: boolean;
+  topPositive?: RecommendationSource | null;
+  topNegative?: RecommendationSource | null;
+}
+
+export interface RecommendationStats {
+  rated: number;
+  positive: number;
+  negative: number;
+  neutral: number;
+}
+
+export interface RecommendationInfo {
+  hasSignal: boolean;
+  stats: RecommendationStats;
+  scores: Record<string, RecommendationScore>;
+  positiveTags: string[];
+  negativeTags: string[];
+}
+
+export interface Favorite {
+  paperId: string;
+  folder: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PoolInfo {
+  total: number;
+  daily: number;
+  expanded: number;
+  unseen: number;
+  favorites: number;
+}
+
+export interface DbInfo {
+  path: string;
+  engine: string;
+  papers: number;
+  dailyPapers: number;
+  poolOnly: number;
+  runs: number;
+  feedback: number;
+  favorites: number;
+}
+
+export interface AppData {
+  meta: Record<string, string>;
+  journals: { core: string[]; extended: string[]; flagship: string[] };
+  runs: Run[];
+  papers: Paper[];
+  feedback: FeedbackState;
+  recommendation: RecommendationInfo;
+  dailyRecommendations: DailyRecommendation[];
+  favorites: Favorite[];
+  aiConfigured: boolean;
+  pool: PoolInfo;
+  db: DbInfo;
+}
+
+export interface StateResponse extends AppData {
+  ok: boolean;
+  created?: boolean;
+  date?: string;
+  recommendedIds?: string[];
+  picked?: number;
+  message?: string;
+  found?: boolean;
+  cached?: boolean;
+  pdfUrl?: string | null;
+  oaUrl?: string | null;
+}
+
+export interface AiSettingsResponse {
+  ok: boolean;
+  configured: boolean;
+  apiKeyHint: string;
+  baseUrl: string;
+  model: string;
+}
+
+export interface TranslationResponse {
+  ok: boolean;
+  paperId: string;
+  text: string;
+  cached: boolean;
+  model: string;
+}
+
+export interface RecommendationOrder {
+  date: string;
+  todayIds: string[];
+  otherIds: string[];
+}
+
+export interface RankingContext {
+  ratings: Record<string, number>;
+  recommendation: RecommendationInfo;
+}
+
+export interface FitInfo {
+  tone: string;
+  match: number;
+  reason: string;
+}
+
+export interface ToastState {
+  message: string;
+  isError: boolean;
+  visible: boolean;
+}

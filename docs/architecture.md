@@ -5,7 +5,7 @@
 DailyPaper 是前后端分离的单机应用：
 
 - **后端** `src/dailypaper`：FastAPI 提供 `/api/*`，SQLAlchemy 2 ORM 持久化到 SQLite；不托管 HTML 或前端资源。
-- **前端** `frontend`：Vue 3 单文件组件 + Vite；开发时 Vite 将 `/api` 代理到后端，生产构建输出静态 `dist/`。
+- **前端** `frontend`：Vue 3 + TypeScript + Pinia + Vue Router + Vite；开发时 Vite 将 `/api` 代理到后端，生产构建输出静态 `dist/`。
 - **内容** `content/papers.json`：公开内容源，由 `dailypaper build` 校验并同步到 ORM 数据库。
 - **运行时** `runtime/radar.db`：私有读者数据，被 `.gitignore` 排除。
 
@@ -16,7 +16,7 @@ content/papers.json
   dailypaper.content ──► SQLite (runtime/radar.db)
                                 ▲
                                 │ SQLAlchemy ORM sessions
-  Vue 3 + Vite (frontend) ──HTTP /api──► dailypaper.api ◄── dailypaper.cli
+  Vue 3 + TS + Pinia + Router (frontend) ──HTTP /api──► dailypaper.api ◄── dailypaper.cli
 ```
 
 ## 后端模块
@@ -72,29 +72,57 @@ content/papers.json
 
 ## 前端模块
 
-| 文件 | 职责 |
+前端使用 **Vue 3 + TypeScript + Pinia + Vue Router + Vite**。按职责分层，`pages` 保持薄层，只做页面组合和路由生命周期；可复用 UI 在 `components`，状态在 `stores`，关键操作在 `services`，纯逻辑在 `domain`。
+
+| 路径 | 职责 |
 | --- | --- |
-| `src/main.js` | 创建 Vue 应用并挂载到 `#app` |
-| `src/App.vue` | 加载状态/错误状态、五个视图的拼装、文档标题 |
-| `src/components/AppTabs.vue` | sticky 五页签导航与收藏数 |
-| `src/components/RecommendView.vue` | 每日推荐：日期下拉、未完成态、完成态两组 |
-| `src/components/PaperCard.vue` | 论文卡片：元信息、方法/贡献或摘要、资源、评分、收藏、偏好匹配 |
-| `src/components/FavoriteTools.vue` | 收藏夹工具：PDF、解读提示词、笔记 |
-| `src/components/FavoritesView.vue` | 收藏夹列表、空状态、导出 |
-| `src/components/DailyView.vue` | 日报归档：搜索、日期、范围、期刊、排序、摘要列表 |
-| `src/components/PreferencesView.vue` | 偏好统计、隐藏显示、清空评分 |
-| `src/components/SettingsView.vue` | API Key 配置/清除、检查更新 |
-| `src/components/ToastHost.vue` | 全局 toast |
-| `src/store.js` | 响应式状态、API 操作、轮询更新、评分/收藏/翻译/设置动作、冻结排序 |
-| `src/api.js` | `fetch` 封装，支持 `VITE_API_BASE_URL` |
-| `src/utils.js` | 搜索/高亮/排序/匹配/提示词等纯函数 |
+| `src/main.ts` | 创建 Vue 应用，安装 Pinia、Router 并挂载 `#app` |
+| `src/App.vue` | 启动初始化、加载/错误状态、`AppTabs` + `router-view` 拼装 |
+| `src/pages/RecommendPage.vue` | `/recommend`：组合推荐头部、推荐分组、空状态 |
+| `src/pages/FavoritesPage.vue` | `/favorites`：收藏夹列表、空状态、导出 |
+| `src/pages/DailyArchivePage.vue` | `/daily/:date?`：归档筛选、摘要与列表 |
+| `src/pages/PreferencesPage.vue` | `/preferences`：偏好面板 |
+| `src/pages/SettingsPage.vue` | `/settings`：设置面板 |
+| `src/router/index.ts` | 路由表、旧日期路径重定向、当前页面记录 |
+| `src/stores/app.ts` | 应用启动、初始化、轮询检查更新 |
+| `src/stores/content.ts` | API 内容、论文索引、每日记录、评分上下文 |
+| `src/stores/recommendation.ts` | 每日推荐日期、ensure、完成态分组、冻结推荐顺序 |
+| `src/stores/archive.ts` | 归档筛选条件、排序快照、期刊选项 |
+| `src/stores/preferences.ts` | 评分、清空评分、隐藏切换、评分完成态转换 |
+| `src/stores/favorites.ts` | 收藏、笔记、PDF、提示词、Markdown 导出 |
+| `src/stores/reading.ts` | 摘要展开、中英文切换、按需翻译 |
+| `src/stores/settings.ts` | AI 设置读取/保存/清除 |
+| `src/stores/ui.ts` | toast、隐藏开关、当前页面名 |
+| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content） |
+| `src/domain/*.ts` | 类型化纯逻辑：format/ranking/prompt/signature/dom/constants |
+| `src/types/api.ts` | API 数据模型 TypeScript 类型 |
+| `src/components/layout/` | `AppTabs`、`ToastHost`、`EmptyState`、`ViewHeader` |
+| `src/components/paper/` | 小型论文组件：`PaperMeta`、`PaperFitLine`、`PaperSummary`、`PaperAbstract`、`PaperResources`、`PaperRatingBar`、`FavoriteTools`、`FavoriteNoteEditor`、`PdfLookupAction`、`AiPromptButton`、`PaperCard` |
+| `src/components/recommend/` | `RecommendHeader`、`RecommendGroup`、`RecommendEmptyState` |
+| `src/components/archive/` | `ArchiveControls`、`ArchiveSummary`、`ArchiveEmptyState` |
+| `src/components/preferences/` | `PreferencePanel`、`PreferenceSummary`、`HiddenVisibilityToggle`、`ClearRatingsButton` |
+| `src/components/settings/` | `SettingsPanel` |
+| `src/components/favorites/` | `FavoritesEmptyState` |
+| `src/composables/useDocumentTitle.ts` | 基于路由和 Pinia 状态的文档标题 |
 | `src/styles.css` | 与原界面一致的浅色内容优先样式（390px 移动端） |
+
+路由：
+
+| 路径 | 页面 |
+| --- | --- |
+| `/` | 重定向 `/recommend` |
+| `/recommend` | 每日推荐 |
+| `/favorites` | 收藏夹 |
+| `/daily/:date?` | 日报归档（可选日期） |
+| `/preferences` | 偏好 |
+| `/settings` | 设置 |
+| `/YYYY-MM-DD/` | 兼容旧链接，重定向到 `/daily/YYYY-MM-DD` |
 
 ### 界面保持与不跳动
 
 - Vue 模板沿用原界面的类名与 ID（如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn` 等），并复用原 `styles.css`，视觉与交互保持不变。
-- `store.recommendOrder` 保存完成态下“今日推荐/其他论文”的冻结顺序；`store.dailyOrderIds` 保存日报归档的冻结顺序。评分时只更新响应式评分数据，不重新排序当前列表。
-- 未完成态使用 `recommendedIds` 的固定顺序；完成、切日、切页签、筛选条件变化或检查更新时才重建排序快照。
+- `useRecommendationStore().recommendOrder` 保存完成态下“今日推荐/其他论文”的冻结顺序；`useArchiveStore().dailyOrderIds` 保存日报归档的冻结顺序。评分时只更新 Pinia 中的响应式评分数据，不重新排序当前列表。
+- 未完成态使用 `recommendedIds` 的固定顺序；完成、切日、进入页面、筛选条件变化或检查更新时才重建排序快照。
 - 1 档默认隐藏，`偏好 → 显示` 可展开；偏好页清除评分需二次确认。
 
 ## API 摘要
