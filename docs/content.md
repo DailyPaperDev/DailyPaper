@@ -1,0 +1,92 @@
+# 内容格式与更新
+
+`content/papers.json` 是 DailyPaper 的公开内容源，`content/reports/YYYY-MM-DD.md` 是每日中文报告，`content/ledger.md` 是跨天追踪台账。它们都不包含读者评分、收藏、笔记、译文或 API Key。
+
+## 顶层字段
+
+```json
+{
+  "meta": {
+    "title": "…",
+    "subtitle": "…",
+    "description": "…",
+    "timezone": "Asia/Shanghai",
+    "schedule": "…",
+    "updatedAt": "2026-12-18T07:18:00+08:00",
+    "latestRun": "2026-12-18"
+  },
+  "journals": {
+    "core": ["Nature Methods", "…"],
+    "extended": ["…"],
+    "flagship": ["…"]
+  },
+  "runs": [],
+  "papers": [],
+  "pool": []
+}
+```
+
+- `journals.core`、`journals.extended`、`journals.flagship` 构成期刊名单；论文的 `journalGroup` 只能是 `core` 或 `extended`。
+- `runs` 每项包含 `date`、`label`、`runAt`、`window{start,end,label}`、`summary`、`conclusion`、`sourcesNote`、`checkedJournals[]`。
+- `checkedJournals[].new` 的合计必须等于 `papers` 中该 `runDate` 的论文数。
+
+## 论文对象
+
+`papers[]` 的字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 小写短横线稳定 ID，全库唯一 |
+| `shortTitle` | 可选，卡片短标题 |
+| `runDate` | 所属每日运行日期，对应 `runs[].date` |
+| `published` | 在线发表日期 `YYYY-MM-DD` |
+| `journal` | 期刊名称，必须在 `journals` 中 |
+| `journalGroup` | `core` 或 `extended` |
+| `title` | 论文原题 |
+| `doi` | DOI，全库唯一（忽略大小写） |
+| `method` | 核心方法中文摘要 |
+| `contribution` | 方法学贡献中文摘要 |
+| `dataCode` | 数据/代码可用性说明 |
+| `availability` | `verified`、`partial` 或 `unverified` |
+| `links[]` | `{ "label": "…", "url": "https://…" }` |
+| `tags[]` | 非空主题词数组 |
+| `abstract` | 可选，英文摘要原文（候选池论文要求至少 80 字符） |
+| `collectedDate` | 可选，采集日 `YYYY-MM-DD`；缺省取 `runDate` |
+
+`pool[]` 是额外推荐候选，不属于每日精编计数。它需要 `id`、`shortTitle`、`published`、`journal`、`journalGroup`、`title`、`doi`、`abstract`（至少 80 字符）、`tags`，可选 `sourcePmid`。`pool` 的 `id`/DOI 必须与 `papers` 合并后全库唯一。`pool[]` 建议显式写 `collectedDate`，用于归入对应采集日的推荐池（当前 63 篇候选为 `2026-12-17`）；缺省时退回 `meta.latestRun`。
+
+## 采集与内容更新流程
+
+1. 按主题筛选新论文：优先直接分析基因组/测序序列、变异、序列衍生特征的新算法、软件、流程、基准和方法学资源；排除纯湿实验、普通应用、新闻、更正和预印本。
+2. 逐篇核实题名、在线发表日期、DOI、期刊、核心方法、方法学贡献以及数据/代码可用性；未知信息写“未核实”，不要编造链接或公开状态。
+3. 把新论文追加到 `content/papers.json` 的 `papers`，把候选追加到 `pool`；不要删除历史，按 `id` 和 DOI 去重。
+4. 更新 `meta.latestRun` 与 `meta.updatedAt`；把报告写入 `content/reports/YYYY-MM-DD.md`，并在 `content/ledger.md` 追加记录。
+5. 运行：
+
+```powershell
+uv run dailypaper build
+```
+
+构建会：
+
+- 校验 JSON 字段、期刊归属、日期、唯一 ID/DOI 与每日计数；
+- 用 SQLAlchemy ORM 将内容同步进 `runtime/radar.db`；
+- 生成 `frontend/index.html` 与 `frontend/YYYY-MM-DD/index.html` 外壳。
+
+同步不会删除或覆盖读者的 `feedback`、`favorites`、笔记、译文、PDF 缓存或 `daily_recommendations`。
+
+## 隐私红线
+
+不要把以下内容写入 `content/` 或任何受版本控制的文件：
+
+- SQLite 数据库、数据库备份、日志、PID 文件；
+- OpenCode Go API Key、其他 token、密码、`.env`；
+- 读者评分、收藏、笔记、翻译缓存；
+- 个人邮箱、本机用户名路径或其他非公开信息。
+
+运行时数据库在 `runtime/radar.db`，由 `.gitignore` 排除。发布前建议运行仓库检查：
+
+```powershell
+git status --short
+git ls-files | Select-String -Pattern '\.(db|sqlite|log|env)$'
+```

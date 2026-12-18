@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f3ee">
+  <meta name="description" content="本地运行的基因组序列分析方法学论文日报，兴趣评分持久化到 SQLite 数据库。">
+  <title>DailyPaper · 论文日报</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <div id="app">
+    <div class="page-width" style="padding:40px 0;color:#727a75;font-size:14px;">正在连接本地 SQLite 数据库…</div>
+  </div>
+  <noscript><div class="page-width"><div id="app-state">论文日报需要启用 JavaScript。偏好存储在本地 SQLite 数据库中，请通过本地服务访问。</div></div></noscript>
+  <script>
+    if (location.protocol === "file:") {
+      document.getElementById("app").innerHTML = '<div class="page-width" style="padding:40px 0;color:#66531e;font-size:14px;line-height:1.8;"><strong>请通过本地服务打开论文日报。</strong><br>直接打开 HTML 文件无法读写 SQLite 偏好数据库。请双击项目根目录的 start.cmd，或访问 <code>http://127.0.0.1:8765/</code>。</div>';
+    }
+  </script>
+  <script src="/assets/app.js"></script>
+</body>
+</html>
