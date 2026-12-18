@@ -1,7 +1,10 @@
 ---
 id: DP-003
 title: 自动下载开放获取 PDF，并在前端打开 PDF
-status: pending
+status: in_progress
+owner: workbuddy
+branch: task/DP-003-pdf-download-viewer
+claimed_at: 2026-12-18
 priority: P1
 area: backend/pdf frontend/paper
 created: 2026-12-18
