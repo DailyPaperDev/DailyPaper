@@ -1,0 +1,100 @@
+# DailyPaper Agent Guide
+
+本文件约束在本仓库中工作的后续代理与开发者。开始改动前，先阅读本文件、`README.md` 和 `docs/architecture.md`；改动内容格式时再阅读 `docs/content.md`。
+
+## 1. 保持当前 UI 设计
+
+当前 UI 是已经确认的基线，**除非用户明确要求视觉改版，否则不要改变外观**。
+
+- 保持浅色、内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言。
+- 不要引入新的设计系统、Tailwind、组件库或全局样式框架。
+- `frontend/src/styles.css` 是样式的唯一来源；不要重写颜色、字体、间距、边框、圆角、阴影、响应式断点或布局结构。
+- 保留现有模板类名、ID、`data-*` 属性和用户可见文案，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`。自动化检查和其他页面可能依赖它们。
+- 当前页签和路由是 UI 的一部分：`/recommend`、`/favorites`、`/daily/:date?`、`/preferences`、`/settings`；旧链接 `/YYYY-MM-DD/` 重定向到 `/daily/YYYY-MM-DD`。
+- 改 UI 相关代码后，必须用真实浏览器核对桌面宽度与约 390px 移动宽度，确认视觉和交互没有回归；不要只凭 `vite build` 判断 UI 正常。
+
+### 必须保留的交互行为
+
+- 每日推荐未完成时只显示“今日推荐”；当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”，两组不重复并覆盖全部非 1 档论文。
+- 评分后当前卡片原地更新，**不能因为评分而重新排序或跳动**。完成态顺序由 `useRecommendationStore().recommendOrder` 冻结；日报归档顺序由 `useArchiveStore().dailyOrderIds` 冻结。
+- 1 档论文默认隐藏；偏好页的“显示”可展开，隐藏论文仍保留在数据中。
+- 清除评分需要二次确认；“再次点击确认清空”出现后才真正清空。
+- 日期切换会确保对应日期的每日推荐快照存在；切换日期、重新进入页面、修改筛选条件时允许重建排序快照。
+- 摘要翻译只在点击“中文”时按需触发；未配置 API Key 时跳转设置页，保存 Key 后继续待翻译的摘要。
+- 收藏夹的 PDF 查找、解读提示词复制、笔记保存、Markdown 导出行为保持不变。
+
+## 2. 前端结构与组件粒度
+
+前端是 Vue 3 + TypeScript + Pinia + Vue Router + Vite，位于 `frontend/`。严格按职责分层：
+
+| 目录 | 放什么 |
+| --- | --- |
+| `src/pages/` | 路由页面：页面级组合、页面专属标题/空状态/统计/表单、路由生命周期 |
+| `src/components/` | 可复用且有独立职责的较大 UI 单元 |
+| `src/stores/` | Pinia 状态与跨页面业务操作 |
+| `src/services/` | `fetch` 与后端 API 操作函数 |
+| `src/domain/` | 类型化纯逻辑：排序、搜索、高亮、提示词、签名 |
+| `src/types/` | API 数据模型 TypeScript 类型 |
+| `src/router/` | 路由表与导航 |
+| `src/composables/` | 可复用组合式函数 |
+
+当前 `components/` 只保留五个组件：
+
+- `layout/AppTabs.vue`
+- `layout/ToastHost.vue`
+- `paper/PaperCard.vue`
+- `paper/FavoriteTools.vue`
+- `archive/ArchiveControls.vue`
+
+**不要重新拆成大量微组件。** 页面专属的标题、空状态、统计块、按钮、设置表单直接写在对应 `pages` 中；只有跨页面复用或自身构成完整 UI 单元时才新增组件。也不要反过来把完整页面做成一个巨大的 `view` 文件。
+
+- Vue 文件只做逻辑组织、模板组合和展示；关键操作放在 Pinia store 或 `services/*.ts`，长逻辑放在 `domain/*.ts` 或独立 TS 文件，不要在一个 `.vue` 中堆出大段实现。
+- 使用 `lang="ts"`，不要新增 `.js` 前端源码；运行 `npm run typecheck` 保证严格类型检查通过。
+- 新 API 操作先加到 `src/services/`，再在 Pinia store 中调用；组件不直接拼 API URL。
+- 现有组件和路径若需调整，同步更新 `README.md`、`docs/architecture.md` 和本文件中的组件/路由说明。
+
+## 3. 后端与数据约束
+
+- 后端是 API-only：`src/dailypaper/api.py` 只提供 `/api/*`，**不得重新托管 HTML、静态资源或生成前端外壳**。
+- 前端开发时通过 Vite 代理访问 `/api`；后端已配置本地 Vite 来源 CORS。不要通过把前端构建产物塞回后端来绕过分离架构。
+- Python 使用 `uv` 管理：依赖变更后同步更新 `pyproject.toml` 与 `uv.lock`，并运行 `uv sync --locked`。
+- 数据库访问使用 SQLAlchemy 2 ORM，禁止拼接 SQL 字符串；新查询写在 `src/dailypaper/db.py` 的 ORM 模型中，业务层通过 session 调用。
+- `content/papers.json` 是公开内容源；`uv run dailypaper build` 只校验并同步 ORM 数据库，不再写前端文件。
+- `runtime/radar.db` 是本地私有数据库，包含评分、收藏、笔记、译文和 API Key；不要把它当作公开测试夹具或提交进仓库。
+- 不把敏感信息、API Key、读者数据库、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份提交到 Git。
+- 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。
+
+## 4. 对应文档与维护规则
+
+代码与文档必须一起更新：
+
+| 文档 | 何时更新 |
+| --- | --- |
+| `README.md` | 启动方式、功能、前端目录结构、环境变量、测试命令变化 |
+| `docs/architecture.md` | 前后端边界、API、路由、页面、组件、Pinia store、目录分层变化 |
+| `docs/content.md` | `content/papers.json` 字段、校验规则、内容同步流程变化 |
+| `AGENTS.md` | UI 基线、组件粒度、交互不变量或开发约束变化 |
+
+文档中的路径必须指向真实存在的文件或目录；如果删除/重命名了页面、组件、store 或脚本，必须同时修正 README 和架构文档，不能留下旧文件名。
+
+## 5. 运行与验证
+
+Windows 推荐用根目录的 `start.cmd`，或：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1
+```
+
+脚本会启动后端 API（默认 `127.0.0.1:8765`）与 Vite 前端（默认 `127.0.0.1:5173`）。如果旧版 DailyPaper 服务占用 8765，先确认进程命令行确实属于旧项目再停止，不要误杀其他服务。
+
+提交前至少运行：
+
+```powershell
+uv run python -m unittest discover -s tests -v
+cd frontend
+npm run typecheck
+npm run build
+```
+
+涉及 UI、路由、Pinia 状态、评分、收藏或日期切换的改动，还应通过真实浏览器做交互回归，确认无 Console 错误、卡片不跳动、完成态分组正确、旧 `/YYYY-MM-DD/` 链接仍可重定向。

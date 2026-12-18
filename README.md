@@ -163,3 +163,5 @@ Python 测试使用临时数据库，不读写 `runtime/radar.db`，不需要 AP
 ## 架构说明
 
 模块边界、ORM 数据模型、每日推荐算法、Vue 组件与 API 路由见 [docs/architecture.md](docs/architecture.md)。
+
+后续开发必须遵守的 UI 保护基线、组件粒度、交互不变量和文档维护规则见 [AGENTS.md](AGENTS.md)。
