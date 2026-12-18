@@ -61,7 +61,7 @@ export const useCollectorStore = defineStore("collector", () => {
     }
   }
 
-  async function saveJournals(): Promise<boolean> {
+  async function saveJournals(quiet = false): Promise<boolean> {
     if (selectedJournals.value.length === 0) {
       ui.showToast("至少选择一个期刊", true);
       return false;
@@ -70,7 +70,7 @@ export const useCollectorStore = defineStore("collector", () => {
       const data = await saveCollectorJournalsApi(selectedJournals.value);
       selectedJournals.value = data.selected;
       if (data.groups) journalGroups.value = data.groups;
-      ui.showToast(`已保存 ${data.selected.length} 个期刊`);
+      if (!quiet) ui.showToast(`已保存 ${data.selected.length} 个期刊`);
       return true;
     } catch (error) {
       ui.showToast(`保存期刊列表失败：${error instanceof Error ? error.message : String(error)}`, true);

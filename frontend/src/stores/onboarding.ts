@@ -50,13 +50,13 @@ export const useOnboardingStore = defineStore("onboarding", () => {
     return loadingPromise;
   }
 
-  async function saveDataDir(path: string): Promise<boolean> {
+  async function saveDataDir(path: string, quiet = false): Promise<boolean> {
     saving.value = true;
     lastError.value = "";
     try {
       const result = await changeDataDirApi(path);
       status.value = result;
-      if (result.changed) ui.showToast(`数据目录已切换到 ${result.dataDir}`);
+      if (result.changed && !quiet) ui.showToast(`数据目录已切换到 ${result.dataDir}`);
       return true;
     } catch (error) {
       lastError.value = `设置数据目录失败：${error instanceof Error ? error.message : String(error)}`;

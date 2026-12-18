@@ -90,10 +90,10 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
-  async function create(input: ProviderInput): Promise<boolean> {
+  async function create(input: ProviderInput, quiet = false): Promise<boolean> {
     try {
       applyProviderState(await createProviderApi(input));
-      ui.showToast("已新增 provider");
+      if (!quiet) ui.showToast("已新增 provider");
       return true;
     } catch (error) {
       ui.showToast(`新增失败：${error instanceof Error ? error.message : String(error)}`, true);
@@ -101,10 +101,10 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
-  async function update(id: string, input: ProviderInput): Promise<boolean> {
+  async function update(id: string, input: ProviderInput, quiet = false): Promise<boolean> {
     try {
       applyProviderState(await updateProviderApi(id, input));
-      ui.showToast("已保存 provider");
+      if (!quiet) ui.showToast("已保存 provider");
       await resumePendingTranslation();
       return true;
     } catch (error) {
