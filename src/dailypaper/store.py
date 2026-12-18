@@ -45,7 +45,6 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
         runs = load_runs(session)
         if runs:
             meta["latestRun"] = runs[0]["date"]
-            meta.setdefault("latestRun", runs[0]["date"])
         journals = load_journals(session)
         papers = load_papers(session)
         ratings, feedback_updated = load_ratings(session)

@@ -25,6 +25,8 @@ export const useCollectorStore = defineStore("collector", () => {
     if (status.value.running) return "采集中，请稍候…";
     if (status.value.lastError) return `上次采集失败：${status.value.lastError}`;
     const report = status.value.lastReport;
+    if (!status.value.hasPapers && !report) return "尚无论文，请开始首次采集。";
+    if (!status.value.hasPapers && report?.rawHits === 0) return "采集已完成，当前没有匹配论文；可调整期刊后重试。";
     if (!report) return status.value.lastRunAt ? `上次采集 ${status.value.lastRunAt}` : "尚未运行过采集";
     const applied = report.applied ? `，入池 ${report.applied} 篇` : "，无新增";
     return `上次采集：命中 ${report.rawHits} · 新增 ${report.newCount}${applied}`;

@@ -13,7 +13,7 @@ def utc_now() -> str:
 
 @dataclass
 class CollectedPaper:
-    """A normalized candidate, ready to become a ``poolOnly`` pool entry.
+    """A normalized candidate, ready to become a ``poolOnly`` database row.
 
     Only verifiable metadata is stored here.  ``method`` and ``contribution``
     are deliberately absent: the collector never invents curated content.
@@ -33,8 +33,8 @@ class CollectedPaper:
     short_title: str = ""
     links: list[dict[str, str]] = field(default_factory=list)
 
-    def to_pool_entry(self) -> dict[str, Any]:
-        """Render as a ``content/papers.json`` ``pool[]`` entry."""
+    def to_dict(self) -> dict[str, Any]:
+        """Render normalized metadata for local staging and API responses."""
         entry: dict[str, Any] = {
             "id": self.id,
             "published": self.published,

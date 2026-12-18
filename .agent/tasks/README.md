@@ -8,15 +8,18 @@
 - 每个任务包含 front matter、目标、当前基线、范围、验收标准、待确认项。
 - 状态值：`pending`（待开发）、`in_progress`（开发中）、`blocked`（被阻塞）、`done`（已完成）。
 - 认领任务时把 `status` 改为 `in_progress`，并补充 `owner`、`branch`、`claimed_at`；认领提交必须推送到远程任务分支后才算成功。具体流程见根目录 `AGENTS.md` 第 5 节。
-- 任务描述中的路径是当前仓库的相对路径；实现后同步更新 `README.md`、`docs/architecture.md`、`docs/content.md` 和 `AGENTS.md`（如适用）。
+- 任务描述中的路径是当前仓库的相对路径；实现后同步更新 `README.md`、`docs/architecture.md` 和 `AGENTS.md`（如适用）。
 - 不把 API Key、读者数据库、下载的 PDF、日志或临时文件写入本目录。
 
 ## 任务索引
 
 | ID | 任务 | 优先级 | 状态 |
 | --- | --- | --- | --- |
-| [DP-001](DP-001-python-auto-collect.md) | Python 自动采集论文 | P1 | pending |
-| [DP-002](DP-002-ai-providers-endpoint.md) | 前端支持更多 AI provider，并可修改 API endpoint | P1 | pending |
-| [DP-003](DP-003-pdf-download-viewer.md) | 自动下载开放获取 PDF，并在前端打开 PDF | P1 | pending |
-| [DP-004](DP-004-unified-paper-card.md) | 统一文章卡片布局与中英文、展开交互 | P1 | pending |
-| [DP-005](DP-005-configurable-paths-migration.md) | 支持配置数据库/论文下载位置与迁移 | P1 | pending |
+| [DP-001](DP-001-python-auto-collect.md) | Python 自动采集论文 | P1 | done |
+| [DP-002](DP-002-ai-providers-endpoint.md) | 前端支持更多 AI provider，并可修改 API endpoint | P1 | done |
+| [DP-003](DP-003-pdf-download-viewer.md) | 自动下载开放获取 PDF，并在前端打开 PDF | P1 | done |
+| [DP-004](DP-004-unified-paper-card.md) | 统一文章卡片布局与中英文、展开交互 | P1 | done |
+| [DP-005](DP-005-configurable-paths-migration.md) | 支持配置数据库/论文下载位置与迁移 | P1 | done |
+| [DP-006](DP-006-zero-data-bootstrap.md) | 支持空数据首次启动并采集首批论文 | P0 | done |
+| [DP-007](DP-007-first-run-onboarding.md) | 增加首次使用引导与空状态闭环 | P1 | done |
+| [DP-008](DP-008-private-data-backup-restore.md) | 提供本地私有数据备份与恢复 | P1 | done |

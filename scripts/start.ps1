@@ -5,8 +5,9 @@ $backendPort = 8765
 $frontendPort = 5173
 $projectDir = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $projectDir "frontend"
-$runtimeDir = Join-Path $projectDir "runtime"
-$logDir = Join-Path $runtimeDir "logs"
+$dataDir = if ($env:DAILYPAPER_DATA_DIR) { $env:DAILYPAPER_DATA_DIR } else { Join-Path $projectDir "runtime" }
+$env:DAILYPAPER_DATA_DIR = $dataDir
+$logDir = Join-Path $dataDir "logs"
 $backendUrl = "http://127.0.0.1:$backendPort/"
 $frontendUrl = "http://127.0.0.1:$frontendPort/"
 
@@ -21,8 +22,8 @@ if (-not $npmExe) { throw "npm is required to run the Vue frontend." }
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
-# Unified path config (environment variables take precedence over runtime/paths.json).
-$pathsConfig = Join-Path $runtimeDir "paths.json"
+# Unified path config (environment variables take precedence over data-dir/paths.json).
+$pathsConfig = if ($env:DAILYPAPER_PATHS_CONFIG) { $env:DAILYPAPER_PATHS_CONFIG } else { Join-Path $dataDir "paths.json" }
 if (-not $env:DAILYPAPER_PATHS_CONFIG) { $env:DAILYPAPER_PATHS_CONFIG = $pathsConfig }
 if (Test-Path -LiteralPath $pathsConfig) {
     try {
@@ -33,7 +34,7 @@ if (Test-Path -LiteralPath $pathsConfig) {
         Write-Warning ("Cannot read path config: " + $pathsConfig)
     }
 }
-$displayDb = if ($env:DAILYPAPER_DB_PATH) { $env:DAILYPAPER_DB_PATH } else { Join-Path $runtimeDir "radar.db" }
+$displayDb = if ($env:DAILYPAPER_DB_PATH) { $env:DAILYPAPER_DB_PATH } else { Join-Path $dataDir "radar.db" }
 
 $backendHealthy = $false
 try {
@@ -47,7 +48,7 @@ if (-not $backendHealthy) {
     $pythonExe = Join-Path $projectDir ".venv\Scripts\python.exe"
     if (-not (Test-Path -LiteralPath $pythonExe)) { throw "uv environment is missing .venv/Scripts/python.exe." }
     Start-Process -FilePath $pythonExe -ArgumentList @("-m", "dailypaper", "serve", "--port", "$backendPort") -WorkingDirectory $projectDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDir "backend.out.log") -RedirectStandardError (Join-Path $logDir "backend.err.log") | Out-Null
-    for ($i = 0; $i -lt 80; $i++) {
+    for ($i = 0; $i -lt 400; $i++) {
         Start-Sleep -Milliseconds 250
         try {
             $health = Invoke-RestMethod -Uri ($backendUrl + "api/health") -TimeoutSec 1
@@ -56,7 +57,7 @@ if (-not $backendHealthy) {
     }
     if ($backendHealthy) {
         $listener = Get-NetTCPConnection -LocalPort $backendPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($listener) { Set-Content -LiteralPath (Join-Path $runtimeDir "server.pid") -Value $listener.OwningProcess -Encoding ascii }
+        if ($listener) { Set-Content -LiteralPath (Join-Path $dataDir "server.pid") -Value $listener.OwningProcess -Encoding ascii }
     }
 }
 if (-not $backendHealthy) { throw "DailyPaper backend failed to start. See runtime/logs/backend.err.log." }
@@ -74,7 +75,7 @@ if (-not $frontendHealthy) {
     }
     $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:$backendPort"
     Start-Process -FilePath $npmExe -ArgumentList @("run", "dev") -WorkingDirectory $frontendDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logDir "frontend.out.log") -RedirectStandardError (Join-Path $logDir "frontend.err.log") | Out-Null
-    for ($i = 0; $i -lt 100; $i++) {
+    for ($i = 0; $i -lt 200; $i++) {
         Start-Sleep -Milliseconds 250
         try {
             $response = Invoke-WebRequest -Uri $frontendUrl -TimeoutSec 1 -UseBasicParsing
@@ -83,10 +84,10 @@ if (-not $frontendHealthy) {
     }
     if ($frontendHealthy) {
         $listener = Get-NetTCPConnection -LocalPort $frontendPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($listener) { Set-Content -LiteralPath (Join-Path $runtimeDir "frontend.pid") -Value $listener.OwningProcess -Encoding ascii }
+        if ($listener) { Set-Content -LiteralPath (Join-Path $dataDir "frontend.pid") -Value $listener.OwningProcess -Encoding ascii }
     }
 }
-if (-not $frontendHealthy) { throw "DailyPaper frontend failed to start. See runtime/logs/frontend.err.log." }
+if (-not $frontendHealthy) { throw "DailyPaper frontend failed to start. See $logDir/frontend.err.log." }
 
 if (-not $NoBrowser) { Start-Process $frontendUrl }
 Write-Output ("DailyPaper is running: " + $frontendUrl)

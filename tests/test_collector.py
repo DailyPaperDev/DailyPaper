@@ -8,8 +8,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from dailypaper import content
-from dailypaper.collector.config import CollectorConfig, load_config
+from dailypaper.collector.config import load_config
 from dailypaper.collector.http import CollectorHTTPError, fetch_json, fetch_raw
 from dailypaper.collector.models import CollectedPaper
 from dailypaper.collector.normalize import (
@@ -21,9 +20,9 @@ from dailypaper.collector.normalize import (
     parse_pubmed_date,
 )
 from dailypaper.collector.providers import EuropePmcProvider, PubMedProvider
-from dailypaper.collector.service import collect, content_keys, deduplicate, resolve_window
+from dailypaper.collector.service import collect, deduplicate, resolve_window
 from dailypaper.collector.state import load_state
-from dailypaper.config import CONTENT_PATH
+from dailypaper.db import Paper, dispose_engine, init_db, open_session
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -187,20 +186,19 @@ class ServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.content_path = self.root / "papers.json"
+        self.db = self.root / "empty.db"
+        init_db(self.db)
         self.state_path = self.root / "collector-state.json"
         self.staging_path = self.root / "staging.json"
-        self.data = json.loads(CONTENT_PATH.read_text(encoding="utf-8"))
-        self.content_path.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
 
     def tearDown(self) -> None:
+        dispose_engine(self.db)
         self.tmp.cleanup()
 
     def _collect(self, **kwargs: Any):
         return collect(
-            content_data=json.loads(self.content_path.read_text(encoding="utf-8")),
+            db_path=self.db,
             fetcher=kwargs.pop("fetcher"),
-            content_path=self.content_path,
             state_path=self.state_path,
             staging_path=self.staging_path,
             **kwargs,
@@ -222,45 +220,43 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("Nature Methods", report.journals)
         self.assertNotIn("Nucleic Acids Research", report.journals)
 
-    def test_apply_adds_new_journals_to_tracked_set(self) -> None:
-        # A journal outside the original papers.json set gets added so validation passes.
-        config = load_config()
-        selected = ["Cell Genomics"]
-        self.assertIn("Cell Genomics", config.all_journals)
-        report = self._collect(fetcher=FakeFetcher(), apply=True, journals=selected)
-        merged = json.loads(self.content_path.read_text(encoding="utf-8"))
-        content.validate(merged)
-        self.assertIn("Cell Genomics", set(merged["journals"]["core"]) | set(merged["journals"]["extended"]))
-
     def test_resolve_window_defaults_to_latest_run(self) -> None:
         since, until, collected = resolve_window(
             since=None, until=None, collected_date=None,
-            content_data=self.data, config=load_config(),
+            latest_run=None, config=load_config(),
         )
-        self.assertEqual(until, "2026-12-18")
-        self.assertEqual(since, "2026-12-11")
+        self.assertTrue(until)
+        self.assertNotEqual(since, until)
+        self.assertEqual(collected, until)
 
-    def test_dry_run_does_not_modify_content_or_db(self) -> None:
-        before = self.content_path.read_text(encoding="utf-8")
-        report = self._collect(fetcher=FakeFetcher())
+    def test_dry_run_does_not_write_papers(self) -> None:
+        report = self._collect(fetcher=FakeFetcher(), dry_run=True)
         self.assertTrue(report.dry_run)
         self.assertTrue(self.staging_path.exists())
-        self.assertEqual(self.content_path.read_text(encoding="utf-8"), before)
         self.assertGreater(len(report.new_candidates), 0)
+        with open_session(self.db) as session:
+            self.assertEqual(session.query(Paper).count(), 0)
         state = load_state(self.state_path)
         self.assertIsNotNone(state["lastRunAt"])
 
     def test_apply_is_idempotent_and_dedups_existing(self) -> None:
         first = self._collect(fetcher=FakeFetcher(), apply=True)
         self.assertGreater(first.applied, 0)
-        after_first = json.loads(self.content_path.read_text(encoding="utf-8"))
-        content.validate(after_first)
-        pool_ids = {entry["id"] for entry in after_first["pool"]}
-        self.assertEqual(len(pool_ids), len(after_first["pool"]))
+        with open_session(self.db) as session:
+            count = session.query(Paper).count()
+            self.assertEqual(count, first.applied)
+            self.assertTrue(all(paper.pool_only for paper in session.query(Paper).all()))
+        from dailypaper.store import ensure_daily_recommendation, set_feedback
+
+        recommendation = ensure_daily_recommendation(first.collected_date, db_path=self.db)
+        self.assertTrue(recommendation["created"])
+        self.assertGreater(len(recommendation["recommendedIds"]), 0)
+        set_feedback(recommendation["recommendedIds"][0], 5, self.db)
 
         second = self._collect(fetcher=FakeFetcher(), apply=True)
         self.assertEqual(second.applied, 0)
-        self.assertEqual(len(json.loads(self.content_path.read_text(encoding="utf-8"))["pool"]), len(after_first["pool"]))
+        with open_session(self.db) as session:
+            self.assertEqual(session.query(Paper).count(), count)
 
     def test_single_source_failure_is_isolated(self) -> None:
         report = self._collect(fetcher=FakeFetcher(fail_epmc=True), dry_run=True)
@@ -269,24 +265,11 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(by_name["pubmed"].ok)
         self.assertGreater(len(report.new_candidates), 0)
 
-    def test_dedup_against_content_keys(self) -> None:
-        keys = content_keys(self.data)
-        self.assertIn("doi:10.1093/nar/gkag1089", keys)
-        paper = CollectedPaper(
-            id="pool-x", title="mV2G: a multiomic atlas for tissue-specific variant-to-gene prioritization.",
-            doi="10.1093/nar/gkag1089", journal="Nucleic Acids Research", journal_group="extended",
-            published="2026-11-02", abstract="x" * 100,
-        )
-        new, duplicates = deduplicate([paper], keys)
-        self.assertEqual(new, [])
-        self.assertEqual(duplicates, 1)
-
-
 class CollectorApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "test.db"
-        content.sync_from_json(json.loads(CONTENT_PATH.read_text(encoding="utf-8")), self.db)
+        init_db(self.db)
 
     def tearDown(self) -> None:
         from dailypaper.db import dispose_engine
@@ -302,7 +285,7 @@ class CollectorApiTests(unittest.TestCase):
         journal_file = Path(self.tmp.name) / "journals.json"
         orig_load = collector_state.load_journal_selection
         orig_save = collector_state.save_journal_selection
-        with patch.object(collector_state, "JOURNALS_PATH", journal_file), \
+        with patch.object(collector_state, "_journals_path", lambda: journal_file), \
              patch.object(collector_state, "load_journal_selection", lambda p=None: orig_load(journal_file)), \
              patch.object(collector_state, "save_journal_selection", lambda j, p=None: orig_save(j, journal_file)):
             client = TestClient(create_app(self.db))

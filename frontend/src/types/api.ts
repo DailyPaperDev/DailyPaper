@@ -179,6 +179,7 @@ export interface PdfSettingsResponse {
 
 export interface PathsResponse {
   ok: boolean;
+  dataDir: string;
   dbPath: string;
   pdfDir: string;
   dbSource: string;
@@ -285,6 +286,8 @@ export interface CollectorStatus {
   ok: boolean;
   enabled: boolean;
   running: boolean;
+  hasPapers: boolean;
+  paperCount: number;
   scheduledHour: number;
   lastRunAt: string | null;
   nextRunAt: string | null;

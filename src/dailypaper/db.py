@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -193,8 +195,23 @@ def get_engine(value: str | Path | None = None) -> Engine:
 
 
 def init_db(value: str | Path | None = None) -> None:
-    """Create all ORM tables if they do not exist."""
-    Base.metadata.create_all(get_engine(value))
+    """Create the complete schema and safe default metadata for a new install."""
+    engine = get_engine(value)
+    Base.metadata.create_all(engine)
+    defaults = {
+        "title": "DailyPaper",
+        "subtitle": "本地论文推荐与阅读跟踪",
+        "description": "从公开文献来源采集论文，按个人兴趣组织阅读。",
+        "timezone": "Asia/Shanghai",
+        "schedule": "每日 06:00",
+        "updatedAt": utc_now(),
+    }
+    with Session(engine) as session, session.begin():
+        for key, value in defaults.items():
+            if session.get(Meta, key) is None:
+                session.add(Meta(key=key, value=value))
+    if os.name == "posix":
+        Path(engine.url.database).chmod(stat.S_IRUSR | stat.S_IWUSR)
 
 
 def get_sessionmaker(value: str | Path | None = None) -> sessionmaker[Session]:

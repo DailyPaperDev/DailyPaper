@@ -151,8 +151,14 @@ async function submitProvider(): Promise<void> {
       <h2 class="section-title">论文自动采集</h2>
       <p class="settings-status" id="collector-status">{{ collector.statusText }}</p>
       <p class="settings-status">
-        每天 {{ collector.status?.scheduledHour ?? 6 }} 点自动采集；也可手动触发。候选进入待审核池，不会自动精编。
+        每天 {{ collector.status?.scheduledHour ?? 6 }} 点自动采集；也可手动触发。采集候选会保存到本地数据库，未经人工整理的论文会标记为候选。
       </p>
+      <p
+        v-for="source in (collector.status?.lastReport?.sources ?? []).filter((item) => !item.ok)"
+        :key="source.source"
+        class="settings-status"
+        role="status"
+      >{{ source.source }} 采集失败：{{ source.error || "未知错误" }}</p>
       <div class="settings-actions">
         <button
           type="button"
@@ -211,13 +217,15 @@ async function submitProvider(): Promise<void> {
     </div>
 
     <div class="settings-panel" id="paths-settings">
-      <h2 class="section-title">本地数据位置</h2>
+      <h2 class="section-title">本地数据目录</h2>
+      <p class="settings-status" id="paths-data">数据目录：{{ localPaths?.dataDir || "读取中…" }}</p>
       <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "读取中…" }}</p>
       <p class="settings-status" id="paths-pdf">PDF 目录：{{ localPaths?.pdfDir || "读取中…" }}</p>
       <p class="settings-status">
         来源：数据库 {{ localPaths?.dbSource || "-" }} · PDF {{ localPaths?.pdfSource || "-" }}；
         配置文件 {{ localPaths?.configPath || "-" }}
       </p>
+      <p class="settings-status">数据库、PDF 和采集配置默认都保存在同一数据目录；请备份该目录以保护本地数据。</p>
       <p class="settings-status">{{ localPaths?.hint || "修改路径需显式执行迁移命令并重启服务。" }}</p>
     </div>
 

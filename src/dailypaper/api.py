@@ -21,12 +21,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from sqlalchemy import func, select
-
 from dailypaper import aiproviders, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, translate_abstract
-from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, CORS_ORIGINS
-from dailypaper.db import Paper, open_session
+from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
+from dailypaper.db import Paper, init_db, open_session
 from dailypaper.recommend import RATING_LABELS
 
 
@@ -104,6 +102,8 @@ def _clean_paper_id(value: str) -> str:
 
 def create_app(db_path: Path) -> FastAPI:
     db_path = db_path.resolve()
+    init_db(db_path)
+    aiproviders.migrate_legacy(str(db_path))
 
     from dailypaper.collector.config import load_config
     from dailypaper.collector.scheduler import CollectorManager
@@ -112,12 +112,10 @@ def create_app(db_path: Path) -> FastAPI:
         load_state as load_collector_state,
         save_journal_selection,
     )
-    from dailypaper.content import build_content
-
     collector_config = load_config()
     collector_manager = CollectorManager(
         collector_config,
-        content_sync=lambda: build_content(db_path),
+        db_path=db_path,
     )
 
     @asynccontextmanager
@@ -332,7 +330,7 @@ def create_app(db_path: Path) -> FastAPI:
         return {
             "ok": True,
             **paths.describe(),
-            "hint": "路径由环境变量、runtime/paths.json 或默认位置决定；修改需显式执行 migrate 命令并重启服务",
+            "hint": "数据库、PDF 和本地配置默认保存在数据目录；修改独立路径需运行 dailypaper migrate 并重启服务",
         }
 
     @app.get("/api/pdf/settings")
@@ -550,15 +548,3 @@ def create_app(db_path: Path) -> FastAPI:
         return {"ok": True, "selected": cleaned, "available": list(available), "modified": True}
 
     return app
-
-
-
-def ensure_seeded(db_path: Path, seed_json: Path = CONTENT_PATH) -> None:
-    """Seed an empty database from content/papers.json without touching reader data."""
-    with open_session(db_path) as session:
-        count = session.scalar(select(func.count()).select_from(Paper)) or 0
-    if count == 0 and seed_json.is_file():
-        from dailypaper.content import sync_from_json
-
-        data = json.loads(seed_json.read_text(encoding="utf-8"))
-        sync_from_json(data, db_path)
