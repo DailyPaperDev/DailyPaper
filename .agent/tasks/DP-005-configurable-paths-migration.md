@@ -1,7 +1,10 @@
 ---
 id: DP-005
 title: 支持配置数据库位置、论文下载位置与迁移
-status: pending
+status: in_progress
+owner: workbuddy
+branch: task/DP-005-configurable-paths-migration
+claimed_at: 2026-12-18
 priority: P1
 area: backend/config storage migration
 created: 2026-12-18
