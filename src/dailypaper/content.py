@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from dailypaper.config import CONTENT_PATH, FRONTEND_DIR
+from dailypaper.config import CONTENT_PATH
 from dailypaper.db import (
     Journal,
     Meta,
@@ -27,32 +27,6 @@ from dailypaper.db import (
 
 AVAILABILITY = {"verified", "partial", "unverified"}
 
-SHELL = """<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f4f3ee">
-  <meta name="description" content="本地运行的基因组序列分析方法学论文日报，兴趣评分持久化到 SQLite 数据库。">
-  <title>DailyPaper · 论文日报</title>
-  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
-  <link rel="stylesheet" href="/assets/style.css">
-</head>
-<body>
-  <div id="app">
-    <div class="page-width" style="padding:40px 0;color:#727a75;font-size:14px;">正在连接本地 SQLite 数据库…</div>
-  </div>
-  <noscript><div class="page-width"><div id="app-state">论文日报需要启用 JavaScript。偏好存储在本地 SQLite 数据库中，请通过本地服务访问。</div></div></noscript>
-  <script>
-    if (location.protocol === "file:") {
-      document.getElementById("app").innerHTML = '<div class="page-width" style="padding:40px 0;color:#66531e;font-size:14px;line-height:1.8;"><strong>请通过本地服务打开论文日报。</strong><br>直接打开 HTML 文件无法读写 SQLite 偏好数据库。请双击项目根目录的 start.cmd，或访问 <code>http://127.0.0.1:8765/</code>。</div>';
-    }
-  </script>
-  <script src="/assets/app.js"></script>
-</body>
-</html>
-"""
 
 def parse_date(value: str, field: str) -> dt.date:
     try:
@@ -217,9 +191,6 @@ def validate(data: dict) -> None:
     if errors:
         raise SystemExit("数据校验失败：\n- " + "\n- ".join(errors))
 
-def write_shell(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(SHELL, encoding="utf-8", newline="\n")
 
 
 def sync_from_json(data: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
@@ -337,16 +308,12 @@ def sync_from_json(data: dict[str, Any], db_path: str | Path | None = None) -> d
     return {"dbPath": str(db_path_from(db_path)), "runs": len(runs), "papers": len(papers), "pool": len(pool)}
 
 
-def build_site(db_path: str | Path | None = None) -> dict[str, Any]:
-    """Validate content, synchronize SQLite and write the frontend shell."""
+def build_content(db_path: str | Path | None = None) -> dict[str, Any]:
+    """Validate content and synchronize it into the SQLAlchemy database."""
     data = json.loads(CONTENT_PATH.read_text(encoding="utf-8"))
     validate(data)
     result = sync_from_json(data, db_path)
-    write_shell(FRONTEND_DIR / "index.html")
-    for run in data["runs"]:
-        write_shell(FRONTEND_DIR / run["date"] / "index.html")
     result.update({
-        "frontend": str(FRONTEND_DIR),
         "reports": len(data["runs"]),
         "paperCount": len(data["papers"]),
         "journalCount": len({paper["journal"] for paper in data["papers"]}),

@@ -67,11 +67,11 @@
 uv run dailypaper build
 ```
 
-构建会：
+该命令会：
 
 - 校验 JSON 字段、期刊归属、日期、唯一 ID/DOI 与每日计数；
 - 用 SQLAlchemy ORM 将内容同步进 `runtime/radar.db`；
-- 生成 `frontend/index.html` 与 `frontend/YYYY-MM-DD/index.html` 外壳。
+- 不写前端文件；Vue 前端在页面轮询或刷新时从 `/api/data` 读取更新内容。
 
 同步不会删除或覆盖读者的 `feedback`、`favorites`、笔记、译文、PDF 缓存或 `daily_recommendations`。
 

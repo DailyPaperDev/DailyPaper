@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from dailypaper import content, store
 from dailypaper.api import create_app
-from dailypaper.config import CONTENT_PATH, FRONTEND_DIR
+from dailypaper.config import CONTENT_PATH
 from dailypaper.db import Base, dispose_engine
 
 
@@ -56,7 +56,7 @@ class DailyRecommendationTests(unittest.TestCase):
         self.assertEqual(again["recommendedIds"], day["recommendedIds"])
 
     def test_api_daily_endpoint_and_smoke(self) -> None:
-        app = create_app(self.db, FRONTEND_DIR)
+        app = create_app(self.db)
         client = TestClient(app)
         health = client.get("/api/health")
         self.assertEqual(health.status_code, 200)
@@ -69,9 +69,10 @@ class DailyRecommendationTests(unittest.TestCase):
         self.assertEqual(len(response.json()["recommendedIds"]), 20)
         bad = client.post("/api/daily-recommendations/ensure", json={"date": "not-a-date"})
         self.assertEqual(bad.status_code, 400)
-        page = client.get("/")
-        self.assertEqual(page.status_code, 200)
-        self.assertIn("DailyPaper", page.text)
+        # Backend is API-only; the Vue app is a separate Vite project.
+        self.assertEqual(client.get("/").status_code, 404)
+        cors = client.get("/api/health", headers={"Origin": "http://127.0.0.1:5173"})
+        self.assertEqual(cors.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173")
 
     def test_resync_preserves_reader_state(self) -> None:
         store.set_feedback("echosv", 4, self.db)

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""论文推荐系统本地 API：FastAPI + SQLite + pydantic-ai（仅监听本机回环地址）。"""
+"""DailyPaper backend API: FastAPI + SQLAlchemy ORM + pydantic-ai.
+
+The backend is API-only. The Vue frontend runs as a separate Vite app.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
 import sys
 import traceback
 from pathlib import Path
@@ -13,8 +15,8 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -22,7 +24,7 @@ from sqlalchemy import func, select
 
 from dailypaper import pdf, store
 from dailypaper.ai import translate_abstract
-from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, FRONTEND_DIR
+from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, CORS_ORIGINS
 from dailypaper.db import Paper, open_session
 from dailypaper.recommend import RATING_LABELS
 
@@ -67,13 +69,18 @@ def _clean_paper_id(value: str) -> str:
     return paper_id
 
 
-def create_app(db_path: Path, web_dir: Path = FRONTEND_DIR) -> FastAPI:
+def create_app(db_path: Path) -> FastAPI:
     db_path = db_path.resolve()
-    web_dir = web_dir.resolve()
     app = FastAPI(title="DailyPaper API", version="0.4.0", docs_url="/api/docs", redoc_url=None)
     app.state.db_path = db_path
-    app.state.web_dir = web_dir
     translation_locks: dict[str, asyncio.Lock] = {}
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(CORS_ORIGINS),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -87,31 +94,6 @@ def create_app(db_path: Path, web_dir: Path = FRONTEND_DIR) -> FastAPI:
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"ok": False, "error": f"服务器内部错误：{exc}"})
-
-    # ---------- 本地静态界面 ----------
-    assets_dir = web_dir / "assets"
-    if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
-
-    def shell() -> HTMLResponse:
-        index = web_dir / "index.html"
-        if not index.is_file():
-            raise HTTPException(status_code=500, detail="页面外壳尚未生成，请先运行 dailypaper build")
-        return HTMLResponse(index.read_text(encoding="utf-8"), headers={"Cache-Control": "no-cache"})
-
-    @app.get("/", response_class=HTMLResponse)
-    def home_page() -> HTMLResponse:
-        return shell()
-
-    @app.get("/index.html", response_class=HTMLResponse)
-    def index_page() -> HTMLResponse:
-        return shell()
-
-    @app.get("/{date}/", response_class=HTMLResponse)
-    def dated_page(date: str) -> HTMLResponse:
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-            raise HTTPException(status_code=404, detail="页面不存在")
-        return shell()
 
     # ---------- 健康、数据、偏好 ----------
     @app.get("/api/health")

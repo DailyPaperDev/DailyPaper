@@ -2,6 +2,17 @@
 
 DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面向基因组序列分析、计算生物学方法学论文。它把“每天采集论文 → 当天形成推荐 → 评完后查看全部非不感兴趣论文”组织成一条完整的每日工作流。
 
+## 架构
+
+前后端分离：
+
+- **后端**：`src/dailypaper`，Python 3.12 + FastAPI + SQLAlchemy 2 ORM + SQLite，只提供 `/api/*`。
+- **前端**：`frontend/`，Vue 3 单文件组件 + Vite，组件化实现原有界面与交互。
+- **内容**：`content/`，公开论文 JSON、每日报告和台账；通过 `dailypaper build` 同步到后端数据库。
+- **运行时**：`runtime/radar.db` 保存读者评分、收藏、笔记、译文和 API Key，不进入版本控制。
+
+开发时 Vite 把 `/api` 代理到 `http://127.0.0.1:8765`；也可通过环境变量 `VITE_API_BASE_URL` 让前端直接访问后端 API（后端已配置本地 Vite 来源的 CORS）。
+
 ## 功能
 
 - **每日推荐**：按采集日划分论文池，从当天采集池按当前偏好预测分选最多 20 篇并保存快照。
@@ -10,23 +21,25 @@ DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面
 - **偏好与隐藏**：1–5 档评分、1 档隐藏、可临时显示隐藏论文；评分后当前卡片原地更新，不重排、不跳动。
 - **收藏夹与阅读工具**：收藏、笔记、开放获取 PDF/全文查找、AI 解读提示词、Markdown 导出。
 - **按需摘要翻译**：只有点击“中文”才把当前摘要发给 OpenCode Go；未点击不翻译，译文缓存到本地 SQLite。
-- **内容与读者数据分离**：`content/papers.json` 是可公开的编辑内容；`runtime/radar.db` 是本地私有的读者数据库，不进入版本控制。
-
-## 技术栈
-
-- Python 3.12，使用 **uv** 管理环境与依赖（`pyproject.toml`、`uv.lock`、`.python-version`）
-- **FastAPI** + Uvicorn
-- **SQLAlchemy 2 ORM** + SQLite
-- pydantic-ai / OpenAI Responses（按需翻译）
-- 原生 HTML / CSS / JavaScript（无前端框架）
+- **内容与读者数据分离**：`content/papers.json` 是可公开的编辑内容；`runtime/radar.db` 是本地私有数据库，不进入版本控制。
 
 ## 快速开始
 
+需要 Python 3.12、[uv](https://docs.astral.sh/uv/) 和 Node.js/npm。
+
 ```powershell
+# 1. 后端：同步依赖、校验内容并启动 API
 uv sync
 uv run dailypaper build
-uv run dailypaper serve --open
+uv run dailypaper serve
+
+# 2. 前端：另开终端安装依赖并启动 Vite
+cd frontend
+npm install
+npm run dev
 ```
+
+打开 `http://127.0.0.1:5173/`。后端 API 在 `http://127.0.0.1:8765/api/health`。
 
 Windows 也可以双击根目录的 `start.cmd`，或在 PowerShell 中运行：
 
@@ -35,12 +48,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1
 ```
 
-服务地址：`http://127.0.0.1:8765/`。首次运行会创建 `runtime/radar.db` 并从 `content/papers.json` 导入内容；不会预翻译摘要，也不会写入任何 API Key。
+`start.ps1` 会分别启动后端和 Vite 前端并打开 `http://127.0.0.1:5173/`。首次运行会创建 `runtime/radar.db` 并从 `content/papers.json` 导入内容；不会预翻译摘要，也不会写入任何 API Key。
 
-### CLI
+### 环境变量
+
+| 变量 | 用途 |
+| --- | --- |
+| `VITE_API_PROXY_TARGET` | Vite 开发/预览代理的后端地址，默认 `http://127.0.0.1:8765` |
+| `VITE_API_BASE_URL` | 前端直接请求 API 的基地址（跨域部署时设置）；默认空，即同源 `/api` |
+| `DAILYPAPER_CORS_ORIGINS` | 后端允许的 CORS 来源，逗号分隔；默认包含本地 5173/4173 |
+
+### 前端构建
+
+```powershell
+cd frontend
+npm run build       # 输出 frontend/dist
+npm run preview     # 本地预览构建产物，代理 /api 到后端
+```
+
+生产部署时，把 `frontend/dist` 交给静态服务器，并让 API 地址可达；后端本身不托管 HTML。
+
+## CLI
 
 ```text
-uv run dailypaper build                 校验内容、同步 ORM 数据库并生成前端外壳
+uv run dailypaper build                 校验内容并同步 ORM 数据库
 uv run dailypaper serve [--open]        启动本地 FastAPI 服务
 uv run dailypaper status                查看论文、每日推荐、评分和收藏摘要
 uv run dailypaper hints                 输出偏好提示（供下一次采集使用）
@@ -53,20 +84,29 @@ uv run dailypaper clear-feedback        清空评分（仅供本地调试）
 ```text
 DailyPaper/
 ├─ src/dailypaper/
-│  ├─ config.py          项目路径与常量
+│  ├─ config.py          项目路径、CORS 与常量
 │  ├─ db.py              SQLAlchemy ORM 模型、引擎与会话
 │  ├─ store.py           状态读取、每日推荐快照、评分/收藏/设置服务
 │  ├─ recommend.py       可解释的 TF-IDF 内容推荐算法
-│  ├─ content.py         内容校验、ORM 同步与前端外壳生成
-│  ├─ api.py             FastAPI 应用与路由
+│  ├─ content.py         内容校验与 ORM 同步
+│  ├─ api.py             FastAPI 应用与路由（仅 API）
 │  ├─ ai.py              按需摘要翻译
 │  ├─ pdf.py             开放获取 PDF/全文查找
 │  └─ cli.py             `dailypaper` 命令入口
 ├─ frontend/
-│  ├─ index.html         生成的页面外壳（由 build 写入）
-│  └─ assets/            app.js、style.css、favicon.svg
+│  ├─ src/
+│  │  ├─ App.vue         页面拼装
+│  │  ├─ components/     导航、推荐、论文卡片、归档、收藏、偏好、设置等组件
+│  │  ├─ store.js        Vue 响应式状态与操作
+│  │  ├─ api.js          fetch API 封装
+│  │  ├─ utils.js        排序、搜索、高亮等纯函数
+│  │  └─ styles.css      与旧界面一致的样式
+│  ├─ package.json
+│  ├─ package-lock.json
+│  ├─ vite.config.js
+│  └─ index.html
 ├─ content/
-│  ├─ papers.json        公开内容源：论文、期刊、运行记录、候选池
+│  ├─ papers.json        公开内容源
 │  ├─ ledger.md          追踪台账
 │  └─ reports/           每日报告 Markdown
 ├─ docs/                 架构与内容格式说明
@@ -79,7 +119,8 @@ DailyPaper/
 
 ## 数据与隐私
 
-- **不要提交 `runtime/`、`.venv/`、日志、数据库或备份**：它们已被 `.gitignore` 排除。`runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的 OpenCode Go API Key。
+- **不要提交 `runtime/`、`.venv/`、`node_modules/`、`dist/`、日志、数据库或备份**：它们已被 `.gitignore` 排除。
+- `runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的 OpenCode Go API Key。
 - API Key 只保存在本地 SQLite 的 `app_settings` 表，通过设置页输入；接口只返回尾号掩码，不写入源码、内容 JSON 或日志。
 - 翻译是显式点击触发的按需操作，不会预先批量上传摘要。
 - `content/papers.json` 只包含公开论文元数据、摘要、方法/贡献与资源链接，不含读者评分或密钥。
@@ -95,19 +136,22 @@ DailyPaper/
 uv run dailypaper build
 ```
 
-`build` 会校验字段与计数、用 ORM 同步 SQLite，并重写 `frontend/index.html` 与日期外壳。读者数据不会被清空。
+`build` 只校验内容并同步后端数据库，不再生成或写入前端文件。前端通过 API 获取更新后的内容。
 
 内容字段与校验规则见 [docs/content.md](docs/content.md)。
 
 ## 测试
 
 ```powershell
-uv sync
+uv sync --locked
 uv run python -m unittest discover -s tests -v
+
+cd frontend
+npm run build
 ```
 
-测试使用临时数据库，不读写 `runtime/radar.db`，不需要 API Key，也不会访问外网。
+Python 测试使用临时数据库，不读写 `runtime/radar.db`，不需要 API Key，也不会访问外网。
 
 ## 架构说明
 
-模块边界、ORM 数据模型、每日推荐算法与 API 路由见 [docs/architecture.md](docs/architecture.md)。
+模块边界、ORM 数据模型、每日推荐算法、Vue 组件与 API 路由见 [docs/architecture.md](docs/architecture.md)。

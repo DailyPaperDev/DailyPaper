@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Sequence
 
 from dailypaper import __version__, config, store
-from dailypaper.content import build_site
+from dailypaper.content import build_content
 
 
 def _db_path(value: str | None) -> Path:
@@ -25,9 +25,8 @@ def _db_path(value: str | None) -> Path:
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
-    result = build_site(_db_path(args.db))
-    print("DailyPaper content synced and frontend shell generated")
-    print(f"  frontend: {result['frontend']}")
+    result = build_content(_db_path(args.db))
+    print("DailyPaper content validated and synced to the ORM database")
     print(f"  reports: {result['reports']} dates, {result['paperCount']} curated papers, {result['journalCount']} journals")
     print(f"  pool: {result['pool']} additional candidates")
     print(f"  database: {result['dbPath']}")
@@ -41,7 +40,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     db_path = _db_path(args.db)
     ensure_seeded(db_path, config.CONTENT_PATH)
-    app = create_app(db_path, config.FRONTEND_DIR)
+    app = create_app(db_path)
     url = f"http://{args.host}:{args.port}/"
     print(f"DailyPaper: {url}", flush=True)
     print(f"Database: {db_path}", flush=True)
@@ -103,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", default=None, help="SQLite database path (default: runtime/radar.db)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_build = sub.add_parser("build", help="validate content, sync SQLite and generate the frontend shell")
+    p_build = sub.add_parser("build", help="validate content and sync it to the ORM database")
     p_build.set_defaults(func=_cmd_build)
 
     p_serve = sub.add_parser("serve", help="run the local FastAPI service")
