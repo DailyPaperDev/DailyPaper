@@ -72,7 +72,7 @@ content/papers.json
 
 ## 前端模块
 
-前端使用 **Vue 3 + TypeScript + Pinia + Vue Router + Vite**。按职责分层，`pages` 保持薄层，只做页面组合和路由生命周期；可复用 UI 在 `components`，状态在 `stores`，关键操作在 `services`，纯逻辑在 `domain`。
+前端使用 **Vue 3 + TypeScript + Pinia + Vue Router + Vite**。按职责分层：`pages` 负责页面级组合、页面内状态展示和路由生命周期；`components` 只保留可复用且有独立职责的较大 UI 单元；状态在 `stores`，关键操作在 `services`，纯逻辑在 `domain`。不把页面专属的标题、空状态、统计块、按钮等拆成大量微组件。
 
 | 路径 | 职责 |
 | --- | --- |
@@ -96,13 +96,9 @@ content/papers.json
 | `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content） |
 | `src/domain/*.ts` | 类型化纯逻辑：format/ranking/prompt/signature/dom/constants |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
-| `src/components/layout/` | `AppTabs`、`ToastHost`、`EmptyState`、`ViewHeader` |
-| `src/components/paper/` | 小型论文组件：`PaperMeta`、`PaperFitLine`、`PaperSummary`、`PaperAbstract`、`PaperResources`、`PaperRatingBar`、`FavoriteTools`、`FavoriteNoteEditor`、`PdfLookupAction`、`AiPromptButton`、`PaperCard` |
-| `src/components/recommend/` | `RecommendHeader`、`RecommendGroup`、`RecommendEmptyState` |
-| `src/components/archive/` | `ArchiveControls`、`ArchiveSummary`、`ArchiveEmptyState` |
-| `src/components/preferences/` | `PreferencePanel`、`PreferenceSummary`、`HiddenVisibilityToggle`、`ClearRatingsButton` |
-| `src/components/settings/` | `SettingsPanel` |
-| `src/components/favorites/` | `FavoritesEmptyState` |
+| `src/components/layout/` | `AppTabs`（页签导航）、`ToastHost`（全局提示） |
+| `src/components/paper/` | `PaperCard`（完整论文卡片：元信息、方法/贡献或摘要、资源、评分、收藏）、`FavoriteTools`（PDF、解读提示词、笔记） |
+| `src/components/archive/` | `ArchiveControls`（搜索、日期、范围、期刊、排序） |
 | `src/composables/useDocumentTitle.ts` | 基于路由和 Pinia 状态的文档标题 |
 | `src/styles.css` | 与原界面一致的浅色内容优先样式（390px 移动端） |
 

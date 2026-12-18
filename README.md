@@ -98,7 +98,7 @@ DailyPaper/
 │  │  ├─ App.vue         根布局与 RouterView 拼装
 │  │  ├─ main.ts         应用、Pinia、Router 启动入口
 │  │  ├─ pages/          路由页面（薄层，只负责组合组件与生命周期）
-│  │  ├─ components/     小型 UI 组件（layout/paper/recommend/archive/preferences/settings）
+│  │  ├─ components/     复用 UI：AppTabs、ToastHost、PaperCard、FavoriteTools、ArchiveControls
 │  │  ├─ stores/         Pinia 状态：app/content/recommendation/archive/preferences/favorites/reading/settings/ui
 │  │  ├─ services/       HTTP 与各领域 API 操作函数
 │  │  ├─ domain/         类型化纯逻辑：格式化、排序、搜索、提示词、签名
