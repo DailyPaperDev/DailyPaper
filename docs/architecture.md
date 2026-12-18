@@ -107,7 +107,7 @@ content/papers.json
 | `src/stores/archive.ts` | 归档筛选条件、排序快照、期刊选项 |
 | `src/stores/preferences.ts` | 评分、清空评分、隐藏切换、评分完成态转换 |
 | `src/stores/favorites.ts` | 收藏、笔记、PDF、提示词、Markdown 导出 |
-| `src/stores/reading.ts` | 摘要展开、中英文切换、按需翻译 |
+| `src/stores/reading.ts` | 统一字段（abstract/method/contribution）展开状态、摘要中英文切换、按需翻译；`fieldKey(paperId, field)` 为稳定缓存键 |
 | `src/stores/settings.ts` | AI provider 列表/增删改/切换默认/测试连接，兼容旧单 Key 保存与清除 |
 | `src/stores/collector.ts` | 采集状态、手动触发、期刊勾选与保存、运行轮询 |
 | `src/stores/pdf.ts` | PDF 自动下载开关/目录、手动下载与重试、本地 PDF 查询、查看器打开 |
@@ -139,6 +139,7 @@ content/papers.json
 - `useRecommendationStore().recommendOrder` 保存完成态下“今日推荐/其他论文”的冻结顺序；`useArchiveStore().dailyOrderIds` 保存日报归档的冻结顺序。评分时只更新 Pinia 中的响应式评分数据，不重新排序当前列表。
 - 未完成态使用 `recommendedIds` 的固定顺序；完成、切日、进入页面、筛选条件变化或检查更新时才重建排序快照。
 - 1 档默认隐藏，`偏好 → 显示` 可展开；偏好页清除评分需二次确认。
+- `PaperCard.vue` 是推荐/收藏/归档共用的唯一卡片：统一顺序为期刊与日期 → 标题 → 摘要 → 方法 → 贡献 → 资源/标签 → 评分/收藏 → 收藏工具。精编与候选论文不再走两套模板；缺失字段显示一致占位，长文本由 `reading` store 按 `fieldKey` 统一展开/收起，不改变排序与滚动位置。
 
 ## API 摘要
 
@@ -163,7 +164,7 @@ content/papers.json
 | DELETE | `/api/ai/providers/{id}` | 删除 provider（默认被删时自动回退） |
 | POST | `/api/ai/providers/{id}/default` | 切换默认 provider |
 | POST | `/api/ai/providers/{id}/test` | 测试连接（不改变默认 provider） |
-| POST | `/api/translate` | 点击“中文”后按当前 provider 按需翻译并缓存 |
+| POST | `/api/translate` | 点击“中文”后按当前 provider 按需翻译并缓存；接受 `{paperId, field:"abstract"}`，仅支持 `abstract`，不再与 `poolOnly` 绑定 |
 | GET | `/api/preferences/export` | 导出评分 JSON |
 | GET | `/api/collect/status` | 采集器状态：启用/运行中/定时小时/上次与下次运行、上次报告 |
 | POST | `/api/collect/run` | 手动触发采集（`{apply, source}`）；运行中返回 409 |

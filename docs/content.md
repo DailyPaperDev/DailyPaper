@@ -50,7 +50,7 @@
 | `availability` | `verified`、`partial` 或 `unverified` |
 | `links[]` | `{ "label": "…", "url": "https://…" }` |
 | `tags[]` | 非空主题词数组 |
-| `abstract` | 可选，英文摘要原文（候选池论文要求至少 80 字符） |
+| `abstract` | 可选，英文摘要原文；若提供必须至少 80 字符（与 `pool` 同一规则）。当前 37 篇精编论文均已从公开元数据回填 |
 | `collectedDate` | 可选，采集日 `YYYY-MM-DD`；缺省取 `runDate` |
 
 `pool[]` 是额外推荐候选，不属于每日精编计数。它需要 `id`、`shortTitle`、`published`、`journal`、`journalGroup`、`title`、`doi`、`abstract`（至少 80 字符）、`tags`，可选 `sourcePmid`。`pool` 的 `id`/DOI 必须与 `papers` 合并后全库唯一。`pool[]` 建议显式写 `collectedDate`，用于归入对应采集日的推荐池（当前 63 篇候选为 `2026-12-17`）；缺省时退回 `meta.latestRun`。
@@ -86,6 +86,14 @@ uv run dailypaper build
 - 所有运行文件在 `runtime/`（被忽略）：`collector-state.json`（状态/游标）、`collector-journals.json`（期刊筛选）、`collector/latest.json`（暂存）。
 
 `config/collector.json` 是公开配置（检索词、期刊+ISSN、窗口、每源上限、定时），不含密钥；联系邮箱可用 `DAILYPAPER_COLLECTOR_EMAIL` 环境变量提供。
+
+### 精编论文摘要回填（DP-004）
+
+37 篇精编论文的 `abstract` 来自 OpenAlex 公开元数据：按 DOI 取 `abstract_inverted_index`，按词位重建英文摘要原文，仅做标点空格规范化；不编造、不改写、不由 `method`/`contribution` 拼接。回填只新增 `abstract` 字段，标题、方法、贡献、资源、标签、评分、收藏与每日推荐快照均不变。
+
+- `content.validate` 对 `papers[].abstract` 与 `pool[].abstract` 使用同一阈值（≥ 80 字符）；精编论文缺字段时仍兼容旧内容，但前端会用统一占位显示。
+- `sync_from_json` 把 `abstract` 写入 `papers.abstract`（ORM）；已有 `abstract_zh` 译文等读者数据不被覆盖。
+- 前端统一卡片顺序为：期刊/日期 → 标题 → 摘要 → 方法 → 贡献 → 资源/标签 → 评分/收藏 → 收藏工具；缺失的方法/贡献显示一致占位，不生成两套卡片布局。
 
 ## 隐私红线
 

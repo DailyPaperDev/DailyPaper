@@ -1,10 +1,11 @@
 ---
 id: DP-004
 title: 统一文章卡片布局与中英文、展开交互
-status: in_progress
+status: done
 owner: workbuddy
 branch: task/DP-004-unified-paper-card
 claimed_at: 2026-12-18
+completed_at: 2026-12-18
 priority: P1
 area: frontend/paper card content
 created: 2026-12-18
@@ -49,3 +50,12 @@ dependencies: []
 - 方法/贡献/标题是否全部需要中文译文，还是仅摘要与方法/贡献切换。
 - 精编论文摘要回填的数据来源与人工审核流程。
 - 候选论文的方法/贡献是留空占位，还是后续通过结构化摘要提取生成；在确认前不得自动编造。
+
+## 实现与验证结果（2026-12-18）
+
+- 摘要回填：按 DOI 从 OpenAlex 公开元数据取 `abstract_inverted_index`，按词位重建英文摘要原文（仅做标点空格规范化），37/37 篇精编论文全部成功回填，无编造、无改写；`content/papers.json` 只新增 `abstract` 字段，标题、方法、贡献、资源、标签、评分、收藏与推荐快照不变。
+- 校验：`content.validate` 对 `papers[].abstract` 与 `pool[].abstract` 使用同一 ≥80 字符规则；精编论文缺字段时仍兼容旧内容。`sync_from_json` 把摘要写入 `papers.abstract`，不覆盖已有译文等读者数据。
+- 统一卡片：`PaperCard.vue` 改为所有论文统一显示 摘要 → 方法 → 贡献 → 资源/标签 → 评分/收藏 → 收藏工具，保留全部现有类名、ID 与 `data-action`（含 `toggle-abstract`、`toggle-language`）；候选论文方法/贡献缺失时显示一致占位（新增 `.entry-placeholder`），长文本复用 `.abstract-text` clamp 与“显示全部/收起”，新增 `data-action="toggle-field"`。
+- 翻译：`reading` store 改用 `fieldKey(paperId, field)` 管理 `abstract`/`method`/`contribution` 展开状态与中文视图；`/api/translate` 接受稳定字段名 `field`（当前仅支持 `abstract`）并返回该字段，不再与 `poolOnly` 绑定；精编论文现在也有可翻译摘要，缓存仍用 `abstract_zh`，未配置 Key 时仍跳转设置页。
+- 验证：57 项 Python 测试全绿（新增 7 项，覆盖 37/100 篇摘要、校验阈值、回填不改其它字段、同步保留读者数据、精编论文翻译与缓存、非法 field/未知论文）；`npm run typecheck`、`npm run build`、`uv run dailypaper build` 通过；真实服务 8768 + Vite 5175 的 `/api/data` 显示 37 篇精编 + 63 篇候选全部带摘要，并打开推荐/收藏/归档三个页面预览核对。本机无浏览器自动化依赖，未自动截图核对 390px 宽度，仅通过既有响应式断点与构建验证。
+- 决策（对应待确认项）：仅摘要支持中英文，方法/贡献/标题暂不翻译；精编摘要来源为 OpenAlex 公开倒排索引并按 DOI 逐篇核对，不引入人工审核流程；候选论文的方法/贡献留空占位，不做结构化摘要自动提取。

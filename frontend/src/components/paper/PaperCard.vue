@@ -45,13 +45,16 @@ const fit = computed(() => {
     ratingsLabels: content.data.feedback.ratingsLabels,
   });
 });
-const originalAbstract = computed(() => props.paper.abstract || props.paper.method || "");
-const showChinese = computed(() => reading.chineseView.has(props.paper.id) && Boolean(props.paper.abstractZh));
-const shownAbstract = computed(() => showChinese.value ? props.paper.abstractZh : originalAbstract.value);
-const expanded = computed(() => reading.expandedAbstracts.has(props.paper.id));
-const longAbstract = computed(() => (
-  originalAbstract.value.length > 360 || (props.paper.abstractZh || "").length > 360
-));
+
+// Unified card fields: every paper shows 摘要 / 方法 / 贡献 in the same order.
+// Missing data uses one consistent placeholder instead of a different card layout.
+const abstractText = computed(() => props.paper.abstract || "");
+const methodText = computed(() => props.paper.poolOnly ? "" : (props.paper.method || ""));
+const contributionText = computed(() => props.paper.poolOnly ? "" : (props.paper.contribution || ""));
+const showChinese = computed(() => reading.showChinese(props.paper.id) && Boolean(props.paper.abstractZh));
+const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh || "") : abstractText.value);
+const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
+const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
 
 function ratingAriaLabel(level: number): string {
@@ -78,43 +81,86 @@ function ratingTitle(level: number): string {
       <span class="fit-reason">{{ fit.reason }}</span>
     </p>
 
-    <template v-if="paper.poolOnly">
-      <div class="entry-line entry-abstract">
-        <span class="entry-label is-method">摘要</span>
-        <div class="entry-text">
-          <span class="abstract-text" :class="{ 'is-expanded': expanded }" v-html="highlightText(shownAbstract, tokens)"></span>
-          <div class="abstract-actions">
-            <button
-              v-if="longAbstract"
-              type="button"
-              class="text-btn"
-              data-action="toggle-abstract"
-              :data-paper-id="paper.id"
-              :aria-expanded="expanded ? 'true' : 'false'"
-              @click="reading.toggleAbstract(paper.id)"
-            >{{ expanded ? "收起" : "显示全部" }}</button>
-            <button
-              type="button"
-              class="text-btn"
-              data-action="toggle-language"
-              :data-paper-id="paper.id"
-              :disabled="translating"
-              @click="reading.translateAbstract(paper.id)"
-            >{{ translating ? "翻译中…" : (showChinese ? "英文原文" : "中文") }}</button>
-          </div>
+    <div class="entry-line entry-abstract">
+      <span class="entry-label is-method">摘要</span>
+      <div class="entry-text">
+        <span
+          v-if="shownAbstract"
+          class="abstract-text"
+          :class="{ 'is-expanded': expanded }"
+          v-html="highlightText(shownAbstract, tokens)"
+        ></span>
+        <span v-else class="entry-placeholder">暂无公开摘要，可查看下方方法与贡献</span>
+        <div class="abstract-actions">
+          <button
+            v-if="longAbstract"
+            type="button"
+            class="text-btn"
+            data-action="toggle-abstract"
+            :data-paper-id="paper.id"
+            :aria-expanded="expanded ? 'true' : 'false'"
+            @click="reading.toggleAbstract(paper.id)"
+          >{{ expanded ? "收起" : "显示全部" }}</button>
+          <button
+            v-if="abstractText"
+            type="button"
+            class="text-btn"
+            data-action="toggle-language"
+            :data-paper-id="paper.id"
+            :disabled="translating"
+            @click="reading.translateAbstract(paper.id)"
+          >{{ translating ? "翻译中…" : (showChinese ? "英文原文" : "中文") }}</button>
         </div>
       </div>
-    </template>
-    <template v-else>
-      <p class="entry-line">
-        <span class="entry-label is-method">方法</span>
-        <span class="entry-text" v-html="highlightText(paper.method, tokens)"></span>
-      </p>
-      <p class="entry-line">
-        <span class="entry-label is-contribution">贡献</span>
-        <span class="entry-text" v-html="highlightText(paper.contribution, tokens)"></span>
-      </p>
-    </template>
+    </div>
+
+    <div class="entry-line">
+      <span class="entry-label is-method">方法</span>
+      <div class="entry-text">
+        <span
+          v-if="methodText"
+          class="abstract-text"
+          :class="{ 'is-expanded': reading.isExpanded(paper.id, 'method') }"
+          v-html="highlightText(methodText, tokens)"
+        ></span>
+        <span v-else class="entry-placeholder">尚未精编，暂无结构化方法说明</span>
+        <div v-if="reading.isLong(methodText)" class="abstract-actions">
+          <button
+            type="button"
+            class="text-btn"
+            data-action="toggle-field"
+            data-field="method"
+            :data-paper-id="paper.id"
+            :aria-expanded="reading.isExpanded(paper.id, 'method') ? 'true' : 'false'"
+            @click="reading.toggleField(paper.id, 'method')"
+          >{{ reading.isExpanded(paper.id, "method") ? "收起" : "显示全部" }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="entry-line">
+      <span class="entry-label is-contribution">贡献</span>
+      <div class="entry-text">
+        <span
+          v-if="contributionText"
+          class="abstract-text"
+          :class="{ 'is-expanded': reading.isExpanded(paper.id, 'contribution') }"
+          v-html="highlightText(contributionText, tokens)"
+        ></span>
+        <span v-else class="entry-placeholder">尚未精编，暂无结构化贡献说明</span>
+        <div v-if="reading.isLong(contributionText)" class="abstract-actions">
+          <button
+            type="button"
+            class="text-btn"
+            data-action="toggle-field"
+            data-field="contribution"
+            :data-paper-id="paper.id"
+            :aria-expanded="reading.isExpanded(paper.id, 'contribution') ? 'true' : 'false'"
+            @click="reading.toggleField(paper.id, 'contribution')"
+          >{{ reading.isExpanded(paper.id, "contribution") ? "收起" : "显示全部" }}</button>
+        </div>
+      </div>
+    </div>
 
     <div class="entry-foot">
       <div class="entry-resources">

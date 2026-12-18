@@ -58,6 +58,11 @@ class PaperIdIn(BaseModel):
     paperId: str
 
 
+class TranslateIn(BaseModel):
+    paperId: str
+    field: str = "abstract"
+
+
 class ApiSettingsIn(BaseModel):
     apiKey: str | None = None
     clear: bool = False
@@ -457,9 +462,12 @@ def create_app(db_path: Path) -> FastAPI:
         return {"ok": True, "message": "连接成功"}
 
     @app.post("/api/translate")
-    async def translate(payload: PaperIdIn) -> dict[str, Any]:
+    async def translate(payload: TranslateIn) -> dict[str, Any]:
         paper_id = _clean_paper_id(payload.paperId)
-        lock = translation_locks.setdefault(paper_id, asyncio.Lock())
+        field = payload.field or "abstract"
+        if field != "abstract":
+            raise HTTPException(status_code=400, detail="暂不支持翻译该字段")
+        lock = translation_locks.setdefault(f"{paper_id}:{field}", asyncio.Lock())
         async with lock:
             state = store.get_state(db_path)
             paper = next((item for item in state["papers"] if item["id"] == paper_id), None)
@@ -467,7 +475,8 @@ def create_app(db_path: Path) -> FastAPI:
                 raise HTTPException(status_code=404, detail="论文不存在")
             if paper.get("abstractZh"):
                 return {
-                    "ok": True, "paperId": paper_id, "text": paper["abstractZh"], "cached": True,
+                    "ok": True, "paperId": paper_id, "field": field,
+                    "text": paper["abstractZh"], "cached": True,
                     "model": paper.get("translationModel") or AI_MODEL,
                 }
             source = (paper.get("abstract") or "").strip()
@@ -482,8 +491,8 @@ def create_app(db_path: Path) -> FastAPI:
                 raise HTTPException(status_code=400 if exc.category == "key" else 502, detail=exc.message) from None
             store.set_abstract_translation(paper_id, translated, provider["model"], db_path)
             return {
-                "ok": True, "paperId": paper_id, "text": translated, "cached": False,
-                "model": provider["model"],
+                "ok": True, "paperId": paper_id, "field": field, "text": translated,
+                "cached": False, "model": provider["model"],
             }
 
     # ---------- 论文自动采集：定时任务 + 手动触发 ----------

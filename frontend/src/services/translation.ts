@@ -1,9 +1,15 @@
 import type { TranslationResponse } from "../types/api";
 import { request } from "./http";
 
-export function translatePaperApi(paperId: string): Promise<TranslationResponse> {
+/** Stable field names for on-demand translation; currently only `abstract` is translated. */
+export type TranslatableField = "abstract";
+
+export function translatePaperApi(
+  paperId: string,
+  field: TranslatableField = "abstract",
+): Promise<TranslationResponse> {
   return request<TranslationResponse>("/api/translate", {
     method: "POST",
-    body: JSON.stringify({ paperId }),
+    body: JSON.stringify({ paperId, field }),
   });
 }

@@ -1682,3 +1682,8 @@ mark {
     max-width: 210px;
   }
 }
+
+/* 统一卡片：缺失字段使用一致的占位样式 */
+.entry-placeholder {
+  color: var(--faint);
+}

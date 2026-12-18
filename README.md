@@ -20,7 +20,8 @@ DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面
 - **完成态自动展开**：当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”；两组不重复，合起来覆盖全部非“不感兴趣”论文。
 - **偏好与隐藏**：1–5 档评分、1 档隐藏、可临时显示隐藏论文；评分后当前卡片原地更新，不重排、不跳动。
 - **收藏夹与阅读工具**：收藏、笔记、开放获取 PDF/全文查找与本地下载、应用内 PDF 查看器、AI 解读提示词、Markdown 导出。
-- **按需摘要翻译**：只有点击“中文”才把当前摘要发给当前启用的 provider；未点击不翻译，译文缓存到本地 SQLite。
+- **统一论文卡片**：推荐、收藏、归档共用同一字段顺序（期刊/日期 → 标题 → 摘要 → 方法 → 贡献 → 资源/标签 → 评分/收藏）；缺失字段用一致占位，长文本统一“显示全部/收起”。
+- **按需摘要翻译**：精编与候选论文的摘要都能切换中英文；只有点击“中文”才把当前摘要发给当前启用的 provider，译文缓存到本地 SQLite。
 - **多 AI provider**：设置页可新增/编辑/删除 provider，修改 Base URL、模型与 API Key，切换默认或测试连接；支持 OpenAI-compatible（含 OpenCode Go）、Anthropic、Gemini。旧单 Key 配置升级后自动生成默认 provider，原有 Key/Base URL/模型不丢失；任何接口都不返回明文 Key。
 - **内容与读者数据分离**：`content/papers.json` 是可公开的编辑内容；`runtime/radar.db` 是本地私有数据库，不进入版本控制。
 
@@ -103,6 +104,12 @@ uv run dailypaper collect --source pubmed --since 2026-12-01
 - 卡片与收藏工具在有本地文件时显示“打开 PDF / 打开本地 PDF”，以覆盖层查看器在应用内打开（支持返回、新窗口打开、下载、加载失败提示），关闭后回到原列表且不改变排序；没有本地文件时回退到原来的开放获取链接。
 - 状态通过 `/api/data` 的 `localPdfs` 返回；重复触发不会重复下载。相关 API：`GET/POST /api/pdf/settings`、`POST /api/papers/{id}/pdf/download`、`GET|HEAD /api/papers/{id}/pdf`。
 - PDF 文件、临时 `.part` 和测试夹具都不进入版本控制。
+
+### 统一卡片与摘要（DP-004）
+
+- 37 篇精编论文的 `abstract` 由 OpenAlex 公开元数据按 DOI 的 `abstract_inverted_index` 重建回填，只新增字段、不改标题/方法/贡献/评分/收藏/推荐快照，不编造内容；`content.validate` 对精编与候选摘要使用同一 ≥80 字符规则（精编缺字段仍兼容旧数据）。
+- 前端 `PaperCard.vue` 统一显示摘要、方法、贡献三段；候选论文方法/贡献缺失时显示“尚未精编，暂无结构化方法/贡献说明”占位，长文本统一展开交互，展开/收起不改变列表排序。
+- `reading` store 用 `fieldKey(paperId, field)` 管理 `abstract`/`method`/`contribution` 的展开状态与中文视图；`/api/translate` 接受稳定字段名 `field: "abstract"`（当前仅翻译摘要），不再与 `poolOnly` 绑定。
 
 ## 项目结构
 

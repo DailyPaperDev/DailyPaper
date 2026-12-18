@@ -150,6 +150,12 @@ def validate(data: dict) -> None:
                     errors.append(f"{label}.links[{j}] 需要 label 与 http(s) URL")
         if not isinstance(paper.get("tags"), list) or not paper["tags"]:
             errors.append(f"{label}.tags 必须是非空数组")
+        # Curated papers share the same abstract field as pool candidates.
+        # It is optional for backwards compatibility, but once supplied it
+        # must be real abstract text (same threshold as the pool).
+        abstract = paper.get("abstract")
+        if abstract is not None and (not isinstance(abstract, str) or len(abstract.strip()) < 80):
+            errors.append(f"{label}.abstract 若提供必须至少包含 80 字符的摘要文本")
 
     if not isinstance(pool, list):
         errors.append("pool 必须是数组")

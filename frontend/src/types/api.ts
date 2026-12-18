@@ -217,6 +217,7 @@ export interface ProviderTestResult {
 export interface TranslationResponse {
   ok: boolean;
   paperId: string;
+  field?: string;
   text: string;
   cached: boolean;
   model: string;
