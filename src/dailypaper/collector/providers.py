@@ -1,12 +1,12 @@
 """Literature source providers.
 
 Each provider turns a source-specific response into ``CollectedPaper`` values
-using only verifiable metadata.  Providers never fabricate method/contribution
+using only verifiable metadata. Providers never fabricate method/contribution
 text; records without a DOI, usable abstract or parseable date are dropped.
 
 The two public sources implemented here (Europe PMC and PubMed E-utilities)
 need no API key.  Both use the ISSN list from the public collector config so
-queries stay consistent with the tracked journal set in content/papers.json.
+queries use the journal set in the collector configuration.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class BaseProvider:
 
         A candidate requires a DOI, title, tracked journal, an abstract meeting
         the configured minimum and an ISO publication date.  These are the
-        minimum fields required by ``content.validate`` for ``pool[]`` entries.
+        minimum fields required for a usable local candidate.
         """
         title = clean_text(title)
         doi = normalize_doi(doi)

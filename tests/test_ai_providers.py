@@ -11,18 +11,18 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from dailypaper import aiproviders as ap
-from dailypaper import content, store
+from dailypaper import store
 from dailypaper.ai import TranslationError, _classify
 from dailypaper.api import create_app
-from dailypaper.config import CONTENT_PATH
 from dailypaper.db import AppSetting, dispose_engine, open_session
+from tests.factories import seed_test_database
 
 
 class ProviderUnitTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self.tmp.name) / "test.db")
-        content.sync_from_json(json.loads(CONTENT_PATH.read_text(encoding="utf-8")), self.db)
+        seed_test_database(self.db)
         with open_session(self.db) as session:
             session.add(AppSetting(key=store.AI_SETTING_KEY, value="sk-legacy-9999"))
             session.commit()
@@ -113,7 +113,7 @@ class ProviderApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "test.db"
-        content.sync_from_json(json.loads(CONTENT_PATH.read_text(encoding="utf-8")), self.db)
+        seed_test_database(self.db)
         with open_session(self.db) as session:
             session.add(AppSetting(key=store.AI_SETTING_KEY, value="sk-legacy-9999"))
             session.commit()

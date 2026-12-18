@@ -635,6 +635,10 @@ main {
   font-weight: 660;
 }
 
+.empty-state .settings-actions {
+  justify-content: center;
+}
+
 .text-btn {
   padding: 0;
   border: 0;

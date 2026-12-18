@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from dailypaper.config import PROJECT_ROOT
+from dailypaper.paths import resolve_data_dir
 
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "collector.json"
+USER_CONFIG_RELATIVE_PATH = Path("config") / "collector.json"
+CONFIG_ENV = "DAILYPAPER_COLLECTOR_CONFIG"
 CONTACT_EMAIL_ENV = "DAILYPAPER_COLLECTOR_EMAIL"
 DEFAULT_USER_AGENT = "DailyPaper-collector"
 
@@ -83,7 +88,15 @@ class CollectorConfig:
 
 def load_config(path: str | Path | None = None) -> CollectorConfig:
     """Load and validate the public collector configuration file."""
-    config_path = Path(path).expanduser().resolve() if path else DEFAULT_CONFIG_PATH
+    configured = os.environ.get(CONFIG_ENV, "").strip()
+    user_path = resolve_data_dir() / USER_CONFIG_RELATIVE_PATH
+    config_path = (
+        Path(path).expanduser().resolve()
+        if path
+        else Path(configured).expanduser().resolve()
+        if configured
+        else user_path if user_path.is_file() else DEFAULT_CONFIG_PATH
+    )
     data: dict[str, Any] = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("collector 配置必须是 JSON 对象")
@@ -160,3 +173,20 @@ def load_config(path: str | Path | None = None) -> CollectorConfig:
         window_days=as_int("windowDays", 7, 1),
         min_abstract_chars=as_int("minAbstractChars", 80, 1),
     )
+
+
+def ensure_user_config() -> Path:
+    """Copy the bundled collector defaults into the selected data directory."""
+    target = resolve_data_dir() / USER_CONFIG_RELATIVE_PATH
+    if target.exists():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
+    os.close(fd)
+    try:
+        shutil.copyfile(DEFAULT_CONFIG_PATH, temporary)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return target

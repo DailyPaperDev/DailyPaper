@@ -13,10 +13,13 @@ import threading
 import traceback
 from typing import Any, Callable
 
+from sqlalchemy import select
+
 from dailypaper.collector.config import CollectorConfig
 from dailypaper.collector.models import RunReport
 from dailypaper.collector.service import collect
-from dailypaper.collector.state import load_journal_selection, load_state
+from dailypaper.collector.state import load_journal_selection, load_state, save_state
+from dailypaper.db import db_path_from, open_session
 
 
 def _shanghai_now() -> dt.datetime:
@@ -30,13 +33,11 @@ class CollectorManager:
         self,
         config: CollectorConfig,
         *,
-        content_path: Any = None,
-        content_sync: Callable[[], Any] | None = None,
+        db_path: Any = None,
         on_finish: Callable[[RunReport], None] | None = None,
     ) -> None:
         self.config = config
-        self.content_path = content_path
-        self.content_sync = content_sync
+        self.db_path = db_path_from(db_path)
         self.on_finish = on_finish
         self._lock = threading.Lock()
         self._running = False
@@ -59,15 +60,23 @@ class CollectorManager:
 
     def status(self) -> dict[str, Any]:
         state = load_state()
+        from dailypaper.db import Paper
+
+        with open_session(self.db_path) as session:
+            paper_count = len(session.scalars(select(Paper.id)).all())
+        history = state.get("runs")
+        previous_report = history[0] if isinstance(history, list) and history else None
         return {
             "ok": True,
             "enabled": self.enabled,
             "running": self._running,
+            "hasPapers": paper_count > 0,
+            "paperCount": paper_count,
             "scheduledHour": self.scheduled_hour,
             "lastRunAt": state.get("lastRunAt"),
             "nextRunAt": self._next_run_at(),
-            "lastReport": self._last_report,
-            "lastError": self._last_error,
+            "lastReport": self._last_report or previous_report,
+            "lastError": self._last_error or state.get("lastError"),
         }
 
     def _next_run_at(self) -> str:
@@ -115,11 +124,9 @@ class CollectorManager:
         def worker() -> None:
             try:
                 report = collect(
-                    apply=apply, source=source, content_path=self.content_path,
+                    apply=apply, source=source, db_path=self.db_path,
                     journals=selected_journals,
                 )
-                if apply and report.applied and self.content_sync:
-                    self.content_sync()
                 self._last_report = report.as_dict()
                 self._last_scheduled_day = _shanghai_now().date().isoformat()
                 if self.on_finish:
@@ -127,6 +134,12 @@ class CollectorManager:
             except Exception as exc:  # noqa: BLE001 - isolate background failures
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 print(f"[collector] {self._last_error}\n{traceback.format_exc()}", file=__import__("sys").stderr)
+                state = load_state()
+                state["lastError"] = self._last_error
+                try:
+                    save_state(state)
+                except OSError as state_exc:
+                    print(f"[collector] cannot persist error status: {state_exc}", file=__import__("sys").stderr)
             finally:
                 self._running = False
                 self._lock.release()

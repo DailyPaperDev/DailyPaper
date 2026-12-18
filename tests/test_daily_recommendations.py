@@ -1,24 +1,22 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from dailypaper import content, store
+from dailypaper import store
 from dailypaper.api import create_app
-from dailypaper.config import CONTENT_PATH
-from dailypaper.db import Base, dispose_engine
+from dailypaper.db import Base, dispose_engine, init_db
+from tests.factories import seed_test_database
 
 
 class DailyRecommendationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "test.db"
-        self.data = json.loads(CONTENT_PATH.read_text(encoding="utf-8"))
-        content.sync_from_json(self.data, self.db)
+        seed_test_database(self.db)
 
     def tearDown(self) -> None:
         dispose_engine(self.db)
@@ -80,7 +78,7 @@ class DailyRecommendationTests(unittest.TestCase):
         store.set_favorite_note("echosv", "test note", self.db)
         store.ensure_daily_recommendation("2026-12-18", db_path=self.db)
         before = store.get_state(self.db)
-        content.sync_from_json(self.data, self.db)
+        init_db(self.db)
         after = store.get_state(self.db)
         self.assertEqual(after["feedback"]["ratings"], before["feedback"]["ratings"])
         self.assertEqual(after["favorites"], before["favorites"])

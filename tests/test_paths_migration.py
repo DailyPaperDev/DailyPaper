@@ -12,10 +12,11 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from dailypaper import content, migration, paths, pdfstore, store
+from dailypaper import migration, paths, pdfstore, store
 from dailypaper.api import create_app
-from dailypaper.config import CONTENT_PATH, DEFAULT_DB_PATH, RUNTIME_DIR
+from dailypaper.config import DEFAULT_DB_PATH, RUNTIME_DIR
 from dailypaper.db import Favorite, Feedback, LocalPdf, Paper, dispose_engine, open_session
+from tests.factories import seed_test_database
 
 PDF_BODY = b"%PDF-1.4\n" + b"x" * 180 + b"\n%%EOF\n"
 
@@ -36,7 +37,7 @@ class MigrationTestBase(unittest.TestCase):
         self.db = self.root / "source.db"
         self.pdf_dir = self.root / "pdfs"
         self.pdf_dir.mkdir()
-        content.sync_from_json(json.loads(CONTENT_PATH.read_text(encoding="utf-8")), self.db)
+        seed_test_database(self.db)
         with open_session(self.db) as session:
             self.paper_id = session.scalars(select(Paper)).first().id
             session.add(Feedback(paper_id=self.paper_id, rating=5, updated_at="2026-12-18T00:00:00Z"))

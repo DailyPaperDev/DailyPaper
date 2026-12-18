@@ -1,14 +1,15 @@
 """Unified local path configuration.
 
-Priority: explicit argument (CLI --db) > environment variable > local config
-file > project default. The config file lives in the ignored ``runtime/``
-directory so personal absolute paths never enter version control.
+All application-owned state lives under one local data directory by default.
+Per-resource CLI/environment overrides and the local paths file remain
+available for users who need to separate storage.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -16,17 +17,32 @@ from dailypaper.config import DEFAULT_DB_PATH, RUNTIME_DIR
 
 ENV_DB_PATH = "DAILYPAPER_DB_PATH"
 ENV_PDF_DIR = "DAILYPAPER_PDF_DIR"
+ENV_DATA_DIR = "DAILYPAPER_DATA_DIR"
 ENV_CONFIG = "DAILYPAPER_PATHS_CONFIG"
-DEFAULT_PDF_DIR = RUNTIME_DIR / "pdfs"
 
 
 class PathConfigError(Exception):
     """Safe, user-facing path configuration error."""
 
 
+def resolve_data_dir(explicit: str | Path | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    env = os.environ.get(ENV_DATA_DIR, "").strip()
+    return Path(env).expanduser().resolve() if env else RUNTIME_DIR.resolve()
+
+
+def ensure_data_dir() -> Path:
+    directory = resolve_data_dir()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        directory.chmod(stat.S_IRWXU)
+    return directory
+
+
 def config_path() -> Path:
     raw = os.environ.get(ENV_CONFIG, "").strip()
-    return Path(raw).expanduser().resolve() if raw else (RUNTIME_DIR / "paths.json").resolve()
+    return Path(raw).expanduser().resolve() if raw else (resolve_data_dir() / "paths.json")
 
 
 def load_config() -> dict[str, str]:
@@ -50,7 +66,10 @@ def load_config() -> dict[str, str]:
     return result
 
 
-def resolve_db_path(explicit: str | Path | None = None) -> Path:
+def resolve_db_path(
+    explicit: str | Path | None = None,
+    data_dir: str | Path | None = None,
+) -> Path:
     if explicit:
         return Path(explicit).expanduser().resolve()
     env = os.environ.get(ENV_DB_PATH, "").strip()
@@ -59,17 +78,17 @@ def resolve_db_path(explicit: str | Path | None = None) -> Path:
     configured = load_config()
     if configured.get("dbPath"):
         return Path(configured["dbPath"]).expanduser().resolve()
-    return DEFAULT_DB_PATH.resolve()
+    return (resolve_data_dir(data_dir) / DEFAULT_DB_PATH.name).resolve()
 
 
-def resolve_pdf_dir() -> Path:
+def resolve_pdf_dir(data_dir: str | Path | None = None) -> Path:
     env = os.environ.get(ENV_PDF_DIR, "").strip()
     if env:
         return Path(env).expanduser().resolve()
     configured = load_config()
     if configured.get("pdfDir"):
         return Path(configured["pdfDir"]).expanduser().resolve()
-    return DEFAULT_PDF_DIR.resolve()
+    return (resolve_data_dir(data_dir) / "pdfs").resolve()
 
 
 def _db_source() -> str:
@@ -86,8 +105,10 @@ def _pdf_source() -> str:
 
 def describe() -> dict[str, Any]:
     return {
+        "dataDir": str(resolve_data_dir()),
         "dbPath": str(resolve_db_path()),
         "pdfDir": str(resolve_pdf_dir()),
+        "dataSource": "environment" if os.environ.get(ENV_DATA_DIR, "").strip() else "default",
         "dbSource": _db_source(),
         "pdfSource": _pdf_source(),
         "configPath": str(config_path()),

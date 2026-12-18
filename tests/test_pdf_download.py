@@ -5,7 +5,6 @@ All HTTP traffic is replaced by an injected opener; no test reaches the network.
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 import tempfile
@@ -16,10 +15,10 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from dailypaper import content, pdf as pdf_lookup, pdfstore, store
+from dailypaper import pdf as pdf_lookup, pdfstore, store
 from dailypaper.api import create_app
-from dailypaper.config import CONTENT_PATH
 from dailypaper.db import Paper, dispose_engine, open_session
+from tests.factories import seed_test_database
 
 PDF_BODY = b"%PDF-1.4\n1 0 obj\n" + b"x" * 240 + b"\n%%EOF\n"
 
@@ -64,7 +63,7 @@ class PdfTestBase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.db = str(Path(self.tmp.name) / "test.db")
         self.pdf_root = Path(self.tmp.name) / "pdfs"
-        content.sync_from_json(json.loads(CONTENT_PATH.read_text(encoding="utf-8")), self.db)
+        seed_test_database(self.db)
         env = patch.dict(os.environ, {"DAILYPAPER_PDF_DIR": str(self.pdf_root)})
         env.start()
         self.addCleanup(env.stop)

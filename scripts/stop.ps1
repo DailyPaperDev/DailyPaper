@@ -1,10 +1,10 @@
 $ErrorActionPreference = "SilentlyContinue"
 $projectDir = Split-Path -Parent $PSScriptRoot
-$runtimeDir = Join-Path $projectDir "runtime"
+$dataDir = if ($env:DAILYPAPER_DATA_DIR) { $env:DAILYPAPER_DATA_DIR } else { Join-Path $projectDir "runtime" }
 $stopped = @()
 
 foreach ($item in @(@{ File = "server.pid"; Port = 8765 }, @{ File = "frontend.pid"; Port = 5173 })) {
-    $pidFile = Join-Path $runtimeDir $item.File
+    $pidFile = Join-Path $dataDir $item.File
     if (Test-Path -LiteralPath $pidFile) {
         $savedPid = [int](Get-Content -LiteralPath $pidFile -Raw).Trim()
         $process = Get-Process -Id $savedPid -ErrorAction SilentlyContinue

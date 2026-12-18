@@ -10,8 +10,6 @@ import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONTENT_DIR = PROJECT_ROOT / "content"
-CONTENT_PATH = CONTENT_DIR / "papers.json"
 RUNTIME_DIR = PROJECT_ROOT / "runtime"
 DEFAULT_DB_PATH = RUNTIME_DIR / "radar.db"
 

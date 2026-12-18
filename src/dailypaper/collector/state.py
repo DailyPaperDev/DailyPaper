@@ -8,12 +8,20 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from dailypaper.config import RUNTIME_DIR
+from dailypaper.paths import resolve_data_dir
 from dailypaper.collector.models import utc_now
 
-COLLECTOR_DIR = RUNTIME_DIR / "collector"
-STATE_PATH = RUNTIME_DIR / "collector-state.json"
-JOURNALS_PATH = RUNTIME_DIR / "collector-journals.json"
+
+def _collector_dir() -> Path:
+    return resolve_data_dir() / "collector"
+
+
+def _state_path() -> Path:
+    return resolve_data_dir() / "collector-state.json"
+
+
+def _journals_path() -> Path:
+    return resolve_data_dir() / "collector-journals.json"
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -33,7 +41,7 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 
 def load_state(path: str | Path | None = None) -> dict[str, Any]:
     """Read collector state; return an empty structure if absent or corrupt."""
-    state_path = Path(path).expanduser().resolve() if path else STATE_PATH
+    state_path = Path(path).expanduser().resolve() if path else _state_path()
     if not state_path.exists():
         return {"version": 1, "lastRunAt": None, "runs": [], "seenKeys": []}
     try:
@@ -50,13 +58,13 @@ def load_state(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def save_state(state: dict[str, Any], path: str | Path | None = None) -> None:
-    state_path = Path(path).expanduser().resolve() if path else STATE_PATH
+    state_path = Path(path).expanduser().resolve() if path else _state_path()
     _atomic_write_json(state_path, state)
 
 
 def write_staging(report: dict[str, Any], path: str | Path | None = None) -> Path:
     """Persist a run's normalized candidates as a reviewable staging file."""
-    staging_path = Path(path).expanduser().resolve() if path else COLLECTOR_DIR / "latest.json"
+    staging_path = Path(path).expanduser().resolve() if path else _collector_dir() / "latest.json"
     _atomic_write_json(staging_path, report)
     return staging_path
 
@@ -68,7 +76,7 @@ def load_journal_selection(path: str | Path | None = None) -> list[str] | None:
     journals" from the public config.  A saved empty list also returns [] to
     represent an explicit "no journals" state.
     """
-    journal_path = Path(path).expanduser().resolve() if path else JOURNALS_PATH
+    journal_path = Path(path).expanduser().resolve() if path else _journals_path()
     if not journal_path.exists():
         return None
     try:
@@ -83,7 +91,7 @@ def load_journal_selection(path: str | Path | None = None) -> list[str] | None:
 
 def save_journal_selection(journals: list[str], path: str | Path | None = None) -> None:
     """Persist the journal filter to git-ignored runtime config."""
-    journal_path = Path(path).expanduser().resolve() if path else JOURNALS_PATH
+    journal_path = Path(path).expanduser().resolve() if path else _journals_path()
     _atomic_write_json(journal_path, {
         "version": 1,
         "updatedAt": utc_now(),

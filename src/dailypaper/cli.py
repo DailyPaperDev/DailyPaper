@@ -1,15 +1,16 @@
 """Command line entry point for DailyPaper.
 
 Examples:
-    uv run dailypaper build
     uv run dailypaper serve
     uv run dailypaper status
+    uv run dailypaper backup --output /safe/location/dailypaper.zip
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import webbrowser
@@ -17,29 +18,23 @@ from pathlib import Path
 from typing import Sequence
 
 from dailypaper import __version__, config, paths, store
-from dailypaper.content import build_content
 
 
 def _db_path(value: str | None) -> Path:
     return paths.resolve_db_path(value)
 
 
-def _cmd_build(args: argparse.Namespace) -> int:
-    result = build_content(_db_path(args.db))
-    print("DailyPaper content validated and synced to the ORM database")
-    print(f"  reports: {result['reports']} dates, {result['paperCount']} curated papers, {result['journalCount']} journals")
-    print(f"  pool: {result['pool']} additional candidates")
-    print(f"  database: {result['dbPath']}")
-    return 0
-
-
 def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    from dailypaper.api import create_app, ensure_seeded
+    from dailypaper.api import create_app
+    from dailypaper.collector.config import ensure_user_config
+    from dailypaper.db import init_db
 
+    paths.ensure_data_dir()
     db_path = _db_path(args.db)
-    ensure_seeded(db_path, config.CONTENT_PATH)
+    init_db(db_path)
+    ensure_user_config()
     app = create_app(db_path)
     url = f"http://{args.host}:{args.port}/"
     print(f"DailyPaper: {url}", flush=True)
@@ -148,14 +143,58 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_backup(args: argparse.Namespace) -> int:
+    from dailypaper.backup import BackupError, create_backup
+
+    try:
+        result = create_backup(args.output, args.db, args.pdf_dir)
+    except BackupError as exc:
+        print(f"backup: {exc}", file=sys.stderr)
+        return 2
+    print("本地备份已创建。备份包含私有读者数据及可能存在的 AI API Key，请妥善保管。")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_backup_check(args: argparse.Namespace) -> int:
+    from dailypaper.backup import BackupError, inspect_backup
+
+    try:
+        result = inspect_backup(args.archive)
+    except BackupError as exc:
+        print(f"backup-check: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    from dailypaper.backup import BackupError, restore_backup
+
+    if not args.dry_run:
+        print("请先停止 DailyPaper 服务。备份包含私有数据及可能存在的 AI API Key，请妥善保管。")
+    try:
+        result = restore_backup(
+            args.archive,
+            args.db,
+            args.pdf_dir,
+            overwrite=args.overwrite,
+            dry_run=args.dry_run,
+        )
+    except BackupError as exc:
+        print(f"restore: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dailypaper", description="DailyPaper local paper recommendation app")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--db", default=None, help="SQLite database path (default: runtime/radar.db)")
+    parser.add_argument("--data-dir", default=None, help="directory for the database, PDFs and local configuration")
+    parser.add_argument("--pdf-dir", default=None, help="PDF directory path override")
     sub = parser.add_subparsers(dest="command", required=True)
-
-    p_build = sub.add_parser("build", help="validate content and sync it to the ORM database")
-    p_build.set_defaults(func=_cmd_build)
 
     p_serve = sub.add_parser("serve", help="run the local FastAPI service")
     p_serve.add_argument("--host", default=config.DEFAULT_HOST)
@@ -181,8 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
         "collect",
         help="discover candidate papers from public sources (dry-run by default)",
     )
-    p_collect.add_argument("--dry-run", action="store_true", help="collect and stage candidates without editing content")
-    p_collect.add_argument("--apply", action="store_true", help="append validated new candidates to content/papers.json pool")
+    p_collect.add_argument("--dry-run", action="store_true", help="collect and stage candidates without database changes")
+    p_collect.add_argument("--apply", action="store_true", help="insert validated candidates into the local database")
     p_collect.add_argument("--source", choices=["pubmed", "europepmc"], default=None, help="limit to one source")
     p_collect.add_argument("--since", default=None, help="window start YYYY-MM-DD (default: latest run minus windowDays)")
     p_collect.add_argument("--until", default=None, help="window end YYYY-MM-DD (default: latest run)")
@@ -195,6 +234,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_migrate.add_argument("--pdf-to", default=None, help="new PDF download directory")
     p_migrate.add_argument("--purge-old", action="store_true", help="remove source files after a verified migration")
     p_migrate.set_defaults(func=_cmd_migrate)
+
+    p_backup = sub.add_parser("backup", help="create a private local database and PDF backup")
+    p_backup.add_argument("--output", required=True, help="new .zip backup path")
+    p_backup.set_defaults(func=_cmd_backup)
+
+    p_backup_check = sub.add_parser("backup-check", help="verify a local backup without restoring it")
+    p_backup_check.add_argument("archive", help="backup .zip path")
+    p_backup_check.set_defaults(func=_cmd_backup_check)
+
+    p_restore = sub.add_parser("restore", help="restore a local database and PDF backup")
+    p_restore.add_argument("archive", help="backup .zip path")
+    p_restore.add_argument("--overwrite", action="store_true", help="replace current data after saving a rollback backup")
+    p_restore.add_argument("--dry-run", action="store_true", help="verify backup and destination without changing data")
+    p_restore.set_defaults(func=_cmd_restore)
     return parser
 
 
@@ -204,4 +257,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
+    if args.data_dir:
+        os.environ["DAILYPAPER_DATA_DIR"] = str(Path(args.data_dir).expanduser().resolve())
+    if args.pdf_dir:
+        os.environ["DAILYPAPER_PDF_DIR"] = str(Path(args.pdf_dir).expanduser().resolve())
     return args.func(args)

@@ -1,6 +1,6 @@
 # DailyPaper Agent Guide
 
-本文件约束在本仓库中工作的后续代理与开发者。开始改动前，先阅读本文件、`README.md` 和 `docs/architecture.md`；改动内容格式时再阅读 `docs/content.md`。
+本文件约束在本仓库中工作的后续代理与开发者。开始改动前，先阅读本文件、`README.md` 和 `docs/architecture.md`。
 
 ## 1. 保持当前 UI 设计
 
@@ -61,9 +61,10 @@
 - 前端开发时通过 Vite 代理访问 `/api`；后端已配置本地 Vite 来源 CORS。不要通过把前端构建产物塞回后端来绕过分离架构。
 - Python 使用 `uv` 管理：依赖变更后同步更新 `pyproject.toml` 与 `uv.lock`，并运行 `uv sync --locked`。
 - 数据库访问使用 SQLAlchemy 2 ORM，禁止拼接 SQL 字符串；新查询写在 `src/dailypaper/db.py` 的 ORM 模型中，业务层通过 session 调用。
-- `content/papers.json` 是公开内容源；`uv run dailypaper build` 只校验并同步 ORM 数据库，不再写前端文件。
+- SQLite 数据库是论文与读者状态的唯一运行时来源。首次启动自动初始化 ORM schema；公开来源采集结果经校验后直接事务写入数据库，不依赖静态论文语料或内容构建步骤。
+- `config/collector.json` 只提供公开采集默认值；首次启动会复制到本地数据目录，用户配置、采集状态和期刊选择保存在数据目录。
 - `runtime/radar.db` 是本地私有数据库，包含评分、收藏、笔记、译文和 API Key；不要把它当作公开测试夹具或提交进仓库。
-- 数据库与 PDF 目录的位置统一由 `src/dailypaper/paths.py` 解析（CLI `--db` > 环境变量 > `runtime/paths.json` > 默认值）；不要在模块里另拼默认路径，移动数据必须显式执行 `dailypaper migrate` 并保留回滚入口。
+- 数据库与 PDF 目录的位置统一由 `src/dailypaper/paths.py` 解析（资源级 CLI 参数 > 资源环境变量 > `<data-dir>/paths.json` > `<data-dir>` 默认值）；数据目录由 `DAILYPAPER_DATA_DIR` 指定，默认 `runtime/`。不要在模块里另拼默认路径；移动既有数据必须显式执行 `dailypaper migrate` 并保留回滚入口。
 - 不把敏感信息、API Key、读者数据库、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份提交到 Git。
 - 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。
 
@@ -75,7 +76,6 @@
 | --- | --- |
 | `README.md` | 启动方式、功能、前端目录结构、环境变量、测试命令变化 |
 | `docs/architecture.md` | 前后端边界、API、路由、页面、组件、Pinia store、目录分层变化 |
-| `docs/content.md` | `content/papers.json` 字段、校验规则、内容同步流程变化 |
 | `AGENTS.md` | UI 基线、组件粒度、交互不变量或开发约束变化 |
 
 文档中的路径必须指向真实存在的文件或目录；如果删除/重命名了页面、组件、store 或脚本，必须同时修正 README 和架构文档，不能留下旧文件名。
@@ -143,14 +143,16 @@ git push -u origin task/DP-001-python-auto-collect
 
 ## 6. 运行与验证
 
-Windows 推荐用根目录的 `start.cmd`，或：
+首次启动会在 `DAILYPAPER_DATA_DIR`（默认 `runtime/`）创建数据库 schema 与本地配置。Linux 可用根目录 `start.sh`；Windows 推荐用根目录的 `start.cmd`，或：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1
 ```
 
-脚本会启动后端 API（默认 `127.0.0.1:8765`）与 Vite 前端（默认 `127.0.0.1:5173`）。如果旧版 DailyPaper 服务占用 8765，先确认进程命令行确实属于旧项目再停止，不要误杀其他服务。
+`start.sh` 与 Windows 启动脚本会启动后端 API（默认 `127.0.0.1:8765`）与 Vite 前端（默认 `127.0.0.1:5173`），并通过 HTTP 检查服务健康。设置 `DAILYPAPER_DATA_DIR` 可将数据库、PDF 和本地配置放到指定目录。恢复备份前必须先停止服务；`dailypaper restore` 默认拒绝覆盖，显式 `--overwrite` 前会创建回滚备份。
+
+如果端口被其他服务占用，先确认其进程命令行确实属于 DailyPaper 再停止，不要误杀其他服务。
 
 提交前至少运行：
 
