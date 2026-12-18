@@ -1,7 +1,7 @@
 ---
 id: DP-002
 title: 前端支持更多 AI provider，并可修改 API endpoint
-status: in_progress
+status: done
 priority: P1
 area: frontend/backend AI settings
 created: 2026-12-18
@@ -9,6 +9,7 @@ dependencies: []
 owner: workbuddy
 branch: task/DP-002-ai-providers-endpoint
 claimed_at: 2026-12-18
+completed_at: 2026-12-18
 ---
 
 # DP-002 支持更多 AI provider 与可配置 API endpoint
@@ -51,3 +52,13 @@ claimed_at: 2026-12-18
 - 是否允许每个 provider 配置多模型，还是当前仅一个默认模型。
 - 删除正在使用的 provider 时，是阻止删除、要求先切换，还是自动回退到默认 provider。
 - 是否需要从环境变量读取 Key（适合无界面/服务器场景），以及环境变量与本地设置页的优先级。
+
+## 实现与验证结果（2026-12-18）
+
+- ORM 新增 `ai_providers` / `AiProvider`（名称、类型、Base URL、模型、Key、默认标记、时间）；`aiproviders.py` 提供 CRUD、迁移、掩码、http(s) URL 校验、默认切换与删除回退、旧 `app_settings` 镜像。
+- 迁移：首次访问自动由旧 `opencode_go_api_key` + 固定 baseUrl/model 生成默认 provider；旧行保留，Key 不丢。旧 `/api/ai/settings` 仍可用（作用于默认 provider）。
+- 适配器 `ai.py`：OpenAI-compatible（含 OpenCode Go 会话头）、Anthropic、Gemini；错误分为 key/model/connection/rate 等类别，不回显 Key 或请求头。翻译与测试连接均使用指定 provider 配置，测试连接不改变默认 provider。
+- API：`GET/POST /api/ai/providers`、`PATCH/DELETE /api/ai/providers/{id}`、`POST .../default`、`POST .../test`；列表/状态接口只返回掩码（如 `…cdef`）。
+- 前端：设置页新增 provider 列表（设为默认/测试/编辑/删除）与新增/编辑表单（类型、Base URL、模型、Key、默认开关），保留浅色表单风格；`settings` store 提供 CRUD 动作，兼容旧保存/清除 Key。
+- 验证：31 项 Python 测试全绿（迁移、CRUD、掩码、URL 校验、错误分类、API 端点、翻译使用当前 provider 且缓存不重复调用）；`npm run typecheck`、`npm run build` 通过；实测 8767 端口 API：迁移默认 provider、新建返回掩码、删除清理正常。
+- 决策（对应待确认项）：首批支持 OpenAI-compatible / Anthropic / Gemini；每 provider 仅一个默认模型；删除默认 provider 自动回退到最早创建的；Key 仅本地设置页，暂不做环境变量覆盖。

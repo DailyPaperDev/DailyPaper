@@ -29,7 +29,8 @@ content/papers.json
 | `recommend.py` | 纯计算的 TF-IDF 加权余弦推荐模型与偏好提示 |
 | `content.py` | 内容 JSON 校验与 ORM upsert 同步 |
 | `api.py` | FastAPI `create_app`、请求模型、API 路由、异常处理、首次 seed、CORS |
-| `ai.py` | pydantic-ai / OpenAI Responses 的按需摘要翻译 |
+| `ai.py` | pydantic-ai 按需翻译：OpenAI-compatible / Anthropic / Gemini 适配器、错误分类（key/model/connection/rate），不泄露 Key |
+| `aiproviders.py` | 本地 provider 配置：ORM CRUD、旧 `opencode_go_api_key` 迁移、掩码、http(s) URL 校验、默认切换与删除回退、旧行镜像 |
 | `pdf.py` | OpenAlex / Unpaywall 的开放获取 PDF 查询 |
 | `collector/` | 公开文献采集：`config`（公开配置）、`normalize`（DOI/标题/日期规范化与去重键）、`http`（超时/重试/限流、可注入 transport）、`providers`（Europe PMC / PubMed）、`state`（runtime 暂存与状态）、`scheduler`（FastAPI 生命周期后台定时任务 + 手动触发）、`service`（编排、去重、校验后 apply） |
 | `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback`、`collect` |
@@ -58,7 +59,8 @@ content/papers.json
 | `feedback` / `Feedback` | 读者 1–5 档评分及更新时间 |
 | `daily_recommendations` / `DailyRecommendation` | 每个采集日一条推荐快照：池大小、目标数、推荐 id 顺序 JSON |
 | `favorites` / `Favorite` | 收藏、文件夹、笔记与时间 |
-| `app_settings` / `AppSetting` | 本地设置；`opencode_go_api_key` 只存于运行时数据库 |
+| `ai_providers` / `AiProvider` | 本地 AI provider：名称、类型、Base URL、模型、API Key（仅本地私有）、是否默认、时间 |
+| `app_settings` / `AppSetting` | 兼容用的 `opencode_go_api_key` 镜像（与默认 provider 的 Key 同步）；旧读者数据保留 |
 
 没有 `recommendation_batches` / `batch_items` 新表：批次制已被每日推荐替代，旧数据库里的历史表会被 ORM 忽略，不影响运行。
 
@@ -98,7 +100,7 @@ content/papers.json
 | `src/stores/preferences.ts` | 评分、清空评分、隐藏切换、评分完成态转换 |
 | `src/stores/favorites.ts` | 收藏、笔记、PDF、提示词、Markdown 导出 |
 | `src/stores/reading.ts` | 摘要展开、中英文切换、按需翻译 |
-| `src/stores/settings.ts` | AI 设置读取/保存/清除 |
+| `src/stores/settings.ts` | AI provider 列表/增删改/切换默认/测试连接，兼容旧单 Key 保存与清除 |
 | `src/stores/collector.ts` | 采集状态、手动触发、期刊勾选与保存、运行轮询 |
 | `src/stores/ui.ts` | toast、隐藏开关、当前页面名 |
 | `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector） |
@@ -142,8 +144,14 @@ content/papers.json
 | POST | `/api/favorites` | 收藏/移出收藏 |
 | POST | `/api/favorites/note` | 保存笔记 |
 | POST | `/api/favorites/pdf` | 查询并缓存开放获取 PDF/全文 |
-| GET / POST | `/api/ai/settings` | 读取掩码/配置或清除 API Key |
-| POST | `/api/translate` | 点击“中文”后按需翻译并缓存 |
+| GET / POST | `/api/ai/settings` | 兼容旧接口：读取掩码/配置或清除 Key（作用于默认 provider） |
+| GET | `/api/ai/providers` | provider 列表（仅掩码，不含明文 Key）与默认 id |
+| POST | `/api/ai/providers` | 新增 provider |
+| PATCH | `/api/ai/providers/{id}` | 编辑 provider（名称/类型/Base URL/模型/Key/默认） |
+| DELETE | `/api/ai/providers/{id}` | 删除 provider（默认被删时自动回退） |
+| POST | `/api/ai/providers/{id}/default` | 切换默认 provider |
+| POST | `/api/ai/providers/{id}/test` | 测试连接（不改变默认 provider） |
+| POST | `/api/translate` | 点击“中文”后按当前 provider 按需翻译并缓存 |
 | GET | `/api/preferences/export` | 导出评分 JSON |
 | GET | `/api/collect/status` | 采集器状态：启用/运行中/定时小时/上次与下次运行、上次报告 |
 | POST | `/api/collect/run` | 手动触发采集（`{apply, source}`）；运行中返回 409 |
@@ -164,4 +172,5 @@ content/papers.json
 
 - `runtime/`、`*.db`、`*.log`、`.venv/`、`node_modules/`、`dist/`、`__pycache__/` 与 `.env*` 均在 `.gitignore` 中。
 - `content/papers.json` 是公开内容；读者评分、收藏、笔记、译文、API Key 只在本地 SQLite。
-- 设置接口不回传明文 Key；日志不写 Key；翻译只由显式点击触发。
+- provider 与设置接口不回传明文 Key（仅尾号掩码）；日志不写 Key 或 Authorization 头；翻译只由显式点击触发。
+- Base URL 仅允许 http(s) 且必须带主机，字段有长度上限；错误按 Key/连接/模型/限流分类，不回显底层响应。

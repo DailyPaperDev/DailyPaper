@@ -158,12 +158,41 @@ export interface StateResponse extends AppData {
   oaUrl?: string | null;
 }
 
+export interface AiProvider {
+  id: string;
+  name: string;
+  providerType: "openai-compatible" | "anthropic" | "gemini";
+  baseUrl: string;
+  model: string;
+  apiKeyHint: string;
+  configured: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AiSettingsResponse {
   ok: boolean;
   configured: boolean;
   apiKeyHint: string;
   baseUrl: string;
   model: string;
+  providers?: AiProvider[];
+  defaultId?: string | null;
+}
+
+export interface AiProvidersResponse {
+  ok: boolean;
+  providers: AiProvider[];
+  defaultId: string | null;
+  configured: boolean;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  message?: string;
+  category?: string;
+  error?: string;
 }
 
 export interface TranslationResponse {

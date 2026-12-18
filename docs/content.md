@@ -92,7 +92,7 @@ uv run dailypaper build
 不要把以下内容写入 `content/` 或任何受版本控制的文件：
 
 - SQLite 数据库、数据库备份、日志、PID 文件；
-- OpenCode Go API Key、其他 token、密码、`.env`；
+- 任何 provider 的 API Key（OpenCode Go / OpenAI / Anthropic / Gemini 等）、其他 token、密码、`.env`；
 - 读者评分、收藏、笔记、翻译缓存；
 - 个人邮箱、本机用户名路径或其他非公开信息。
 
