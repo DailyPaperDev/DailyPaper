@@ -16,7 +16,7 @@ from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, Text, crea
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from dailypaper.config import DEFAULT_DB_PATH
+from dailypaper import paths
 
 
 class Base(DeclarativeBase):
@@ -166,7 +166,7 @@ def utc_now() -> str:
 
 
 def db_path_from(value: str | Path | None = None) -> Path:
-    return Path(value).expanduser().resolve() if value else DEFAULT_DB_PATH
+    return Path(value).expanduser().resolve() if value else paths.resolve_db_path()
 
 
 def get_engine(value: str | Path | None = None) -> Engine:

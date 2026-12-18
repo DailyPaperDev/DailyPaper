@@ -21,7 +21,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from dailypaper.config import RUNTIME_DIR
+from dailypaper import paths
 from dailypaper.db import AppSetting, LocalPdf, Paper, open_session, utc_now
 
 MAX_PDF_BYTES = 30 * 1024 * 1024
@@ -44,9 +44,8 @@ class PdfDownloadError(Exception):
 
 
 def pdf_dir() -> Path:
-    """Local PDF root. DP-005 replaces this with the shared path resolver."""
-    raw = os.environ.get("DAILYPAPER_PDF_DIR", "")
-    return Path(raw).expanduser().resolve() if raw.strip() else (RUNTIME_DIR / "pdfs").resolve()
+    """Local PDF root, resolved through the shared path configuration."""
+    return paths.resolve_pdf_dir()
 
 
 def safe_file_name(paper_id: str) -> str:

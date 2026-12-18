@@ -24,6 +24,7 @@ content/papers.json
 | 模块 | 职责 |
 | --- | --- |
 | `config.py` | 项目根、`content/`、`runtime/`、默认数据库路径、AI 端点与 CORS 来源 |
+| `paths.py` | 统一路径解析：CLI 参数 > 环境变量 > `runtime/paths.json` > 默认值；原子写配置 |
 | `db.py` | SQLAlchemy 2 Declarative ORM 模型、引擎缓存、SQLite 会话、ORM 查询与字典序列化 |
 | `store.py` | 应用状态：内容读取、每日推荐快照、评分、收藏、设置、译文与 PDF 缓存 |
 | `recommend.py` | 纯计算的 TF-IDF 加权余弦推荐模型与偏好提示 |
@@ -34,7 +35,8 @@ content/papers.json
 | `pdf.py` | OpenAlex / Unpaywall 的开放获取 PDF 查询 |
 | `pdfstore.py` | 本地 PDF 下载服务：URL/重定向安全校验、大小/超时/并发限制、PDF 头校验、临时文件原子替换、`local_pdfs` 元数据与自动下载开关 |
 | `collector/` | 公开文献采集：`config`（公开配置）、`normalize`（DOI/标题/日期规范化与去重键）、`http`（超时/重试/限流、可注入 transport）、`providers`（Europe PMC / PubMed）、`state`（runtime 暂存与状态）、`scheduler`（FastAPI 生命周期后台定时任务 + 手动触发）、`service`（编排、去重、校验后 apply） |
-| `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback`、`collect` |
+| `migration.py` | 显式迁移：SQLite 在线备份（WAL-safe）、ORM schema/计数校验、PDF 复制 + SHA-256 校验、原子切换与回滚提示 |
+| `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback`、`collect`、`migrate` |
 
 ### 采集数据流
 
@@ -47,6 +49,18 @@ content/papers.json
 `pdf.lookup_open_access(doi)` → 缓存 `Paper.pdf_url/oa_url/pdf_checked_at` → 若 `pdf_auto_download` 开启，`pdfstore.ensure_download` 以论文 id 为粒度加锁，存在有效本地文件则直接返回；否则校验 URL（http(s)、拒绝凭据与本地/私有地址）后流式下载，经 `LimitedRedirectHandler` 最多 3 次重定向并逐次校验，检查 `Content-Type` 与 `%PDF-` 文件头，限制 30 MB / 12 s，写入 `runtime/pdfs/` 下临时 `.part` 再 `os.replace` 原子落盘，最后 upsert `local_pdfs`。失败只记录可重试的 `failed` 状态，不删除已有文件、不改 OA 否定缓存。
 
 `store.get_state` 通过 `pdfstore.local_pdfs_state` 把仍存在且为 `ready` 的文件以 `localPdfs` 映射返回（无绝对路径），前端 `usePdfStore` 与 `PaperCard` / `FavoriteTools` 据此显示应用内查看器入口；`PdfViewer` 是 `App.vue` 中的覆盖层，由 `ui.pdfViewerId` 控制，不新增路由、不改页签、不触发列表重排。
+
+### 路径配置与迁移
+
+`paths.resolve_db_path(explicit)` / `paths.resolve_pdf_dir()` 是唯一路径入口，优先级为 CLI `--db` > `DAILYPAPER_DB_PATH`/`DAILYPAPER_PDF_DIR` > `runtime/paths.json`（可由 `DAILYPAPER_PATHS_CONFIG` 改位置）> `runtime/radar.db`/`runtime/pdfs/`。`db.db_path_from(None)`、`cli._db_path` 与 `pdfstore.pdf_dir()` 都委托给它；`start.ps1` 读取同一配置并注入环境变量，启动日志打印实际数据库路径。`store.get_state()["db"]["path"]` 也用 `db_path_from` 解析。
+
+修改配置**不会**移动文件。`dailypaper migrate` 先由 `plan()` 输出源/目标与影响范围，再执行：
+
+1. `migrate_db`：`sqlite3` 在线备份到 `<target>.migrating`（显式 `close()` 释放句柄），用 SQLAlchemy `inspect` 校验 9 张关键表存在、用 ORM `select(func.count())` 比对计数（含 WAL 中的读者数据），`dispose_engine` 后 `os.replace` 原子切换；
+2. `migrate_pdfs`：复制到 `<target>.migrating` 目录，逐文件校验 `%PDF-` 头与 SHA-256，再原子重命名为目标目录；
+3. 全部成功后才由 `paths.write_config` 原子写 `runtime/paths.json`；环境变量存在时给出优先级警告。
+
+目标冲突、源缺失、非 PDF 文件、磁盘/中断失败都会清理临时目标并保留源数据；默认保留原文件作为备份与回滚入口，`--purge-old` 才在验证成功后清理。DB 只存相对文件名，因此 PDF 目录整体迁移后 `/api/papers/{id}/pdf` 仍可打开。`GET /api/paths` 与设置页“本地数据位置”面板展示当前路径、来源和配置位置。
 
 ### 数据库访问约束
 
@@ -99,7 +113,7 @@ content/papers.json
 | `src/pages/FavoritesPage.vue` | `/favorites`：收藏夹列表、空状态、导出 |
 | `src/pages/DailyArchivePage.vue` | `/daily/:date?`：归档筛选、摘要与列表 |
 | `src/pages/PreferencesPage.vue` | `/preferences`：偏好面板 |
-| `src/pages/SettingsPage.vue` | `/settings`：AI provider、自动采集、开放获取 PDF 设置面板 |
+| `src/pages/SettingsPage.vue` | `/settings`：AI provider、自动采集、开放获取 PDF、本地数据位置面板 |
 | `src/router/index.ts` | 路由表、旧日期路径重定向、当前页面记录 |
 | `src/stores/app.ts` | 应用启动、初始化、轮询检查更新 |
 | `src/stores/content.ts` | API 内容、论文索引、每日记录、评分上下文 |
@@ -112,7 +126,7 @@ content/papers.json
 | `src/stores/collector.ts` | 采集状态、手动触发、期刊勾选与保存、运行轮询 |
 | `src/stores/pdf.ts` | PDF 自动下载开关/目录、手动下载与重试、本地 PDF 查询、查看器打开 |
 | `src/stores/ui.ts` | toast、隐藏开关、当前页面名、PDF 查看器覆盖层状态 |
-| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector/aiproviders/pdf） |
+| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector/aiproviders/pdf/paths） |
 | `src/domain/*.ts` | 类型化纯逻辑：format/ranking/prompt/signature/dom/constants |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
 | `src/components/layout/` | `AppTabs`（页签导航）、`ToastHost`（全局提示） |
@@ -154,6 +168,7 @@ content/papers.json
 | POST | `/api/favorites` | 收藏/移出收藏 |
 | POST | `/api/favorites/note` | 保存笔记 |
 | POST | `/api/favorites/pdf` | 查询并缓存开放获取 PDF/全文，按开关自动下载本地 PDF |
+| GET | `/api/paths` | 当前数据库/PDF 路径、来源、配置文件位置与迁移提示 |
 | GET / POST | `/api/pdf/settings` | 读取/保存自动下载开关与当前下载目录 |
 | POST | `/api/papers/{id}/pdf/download` | 手动下载或重试本地 PDF；失败返回 502 且不写否定缓存 |
 | GET / HEAD | `/api/papers/{id}/pdf` | inline 返回本地 PDF（HEAD 用于查看器探测）；缺失 404、路径越界 400、非 PDF 415 |
@@ -179,6 +194,7 @@ content/papers.json
 - 前端：`cd frontend && npm run dev`，默认监听 `127.0.0.1:5173`。
 - 生产构建：`cd frontend && npm run build` → `frontend/dist`；由静态服务器托管，API 通过 `VITE_API_BASE_URL` 或同源反向代理访问。
 - CORS：后端允许本地 Vite 来源（5173/4173），可用 `DAILYPAPER_CORS_ORIGINS` 覆盖。
+- 路径：`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG` 与 `runtime/paths.json`；`start.ps1` 读取同一配置，设置页显示当前值，改动需 `dailypaper migrate` 显式执行并重启。
 - `start.cmd` / `scripts/start.ps1` 启动两个进程并打开前端；`scripts/stop.ps1` 停止两者。
 
 ## 安全与仓库边界

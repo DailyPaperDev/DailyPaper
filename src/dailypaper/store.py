@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import delete, select
 
 from dailypaper import pdfstore
-from dailypaper.config import AI_BASE_URL, AI_MODEL, DEFAULT_DB_PATH
+from dailypaper.config import AI_BASE_URL, AI_MODEL
 from dailypaper.db import (
     AppSetting,
     DailyRecommendation,
@@ -29,6 +29,7 @@ from dailypaper.db import (
     load_papers,
     load_ratings,
     load_runs,
+    db_path_from,
     open_session,
     utc_now,
 )
@@ -105,7 +106,7 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
                 "favorites": len(favorites),
             },
             "db": {
-                "path": str(Path(db_path).expanduser().resolve()) if db_path else str(DEFAULT_DB_PATH),
+                "path": str(db_path_from(db_path)),
                 "engine": "sqlite",
                 "papers": len(papers),
                 "dailyPapers": sum(1 for paper in papers if not paper.get("poolOnly")),

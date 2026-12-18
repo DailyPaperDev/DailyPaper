@@ -21,6 +21,20 @@ if (-not $npmExe) { throw "npm is required to run the Vue frontend." }
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
+# Unified path config (environment variables take precedence over runtime/paths.json).
+$pathsConfig = Join-Path $runtimeDir "paths.json"
+if (-not $env:DAILYPAPER_PATHS_CONFIG) { $env:DAILYPAPER_PATHS_CONFIG = $pathsConfig }
+if (Test-Path -LiteralPath $pathsConfig) {
+    try {
+        $pathCfg = Get-Content -LiteralPath $pathsConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($pathCfg.dbPath -and -not $env:DAILYPAPER_DB_PATH) { $env:DAILYPAPER_DB_PATH = $pathCfg.dbPath }
+        if ($pathCfg.pdfDir -and -not $env:DAILYPAPER_PDF_DIR) { $env:DAILYPAPER_PDF_DIR = $pathCfg.pdfDir }
+    } catch {
+        Write-Warning ("Cannot read path config: " + $pathsConfig)
+    }
+}
+$displayDb = if ($env:DAILYPAPER_DB_PATH) { $env:DAILYPAPER_DB_PATH } else { Join-Path $runtimeDir "radar.db" }
+
 $backendHealthy = $false
 try {
     $health = Invoke-RestMethod -Uri ($backendUrl + "api/health") -TimeoutSec 1
@@ -77,4 +91,4 @@ if (-not $frontendHealthy) { throw "DailyPaper frontend failed to start. See run
 if (-not $NoBrowser) { Start-Process $frontendUrl }
 Write-Output ("DailyPaper is running: " + $frontendUrl)
 Write-Output ("Backend API: " + $backendUrl)
-Write-Output ("Database: " + (Join-Path $runtimeDir "radar.db"))
+Write-Output ("Database: " + $displayDb)

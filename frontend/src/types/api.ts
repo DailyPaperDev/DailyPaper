@@ -177,6 +177,17 @@ export interface PdfSettingsResponse {
   dir: string;
 }
 
+export interface PathsResponse {
+  ok: boolean;
+  dbPath: string;
+  pdfDir: string;
+  dbSource: string;
+  pdfSource: string;
+  configPath: string;
+  configExists: boolean;
+  hint: string;
+}
+
 export interface AiProvider {
   id: string;
   name: string;

@@ -104,7 +104,7 @@ uv run dailypaper build
 - 读者评分、收藏、笔记、翻译缓存；
 - 个人邮箱、本机用户名路径或其他非公开信息。
 
-运行时数据库在 `runtime/radar.db`，由 `.gitignore` 排除。发布前建议运行仓库检查：
+默认运行时数据库在 `runtime/radar.db`（可由 `DAILYPAPER_DB_PATH` 或 `runtime/paths.json` 改到别处），`runtime/` 由 `.gitignore` 排除；PDF 目录与路径配置同理，均不进入版本控制。发布前建议运行仓库检查：
 
 ```powershell
 git status --short

@@ -63,6 +63,7 @@
 - 数据库访问使用 SQLAlchemy 2 ORM，禁止拼接 SQL 字符串；新查询写在 `src/dailypaper/db.py` 的 ORM 模型中，业务层通过 session 调用。
 - `content/papers.json` 是公开内容源；`uv run dailypaper build` 只校验并同步 ORM 数据库，不再写前端文件。
 - `runtime/radar.db` 是本地私有数据库，包含评分、收藏、笔记、译文和 API Key；不要把它当作公开测试夹具或提交进仓库。
+- 数据库与 PDF 目录的位置统一由 `src/dailypaper/paths.py` 解析（CLI `--db` > 环境变量 > `runtime/paths.json` > 默认值）；不要在模块里另拼默认路径，移动数据必须显式执行 `dailypaper migrate` 并保留回滚入口。
 - 不把敏感信息、API Key、读者数据库、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份提交到 Git。
 - 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。
 

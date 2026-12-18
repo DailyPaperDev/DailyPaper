@@ -23,7 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from sqlalchemy import func, select
 
-from dailypaper import aiproviders, pdf, pdfstore, store
+from dailypaper import aiproviders, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, CORS_ORIGINS
 from dailypaper.db import Paper, open_session
@@ -326,6 +326,14 @@ def create_app(db_path: Path) -> FastAPI:
         except OSError as exc:
             raise HTTPException(status_code=404, detail="本地 PDF 无法读取") from exc
         return path
+
+    @app.get("/api/paths")
+    def local_paths() -> dict[str, Any]:
+        return {
+            "ok": True,
+            **paths.describe(),
+            "hint": "路径由环境变量、runtime/paths.json 或默认位置决定；修改需显式执行 migrate 命令并重启服务",
+        }
 
     @app.get("/api/pdf/settings")
     def pdf_settings() -> dict[str, Any]:

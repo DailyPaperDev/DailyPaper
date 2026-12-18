@@ -16,12 +16,12 @@ import webbrowser
 from pathlib import Path
 from typing import Sequence
 
-from dailypaper import __version__, config, store
+from dailypaper import __version__, config, paths, store
 from dailypaper.content import build_content
 
 
 def _db_path(value: str | None) -> Path:
-    return Path(value).expanduser().resolve() if value else config.DEFAULT_DB_PATH
+    return paths.resolve_db_path(value)
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
@@ -112,6 +112,42 @@ def _cmd_collect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_migrate(args: argparse.Namespace) -> int:
+    from dailypaper.migration import MigrationError, plan, run_migration
+
+    try:
+        preview = plan(args.db_to, args.pdf_to, args.purge_old)
+    except MigrationError as exc:
+        print(f"migrate: {exc}", file=sys.stderr)
+        return 2
+    print("DailyPaper migrate · 迁移前确认", flush=True)
+    print(f"  源数据库：{preview['source']['dbPath']}")
+    print(f"  源 PDF 目录：{preview['source']['pdfDir']}")
+    if preview["target"]["dbPath"]:
+        print(f"  目标数据库：{preview['target']['dbPath']}")
+    if preview["target"]["pdfDir"]:
+        print(f"  目标 PDF 目录：{preview['target']['pdfDir']}")
+    impact = preview["impact"]
+    print(f"  影响范围：数据库 {impact['database']} 个、PDF {impact['pdfFiles']} 个（{impact['pdfBytes']} 字节）")
+    print(f"  原文件：{'迁移成功后显式清理（--purge-old）' if impact['purgeOld'] else '保留作为备份'}")
+    if preview["envOverrides"]["dbPath"] or preview["envOverrides"]["pdfDir"]:
+        print("  注意：环境变量优先级高于配置文件，需同步更新或取消后才能让新路径生效", file=sys.stderr)
+    try:
+        report = run_migration(args.db_to, args.pdf_to, purge_old=args.purge_old)
+    except MigrationError as exc:
+        print(f"migrate: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["db"]:
+        print(f"验证：数据库 {report['db']['tables']} 张关键表计数一致，papers={report['db']['counts']['papers']}")
+    if report["pdfs"]:
+        print(f"验证：PDF {report['pdfs']['files']} 个文件复制校验通过")
+    print(f"回滚：{report['rollback']}")
+    if report.get("warning"):
+        print(f"注意：{report['warning']}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dailypaper", description="DailyPaper local paper recommendation app")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -153,6 +189,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_collect.add_argument("--collected-date", default=None, help="pool collectedDate YYYY-MM-DD (default: today)")
     p_collect.add_argument("--limit", type=int, default=None, help="max candidates per source")
     p_collect.set_defaults(func=_cmd_collect)
+
+    p_migrate = sub.add_parser("migrate", help="explicitly migrate the database and/or PDF directory")
+    p_migrate.add_argument("--db-to", default=None, help="new SQLite database path")
+    p_migrate.add_argument("--pdf-to", default=None, help="new PDF download directory")
+    p_migrate.add_argument("--purge-old", action="store_true", help="remove source files after a verified migration")
+    p_migrate.set_defaults(func=_cmd_migrate)
     return parser
 
 

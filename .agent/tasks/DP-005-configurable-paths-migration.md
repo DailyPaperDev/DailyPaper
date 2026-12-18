@@ -1,10 +1,11 @@
 ---
 id: DP-005
 title: 支持配置数据库位置、论文下载位置与迁移
-status: in_progress
+status: done
 owner: workbuddy
 branch: task/DP-005-configurable-paths-migration
 claimed_at: 2026-12-18
+completed_at: 2026-12-18
 priority: P1
 area: backend/config storage migration
 created: 2026-12-18
@@ -58,3 +59,12 @@ dependencies: []
 - 迁移后是否保留旧文件备份、保留多久，以及是否提供 `--purge-old` 显式清理开关。
 - 是否支持跨磁盘迁移（复制 + 校验 + 切换），以及同磁盘迁移是否优先原子重命名。
 - PDF 下载功能（DP-003）尚未实现时，本任务可以先完成数据库路径部分，再在 DP-003 后补齐 PDF 目录迁移。
+
+## 实现与验证结果（2026-12-18）
+
+- 新增 `src/dailypaper/paths.py`：统一解析入口，`--db` 显式参数 > `DAILYPAPER_DB_PATH`/`DAILYPAPER_PDF_DIR` > `runtime/paths.json`（可用 `DAILYPAPER_PATHS_CONFIG` 改位置）> 默认 `runtime/radar.db` / `runtime/pdfs/`；`write_config` 原子写配置。`db.db_path_from(None)`、`cli._db_path`、`pdfstore.pdf_dir()`、`store.get_state()["db"]["path"]` 全部委托给它；`start.ps1` 读取同一配置并打印实际数据库路径。
+- 新增 `src/dailypaper/migration.py` 与 `dailypaper migrate --db-to/--pdf-to/--purge-old`：先 `plan()` 打印源/目标与影响范围；数据库用 `sqlite3` 在线备份（WAL-safe，显式关闭连接）写到 `.migrating` 临时文件，用 SQLAlchemy `inspect` + ORM 计数校验 9 张关键表，再 `os.replace` 原子切换；PDF 目录复制到 `<target>.migrating`，逐文件校验 `%PDF-` 头与 SHA-256，再原子重命名；全部成功后才写配置并给出回滚提示。目标冲突、源缺失、非 PDF、磁盘/中断失败都清理临时目标并保留源数据。
+- 设置页新增“本地数据位置”面板展示数据库、PDF 目录、来源与配置位置（`GET /api/paths`）；新增 `services/paths.ts` 与 `PathsResponse` 类型，未在页面直接写 API URL。
+- 验证：67 项 Python 测试全绿（新增 10 项，覆盖配置优先级、非法配置、迁移计划、WAL 数据库计数一致、目标冲突、PDF 复制校验、`--purge-old`、配置写入后应用仍能打开迁移后的 PDF、API 路径端点）；`npm run typecheck`、`npm run build` 通过；真实 CLI 冒烟：`--db <临时> build` + `migrate --db-to ... --pdf-to ...` 成功输出源/目标、9 张表计数、PDF 校验、配置与环境变量优先级警告，冒烟数据已清理，用户 `runtime/paths.json` 未被创建；设置页已在预览面板核对。
+- 修复：Windows 上 `sqlite3.Connection` 的 `with` 只提交事务不关闭句柄，导致 `os.replace` 报 WinError 32；改为显式 `close()` 并在校验后 `dispose_engine` 再切换。
+- 决策（对应待确认项）：设置页只展示路径，不提供直接修改；默认保留原文件备份，`--purge-old` 显式清理；同盘/跨盘都用复制 + 校验 + 切换（暂存目录放在目标父目录），不做静默重命名；DP-003 已先实现 PDF 下载目录，本任务把它纳入同一配置与迁移。

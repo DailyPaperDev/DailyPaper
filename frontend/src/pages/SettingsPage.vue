@@ -6,7 +6,8 @@ import { useContentStore } from "../stores/content";
 import { usePdfStore } from "../stores/pdf";
 import { useSettingsStore } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
-import type { AiProvider } from "../types/api";
+import { getLocalPathsApi } from "../services/paths";
+import type { AiProvider, PathsResponse } from "../types/api";
 
 const app = useAppStore();
 const content = useContentStore();
@@ -15,6 +16,7 @@ const ui = useUiStore();
 const collector = useCollectorStore();
 const pdf = usePdfStore();
 const showJournals = ref(false);
+const localPaths = ref<PathsResponse | null>(null);
 const editing = ref<AiProvider | null>(null);
 const form = ref({
   name: "",
@@ -32,6 +34,7 @@ onMounted(() => {
   collector.refresh();
   collector.refreshJournals();
   pdf.refresh();
+  void getLocalPathsApi().then((info) => { localPaths.value = info; });
 });
 
 function onAutoDownloadChange(event: Event): void {
@@ -205,6 +208,17 @@ async function submitProvider(): Promise<void> {
         自动下载开放获取 PDF
       </label>
       <p class="settings-status">本地目录只保存 PDF 文件，属于本机私有数据，不进入版本控制。</p>
+    </div>
+
+    <div class="settings-panel" id="paths-settings">
+      <h2 class="section-title">本地数据位置</h2>
+      <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "读取中…" }}</p>
+      <p class="settings-status" id="paths-pdf">PDF 目录：{{ localPaths?.pdfDir || "读取中…" }}</p>
+      <p class="settings-status">
+        来源：数据库 {{ localPaths?.dbSource || "-" }} · PDF {{ localPaths?.pdfSource || "-" }}；
+        配置文件 {{ localPaths?.configPath || "-" }}
+      </p>
+      <p class="settings-status">{{ localPaths?.hint || "修改路径需显式执行迁移命令并重启服务。" }}</p>
     </div>
 
     <div class="settings-panel">
