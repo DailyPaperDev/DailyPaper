@@ -1,11 +1,14 @@
 ---
 id: DP-002
 title: 前端支持更多 AI provider，并可修改 API endpoint
-status: pending
+status: in_progress
 priority: P1
 area: frontend/backend AI settings
 created: 2026-12-18
 dependencies: []
+owner: workbuddy
+branch: task/DP-002-ai-providers-endpoint
+claimed_at: 2026-12-18
 ---
 
 # DP-002 支持更多 AI provider 与可配置 API endpoint
