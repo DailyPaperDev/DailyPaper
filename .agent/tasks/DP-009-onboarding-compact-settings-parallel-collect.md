@@ -33,6 +33,7 @@ claimed_at: 2026-12-18
 4. 后端并行采集：来源之间并行、PubMed 分批并行，共享 HTTP 客户端线程安全限速；线程安全的进度跟踪器向 `/api/collect/status` 提供阶段、百分比、来源状态与消息。
 5. 前端采集进度条与轮询：在引导完成页、推荐页空状态与全局/设置页显示进度、当前阶段、来源失败；完成后刷新数据并生成推荐。
 6. 同步更新 README、`docs/architecture.md` 与 `.agent/tasks/README.md`。
+7. 采集源可靠性：Europe PMC 长查询按 ISSN 分批、PubMed 使用表单 POST 并支持 GET 回退，瞬时 408/425/429/5xx 与网络错误重试，避免 502/503 导致来源不可用。
 
 ## 验收标准
 
@@ -41,6 +42,7 @@ claimed_at: 2026-12-18
 - [x] 采集来源与 PubMed 分批并行执行，单来源失败隔离，重试幂等；状态 API 返回实时进度。
 - [x] 前端显示进度条与阶段文案，完成后刷新推荐；桌面与约 390px 移动宽度视觉正常。
 - [x] 既有路由、页面选择器、评分不跳动、隐藏、清空二次确认、翻译跳设置等行为不回归。
+- [x] 真实网络下 Europe PMC 与 PubMed 均能返回候选，单个来源的长查询/瞬时错误不会造成 502/503 失败。
 - [x] `uv run python -m unittest discover -s tests -v`、`npm run typecheck`、`npm run build` 通过。
 
 ## 待确认

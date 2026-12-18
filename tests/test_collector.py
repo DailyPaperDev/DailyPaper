@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,63 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(CollectorHTTPError):
             fetch_raw("file:///etc/passwd")
 
+    def test_post_form_encoding_and_retry_on_request_timeout(self) -> None:
+        attempts: list[dict[str, Any]] = []
+        sleeps: list[float] = []
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"ok": true}'
+
+        def transport(request: Any, timeout: int) -> Response:
+            attempts.append({
+                "method": request.get_method(),
+                "body": request.data,
+                "content_type": request.get_header("Content-type"),
+            })
+            if len(attempts) == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url, 408, "Request Timeout", hdrs=None, fp=None,
+                )
+            return Response()
+
+        result = fetch_json(
+            "https://example.org/api",
+            data={"query": "genome sequencing", "page": 1},
+            retries=1,
+            backoff=0.5,
+            transport=transport,
+            sleep=sleeps.append,
+        )
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0]["method"], "POST")
+        self.assertEqual(attempts[0]["body"], b"query=genome+sequencing&page=1")
+        self.assertEqual(attempts[0]["content_type"], "application/x-www-form-urlencoded")
+        self.assertEqual(sleeps, [0.5])
+
+    def test_post_json_and_text_use_form_body(self) -> None:
+        from dailypaper.collector.http import Fetcher
+
+        seen: list[tuple[str, bytes]] = []
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"ok": true}'
+
+        def transport(request: Any, timeout: int) -> Response:
+            seen.append((request.get_method(), request.data or b""))
+            return Response()
+
+        fetcher = Fetcher(transport=transport, rate_limit=0.0, sleep=lambda _: None)
+        self.assertEqual(fetcher.post_json("https://example.org/json", {"q": "a b"}), {"ok": True})
+        self.assertEqual(fetcher.post_text("https://example.org/text", {"id": "1,2"}), '{"ok": true}')
+        self.assertEqual([method for method, _ in seen], ["POST", "POST"])
+        self.assertEqual(seen[0][1], b"q=a+b")
+        self.assertEqual(seen[1][1], b"id=1%2C2")
+
 
 class ProviderTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -122,17 +180,76 @@ class ProviderTests(unittest.TestCase):
 
     def test_europepmc_maps_tracked_journals_and_tags(self) -> None:
         fetcher = FakeFetcher()
-        provider = EuropePmcProvider(self.config, fetcher)  # type: ignore[arg-type]
+        config = self.config.with_journals(["Nucleic Acids Research", "Nature Methods"])
+        provider = EuropePmcProvider(config, fetcher)  # type: ignore[arg-type]
         report = provider.collect(since="2026-12-01", until="2026-12-18", limit=25, collected_date="2026-12-18")
         self.assertEqual(report.requests, 1)
         self.assertEqual(report.raw_hits, 2)
         self.assertEqual(len(report.candidates), 2)
         first = report.candidates[0]
         self.assertEqual(first.journal, "Nucleic Acids Research")
-        self.assertEqual(first.journal_group, self.config.tracked_journals["Nucleic Acids Research"])
+        self.assertEqual(first.journal_group, config.tracked_journals["Nucleic Acids Research"])
         self.assertEqual(first.doi, "10.1093/nar/gkag9001")
         self.assertIn("长读长", first.tags)
 
+    def test_europepmc_partitions_long_query_into_bounded_urls(self) -> None:
+        class UrlRecordingFetcher(FakeFetcher):
+            def json(self, url: str) -> Any:
+                if len(url) > EuropePmcProvider.max_single_query_url:
+                    raise CollectorHTTPError("long URL rejected")
+                return super().json(url)
+
+        fetcher = UrlRecordingFetcher()
+        provider = EuropePmcProvider(self.config, fetcher)  # type: ignore[arg-type]
+        report = provider.collect(since="2026-12-01", until="2026-12-18", limit=25, collected_date="2026-12-18")
+        self.assertTrue(report.ok)
+        self.assertGreater(report.requests, 1)
+        self.assertEqual(len(report.candidates), 2)  # identical fixtures deduped across chunks
+        self.assertTrue(fetcher.urls)
+        self.assertTrue(all(len(url) <= EuropePmcProvider.max_single_query_url for url in fetcher.urls))
+
+    def test_pubmed_uses_post_when_available_and_sends_tool(self) -> None:
+        calls: list[tuple[str, str, dict[str, Any]]] = []
+
+        class PostFetcher(FakeFetcher):
+            def post_json(self, url: str, data: dict[str, Any]) -> Any:
+                calls.append(("json", url, dict(data)))
+                if "esearch" in url:
+                    return {"esearchresult": {"idlist": ["40123456"]}}
+                raise AssertionError(url)
+
+            def post_text(self, url: str, data: dict[str, Any]) -> str:
+                calls.append(("text", url, dict(data)))
+                return self.pubmed_xml
+
+            def json(self, url: str) -> Any:  # pragma: no cover - must not be called
+                raise AssertionError("GET json should not be used when POST is available")
+
+            def text(self, url: str) -> str:  # pragma: no cover - must not be used
+                raise AssertionError("GET text should not be used when POST is available")
+
+        fetcher = PostFetcher()
+        provider = PubMedProvider(self.config, fetcher)  # type: ignore[arg-type]
+        report = provider.collect(since="2026-12-01", until="2026-12-18", limit=25, collected_date="2026-12-18")
+        self.assertTrue(report.ok)
+        self.assertEqual([kind for kind, _, _ in calls], ["json", "text"])
+        self.assertTrue(all(data.get("tool") == "DailyPaper" for _, _, data in calls))
+        self.assertEqual(calls[1][2]["id"], "40123456")
+
+    def test_pubmed_falls_back_to_get_after_post_http_error(self) -> None:
+        class PostFailingFetcher(FakeFetcher):
+            def post_json(self, url: str, data: dict[str, Any]) -> Any:
+                raise CollectorHTTPError("HTTP 502（重试 2 次后失败）")
+
+            def post_text(self, url: str, data: dict[str, Any]) -> str:
+                raise CollectorHTTPError("HTTP 502（重试 2 次后失败）")
+
+        fetcher = PostFailingFetcher()
+        provider = PubMedProvider(self.config, fetcher)  # type: ignore[arg-type]
+        report = provider.collect(since="2026-12-01", until="2026-12-18", limit=25, collected_date="2026-12-18")
+        self.assertTrue(report.ok)
+        self.assertEqual(report.requests, 2)
+        self.assertEqual(len(report.candidates), 1)
     def test_pubmed_parses_markup_title_and_doi_fallback(self) -> None:
         fetcher = FakeFetcher()
         provider = PubMedProvider(self.config, fetcher)  # type: ignore[arg-type]
@@ -176,7 +293,8 @@ class ProviderTests(unittest.TestCase):
                 raise AssertionError("not used")
 
         fetcher = PagingFetcher()
-        provider = EuropePmcProvider(self.config, fetcher)  # type: ignore[arg-type]
+        config = self.config.with_journals(["Nucleic Acids Research"])
+        provider = EuropePmcProvider(config, fetcher)  # type: ignore[arg-type]
         report = provider.collect(since="2026-12-01", until="2026-12-18", limit=3, collected_date="2026-12-18")
         self.assertEqual(report.requests, 2)
         self.assertEqual(len(report.candidates), 2)

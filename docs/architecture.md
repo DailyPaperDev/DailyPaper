@@ -36,7 +36,7 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 | `pdf.py`, `pdfstore.py` | Open-access lookup, validated PDF download, local file metadata and serving |
 | `collector/config.py` | Bundled collection defaults and first-run local copy |
 | `collector/normalize.py` | DOI/title/date normalization and stable deduplication keys |
-| `collector/providers.py` | Europe PMC and PubMed public-source adapters |
+| `collector/providers.py` | Europe PMC (bounded partitioned queries) and PubMed (form POST/GET fallback) adapters |
 | `collector/state.py` | Local run state, selected journals and temporary candidate report |
 | `collector/service.py` | Parallel collection orchestration and transactional paper/run/journal inserts |
 | `collector/progress.py` | Thread-safe overall/source progress snapshots |
@@ -49,7 +49,7 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 
 `dailypaper serve` initializes all ORM tables and inserts default application metadata if absent. Existing records are left intact. The UI can request collection immediately without an AI provider. Fresh installations see an onboarding flow that covers the data directory, journals and optional AI provider/key; completion is stored in the local database `meta` table. Empty installations may switch to a new data directory from onboarding (`POST /api/setup/data-dir`), which initializes an empty target and updates `paths.json`; installations with papers or reader data are refused and must use `dailypaper migrate`.
 
-Collection runs Europe PMC and PubMed concurrently and fetches multi-batch PubMed details in parallel. A shared `Fetcher` serializes rate-limited request starts safely across threads. Providers normalize and validate candidates; results are de-duplicated against database papers and local seen keys, then inserted with journal/run metadata in one transaction. Retry does not add a candidate already present by normalized DOI or title. A provider failure is reported independently and does not discard results from other sources. `CollectionProgress` records stage, percentage and per-source messages; `/api/collect/status` exposes it so the frontend can render a live progress bar.
+Collection runs Europe PMC and PubMed concurrently and fetches multi-batch PubMed details in parallel. A shared `Fetcher` serializes rate-limited request starts safely across threads, retries transient HTTP 408/425/429/5xx and network errors, and supports form-encoded POST bodies. Europe PMC splits long ISSN queries into bounded partitions (kept below edge-proxy URL limits) and fetches them concurrently; PubMed E-utilities uses form POST with a GET fallback on HTTP errors so long queries do not trigger 502/414 failures. Providers normalize and validate candidates; results are de-duplicated against database papers and local seen keys, then inserted with journal/run metadata in one transaction. Retry does not add a candidate already present by normalized DOI or title. A provider failure is reported independently and does not discard results from other sources. `CollectionProgress` records stage, percentage and per-source messages; `/api/collect/status` exposes it so the frontend can render a live progress bar.
 
 `config/collector.json` contains public defaults such as queries, journals, date window, limits and schedule. On first `serve`, it is copied to `<data-dir>/config/collector.json`; that user-local copy can be customized. Collection state and journal selections are stored under the local data directory, not in the repository.
 
