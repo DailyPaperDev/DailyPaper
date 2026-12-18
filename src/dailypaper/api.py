@@ -17,13 +17,13 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from sqlalchemy import func, select
 
-from dailypaper import aiproviders, pdf, store
+from dailypaper import aiproviders, pdf, pdfstore, store
 from dailypaper.ai import TranslationError, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CONTENT_PATH, CORS_ORIGINS
 from dailypaper.db import Paper, open_session
@@ -80,6 +80,14 @@ class CollectIn(BaseModel):
 
 class JournalsIn(BaseModel):
     journals: list[str]
+
+
+class PdfSettingsIn(BaseModel):
+    autoDownload: bool
+
+
+class PdfDownloadIn(BaseModel):
+    url: str | None = None
 
 
 def _clean_paper_id(value: str) -> str:
@@ -246,6 +254,16 @@ def create_app(db_path: Path) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **state}
 
+    def _auto_download(paper_id: str, pdf_url: str | None) -> str | None:
+        """Best-effort local PDF download; never fails the OA lookup itself."""
+        if not pdf_url or not pdfstore.auto_download_enabled(db_path):
+            return None
+        try:
+            pdfstore.ensure_download(paper_id, pdf_url, db_path)
+        except pdfstore.PdfDownloadError as exc:
+            return exc.message
+        return None
+
     @app.post("/api/favorites/pdf")
     def favorite_pdf(payload: PaperIdIn) -> dict[str, Any]:
         paper_id = _clean_paper_id(payload.paperId)
@@ -260,23 +278,96 @@ def create_app(db_path: Path) -> FastAPI:
                 else "已找到开放获取全文" if info["oaUrl"]
                 else "未找到开放获取 PDF"
             )
+            download_error = _auto_download(paper_id, info["pdfUrl"])
             return {
                 "ok": True, "found": found, "cached": True, "pdfUrl": info["pdfUrl"],
                 "oaUrl": info["oaUrl"], "message": message,
+                "downloadError": download_error, **store.get_state(db_path),
             }
         result = pdf.lookup_open_access(info["doi"])
         if not result.get("ok"):
             raise HTTPException(status_code=503, detail=result.get("error") or "开放获取服务暂时不可用，请稍后重试")
         pdf_url = result.get("pdfUrl") if isinstance(result.get("pdfUrl"), str) else None
         oa_url = result.get("oaUrl") if isinstance(result.get("oaUrl"), str) else None
-        state = store.set_pdf_cache(paper_id, pdf_url, oa_url, db_path)
+        store.set_pdf_cache(paper_id, pdf_url, oa_url, db_path)
         found = bool(pdf_url or oa_url)
         message = (
             "已找到 PDF" if pdf_url
             else "已找到开放获取全文" if oa_url
             else "未找到开放获取 PDF"
         )
-        return {"ok": True, "found": found, "cached": False, "pdfUrl": pdf_url, "oaUrl": oa_url, "message": message, **state}
+        download_error = _auto_download(paper_id, pdf_url)
+        return {
+            "ok": True, "found": found, "cached": False, "pdfUrl": pdf_url,
+            "oaUrl": oa_url, "message": message, "downloadError": download_error,
+            **store.get_state(db_path),
+        }
+
+    # ---------- 本地开放获取 PDF ----------
+    def _pdf_file_or_error(paper_id: str) -> Path:
+        info = pdfstore.local_pdf_for(paper_id, db_path)
+        if info is None:
+            raise HTTPException(status_code=404, detail="本地还没有这篇论文的 PDF")
+        try:
+            path = pdfstore.resolve_pdf_path(info["fileName"])
+        except pdfstore.PdfDownloadError as exc:
+            raise HTTPException(status_code=400, detail=exc.message) from exc
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="本地 PDF 文件不存在")
+        try:
+            with path.open("rb") as handle:
+                if handle.read(5) != b"%PDF-":
+                    raise HTTPException(status_code=415, detail="本地文件不是有效 PDF")
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="本地 PDF 无法读取") from exc
+        return path
+
+    @app.get("/api/pdf/settings")
+    def pdf_settings() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "autoDownload": pdfstore.auto_download_enabled(db_path),
+            "dir": str(pdfstore.pdf_dir()),
+        }
+
+    @app.post("/api/pdf/settings")
+    def pdf_settings_save(payload: PdfSettingsIn) -> dict[str, Any]:
+        enabled = pdfstore.set_auto_download(payload.autoDownload, db_path)
+        return {"ok": True, "autoDownload": enabled, "dir": str(pdfstore.pdf_dir())}
+
+    @app.get("/api/papers/{paper_id}/pdf")
+    def local_pdf_file(paper_id: str) -> FileResponse:
+        path = _pdf_file_or_error(_clean_paper_id(paper_id))
+        return FileResponse(
+            path,
+            media_type="application/pdf",
+            filename=path.name,
+            content_disposition_type="inline",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.head("/api/papers/{paper_id}/pdf")
+    def local_pdf_head(paper_id: str) -> Response:
+        _pdf_file_or_error(_clean_paper_id(paper_id))
+        return Response(status_code=200, media_type="application/pdf")
+
+    @app.post("/api/papers/{paper_id}/pdf/download")
+    def local_pdf_download(paper_id: str, payload: PdfDownloadIn | None = None) -> dict[str, Any]:
+        paper_id = _clean_paper_id(paper_id)
+        with open_session(db_path) as session:
+            paper = session.get(Paper, paper_id)
+            if paper is None:
+                raise HTTPException(status_code=404, detail="论文不存在")
+            url = (payload.url if payload and payload.url else None) or paper.pdf_url
+        if not url:
+            raise HTTPException(status_code=400, detail="尚未找到开放获取 PDF，请先在收藏夹查找")
+        if not pdfstore.is_safe_url(url):
+            raise HTTPException(status_code=400, detail="仅支持 http/https 的开放获取链接")
+        try:
+            result = pdfstore.ensure_download(paper_id, url, db_path)
+        except pdfstore.PdfDownloadError as exc:
+            raise HTTPException(status_code=502, detail=exc.message) from None
+        return {"ok": True, **result, **store.get_state(db_path)}
 
     # ---------- AI：provider 配置与按需翻译 ----------
     def _provider_error(exc: aiproviders.ProviderError) -> HTTPException:

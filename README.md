@@ -19,7 +19,7 @@ DailyPaper 是一个本地运行的每日论文推荐与阅读跟踪应用，面
 - **按天查看**：通过日期下拉切换 2026-12-16、2026-12-17、2026-12-18 等采集日；缺少快照的日期首次查看时自动生成。
 - **完成态自动展开**：当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”；两组不重复，合起来覆盖全部非“不感兴趣”论文。
 - **偏好与隐藏**：1–5 档评分、1 档隐藏、可临时显示隐藏论文；评分后当前卡片原地更新，不重排、不跳动。
-- **收藏夹与阅读工具**：收藏、笔记、开放获取 PDF/全文查找、AI 解读提示词、Markdown 导出。
+- **收藏夹与阅读工具**：收藏、笔记、开放获取 PDF/全文查找与本地下载、应用内 PDF 查看器、AI 解读提示词、Markdown 导出。
 - **按需摘要翻译**：只有点击“中文”才把当前摘要发给当前启用的 provider；未点击不翻译，译文缓存到本地 SQLite。
 - **多 AI provider**：设置页可新增/编辑/删除 provider，修改 Base URL、模型与 API Key，切换默认或测试连接；支持 OpenAI-compatible（含 OpenCode Go）、Anthropic、Gemini。旧单 Key 配置升级后自动生成默认 provider，原有 Key/Base URL/模型不丢失；任何接口都不返回明文 Key。
 - **内容与读者数据分离**：`content/papers.json` 是可公开的编辑内容；`runtime/radar.db` 是本地私有数据库，不进入版本控制。
@@ -58,6 +58,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1
 | `VITE_API_PROXY_TARGET` | Vite 开发/预览代理的后端地址，默认 `http://127.0.0.1:8765` |
 | `VITE_API_BASE_URL` | 前端直接请求 API 的基地址（跨域部署时设置）；默认空，即同源 `/api` |
 | `DAILYPAPER_CORS_ORIGINS` | 后端允许的 CORS 来源，逗号分隔；默认包含本地 5173/4173 |
+| `DAILYPAPER_PDF_DIR` | 本地 PDF 下载目录，默认 `runtime/pdfs/`（DP-005 起统一由路径配置管理） |
 
 ### 前端构建
 
@@ -94,6 +95,15 @@ uv run dailypaper collect --source pubmed --since 2026-12-01
 
 相关 API：`GET /api/collect/status`、`POST /api/collect/run`、`GET /api/collect/history`、`GET/POST /api/collect/journals`。
 
+### 开放获取 PDF（DP-003）
+
+`pdf.py` 查到开放获取 PDF 后，`pdfstore.py` 会把合法 PDF 下载到被忽略的 `runtime/pdfs/`：只接受 http(s) URL，限制大小（30 MB）、超时（12 s）与重定向（3 次且每次重新校验目标），校验 `Content-Type` 与 `%PDF-` 文件头，先写临时文件再原子替换。文件名是论文 id 的哈希，元数据（相对文件名、来源 URL、时间、大小、状态）存在 `local_pdfs` 表，不记录绝对路径。
+
+- 设置页“开放获取 PDF”面板提供“自动下载开放获取 PDF”开关（默认开启）与当前目录展示；收藏工具可手动“下载到本地 / 重试”，失败不写永久否定缓存，也不破坏已有本地文件。
+- 卡片与收藏工具在有本地文件时显示“打开 PDF / 打开本地 PDF”，以覆盖层查看器在应用内打开（支持返回、新窗口打开、下载、加载失败提示），关闭后回到原列表且不改变排序；没有本地文件时回退到原来的开放获取链接。
+- 状态通过 `/api/data` 的 `localPdfs` 返回；重复触发不会重复下载。相关 API：`GET/POST /api/pdf/settings`、`POST /api/papers/{id}/pdf/download`、`GET|HEAD /api/papers/{id}/pdf`。
+- PDF 文件、临时 `.part` 和测试夹具都不进入版本控制。
+
 ## 项目结构
 
 ```text
@@ -108,6 +118,7 @@ DailyPaper/
 │  ├─ ai.py              按需摘要翻译（多 provider 适配器、错误分类）
 │  ├─ aiproviders.py     本地 provider 配置：CRUD、旧 Key 迁移、掩码、URL 校验
 │  ├─ pdf.py             开放获取 PDF/全文查找
+│  ├─ pdfstore.py        本地 PDF 下载、校验、原子落盘与元数据
 │  ├─ collector/         公开文献采集：providers/normalize/http/state/scheduler/service
 │  └─ cli.py             `dailypaper` 命令入口（含 collect）
 ├─ config/
@@ -117,8 +128,8 @@ DailyPaper/
 │  │  ├─ App.vue         根布局与 RouterView 拼装
 │  │  ├─ main.ts         应用、Pinia、Router 启动入口
 │  │  ├─ pages/          路由页面（薄层，只负责组合组件与生命周期）
-│  │  ├─ components/     复用 UI：AppTabs、ToastHost、PaperCard、FavoriteTools、ArchiveControls
-│  │  ├─ stores/         Pinia 状态：app/content/recommendation/archive/preferences/favorites/reading/settings/ui
+│  │  ├─ components/     复用 UI：AppTabs、ToastHost、PaperCard、FavoriteTools、PdfViewer、ArchiveControls
+│  │  ├─ stores/         Pinia 状态：app/content/recommendation/archive/preferences/favorites/reading/settings/collector/pdf/ui
 │  │  ├─ services/       HTTP 与各领域 API 操作函数
 │  │  ├─ domain/         类型化纯逻辑：格式化、排序、搜索、提示词、签名
 │  │  ├─ router/         vue-router 路由与页面映射
@@ -146,7 +157,8 @@ DailyPaper/
 ## 数据与隐私
 
 - **不要提交 `runtime/`、`.venv/`、`node_modules/`、`dist/`、日志、数据库或备份**：它们已被 `.gitignore` 排除。
-- `runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的各 provider API Key。
+- `runtime/radar.db` 包含读者评分、收藏、笔记、摘要译文，以及通过设置页写入的各 provider API Key；`runtime/pdfs/` 保存本机下载的开放获取 PDF，同样属于私有数据。
+- 本地 PDF 只来自 http(s) 开放获取链接，下载前校验响应类型与 `%PDF-` 文件头；数据库只保存相对安全文件名，不保存机器绝对路径。
 - API Key 只保存在本地 SQLite 的 `ai_providers` 表（旧 `app_settings` 条目仅用于兼容镜像），通过设置页输入；接口只返回尾号掩码，不写入源码、内容 JSON 或日志。旧单 Key 会自动迁移为默认 provider。
 - 翻译是显式点击触发的按需操作，不会预先批量上传摘要。
 - `content/papers.json` 只包含公开论文元数据、摘要、方法/贡献与资源链接，不含读者评分或密钥。

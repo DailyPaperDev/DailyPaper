@@ -2,10 +2,13 @@
 import { onMounted } from "vue";
 import AppTabs from "./components/layout/AppTabs.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
+import PdfViewer from "./components/paper/PdfViewer.vue";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useAppStore } from "./stores/app";
+import { useUiStore } from "./stores/ui";
 
 const app = useAppStore();
+const ui = useUiStore();
 useDocumentTitle();
 onMounted(() => app.init());
 
@@ -29,6 +32,7 @@ function reload(): void {
       <router-view />
     </main>
     <ToastHost />
+    <PdfViewer v-if="ui.pdfViewerId" />
   </template>
   <div v-else class="page-width" style="padding:40px 0;color:#727a75;font-size:14px;">正在连接本地 SQLite 数据库…</div>
 </template>

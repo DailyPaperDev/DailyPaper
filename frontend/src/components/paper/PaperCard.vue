@@ -8,6 +8,7 @@ import {
 } from "../../domain";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
+import { usePdfStore } from "../../stores/pdf";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useReadingStore } from "../../stores/reading";
 import type { Paper } from "../../types/api";
@@ -24,6 +25,7 @@ const props = withDefaults(defineProps<{
 
 const content = useContentStore();
 const favorites = useFavoritesStore();
+const pdf = usePdfStore();
 const preferences = usePreferencesStore();
 const reading = useReadingStore();
 
@@ -33,6 +35,8 @@ const labels = computed(() => content.feedback?.ratingsLabels || {});
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
 const tags = computed(() => (props.paper.tags || []).slice(0, 4));
 const links = computed(() => props.paper.links || []);
+const localPdf = computed(() => pdf.localPdf(props.paper.id));
+const remotePdfUrl = computed(() => props.paper.pdfUrl || props.paper.oaUrl || "");
 const fit = computed(() => {
   if (!content.data) return null;
   return computeFit(props.paper, currentRating.value, {
@@ -117,6 +121,21 @@ function ratingTitle(level: number): string {
         <template v-for="(link, index) in links" :key="index">
           <a :href="link.url" target="_blank" rel="noopener noreferrer" v-html="highlightText(link.label, tokens)"></a>
         </template>
+        <button
+          v-if="localPdf"
+          type="button"
+          class="text-btn"
+          data-action="open-local-pdf"
+          :data-paper-id="paper.id"
+          @click="pdf.open(paper.id)"
+        >打开 PDF</button>
+        <a
+          v-else-if="remotePdfUrl"
+          class="pdf-link"
+          :href="remotePdfUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >开放获取 PDF ↗</a>
         <span class="doi-link">DOI：<a :href="doiUrl" target="_blank" rel="noopener noreferrer" v-html="highlightText(paper.doi, tokens)"></a></span>
       </div>
       <div v-if="tags.length" class="entry-tags">

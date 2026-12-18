@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useAppStore } from "../stores/app";
 import { useCollectorStore } from "../stores/collector";
 import { useContentStore } from "../stores/content";
+import { usePdfStore } from "../stores/pdf";
 import { useSettingsStore } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
 import type { AiProvider } from "../types/api";
@@ -12,6 +13,7 @@ const content = useContentStore();
 const settings = useSettingsStore();
 const ui = useUiStore();
 const collector = useCollectorStore();
+const pdf = usePdfStore();
 const showJournals = ref(false);
 const editing = ref<AiProvider | null>(null);
 const form = ref({
@@ -29,7 +31,13 @@ onMounted(() => {
   settings.refresh();
   collector.refresh();
   collector.refreshJournals();
+  pdf.refresh();
 });
+
+function onAutoDownloadChange(event: Event): void {
+  const target = event.target as HTMLInputElement;
+  void pdf.setAutoDownload(target.checked);
+}
 
 function startCreate(): void {
   editing.value = null;
@@ -179,6 +187,24 @@ async function submitProvider(): Promise<void> {
           <button type="button" class="primary-btn" id="save-journals-btn" @click="collector.saveJournals()">保存期刊</button>
         </div>
       </div>
+    </div>
+
+    <div class="settings-panel" id="pdf-settings">
+      <h2 class="section-title">开放获取 PDF</h2>
+      <p class="settings-status" id="pdf-settings-status">{{ pdf.statusText }}</p>
+      <p class="settings-status">
+        查找到开放获取 PDF 后自动下载到本地私有目录，可在论文卡片中直接打开；没有本地文件时回退到开放获取链接。
+      </p>
+      <label class="provider-check">
+        <input
+          id="pdf-auto-download"
+          type="checkbox"
+          :checked="pdf.autoDownload"
+          @change="onAutoDownloadChange"
+        >
+        自动下载开放获取 PDF
+      </label>
+      <p class="settings-status">本地目录只保存 PDF 文件，属于本机私有数据，不进入版本控制。</p>
     </div>
 
     <div class="settings-panel">

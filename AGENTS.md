@@ -22,6 +22,7 @@
 - 日期切换会确保对应日期的每日推荐快照存在；切换日期、重新进入页面、修改筛选条件时允许重建排序快照。
 - 摘要翻译只在点击“中文”时按需触发；未配置 API Key 时跳转设置页，保存 Key 后继续待翻译的摘要。
 - 收藏夹的 PDF 查找、解读提示词复制、笔记保存、Markdown 导出行为保持不变。
+- 本地 PDF 查看器是 `App.vue` 中的覆盖层（由 `ui.pdfViewerId` 控制），不新增路由、不改变页签；关闭后回到原列表，不因下载或打开 PDF 而重排或跳动。无本地 PDF 时仍回退到开放获取链接。
 
 ## 2. 前端结构与组件粒度
 
@@ -38,12 +39,13 @@
 | `src/router/` | 路由表与导航 |
 | `src/composables/` | 可复用组合式函数 |
 
-当前 `components/` 只保留五个组件：
+当前 `components/` 只保留六个组件：
 
 - `layout/AppTabs.vue`
 - `layout/ToastHost.vue`
 - `paper/PaperCard.vue`
 - `paper/FavoriteTools.vue`
+- `paper/PdfViewer.vue`
 - `archive/ArchiveControls.vue`
 
 **不要重新拆成大量微组件。** 页面专属的标题、空状态、统计块、按钮、设置表单直接写在对应 `pages` 中；只有跨页面复用或自身构成完整 UI 单元时才新增组件。也不要反过来把完整页面做成一个巨大的 `view` 文件。

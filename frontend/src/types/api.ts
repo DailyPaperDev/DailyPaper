@@ -120,6 +120,16 @@ export interface PoolInfo {
   favorites: number;
 }
 
+export interface LocalPdf {
+  paperId: string;
+  fileName: string;
+  sourceUrl: string;
+  downloadedAt: string;
+  sizeBytes: number;
+  status: string;
+  error?: string;
+}
+
 export interface DbInfo {
   path: string;
   engine: string;
@@ -141,6 +151,7 @@ export interface AppData {
   dailyRecommendations: DailyRecommendation[];
   favorites: Favorite[];
   aiConfigured: boolean;
+  localPdfs: Record<string, LocalPdf>;
   pool: PoolInfo;
   db: DbInfo;
 }
@@ -156,6 +167,14 @@ export interface StateResponse extends AppData {
   cached?: boolean;
   pdfUrl?: string | null;
   oaUrl?: string | null;
+  downloadError?: string | null;
+  localPdf?: LocalPdf;
+}
+
+export interface PdfSettingsResponse {
+  ok: boolean;
+  autoDownload: boolean;
+  dir: string;
 }
 
 export interface AiProvider {

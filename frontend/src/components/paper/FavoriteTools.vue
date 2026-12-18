@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useFavoritesStore } from "../../stores/favorites";
+import { usePdfStore } from "../../stores/pdf";
 import type { Favorite, Paper } from "../../types/api";
 
 const props = defineProps<{ paper: Paper; favorite: Favorite }>();
 const favorites = useFavoritesStore();
+const pdf = usePdfStore();
 const noteDraft = ref(props.favorite.note || "");
 const noteId = computed(() => `favorite-note-${props.paper.id.replace(/[^a-zA-Z0-9_-]/g, "")}`);
 const loadingPdf = computed(() => favorites.pdfLoadingIds.has(props.paper.id));
+const downloadingPdf = computed(() => pdf.downloadingIds.has(props.paper.id));
+const localPdf = computed(() => pdf.localPdf(props.paper.id));
 
 watch(() => props.favorite.note, (note) => {
   if ((note || "") !== noteDraft.value) noteDraft.value = note || "";
@@ -18,14 +22,31 @@ watch(() => props.favorite.note, (note) => {
   <div class="favorite-tools">
     <div class="favorite-tool-row">
       <button
-        v-if="loadingPdf"
+        v-if="loadingPdf || downloadingPdf"
         type="button"
         class="text-btn"
         data-action="lookup-pdf"
         :data-paper-id="paper.id"
         disabled
-      >查找中…</button>
-      <a v-else-if="paper.pdfUrl" class="pdf-link" :href="paper.pdfUrl" target="_blank" rel="noopener noreferrer">打开 PDF ↗</a>
+      >{{ downloadingPdf ? "下载中…" : "查找中…" }}</button>
+      <button
+        v-else-if="localPdf"
+        type="button"
+        class="text-btn"
+        data-action="open-local-pdf"
+        :data-paper-id="paper.id"
+        @click="pdf.open(paper.id)"
+      >打开本地 PDF</button>
+      <template v-else-if="paper.pdfUrl">
+        <a class="pdf-link" :href="paper.pdfUrl" target="_blank" rel="noopener noreferrer">开放获取 PDF ↗</a>
+        <button
+          type="button"
+          class="text-btn"
+          data-action="download-local-pdf"
+          :data-paper-id="paper.id"
+          @click="pdf.download(paper.id)"
+        >下载到本地</button>
+      </template>
       <a v-else-if="paper.oaUrl" class="pdf-link" :href="paper.oaUrl" target="_blank" rel="noopener noreferrer">开放获取全文 ↗</a>
       <span v-else-if="paper.pdfCheckedAt" class="pdf-missing">未找到开放获取 PDF</span>
       <button

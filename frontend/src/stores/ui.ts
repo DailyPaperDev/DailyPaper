@@ -6,6 +6,7 @@ export const useUiStore = defineStore("ui", () => {
   const toast = reactive<ToastState>({ message: "", isError: false, visible: false });
   const showHidden = ref(false);
   const currentPage = ref("recommend");
+  const pdfViewerId = ref<string | null>(null);
   let toastTimer: number | undefined;
 
   function showToast(message: string, isError = false): void {
@@ -18,5 +19,13 @@ export const useUiStore = defineStore("ui", () => {
     }, 2600);
   }
 
-  return { toast, showHidden, currentPage, showToast };
+  function openPdfViewer(paperId: string): void {
+    pdfViewerId.value = paperId;
+  }
+
+  function closePdfViewer(): void {
+    pdfViewerId.value = null;
+  }
+
+  return { toast, showHidden, currentPage, pdfViewerId, showToast, openPdfViewer, closePdfViewer };
 });

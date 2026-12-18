@@ -123,6 +123,21 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class LocalPdf(Base):
+    """Metadata for locally cached open-access PDFs (relative file name only)."""
+
+    __tablename__ = "local_pdfs"
+
+    paper_id: Mapped[str] = mapped_column(Text, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True)
+    file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    downloaded_at: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="ready")
+    error: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (CheckConstraint("status IN ('ready', 'failed')"),)
+
+
 class AiProvider(Base):
     """A locally configured AI provider (API key stored only in this private DB)."""
 

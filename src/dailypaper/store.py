@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import delete, select
 
+from dailypaper import pdfstore
 from dailypaper.config import AI_BASE_URL, AI_MODEL, DEFAULT_DB_PATH
 from dailypaper.db import (
     AppSetting,
@@ -95,6 +96,7 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
             "dailyRecommendations": daily_recommendations,
             "favorites": favorites,
             "aiConfigured": ai_configured,
+            "localPdfs": pdfstore.local_pdfs_state(db_path),
             "pool": {
                 "total": len(papers),
                 "daily": sum(1 for paper in papers if not paper.get("poolOnly")),

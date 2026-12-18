@@ -32,6 +32,7 @@ content/papers.json
 | `ai.py` | pydantic-ai 按需翻译：OpenAI-compatible / Anthropic / Gemini 适配器、错误分类（key/model/connection/rate），不泄露 Key |
 | `aiproviders.py` | 本地 provider 配置：ORM CRUD、旧 `opencode_go_api_key` 迁移、掩码、http(s) URL 校验、默认切换与删除回退、旧行镜像 |
 | `pdf.py` | OpenAlex / Unpaywall 的开放获取 PDF 查询 |
+| `pdfstore.py` | 本地 PDF 下载服务：URL/重定向安全校验、大小/超时/并发限制、PDF 头校验、临时文件原子替换、`local_pdfs` 元数据与自动下载开关 |
 | `collector/` | 公开文献采集：`config`（公开配置）、`normalize`（DOI/标题/日期规范化与去重键）、`http`（超时/重试/限流、可注入 transport）、`providers`（Europe PMC / PubMed）、`state`（runtime 暂存与状态）、`scheduler`（FastAPI 生命周期后台定时任务 + 手动触发）、`service`（编排、去重、校验后 apply） |
 | `cli.py` | `dailypaper` 命令：`build`、`serve`、`status`、`hints`、`set-feedback`、`clear-feedback`、`collect` |
 
@@ -40,6 +41,12 @@ content/papers.json
 `config/collector.json`（公开检索词、期刊+ISSN、窗口、定时）→ `collector.service` 按来源采集 → `normalize` 标准化并过滤（缺 DOI / 摘要过短 / 期刊不在清单 / `published` 晚于最新 run 均丢弃）→ 按规范化 DOI + 标题对 `content/papers.json`、`runtime/collector-state.json` 与本次批次去重 → 暂存 `runtime/collector/latest.json` → `--apply` 时把选定期刊补进 `journals` 名单后经 `content.validate` 校验，再把 `poolOnly` 候选追加进 `pool`。全过程不写读者数据库；单来源失败隔离并记录在报告 `sources[].error`。
 
 期刊筛选前端存 `runtime/collector-journals.json`（私有）；未配置时采集全部期刊。定时任务由 `create_app` 的 lifespan 启停，默认每天 06:00（Asia/Shanghai），与手动触发共用 `CollectorManager` 的线程锁，同一时刻只跑一个采集。
+
+### 本地开放获取 PDF 数据流
+
+`pdf.lookup_open_access(doi)` → 缓存 `Paper.pdf_url/oa_url/pdf_checked_at` → 若 `pdf_auto_download` 开启，`pdfstore.ensure_download` 以论文 id 为粒度加锁，存在有效本地文件则直接返回；否则校验 URL（http(s)、拒绝凭据与本地/私有地址）后流式下载，经 `LimitedRedirectHandler` 最多 3 次重定向并逐次校验，检查 `Content-Type` 与 `%PDF-` 文件头，限制 30 MB / 12 s，写入 `runtime/pdfs/` 下临时 `.part` 再 `os.replace` 原子落盘，最后 upsert `local_pdfs`。失败只记录可重试的 `failed` 状态，不删除已有文件、不改 OA 否定缓存。
+
+`store.get_state` 通过 `pdfstore.local_pdfs_state` 把仍存在且为 `ready` 的文件以 `localPdfs` 映射返回（无绝对路径），前端 `usePdfStore` 与 `PaperCard` / `FavoriteTools` 据此显示应用内查看器入口；`PdfViewer` 是 `App.vue` 中的覆盖层，由 `ui.pdfViewerId` 控制，不新增路由、不改页签、不触发列表重排。
 
 ### 数据库访问约束
 
@@ -60,7 +67,8 @@ content/papers.json
 | `daily_recommendations` / `DailyRecommendation` | 每个采集日一条推荐快照：池大小、目标数、推荐 id 顺序 JSON |
 | `favorites` / `Favorite` | 收藏、文件夹、笔记与时间 |
 | `ai_providers` / `AiProvider` | 本地 AI provider：名称、类型、Base URL、模型、API Key（仅本地私有）、是否默认、时间 |
-| `app_settings` / `AppSetting` | 兼容用的 `opencode_go_api_key` 镜像（与默认 provider 的 Key 同步）；旧读者数据保留 |
+| `app_settings` / `AppSetting` | 兼容用的 `opencode_go_api_key` 镜像（与默认 provider 的 Key 同步）；`pdf_auto_download` 开关；旧读者数据保留 |
+| `local_pdfs` / `LocalPdf` | 本机开放获取 PDF 元数据：论文 id、哈希文件名（相对路径）、来源 URL、下载时间、大小、状态与失败原因；不存绝对路径 |
 
 没有 `recommendation_batches` / `batch_items` 新表：批次制已被每日推荐替代，旧数据库里的历史表会被 ORM 忽略，不影响运行。
 
@@ -86,12 +94,12 @@ content/papers.json
 | 路径 | 职责 |
 | --- | --- |
 | `src/main.ts` | 创建 Vue 应用，安装 Pinia、Router 并挂载 `#app` |
-| `src/App.vue` | 启动初始化、加载/错误状态、`AppTabs` + `router-view` 拼装 |
+| `src/App.vue` | 启动初始化、加载/错误状态、`AppTabs` + `router-view` + `PdfViewer` 覆盖层拼装 |
 | `src/pages/RecommendPage.vue` | `/recommend`：组合推荐头部、推荐分组、空状态 |
 | `src/pages/FavoritesPage.vue` | `/favorites`：收藏夹列表、空状态、导出 |
 | `src/pages/DailyArchivePage.vue` | `/daily/:date?`：归档筛选、摘要与列表 |
 | `src/pages/PreferencesPage.vue` | `/preferences`：偏好面板 |
-| `src/pages/SettingsPage.vue` | `/settings`：设置面板 |
+| `src/pages/SettingsPage.vue` | `/settings`：AI provider、自动采集、开放获取 PDF 设置面板 |
 | `src/router/index.ts` | 路由表、旧日期路径重定向、当前页面记录 |
 | `src/stores/app.ts` | 应用启动、初始化、轮询检查更新 |
 | `src/stores/content.ts` | API 内容、论文索引、每日记录、评分上下文 |
@@ -102,12 +110,13 @@ content/papers.json
 | `src/stores/reading.ts` | 摘要展开、中英文切换、按需翻译 |
 | `src/stores/settings.ts` | AI provider 列表/增删改/切换默认/测试连接，兼容旧单 Key 保存与清除 |
 | `src/stores/collector.ts` | 采集状态、手动触发、期刊勾选与保存、运行轮询 |
-| `src/stores/ui.ts` | toast、隐藏开关、当前页面名 |
-| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector） |
+| `src/stores/pdf.ts` | PDF 自动下载开关/目录、手动下载与重试、本地 PDF 查询、查看器打开 |
+| `src/stores/ui.ts` | toast、隐藏开关、当前页面名、PDF 查看器覆盖层状态 |
+| `src/services/*.ts` | `fetch` 与各领域 API 操作函数（daily/feedback/favorites/settings/translation/content/collector/aiproviders/pdf） |
 | `src/domain/*.ts` | 类型化纯逻辑：format/ranking/prompt/signature/dom/constants |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
 | `src/components/layout/` | `AppTabs`（页签导航）、`ToastHost`（全局提示） |
-| `src/components/paper/` | `PaperCard`（完整论文卡片：元信息、方法/贡献或摘要、资源、评分、收藏）、`FavoriteTools`（PDF、解读提示词、笔记） |
+| `src/components/paper/` | `PaperCard`（完整论文卡片：元信息、方法/贡献或摘要、资源、评分、收藏、PDF 入口）、`FavoriteTools`（PDF、解读提示词、笔记）、`PdfViewer`（应用内 PDF 覆盖层：返回/新窗口/下载/失败提示） |
 | `src/components/archive/` | `ArchiveControls`（搜索、日期、范围、期刊、排序） |
 | `src/composables/useDocumentTitle.ts` | 基于路由和 Pinia 状态的文档标题 |
 | `src/styles.css` | 与原界面一致的浅色内容优先样式（390px 移动端） |
@@ -143,7 +152,10 @@ content/papers.json
 | POST | `/api/feedback/reset` | 清空评分 |
 | POST | `/api/favorites` | 收藏/移出收藏 |
 | POST | `/api/favorites/note` | 保存笔记 |
-| POST | `/api/favorites/pdf` | 查询并缓存开放获取 PDF/全文 |
+| POST | `/api/favorites/pdf` | 查询并缓存开放获取 PDF/全文，按开关自动下载本地 PDF |
+| GET / POST | `/api/pdf/settings` | 读取/保存自动下载开关与当前下载目录 |
+| POST | `/api/papers/{id}/pdf/download` | 手动下载或重试本地 PDF；失败返回 502 且不写否定缓存 |
+| GET / HEAD | `/api/papers/{id}/pdf` | inline 返回本地 PDF（HEAD 用于查看器探测）；缺失 404、路径越界 400、非 PDF 415 |
 | GET / POST | `/api/ai/settings` | 兼容旧接口：读取掩码/配置或清除 Key（作用于默认 provider） |
 | GET | `/api/ai/providers` | provider 列表（仅掩码，不含明文 Key）与默认 id |
 | POST | `/api/ai/providers` | 新增 provider |
@@ -174,3 +186,4 @@ content/papers.json
 - `content/papers.json` 是公开内容；读者评分、收藏、笔记、译文、API Key 只在本地 SQLite。
 - provider 与设置接口不回传明文 Key（仅尾号掩码）；日志不写 Key 或 Authorization 头；翻译只由显式点击触发。
 - Base URL 仅允许 http(s) 且必须带主机，字段有长度上限；错误按 Key/连接/模型/限流分类，不回显底层响应。
+- 本地 PDF 下载只接受 http(s) 开放获取 URL，拒绝凭据 URL、本地/私有地址与不安全重定向；限制大小、超时与重定向次数，校验 PDF 文件头后原子落盘；文件名由论文 id 哈希生成，接口不接收文件路径，避免路径穿越。

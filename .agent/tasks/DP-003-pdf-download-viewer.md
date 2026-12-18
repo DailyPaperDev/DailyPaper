@@ -1,10 +1,11 @@
 ---
 id: DP-003
 title: 自动下载开放获取 PDF，并在前端打开 PDF
-status: in_progress
+status: done
 owner: workbuddy
 branch: task/DP-003-pdf-download-viewer
 claimed_at: 2026-12-18
+completed_at: 2026-12-18
 priority: P1
 area: backend/pdf frontend/paper
 created: 2026-12-18
@@ -50,3 +51,13 @@ dependencies: []
 - PDF 查看器采用独立路由（如 `/pdf/:paperId`）还是覆盖层；如需新增路由，保持现有页签不变。
 - 本地 PDF 是否需要提供手动清理/删除入口，以及是否随收藏状态保留。
 - 是否仅下载 OpenAlex/Unpaywall 标记为开放获取的 PDF，还是也允许用户手动提供合法 URL。
+
+## 实现与验证结果（2026-12-18）
+
+- 新增 `src/dailypaper/pdfstore.py`：只接受 http(s) 开放获取 URL（拒绝凭据、本地/私有地址），重定向最多 3 次且逐次校验，大小上限 30 MB、超时 12 s、按论文 id 加锁限制并发；校验 `Content-Type` 与 `%PDF-` 文件头，临时 `.part` 文件 + `os.replace` 原子落盘，失败不破坏已有 PDF。文件名由论文 id 的 SHA1 前 24 位生成，`resolve_pdf_path` 拒绝路径穿越。
+- ORM 新增 `local_pdfs` / `LocalPdf`（论文 id、相对文件名、来源 URL、时间、大小、ready/failed 状态与失败原因），DB 不存绝对路径；`app_settings` 新增 `pdf_auto_download` 开关。`store.get_state` 增加 `localPdfs` 映射，前端沿用现有 `applyData` 更新，不改变列表排序。
+- `/api/favorites/pdf` 查询成功后按开关自动下载（默认开启），失败只作为 `downloadError` 返回、不写永久否定缓存；两个分支都返回完整 state，修复此前 cached 分支返回不完整状态会覆盖前端数据的问题。
+- 新增 API：`GET/POST /api/pdf/settings`、`POST /api/papers/{id}/pdf/download`（手动/重试）、`GET|HEAD /api/papers/{id}/pdf`（inline FileResponse、404/400/415 明确错误）。
+- 前端：新增 `services/pdf.ts`、`stores/pdf.ts`、`components/paper/PdfViewer.vue`（`App.vue` 覆盖层，由 `ui.pdfViewerId` 控制，支持返回、新窗口、下载、HEAD 探测与失败提示，Esc 关闭）；`PaperCard`/`FavoriteTools` 增加本地打开/下载入口，无本地文件时回退开放获取链接；设置页增加“开放获取 PDF”面板；`styles.css` 追加覆盖层与 560px 响应式样式。不新增路由、不改页签。
+- 验证：50 项 Python 测试全绿（新增 19 项，覆盖成功、非 PDF Content-Type/文件头、超大、超时、重定向限制、路径安全、幂等、失败保留既有文件、开关、API 端点与自动下载仅一次），全部使用 mock HTTP；`npm run typecheck`、`npm run build` 通过；真实服务 8768 + Vite 5175 端到端冒烟：注入本地 PDF 后 `/api/data` 的 `localPdfs` 出现该论文，`HEAD/GET /api/papers/{id}/pdf` 均 200 且返回 `application/pdf`，冒烟数据已清理。设置页已在预览面板打开核对；本机没有浏览器自动化依赖，未能自动截图核对 390px 移动宽度，仅通过 CSS 响应式规则与构建验证。
+- 决策（对应待确认项）：自动下载默认开启，可在设置页关闭；PDF 查看器采用覆盖层而非独立路由（保留列表滚动位置与现有页签）；暂不提供手动清理/删除入口，本地 PDF 不随收藏状态删除；仅下载 OpenAlex/Unpaywall 标记的开放获取 PDF，手动下载接口允许提供合法的 http(s) URL 但不绕过安全校验。
