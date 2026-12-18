@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import traceback
 from contextlib import asynccontextmanager
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dailypaper import aiproviders, pdf, pdfstore, paths, store
+from dailypaper import aiproviders, onboarding, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
 from dailypaper.db import Paper, init_db, open_session
@@ -93,6 +94,14 @@ class PdfDownloadIn(BaseModel):
     url: str | None = None
 
 
+class DataDirIn(BaseModel):
+    dataDir: str
+
+
+class OnboardingCompleteIn(BaseModel):
+    skipped: bool = False
+
+
 def _clean_paper_id(value: str) -> str:
     paper_id = (value or "").strip()
     if not paper_id:
@@ -153,6 +162,35 @@ def create_app(db_path: Path) -> FastAPI:
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"ok": False, "error": f"服务器内部错误：{exc}"})
+
+    # ---------- 首次启动引导 ----------
+    @app.get("/api/setup/status")
+    def setup_status() -> dict[str, Any]:
+        return onboarding.status(db_path, collector_config)
+
+    @app.post("/api/setup/data-dir")
+    def setup_data_dir(payload: DataDirIn) -> dict[str, Any]:
+        nonlocal db_path, collector_config
+        try:
+            result = onboarding.change_data_dir(payload.dataDir, db_path)
+        except onboarding.SetupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if result["changed"]:
+            db_path = Path(result["dbPath"])
+            app.state.db_path = db_path
+            collector_manager.db_path = db_path
+            os.environ[paths.ENV_DATA_DIR] = result["dataDir"]
+            collector_config = load_config()
+            collector_manager.config = collector_config
+        return {
+            **onboarding.status(db_path, collector_config),
+            "changed": result["changed"],
+        }
+
+    @app.post("/api/setup/complete")
+    def setup_complete(payload: OnboardingCompleteIn | None = None) -> dict[str, Any]:
+        onboarding.mark_completed(db_path, skipped=bool(payload.skipped if payload else False))
+        return onboarding.status(db_path, collector_config)
 
     # ---------- 健康、数据、偏好 ----------
     @app.get("/api/health")
@@ -531,6 +569,10 @@ def create_app(db_path: Path) -> FastAPI:
         return {
             "ok": True,
             "available": available,
+            "groups": {
+                "core": list(collector_config.journals.get("core", [])),
+                "extended": list(collector_config.journals.get("extended", [])),
+            },
             "selected": [name for name in selected if name in available],
             "modified": load_journal_selection_state() is not None,
         }
@@ -545,6 +587,15 @@ def create_app(db_path: Path) -> FastAPI:
         if len(cleaned) > 200:
             raise HTTPException(status_code=400, detail="期刊数量不能超过 200")
         save_journal_selection(cleaned)
-        return {"ok": True, "selected": cleaned, "available": list(available), "modified": True}
+        return {
+            "ok": True,
+            "selected": cleaned,
+            "available": list(available),
+            "groups": {
+                "core": list(collector_config.journals.get("core", [])),
+                "extended": list(collector_config.journals.get("extended", [])),
+            },
+            "modified": True,
+        }
 
     return app

@@ -25,11 +25,22 @@ class PathConfigError(Exception):
     """Safe, user-facing path configuration error."""
 
 
+def _base_data_dir() -> Path:
+    """Data directory from explicit environment/default only (no config recursion)."""
+    env = os.environ.get(ENV_DATA_DIR, "").strip()
+    return Path(env).expanduser().resolve() if env else RUNTIME_DIR.resolve()
+
+
 def resolve_data_dir(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser().resolve()
     env = os.environ.get(ENV_DATA_DIR, "").strip()
-    return Path(env).expanduser().resolve() if env else RUNTIME_DIR.resolve()
+    if env:
+        return Path(env).expanduser().resolve()
+    configured = load_config().get("dataDir")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return RUNTIME_DIR.resolve()
 
 
 def ensure_data_dir() -> Path:
@@ -42,7 +53,7 @@ def ensure_data_dir() -> Path:
 
 def config_path() -> Path:
     raw = os.environ.get(ENV_CONFIG, "").strip()
-    return Path(raw).expanduser().resolve() if raw else (resolve_data_dir() / "paths.json")
+    return Path(raw).expanduser().resolve() if raw else (_base_data_dir() / "paths.json")
 
 
 def load_config() -> dict[str, str]:
@@ -56,7 +67,7 @@ def load_config() -> dict[str, str]:
     if not isinstance(data, dict):
         raise PathConfigError(f"路径配置必须是 JSON 对象：{path}")
     result: dict[str, str] = {}
-    for key in ("dbPath", "pdfDir"):
+    for key in ("dataDir", "dbPath", "pdfDir"):
         value = data.get(key)
         if value is None or value == "":
             continue
@@ -116,16 +127,28 @@ def describe() -> dict[str, Any]:
     }
 
 
-def write_config(*, db_to: str | Path | None = None, pdf_to: str | Path | None = None) -> dict[str, str]:
-    """Atomically update the local config. Only called by an explicit migration."""
+def write_config_file(path: str | Path, data: dict[str, str]) -> None:
+    """Atomically write a path configuration object to an explicit file."""
+    target = Path(path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+
+
+def write_config(
+    *,
+    db_to: str | Path | None = None,
+    pdf_to: str | Path | None = None,
+    data_dir: str | Path | None = None,
+) -> dict[str, str]:
+    """Atomically update the local config. Only called by explicit setup/migration."""
     data = load_config()
     if db_to:
         data["dbPath"] = str(Path(db_to).expanduser().resolve())
     if pdf_to:
         data["pdfDir"] = str(Path(pdf_to).expanduser().resolve())
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    if data_dir:
+        data["dataDir"] = str(Path(data_dir).expanduser().resolve())
+    write_config_file(config_path(), data)
     return data

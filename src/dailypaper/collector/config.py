@@ -175,9 +175,10 @@ def load_config(path: str | Path | None = None) -> CollectorConfig:
     )
 
 
-def ensure_user_config() -> Path:
+def ensure_user_config(data_dir: str | Path | None = None) -> Path:
     """Copy the bundled collector defaults into the selected data directory."""
-    target = resolve_data_dir() / USER_CONFIG_RELATIVE_PATH
+    base = Path(data_dir).expanduser().resolve() if data_dir else resolve_data_dir()
+    target = base / USER_CONFIG_RELATIVE_PATH
     if target.exists():
         return target
     target.parent.mkdir(parents=True, exist_ok=True)

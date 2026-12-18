@@ -3,7 +3,11 @@ set -euo pipefail
 umask 077
 
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-data_dir="${DAILYPAPER_DATA_DIR:-$project_dir/runtime}"
+configured_data_dir=""
+if [[ -z "${DAILYPAPER_DATA_DIR:-}" && -f "$project_dir/runtime/paths.json" ]]; then
+  configured_data_dir="$(node -e 'try{const d=require(process.argv[1]);process.stdout.write(typeof d.dataDir==="string"?d.dataDir:"")}catch(e){}' "$project_dir/runtime/paths.json" 2>/dev/null || true)"
+fi
+data_dir="${DAILYPAPER_DATA_DIR:-${configured_data_dir:-$project_dir/runtime}}"
 backend_port="${DAILYPAPER_PORT:-8765}"
 frontend_port="${VITE_PORT:-5173}"
 backend_url="http://127.0.0.1:${backend_port}"

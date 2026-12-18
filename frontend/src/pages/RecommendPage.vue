@@ -14,7 +14,7 @@ const recommendation = useRecommendationStore();
 const preferences = usePreferencesStore();
 
 onMounted(async () => {
-  await collector.refresh();
+  await collector.refresh(true);
   await recommendation.ensureDailyRecommendation();
   recommendation.rebuildOrder();
 });
@@ -72,8 +72,8 @@ async function onDateChange(event: Event): Promise<void> {
 
     <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty">
       <template v-if="content.papers.length === 0">
-        <p class="empty-title">还没有论文，先从公开来源采集首批候选。</p>
-        <p>无需配置 AI 服务即可开始；采集到的论文会保存到本地数据目录。</p>
+        <p class="empty-title">还没有论文</p>
+        <p>从 Europe PMC 与 PubMed 采集首批公开论文，无需配置 AI。</p>
         <div class="settings-actions">
           <button
             type="button"
@@ -82,20 +82,42 @@ async function onDateChange(event: Event): Promise<void> {
             :disabled="collector.running"
             @click="collector.trigger(true)"
           >{{ collector.running ? "正在采集…" : "开始采集论文" }}</button>
-          <button type="button" class="text-btn" @click="router.push({ name: 'settings' })">查看采集设置</button>
+          <button type="button" class="text-btn" @click="router.push({ name: 'settings' })">采集设置</button>
         </div>
-        <p v-if="collector.status?.lastError" class="settings-status" role="alert">
-          上次采集失败：{{ collector.status.lastError }}。可以调整期刊后重试。
-        </p>
-        <p v-else-if="collector.status?.lastReport && !collector.status.lastReport.applied" class="settings-status">
-          最近一次采集没有新增论文；可以检查期刊选择或稍后重试。
+        <div v-if="collector.running" class="collection-progress" role="status" aria-live="polite">
+          <div class="progress-meta">
+            <span>{{ collector.progressMessage || "正在采集…" }}</span>
+            <strong>{{ collector.percent }}%</strong>
+          </div>
+          <div
+            class="progress-track"
+            role="progressbar"
+            aria-label="采集进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="collector.percent"
+          >
+            <div class="progress-fill" :style="{ width: `${collector.percent}%` }"></div>
+          </div>
+          <ul v-if="collector.progress?.sources?.length" class="progress-sources">
+            <li v-for="source in collector.progress.sources" :key="source.source" :class="`is-${source.status}`">
+              <span>{{ source.source }}</span>
+              <span>{{ source.message }}</span>
+            </li>
+          </ul>
+        </div>
+        <p v-if="collector.status?.lastError" class="settings-status settings-error" role="alert">
+          {{ collector.status.lastError }}
         </p>
         <p
-          v-for="source in (collector.status?.lastReport?.sources ?? []).filter((item) => !item.ok)"
+          v-for="source in collector.failedSources"
           :key="source.source"
-          class="settings-status"
+          class="settings-status settings-error"
           role="status"
         >{{ source.source }} 采集失败：{{ source.error || "未知错误" }}</p>
+        <p v-if="collector.status?.lastReport && !collector.status.lastReport.applied" class="settings-status">
+          最近一次采集没有新增论文，可调整期刊后重试。
+        </p>
       </template>
       <template v-else-if="!recommendation.record">
         <p class="empty-title">{{ recommendation.recommendMessage || "暂时没有可推荐的论文。" }}</p>

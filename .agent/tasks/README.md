@@ -23,4 +23,4 @@
 | [DP-006](DP-006-zero-data-bootstrap.md) | 支持空数据首次启动并采集首批论文 | P0 | done |
 | [DP-007](DP-007-first-run-onboarding.md) | 增加首次使用引导与空状态闭环 | P1 | done |
 | [DP-008](DP-008-private-data-backup-restore.md) | 提供本地私有数据备份与恢复 | P1 | done |
-| [DP-009](DP-009-onboarding-compact-settings-parallel-collect.md) | 首次启动引导、精简设置与并行采集进度 | P1 | in_progress |
+| [DP-009](DP-009-onboarding-compact-settings-parallel-collect.md) | 首次启动引导、精简设置与并行采集进度 | P1 | done |

@@ -1,7 +1,7 @@
 ---
 id: DP-009
 title: 首次启动引导、精简设置与并行采集进度
-status: in_progress
+status: done
 priority: P1
 area: frontend/onboarding/collector
 created: 2026-12-18
@@ -36,12 +36,12 @@ claimed_at: 2026-12-18
 
 ## 验收标准
 
-- [ ] 全新数据库首次打开显示分步引导，可配置数据目录、选择期刊、配置或跳过 AI provider；完成/跳过后重启不再强制显示，设置页可重新打开。
-- [ ] 空库切换数据目录会初始化目标目录与数据库并在线切换；非空库切换被拒绝且原数据不变。
-- [ ] 采集来源与 PubMed 分批并行执行，单来源失败隔离，重试幂等；状态 API 返回实时进度。
-- [ ] 前端显示进度条与阶段文案，完成后刷新推荐；桌面与约 390px 移动宽度视觉正常。
-- [ ] 既有路由、页面选择器、评分不跳动、隐藏、清空二次确认、翻译跳设置等行为不回归。
-- [ ] `uv run python -m unittest discover -s tests -v`、`npm run typecheck`、`npm run build` 通过。
+- [x] 全新数据库首次打开显示分步引导，可配置数据目录、选择期刊、配置或跳过 AI provider；完成/跳过后重启不再强制显示，设置页可重新打开。
+- [x] 空库切换数据目录会初始化目标目录与数据库并在线切换；非空库切换被拒绝且原数据不变。
+- [x] 采集来源与 PubMed 分批并行执行，单来源失败隔离，重试幂等；状态 API 返回实时进度。
+- [x] 前端显示进度条与阶段文案，完成后刷新推荐；桌面与约 390px 移动宽度视觉正常。
+- [x] 既有路由、页面选择器、评分不跳动、隐藏、清空二次确认、翻译跳设置等行为不回归。
+- [x] `uv run python -m unittest discover -s tests -v`、`npm run typecheck`、`npm run build` 通过。
 
 ## 待确认
 

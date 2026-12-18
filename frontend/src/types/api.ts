@@ -267,6 +267,25 @@ export interface CollectorSourceStatus {
   error: string | null;
 }
 
+export interface CollectorProgressSource {
+  source: string;
+  status: "pending" | "running" | "done" | "failed";
+  percent: number;
+  message: string;
+  rawHits: number;
+  candidates: number;
+  error: string | null;
+}
+
+export interface CollectorProgress {
+  active: boolean;
+  stage: "starting" | "collecting" | "deduplicating" | "saving" | "done" | "failed" | string;
+  message: string;
+  percent: number;
+  startedAt: string;
+  sources: CollectorProgressSource[];
+}
+
 export interface CollectorReport {
   dryRun: boolean;
   since: string;
@@ -293,11 +312,39 @@ export interface CollectorStatus {
   nextRunAt: string | null;
   lastReport: CollectorReport | null;
   lastError: string | null;
+  progress?: CollectorProgress | null;
+}
+
+export interface CollectorJournalGroups {
+  core: string[];
+  extended: string[];
 }
 
 export interface CollectorJournalsResponse {
   ok: boolean;
   available: string[];
+  groups?: CollectorJournalGroups;
   selected: string[];
   modified: boolean;
+}
+
+export interface SetupStatusResponse {
+  ok: boolean;
+  firstRun: boolean;
+  onboardingCompleted: boolean;
+  onboardingSkipped: boolean;
+  hasPapers: boolean;
+  paperCount: number;
+  dataDir: string;
+  defaultDataDir: string;
+  dbPath: string;
+  pdfDir: string;
+  journals: {
+    available: string[];
+    groups: CollectorJournalGroups;
+    selected: string[];
+    configured: boolean;
+  };
+  aiConfigured: boolean;
+  providerCount: number;
 }

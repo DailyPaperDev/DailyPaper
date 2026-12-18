@@ -8,6 +8,7 @@ and raw-text fetchers share the same retry policy.
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -114,6 +115,7 @@ class Fetcher:
         self.sleep = sleep or time.sleep
         self.rate_limit = rate_limit
         self._last_request = 0.0
+        self._throttle_lock = threading.Lock()
 
     def _common(self) -> dict[str, Any]:
         return {
@@ -126,7 +128,10 @@ class Fetcher:
         }
 
     def _throttle(self) -> None:
-        if self.rate_limit > 0:
+        if self.rate_limit <= 0:
+            return
+        # Shared fetchers are used by parallel providers; serialize request starts.
+        with self._throttle_lock:
             now = time.monotonic()
             wait = self.rate_limit - (now - self._last_request)
             if wait > 0:
