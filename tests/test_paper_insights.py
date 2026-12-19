@@ -47,6 +47,8 @@ class InsightApiTests(unittest.TestCase):
             ).json()
             ids_before = [paper["id"] for paper in before["papers"]]
             snapshot_before = daily["dailyRecommendations"][0]["recommendedIds"]
+            recommendation_before = before["recommendation"]
+            hints_before = before["hints"]
             target_before = next(paper for paper in before["papers"] if paper["id"] == paper_id)
             self.assertEqual(target_before["method"], "")
             self.assertEqual(target_before["contribution"], "")
@@ -84,6 +86,8 @@ class InsightApiTests(unittest.TestCase):
                 after["dailyRecommendations"][0]["recommendedIds"], snapshot_before
             )
             self.assertEqual(after["dailyRecommendations"], daily["dailyRecommendations"])
+            self.assertEqual(after["recommendation"], recommendation_before)
+            self.assertEqual(after["hints"], hints_before)
 
             with patch(
                 "dailypaper.api.generate_insight",
@@ -112,6 +116,7 @@ class InsightApiTests(unittest.TestCase):
             self.assertEqual(target["contribution"], "贡献解读：主要结论与关键发现。")
             self.assertTrue(target["contributionGeneratedAt"])
             self.assertEqual([paper["id"] for paper in after_both["papers"]], ids_before)
+            self.assertEqual(after_both["recommendation"], recommendation_before)
 
     def test_interpret_validates_field_paper_and_errors(self) -> None:
         paper_id = self._candidate_id()
