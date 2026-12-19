@@ -13,14 +13,25 @@
 
 保留的交互细节：
 
-- 摘要仅按需翻译：点击“中文”才触发，按钮状态显示“翻译中…”；已有缓存直接切换，不重复调用。
-- 方法与贡献仅在点击各自“AI 生成方法解读”/“AI 生成贡献解读”按钮时按需生成；已有内容直接展示为要点列表。
+- 摘要仅按需翻译：点击“中文”才触发，按钮状态显示“翻译中…”；已有缓存直接切换，不重复调用。设置中关闭“摘要翻译”后不显示语言按钮，且即使已有 `abstractZh` 缓存也只展示英文原文。
+- 方法与贡献仅在点击各自“AI 生成方法解读”/“AI 生成贡献解读”按钮时按需生成；已有内容直接展示为要点列表。关闭“AI 总结与解读”后不渲染方法/贡献两个解读区（含 AI 生成标记、按钮与已生成解读内容）及收藏工具的“复制解读提示词”按钮；原始字段与缓存保留，重新开启后恢复显示。
 - 点击评分/收藏/打开 PDF 等操作不导致卡片重新排序或跳动。
 - 1 档评分后卡片默认隐藏，偏好页可展开显示（隐藏数据仍保留）。
 
+## AI 功能开关与界面裁剪
+
+设置页 `#ai-feature-toggles` 提供三个独立开关（默认全开，保存在 `ai_features` JSON 设置中）：
+
+- **摘要翻译**（`translation`）：论文卡片显示翻译按钮与译文；关闭时隐藏 `.abstract-actions` 的语言切换按钮，`stores/reading.ts` 的 `translateAbstract` 直接返回，`POST /api/translate` 在任何缓存/provider 检查前返回 400“摘要翻译已在设置中关闭”。
+- **AI 总结与解读**（`insights`）：论文卡片显示方法/贡献解读区与生成按钮；关闭时整段不渲染，`generateInsight` 直接返回，`POST /api/interpret` 返回 400“AI 总结与解读已在设置中关闭”，不获取全文、不调用模型，已有生成缓存仅隐藏不删除。
+- 关闭/开启后 `stores/content.ts` 的响应式 `aiFeatures` 立即生效；其他已打开标签页通过 bootstrap `signature` 中的功能开关在轮询/聚焦时同步。
+- provider 配置区（`#ai-settings-form` 中的状态、列表与表单）保留在开关下方，供后续启用 AI 功能时配置。
+
+## UI 与 API 开关映射
+
 ## 按需摘要翻译
 
-- 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击“中文”时触发；未配置 AI（`content.aiConfigured` 为 false，来自轻量 bootstrap/偏好/设置同步）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
+- 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击“中文”时触发（且仅在 `aiFeatures.translation` 开启时可用）；未配置 AI（`content.aiConfigured` 为 false，来自轻量 bootstrap/偏好/设置同步）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
 - 后端：`POST /api/translate` 接受 `paperId`、`field`（仅支持 `abstract`）：
   - 摘要源文本在采集入库或启动修复时已转为纯文本；翻译只发送清洗后的英文摘要，历史 `Paper.abstractZh` 中的残留 HTML/JATS 标签也会被幂等清除（不改变译文时间、模型等元数据）。
   - 已有 `abstractZh` 直接返回缓存（`cached: true`），不调用模型。
@@ -56,7 +67,7 @@
 
 - `stores/reading.ts` 维护 `generatingInsights`、`pendingInsight`：
   - 摘要不再是生成门槛；点击后直接请求，是否能生成由后端全文结果决定。
-  - 未配置 AI 时提示并跳转设置页，保存 provider 后 `stores/settings.ts` 恢复 `pendingInsight` 并自动返回继续生成对应字段。
+  - 仅在 `aiFeatures.insights` 开启时显示按钮/响应；未配置 AI 时提示并跳转设置页，保存 provider 后 `stores/settings.ts` 恢复 `pendingInsight` 并自动返回继续生成对应字段。
   - 成功后直接更新 `content` 中对应论文的 `method` / `contribution`、生成时间戳与模型；若响应带 `localPdf` 则同步本地 PDF 状态，原地显示，不重排卡片。
   - 全文获取失败用现有 toast 显示后端「无法获取论文全文」等安全错误；其他失败同样显示安全错误。
 - `domain/insights.ts` 将 AI 输出的 `- `、编号或列表行整理为要点数组；`PaperCard.vue` 用 `<ul class="insight-points">` 渲染，保留长列表“显示全部/收起”，并显示“AI 生成 · 仅供参考”标记。
@@ -95,8 +106,9 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| POST | `/api/translate` | 按需翻译摘要并缓存 |
-| POST | `/api/interpret` | 按需生成/缓存方法或贡献解读 |
+| GET/POST | `/api/ai/features` | 读取/部分更新 AI 功能开关（`translation`/`insights`/`recommendation`），拒绝未知字段 |
+| POST | `/api/translate` | 按需翻译摘要并缓存；功能关闭时 400 且不调用模型 |
+| POST | `/api/interpret` | 按需生成/缓存方法或贡献解读；功能关闭时 400 且不获取全文/调用模型 |
 | GET | `/api/archive` | 服务端筛选/排序/分页获取日报归档论文与当前页状态 |
 | POST | `/api/favorites` | 收藏/取消收藏，返回受影响记录 |
 | POST | `/api/favorites/note` | 保存收藏笔记，返回受影响记录 |
@@ -113,5 +125,6 @@
 - `tests/test_paper_insights.py`：全文来源选择、guttersnipe Markdown/图片缓存及其命中与失效、解析失败不落缓存、JATS 文本提取、全文不可得时拒绝生成且不调用模型、生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
 - `tests/test_pdf_download.py`：安全 URL/文件名/重定向、超过原 30MB 的 PDF 下载、本地状态与瘦身 PDF 响应。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
+- `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
 - `tests/test_page_data.py`：页面级收藏/归档/翻译相关响应裁剪、分页与导出。
-- 浏览器回归：统一卡片占位与展开、翻译/全文解读按钮与错误提示、补充材料链接位置、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。
+- 浏览器回归：统一卡片占位与展开、翻译/全文解读按钮与错误提示、AI 开关切换后语言按钮/方法贡献区即时隐藏与恢复、补充材料链接位置、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。

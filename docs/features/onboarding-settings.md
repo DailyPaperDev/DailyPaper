@@ -20,7 +20,7 @@
 `SettingsPage.vue` 聚焦用户真正关心的少数卡片，保持既有 UI 基线：
 
 - **论文采集**：期刊选择（按需展开）、自动采集时间摘要与“立即采集”按钮（不提供仅预览按钮）、展开后的多时间编辑区（添加/移除时间、启用开关、保存）、采集运行时的阶段/百分比/来源进度与错误信息。
-- **AI 翻译**：provider 列表与按需展开的新增/编辑表单（provider 类型、模型、API Key；名称/Base URL 等放在高级折叠区或现有紧凑表单中）；默认 provider 标记与连接测试；只显示掩码 Key 提示。
+- **AI 功能**：`#ai-feature-toggles` 提供“摘要翻译”“AI 总结与解读”“AI 推荐偏好辅助”独立开关（默认全开，切换即保存并 toast），下方保留 provider 列表与按需展开的新增/编辑表单（provider 类型、模型、API Key；名称/Base URL 等放在高级折叠区或现有紧凑表单中）；默认 provider 标记与连接测试；只显示掩码 Key 提示。
 - **本地数据**：数据目录/数据库/PDF 路径、自动下载 PDF 开关、路径迁移编辑器（默认折叠，展开后输入新绝对路径并确认迁移、展示实时迁移进度条与错误）、技术信息折叠区。
 - 设置页不长期展示开发/兼容细节，不把每个配置占成一大段；保留已有 ID/类名/交互不变量（如 `#settings-view`、provider 表单、`#paths-settings`、`#refresh-button`、`#onboarding-reopen-btn` 等）。
 
@@ -29,7 +29,8 @@
 - Provider CRUD 保存在 `AiProvider` 表；API Key 仅返回掩码尾部或 `configured` 布尔值，支持多 provider、默认 provider 切换、清除 Key 与连通性测试。
 - 兼容旧的单 Key `/api/ai/settings` 接口与 `AppSetting` 旧 Key 迁移；默认 provider 的 Key 同步到兼容设置供旧路径/状态标记使用。
 - 活动默认 provider 被用于摘要翻译、方法/贡献解读和用户启用后的 AI 推荐偏好扩展；无 Key 或未配置时这些功能不会自动调用外部服务。
-- 旧标签页通过 `contentSignature` 中的 `aiConfigured` 在轮询/窗口聚焦时同步配置变化。
+- AI 功能开关保存在 `AppSetting` 的 `ai_features`，通过 `GET/POST /api/ai/features` 读取与保存；关闭后对应卡片/偏好界面隐藏且后端 AI 端点返回安全 400，不调用模型（详见 [paper-reading.md](paper-reading.md) 与 [recommendations.md](recommendations.md)）。
+- 轻量 bootstrap 的 `signature` 包含 `aiConfigured`、`aiFeatures` 及评分/收藏/档案/偏好/快照摘要，在轮询/窗口聚焦时同步配置与开关变化；`/api/ai/features` 保存后前端立即更新 `content.aiFeatures`。
 
 ## 在线数据目录迁移
 
@@ -50,6 +51,7 @@
 | POST | `/api/setup/data-dir` | 空库情况下校验并切换数据目录 |
 | POST | `/api/setup/complete` | 保存引导完成/跳过状态 |
 | GET/POST | `/api/ai/settings` | 兼容单 Key 摘要/更新活动 provider |
+| GET/POST | `/api/ai/features` | 读取/部分更新 AI 功能开关（摘要翻译、AI 总结与解读、AI 推荐偏好辅助） |
 | GET/POST/PATCH/DELETE | `/api/ai/providers`、`/{id}/default`、`/{id}/test` | Provider 列表、创建、更新、删除、设默认与连接测试 |
 | GET/POST | `/api/collect/schedule` | 采集时间读取/保存（详见 collection.md） |
 | GET/POST | `/api/paths`（GET）与 `/api/paths/migrate`（POST）、`/api/paths/migrate/status`（GET） | 路径查询、启动迁移与轮询进度 |
@@ -60,4 +62,5 @@
 - `tests/test_bootstrap.py`：空数据首次启动与无假快照。
 - `tests/test_schedule_and_migration.py`：设置页时间/迁移 API 校验、非法目标拒绝、实时迁移进度、运行中阻止与成功切换。
 - `tests/test_ai_providers.py`：provider 管理、默认切换、掩码与测试连接。
-- 浏览器回归：引导居中/移动端、设置页紧凑展开、时间编辑、迁移进度条、无 Console 错误与横向溢出。
+- `tests/test_ai_feature_toggles.py`：AI 功能开关默认值、持久化、校验、bootstrap/偏好同步与接口门控。
+- 浏览器回归：引导居中/移动端、设置页紧凑展开与 AI 功能开关切换、时间编辑、迁移进度条、无 Console 错误与横向溢出。

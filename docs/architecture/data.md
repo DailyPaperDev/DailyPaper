@@ -24,7 +24,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 | `DailyRecommendation` | 每日冻结的推荐 ID 快照 |
 | `Favorite` | 私有收藏、文件夹与笔记 |
 | `AiProvider` | 私有 AI provider 配置与 API Key |
-| `AppSetting` | 兼容设置与 PDF 自动下载等选项 |
+| `AppSetting` | 兼容设置、PDF 自动下载与 `ai_features` JSON（AI 功能开关）等选项 |
 | `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
 
 ## 运行时数据目录

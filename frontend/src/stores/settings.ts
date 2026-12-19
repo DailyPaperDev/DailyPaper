@@ -90,7 +90,7 @@ export const useSettingsStore = defineStore("settings", () => {
         insights: "AI 总结与解读",
         recommendation: "AI 推荐偏好辅助",
       };
-      ui.showToast(`${enabled ? "已开启" : "已关闭"}${labels[key]}`);
+      ui.showToast(`${enabled ? "已开启" : "已关闭"}：${labels[key]}`);
       return true;
     } catch (error) {
       ui.showToast(`保存 AI 功能设置失败：${error instanceof Error ? error.message : String(error)}`, true);

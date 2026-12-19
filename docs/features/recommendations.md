@@ -56,11 +56,12 @@
 
 调用逻辑：
 
-- **未启用 AI 或未配置 provider**：只使用本地关键词与描述词项做匹配，不发起任何 AI 网络请求。
+- **未启用 AI、未配置 provider 或设置中关闭“AI 推荐偏好辅助”**：只使用本地关键词与描述词项做匹配，不发起任何 AI 网络请求；关闭全局开关时后端 `effective_profile` 忽略已保存的 AI 扩展词与摘要，偏好页隐藏 AI 开关及解析结果并显示回退说明。
+- **全局开关关闭时保存 AI 偏好**：`POST /api/recommendation/profile` 在 `aiEnabled: true` 时返回 400“AI 推荐偏好辅助已在设置中关闭”，不调用模型；`aiEnabled: false` 的本地关键词/描述保存仍可用。
 - **启用 AI 且已配置活动 provider**：`POST /api/recommendation/profile` 调用 `ai.analyze_recommendation_profile`，要求模型返回 JSON `{"keywords": [...], "summary": "..."}`；解析后去重、截断并保存。响应只返回 `aiStatus` 摘要，不回显 API Key。
 - **AI 调用失败**：保存原始关键词/描述与 `aiError`，清除不完整的派生词，返回 HTTP 200 且 `aiStatus.fallback: true`；前端提示“AI 解析失败，当前使用关键词匹配”，推荐严格回退到本地关键词/描述匹配。
 - 保存偏好时若 `aiEnabled` 为 false，会清除旧 AI 派生字段，避免过期词继续生效。
-- 偏好页无可用 AI 配置时禁用 AI 开关并提供“去设置 AI”链接；已配置后通过包含 `aiConfigured` 的 `contentSignature` 在轮询/聚焦/返回偏好页时同步状态。
+- 偏好页在 AI 功能开关开启且 provider 可用时显示 AI 开关/解析结果；不可用时禁用 AI 开关并提供“去设置 AI”链接；全局开关关闭时整行隐藏并按本地关键词/描述模式保存。`aiConfigured` 与 `aiFeatures` 包含在轻量 bootstrap/状态签名中，轮询/聚焦/返回偏好页时同步。
 - 响应与日志不得泄露 API Key；AI 提示词只包含用户填写的关键词/描述。
 
 ## 评分归档与重新启用
@@ -93,7 +94,8 @@
 | GET | `/api/collection-hints` | 只读取论文/评分/偏好，将评分与自定义偏好汇总为下一次采集提示词 |
 | POST | `/api/daily-recommendations/ensure` | 为日期创建/复用每日推荐快照，返回瘦身摘要（`created`/`recommendedIds`/`completed` 等） |
 | POST | `/api/daily-recommendations/rebuild` | 重建未完成快照；已完成快照保持冻结，返回瘦身摘要 |
-| GET/POST | `/api/recommendation/profile` | 读取/保存推荐关键词、描述与 AI 辅助开关；保存响应只含 `profile` 与 `aiStatus` |
+| GET/POST | `/api/recommendation/profile` | 读取/保存推荐关键词、描述与 AI 辅助开关；AI 功能关闭时拒绝启用 AI；保存响应只含 `profile` 与 `aiStatus` |
+| GET/POST | `/api/ai/features` | 读取/更新 AI 功能开关；关闭 `recommendation` 后推荐回退本地关键词/描述匹配 |
 | POST | `/api/feedback` | 保存或取消（`rating: null`）单篇评分，只返回 `{paperId, rating}` |
 | POST | `/api/feedback/bulk` | 批量导入评分（可选替换），只返回更新数量 |
 | POST | `/api/feedback/reset`、`/api/feedback/clear` | 先自动归档再清空活动评分，只返回新建档案 |
@@ -106,4 +108,5 @@
 - `tests/test_daily_recommendations.py`：日期快照、幂等、完成态、API 与状态保留。
 - `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结、瘦身响应。
 - `tests/test_page_data.py`：轻量 bootstrap/签名、推荐页分页与完成态分组、归档分页/搜索/排序/隐藏、收藏夹分页、偏好紧凑数据、非法分页校验与瘦身响应。
-- 浏览器回归需检查：卡片多维标签、评分不重排、顶部每页条数选择与翻页、归档/恢复/删除确认、偏好保存、AI 启用/降级提示、移动端无溢出与 Console 无错误。
+- `tests/test_ai_feature_toggles.py`：推荐偏好 AI 开关关闭时拒绝 AI 保存、推荐信号回退本地关键词匹配且偏好档案保留。
+- 浏览器回归需检查：卡片多维标签、评分不重排、顶部每页条数选择与翻页、归档/恢复/删除确认、偏好保存、AI 功能开关关闭后偏好 AI 行隐藏与本地模式提示、AI 启用/降级提示、移动端无溢出与 Console 无错误。
