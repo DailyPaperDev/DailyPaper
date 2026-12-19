@@ -947,7 +947,7 @@ def get_paper_abstract_source(
 
 
 def get_insight_source(paper_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
-    """Return only the fields needed to generate a methods/contribution insight."""
+    """Return only title, existing insight fields and cache metadata (not the abstract)."""
     with open_session(db_path) as session:
         paper = session.get(Paper, paper_id)
         if paper is None:
@@ -956,7 +956,6 @@ def get_insight_source(paper_id: str, db_path: str | Path | None = None) -> dict
         return {
             "id": paper.id,
             "title": paper.title,
-            "abstract": paper.abstract or "",
             "method": paper.method or "",
             "contribution": paper.contribution or "",
             "insightModel": (insight.model if insight is not None else "") or "",

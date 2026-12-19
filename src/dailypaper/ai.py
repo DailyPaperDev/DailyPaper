@@ -1,8 +1,8 @@
-"""按需调用 pydantic-ai 翻译论文摘要，支持可配置的 provider 与 endpoint。
+"""按需调用 pydantic-ai：摘要翻译、全文方法/贡献解读与推荐偏好扩展。
 
-Only ``/api/translate`` invokes this module; no pre-translation.  Errors are
-classified into user-facing categories and never include API keys, URLs with
-credentials or raw request headers.
+Methods/contribution insights require the paper's full text and never fall back
+to the raw abstract. Errors are classified into user-facing categories and never
+include API keys, URLs with credentials or raw request headers.
 """
 
 from __future__ import annotations
@@ -77,6 +77,8 @@ def _classify(exc: Exception, *, service: str = "翻译") -> TranslationError:
     text = str(exc).lower()
     if any(token in name or token in text for token in ("401", "403", "authentication", "unauthorized", "permission")):
         return TranslationError("key", "API Key 无效或没有权限")
+    if any(token in text for token in ("context length", "context_length", "maximum context", "too many tokens", "token limit", "context window")):
+        return TranslationError("length", "论文全文超出模型的上下文长度限制，无法生成解读")
     if any(token in name or token in text for token in ("404", "model", "not found")):
         return TranslationError("model", "模型不存在或名称不正确")
     if any(token in name or token in text for token in ("429", "rate", "quota")):
@@ -206,10 +208,10 @@ async def analyze_recommendation_profile(
 INSIGHT_INSTRUCTIONS: dict[str, str] = {
     "method": (
         "你是严谨的基因组学与计算生物学论文解读助手。"
-        "请仅依据用户提供的论文标题和摘要，用简体中文总结该研究的「方法」。"
+        "请依据用户提供的论文全文，用简体中文总结该研究的「方法」。"
         "用 3–6 个要点说明：使用了哪些算法、模型或工具，采用了哪些数据集，以及实验设计或分析流程。"
         "每个要点单独一行，以「- 」开头；不要输出标题、序号或其他说明，只输出要点列表。"
-        "只写摘要能够直接支持的信息；摘要没有说明的细节不要推测或补全，必要时写「摘要未说明」。"
+        "只写论文全文能够直接支持的信息；全文没有说明的细节不要推测或补全，必要时写「原文未说明」。"
         "基因、蛋白、软件、算法、数据集、方法名等专业术语保留英文原词，必要时在括号中简注中文；"
         "不要硬译、猜测或自问自答；"
         "只输出最终正文，不要包含思考过程或自我纠正。"
@@ -217,10 +219,10 @@ INSIGHT_INSTRUCTIONS: dict[str, str] = {
     ),
     "contribution": (
         "你是严谨的基因组学与计算生物学论文解读助手。"
-        "请仅依据用户提供的论文标题和摘要，用简体中文总结该研究的「贡献」。"
+        "请依据用户提供的论文全文，用简体中文总结该研究的「贡献」。"
         "用 2–5 个要点说明：主要结论、关键发现、支持结论的结果证据，以及这项工作的重要意义。"
         "每个要点单独一行，以「- 」开头；不要输出标题、序号或其他说明，只输出要点列表。"
-        "只写摘要能够直接支持的信息；摘要没有说明的内容不要推测或编造，必要时写「摘要未说明」。"
+        "只写论文全文能够直接支持的信息；全文没有说明的内容不要推测或编造，必要时写「原文未说明」。"
         "基因、蛋白、软件、算法、数据集、方法名等专业术语保留英文原词，必要时在括号中简注中文；"
         "不要硬译、猜测或自问自答；"
         "只输出最终正文，不要包含思考过程或自我纠正。"
@@ -231,14 +233,14 @@ INSIGHT_LABELS = {"method": "方法", "contribution": "贡献"}
 
 
 async def generate_insight(paper: dict[str, Any], field: str, provider: dict[str, Any]) -> str:
-    """Generate one Chinese methods/contribution insight from the paper's title and abstract."""
+    """Generate one Chinese methods/contribution insight from the paper's full text."""
     instructions = INSIGHT_INSTRUCTIONS.get(field)
     if instructions is None:
         raise TranslationError("input", "不支持的解读字段")
     title = str(paper.get("title") or "").strip()
-    source = str(paper.get("abstract") or "").strip()
+    source = str(paper.get("fullText") or "").strip()
     if not source:
-        raise TranslationError("input", "这篇论文没有摘要，无法生成方法与贡献解读")
+        raise TranslationError("input", "未提供论文全文，无法生成方法与贡献解读")
     if not provider.get("apiKey"):
         raise TranslationError("key", "请先在“设置”中配置 API Key")
     if not provider.get("baseUrl") or not provider.get("model"):
@@ -254,7 +256,7 @@ async def generate_insight(paper: dict[str, Any], field: str, provider: dict[str
             retries=1,
         )
         prompt = (
-            f"论文标题：{title}\n\n论文摘要：\n{source}\n\n"
+            f"论文标题：{title}\n\n论文全文：\n{source}\n\n"
             f"请按要求只输出对「{INSIGHT_LABELS[field]}」的要点列表。"
         )
         result = await agent.run(prompt)

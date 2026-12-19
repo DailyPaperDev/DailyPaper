@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dailypaper import aiproviders, migration, onboarding, page_data, pdf, pdfstore, paths, store
+from dailypaper import aiproviders, fulltext, migration, onboarding, page_data, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, analyze_recommendation_profile, generate_insight, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
 from dailypaper.db import Paper, dispose_engine, init_db, load_papers, load_ratings, open_session
@@ -901,7 +901,7 @@ def create_app(db_path: Path) -> FastAPI:
 
     @app.post("/api/interpret")
     async def interpret(payload: InterpretIn) -> dict[str, Any]:
-        """Generate a cached Chinese methods/contribution insight from title and abstract."""
+        """Generate a cached Chinese methods/contribution insight from the paper's full text."""
         paper_id = _clean_paper_id(payload.paperId)
         field = payload.field or "method"
         if field not in ("method", "contribution"):
@@ -917,13 +917,18 @@ def create_app(db_path: Path) -> FastAPI:
                     "ok": True, "paperId": paper_id, "field": field, "text": existing,
                     "cached": True, "model": paper.get("insightModel") or "",
                 }
-            if not (paper.get("abstract") or "").strip():
-                raise HTTPException(status_code=400, detail="这篇论文没有摘要，无法生成方法与贡献解读")
             provider = aiproviders.get_active(db_path)
             if provider is None or not provider.get("apiKey"):
                 raise HTTPException(status_code=400, detail="请先在“设置”中配置启用的 provider 与 API Key")
             try:
-                generated = await generate_insight(paper, field, provider)
+                source = await asyncio.to_thread(fulltext.load_full_text, paper_id, db_path)
+            except fulltext.FullTextError as exc:
+                raise HTTPException(status_code=400, detail=exc.message) from None
+            except Exception:  # noqa: BLE001 - never leak transport or extractor details
+                raise HTTPException(status_code=502, detail="获取论文全文失败，暂时无法生成方法与贡献解读") from None
+            insight_input = {"id": paper["id"], "title": paper["title"], "fullText": source.text}
+            try:
+                generated = await generate_insight(insight_input, field, provider)
             except TranslationError as exc:
                 status_code = 400 if exc.category in ("key", "input") else 502
                 raise HTTPException(status_code=status_code, detail=exc.message) from None
@@ -931,6 +936,7 @@ def create_app(db_path: Path) -> FastAPI:
             return {
                 "ok": True, "paperId": paper_id, "field": field, "text": saved["text"],
                 "cached": False, "model": saved["model"], "generatedAt": saved["generatedAt"],
+                "localPdf": source.local_pdf, "source": source.source,
             }
 
     # ---------- 论文自动采集：定时任务 + 手动触发 ----------

@@ -167,7 +167,7 @@ function ratingTitle(level: number): string {
           <span
             v-if="paper.methodGeneratedAt"
             class="insight-note"
-            :title="paper.insightModel ? `由 ${paper.insightModel} 根据标题和摘要生成，仅供参考` : '由 AI 根据标题和摘要生成，仅供参考'"
+            :title="paper.insightModel ? `由 ${paper.insightModel} 根据论文全文生成，仅供参考` : '由 AI 根据论文全文生成，仅供参考'"
           >AI 生成 · 仅供参考</span>
         </div>
       </div>
@@ -208,7 +208,7 @@ function ratingTitle(level: number): string {
           <span
             v-if="paper.contributionGeneratedAt"
             class="insight-note"
-            :title="paper.insightModel ? `由 ${paper.insightModel} 根据标题和摘要生成，仅供参考` : '由 AI 根据标题和摘要生成，仅供参考'"
+            :title="paper.insightModel ? `由 ${paper.insightModel} 根据论文全文生成，仅供参考` : '由 AI 根据论文全文生成，仅供参考'"
           >AI 生成 · 仅供参考</span>
         </div>
       </div>

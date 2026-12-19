@@ -102,10 +102,6 @@ export const useReadingStore = defineStore("reading", () => {
     if ((paper[field] || "").trim()) return;
     const key = fieldKey(paperId, field);
     if (generatingInsights.has(key)) return;
-    if (!paper.abstract?.trim()) {
-      ui.showToast("这篇论文暂无公开摘要，无法生成方法/贡献解读", true);
-      return;
-    }
     if (!content.aiConfigured) {
       pendingInsight.value = { paperId, field };
       ui.showToast("请先配置 API Key");
@@ -118,6 +114,7 @@ export const useReadingStore = defineStore("reading", () => {
     try {
       const result = await generateInsightApi(paperId, field);
       if (!result.text?.trim()) throw new Error("没有返回解读内容");
+      if (result.localPdf) content.setLocalPdf(paperId, result.localPdf);
       const fresh = content.paperById(paperId);
       if (fresh) {
         if (field === "method") {
