@@ -23,3 +23,4 @@
 | [DP-006](DP-006-zero-data-bootstrap.md) | 支持空数据首次启动并采集首批论文 | P0 | done |
 | [DP-007](DP-007-first-run-onboarding.md) | 增加首次使用引导与空状态闭环 | P1 | done |
 | [DP-008](DP-008-private-data-backup-restore.md) | 提供本地私有数据备份与恢复 | P1 | done |
+| [DP-009](DP-009-ai-insights-supplement.md) | AI 生成方法与贡献解读、补充材料链接与 AI 状态同步修复 | P1 | in_progress |
