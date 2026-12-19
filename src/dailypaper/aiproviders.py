@@ -8,7 +8,6 @@ can be retried without losing the original key.
 
 from __future__ import annotations
 
-import re
 import uuid
 from typing import Any
 from urllib.parse import urlparse
@@ -169,14 +168,6 @@ def get_active(db_path: str | None = None) -> dict[str, Any] | None:
         "model": row.model,
         "apiKey": row.api_key,
     }
-
-
-def get_provider(provider_id: str, db_path: str | None = None) -> dict[str, Any]:
-    with open_session(db_path) as session:
-        row = session.get(AiProvider, provider_id)
-        if row is None:
-            raise ProviderError("provider 不存在")
-        return _row_to_public(row)
 
 
 def get_private(provider_id: str, db_path: str | None = None) -> dict[str, Any]:

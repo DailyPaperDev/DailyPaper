@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dailypaper.collector.fileio import atomic_write_json
 from dailypaper.config import PROJECT_ROOT
 from dailypaper.paths import resolve_data_dir
 
@@ -248,21 +249,6 @@ def writable_config_path() -> Path:
     return ensure_user_config()
 
 
-def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
 def save_schedule_config(times: list[str], enabled: bool | None = None) -> dict[str, Any]:
     """Persist schedule times/enabled into the user-local collector config."""
     normalized = normalize_schedule_times(times)
@@ -285,7 +271,7 @@ def save_schedule_config(times: list[str], enabled: bool | None = None) -> dict[
         schedule.setdefault("enabled", True)
     data["schedule"] = schedule
     try:
-        _atomic_write_json(path, data)
+        atomic_write_json(path, data)
     except OSError as exc:
         raise ValueError(f"保存采集配置失败：{exc}") from exc
     return {"enabled": bool(schedule.get("enabled", True)), "times": normalized, "hour": schedule["hour"]}

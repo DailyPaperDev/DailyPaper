@@ -11,7 +11,6 @@ from typing import Any
 
 from dailypaper.collector.config import load_config
 from dailypaper.collector.http import CollectorHTTPError, fetch_json, fetch_raw
-from dailypaper.collector.models import CollectedPaper
 from dailypaper.collector.normalize import (
     auto_tags,
     dedup_keys,
@@ -23,7 +22,7 @@ from dailypaper.collector.normalize import (
     require_abstract,
 )
 from dailypaper.collector.providers import EuropePmcProvider, PubMedProvider
-from dailypaper.collector.service import collect, deduplicate, resolve_window
+from dailypaper.collector.service import collect, resolve_window
 from dailypaper.collector.state import load_state
 from dailypaper.db import Paper, dispose_engine, init_db, open_session
 

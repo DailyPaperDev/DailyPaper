@@ -33,24 +33,31 @@ class DailyRecommendationTests(unittest.TestCase):
 
     def test_daily_recommendation_completion_and_idempotency(self) -> None:
         first = store.ensure_daily_recommendation("2026-12-18", db_path=self.db)
-        day = next(item for item in first["dailyRecommendations"] if item["date"] == "2026-12-18")
         self.assertTrue(first["created"])
-        self.assertEqual(len(day["recommendedIds"]), 6)
+        self.assertEqual(first["date"], "2026-12-18")
+        self.assertEqual(len(first["recommendedIds"]), 6)
+        self.assertFalse(first["completed"])
+        day = next(item for item in store.get_state(self.db)["dailyRecommendations"] if item["date"] == "2026-12-18")
+        self.assertEqual(day["recommendedIds"], first["recommendedIds"])
         self.assertFalse(day["completed"])
 
         for paper_id in day["recommendedIds"][:-1]:
-            state = store.set_feedback(paper_id, 4, self.db)
+            saved = store.set_feedback(paper_id, 4, self.db)
+            self.assertEqual(saved, {"paperId": paper_id, "rating": 4})
+        state = store.get_state(self.db)
         day = next(item for item in state["dailyRecommendations"] if item["date"] == "2026-12-18")
         self.assertFalse(day["completed"])
 
-        store.set_feedback(day["recommendedIds"][-1], 1, self.db)
+        last_id = day["recommendedIds"][-1]
+        self.assertEqual(store.set_feedback(last_id, 1, self.db), {"paperId": last_id, "rating": 1})
         state = store.get_state(self.db)
         day = next(item for item in state["dailyRecommendations"] if item["date"] == "2026-12-18")
         self.assertTrue(day["completed"])
-        self.assertEqual(state["feedback"]["ratings"][day["recommendedIds"][-1]], 1)
+        self.assertEqual(state["feedback"]["ratings"][last_id], 1)
 
         again = store.ensure_daily_recommendation("2026-12-18", db_path=self.db)
         self.assertFalse(again["created"])
+        self.assertTrue(again["completed"])
         self.assertEqual(again["recommendedIds"], day["recommendedIds"])
 
     def test_api_daily_endpoint_and_smoke(self) -> None:

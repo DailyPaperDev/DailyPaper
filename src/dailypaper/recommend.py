@@ -820,7 +820,3 @@ class RecommendationModel:
                 "negativeKeywords 仅用于降低排序或避免重复推荐，不应直接排除期刊或作者。"
             ),
         }
-
-
-def create_model(papers: Iterable[dict[str, Any]]) -> RecommendationModel:
-    return RecommendationModel(papers)

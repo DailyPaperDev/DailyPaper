@@ -13,7 +13,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_DIR = PROJECT_ROOT / "runtime"
 DEFAULT_DB_PATH = RUNTIME_DIR / "radar.db"
 
-APP_NAME = "DailyPaper"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 

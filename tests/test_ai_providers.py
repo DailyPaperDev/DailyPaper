@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from dailypaper import aiproviders as ap
 from dailypaper import store
-from dailypaper.ai import TranslationError, _classify
+from dailypaper.ai import _classify
 from dailypaper.api import create_app
 from dailypaper.db import AppSetting, dispose_engine, open_session
 from tests.factories import seed_test_database
@@ -30,6 +30,11 @@ class ProviderUnitTests(unittest.TestCase):
     def tearDown(self) -> None:
         dispose_engine(self.db)
         self.tmp.cleanup()
+
+    def _legacy_key(self) -> str | None:
+        with open_session(self.db) as session:
+            row = session.get(AppSetting, store.AI_SETTING_KEY)
+            return row.value if row is not None else None
 
     def test_url_and_field_validation(self) -> None:
         self.assertEqual(ap.validate_url("  https://api.example.com/v1/ "), "https://api.example.com/v1")
@@ -56,7 +61,7 @@ class ProviderUnitTests(unittest.TestCase):
         active = ap.get_active(self.db)
         self.assertEqual(active["apiKey"], "sk-legacy-9999")
         self.assertEqual(active["model"], "deepseek-v4.1-flash")
-        self.assertEqual(store.get_api_key(self.db), "sk-legacy-9999")
+        self.assertEqual(self._legacy_key(), "sk-legacy-9999")
 
     def test_crud_default_switch_and_delete_fallback(self) -> None:
         ap.migrate_legacy(self.db)
@@ -67,14 +72,14 @@ class ProviderUnitTests(unittest.TestCase):
         }, self.db)
         self.assertTrue(created["isDefault"])
         self.assertEqual(ap.get_active(self.db)["apiKey"], "sk-new-1111")
-        self.assertEqual(store.get_api_key(self.db), "sk-new-1111")
+        self.assertEqual(self._legacy_key(), "sk-new-1111")
 
         # legacy provider no longer default; switching back keeps keys separate
         providers = ap.list_providers(self.db)["providers"]
         legacy = next(p for p in providers if p["name"] == "OpenCode Go")
         ap.set_default_provider(legacy["id"], self.db)
         self.assertEqual(ap.get_active(self.db)["apiKey"], "sk-legacy-9999")
-        self.assertEqual(store.get_api_key(self.db), "sk-legacy-9999")
+        self.assertEqual(self._legacy_key(), "sk-legacy-9999")
 
         # updating apiKey empty keeps existing key
         ap.update_provider(created["id"], {"apiKey": ""}, self.db)
@@ -162,7 +167,7 @@ class ProviderApiTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         target = None
         with TestClient(create_app(self.db)) as client:
-            data = client.get("/api/archive?scope=all&pageSize=100").json()
+            data = client.get("/api/pool?pageSize=100").json()
             target = next(p for p in data["items"] if p.get("abstract") and not p.get("abstractZh"))["id"]
             with patch("dailypaper.api.translate_abstract", new=AsyncMock(return_value="译文")) as mock:
                 result = client.post("/api/translate", json={"paperId": target}).json()

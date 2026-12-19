@@ -576,7 +576,7 @@ class FullTextLoadingTests(unittest.TestCase):
         self.assertEqual(result.source, "open_access_pdf")
         lookup.assert_called_once_with("10.1000/example")
         set_cache.assert_called_once_with(
-            "p", url, "https://doi.org/10.1000/example", "test.db", full_state=False
+            "p", url, "https://doi.org/10.1000/example", "test.db"
         )
         ensure.assert_called_once_with("p", url, "test.db", opener=None)
         xml.assert_not_called()

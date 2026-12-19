@@ -366,7 +366,7 @@ def load_full_text(
             new_pdf = found.get("pdfUrl") if isinstance(found.get("pdfUrl"), str) else None
             new_oa = found.get("oaUrl") if isinstance(found.get("oaUrl"), str) else None
             try:
-                store.set_pdf_cache(paper_id, new_pdf, new_oa, db_path, full_state=False)
+                store.set_pdf_cache(paper_id, new_pdf, new_oa, db_path)
             except ValueError:
                 pass
             pdf_url = new_pdf or pdf_url

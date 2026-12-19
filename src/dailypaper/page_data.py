@@ -1,4 +1,4 @@
-"""Page-scoped API payloads: bootstrap, archive/recommend/favorites pages, preferences.
+"""Page-scoped API payloads: bootstrap, paper pool/recommend/favorites pages, preferences.
 
 The full state payload is intentionally not returned by page endpoints. Each
 page request loads only the papers, ratings, recommendation scores, favorites
@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from dailypaper import pdfstore, store
+from dailypaper import paper_pool, pdfstore, store
 from dailypaper.db import (
     AppSetting,
     DailyRecommendation,
@@ -37,26 +37,10 @@ from dailypaper.db import (
     load_runs,
     open_session,
 )
-from dailypaper.recommend import RATING_LABELS, RecommendationModel, normalize as _rec_normalize
+from dailypaper.recommend import RATING_LABELS, RecommendationModel
 
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 10
-DEFAULT_RECOMMENDATION_SIZE = 20
-AVAILABILITY_LABELS = {
-    "verified": "已公开核实",
-    "partial": "部分公开",
-    "unverified": "未核实",
-}
-POOL_SORTS = (
-    "published",
-    "published_asc",
-    "collected",
-    "interest",
-    "curated",
-    "journal",
-)
-DEFAULT_POOL_SORT = "published"
-ARCHIVE_SORTS = POOL_SORTS
 QUERY_PATTERN = re.compile(r'"([^"]+)"|“([^”]+)”|(\S+)')
 
 
@@ -131,67 +115,14 @@ def _paper_text(paper: dict[str, Any]) -> str:
         paper.get("dataCode"),
         " ".join(paper.get("tags") or []),
         links,
-        AVAILABILITY_LABELS.get(paper.get("availability"), ""),
     ]
     return _normalize(" ".join(str(part or "") for part in parts))
 
 
-def _matches_query(paper: dict[str, Any], tokens: list[str], haystack: str | None = None) -> bool:
+def _matches_tokens(tokens: list[str], haystack: str) -> bool:
     if not tokens:
         return True
-    text = haystack if haystack is not None else _paper_text(paper)
-    return all(_normalize(token) in text for token in tokens)
-
-
-def _interest_tier(paper: dict[str, Any], ratings: dict[str, int]) -> float:
-    rating = ratings.get(paper["id"], 0)
-    if 1 <= rating <= 5:
-        return float(rating)
-    return 3.5
-
-
-class _Desc:
-    """Sort helper for descending string values (stable and prefix-safe)."""
-
-    __slots__ = ("value",)
-
-    def __init__(self, value: str) -> None:
-        self.value = value
-
-    def __lt__(self, other: "_Desc") -> bool:
-        return self.value > other.value
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, _Desc) and self.value == other.value
-
-
-def _curated_key(pair: tuple[int, dict[str, Any]]) -> tuple[_Desc, int]:
-    order, paper = pair
-    # runDate desc, then source order asc
-    return (_Desc(paper.get("runDate", "")), order)
-
-
-def _sort_interest(
-    pairs: list[tuple[int, dict[str, Any]]],
-    ratings: dict[str, int],
-    recommendation: dict[str, Any],
-) -> list[dict[str, Any]]:
-    has_signal = bool(recommendation.get("hasSignal"))
-    scores = recommendation.get("scores") or {}
-
-    def key(pair: tuple[int, dict[str, Any]]) -> tuple[Any, ...]:
-        order, paper = pair
-        tier = _interest_tier(paper, ratings)
-        score = scores.get(paper["id"], {}).get("score", 0) if has_signal else 0
-        # tier desc, score desc only within tier 3.5 when signal exists, then runDate desc, source order asc
-        return (
-            -tier,
-            -(score if tier == 3.5 and has_signal else 0),
-            _Desc(paper.get("runDate", "")),
-            order,
-        )
-
-    return [paper for _, paper in sorted(pairs, key=key)]
+    return all(_normalize(token) in haystack for token in tokens)
 
 
 def _slim_recommendation(
@@ -236,7 +167,7 @@ def _page_payload(
     ratings_all: dict[str, int],
     recommendation_full: dict[str, Any],
     papers_by_id: dict[str, dict[str, Any]],
-    favorite_records: list[dict[str, Any]] | None = None,
+    favorite_records: list[dict[str, Any]],
     db_path: str | Path | None = None,
     page: int,
     page_size: int,
@@ -244,20 +175,12 @@ def _page_payload(
     include_items: bool = True,
 ) -> dict[str, Any]:
     ids = [paper["id"] for paper in page_items]
-    id_set = set(ids)
     local_pdfs = pdfstore.local_pdfs_state(db_path)
-    favorites_page = favorite_records if favorite_records is not None else []
-    if favorite_records is None:
-        with open_session(db_path) as session:
-            favorites_page = []
-            for fav in load_favorites(session):
-                if fav["paperId"] in id_set:
-                    favorites_page.append(fav)
     payload: dict[str, Any] = {
         "ratings": {pid: ratings_all[pid] for pid in ids if pid in ratings_all},
         "ratingsLabels": _labels(),
         "recommendation": _slim_recommendation(recommendation_full, ids, papers_by_id),
-        "favorites": favorites_page,
+        "favorites": favorite_records,
         "localPdfs": {pid: local_pdfs[pid] for pid in ids if pid in local_pdfs},
         "page": page,
         "pageSize": page_size,
@@ -278,7 +201,7 @@ def _recommendation_for(
     return model.recommend(ratings, profile)
 
 
-def _bootstrap_signature(session: Any, db_path: str | Path | None) -> str:
+def _bootstrap_signature(session: Any) -> str:
     meta = {row.key: row.value for row in session.scalars(select(Meta)).all()}
     runs_count = session.scalar(select(func.count()).select_from(Run)) or 0
     papers_count = session.scalar(select(func.count()).select_from(Paper)) or 0
@@ -298,7 +221,7 @@ def _bootstrap_signature(session: Any, db_path: str | Path | None) -> str:
     daily_updated = session.scalar(select(func.max(DailyRecommendation.created_at))) or ""
     setting = session.get(AppSetting, store.AI_SETTING_KEY)
     ai_configured = bool(setting and setting.value)
-    ai_features = store._get_ai_features_session(session)
+    ai_features = store.read_ai_features(session)
     raw = json.dumps(
         [
             meta.get("latestRun", latest_paper),
@@ -340,8 +263,8 @@ def get_bootstrap(db_path: str | Path | None = None) -> dict[str, Any]:
         favorite_count = session.scalar(select(func.count()).select_from(Favorite)) or 0
         setting = session.get(AppSetting, store.AI_SETTING_KEY)
         ai_configured = bool(setting and setting.value)
-        ai_features = store._get_ai_features_session(session)
-        signature = _bootstrap_signature(session, db_path)
+        ai_features = store.read_ai_features(session)
+        signature = _bootstrap_signature(session)
         db = {
             "path": str(Path(db_path).expanduser().resolve()) if db_path else str(store.db_path_from(None)),
             "engine": "sqlite",
@@ -400,52 +323,41 @@ def _all_journals(groups: dict[str, list[str]]) -> list[str]:
 
 def get_pool_page(
     *,
-    scope: str | None = None,
     date: str | None = None,
     query: str = "",
     journal: str = "all",
-    availability: str = "all",
-    sort: str = DEFAULT_POOL_SORT,
+    sort: str = paper_pool.DEFAULT_POOL_SORT,
     page: Any = 1,
     page_size: Any = DEFAULT_PAGE_SIZE,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Return the complete paper pool with server-side filters and pagination.
 
-    The pool never excludes poolOnly papers or 1-star ("不感兴趣") papers. ``scope``
-    is only kept for the legacy /api/archive entry point: ``all`` means all dates,
-    ``day`` (or an explicit date) selects one collection day; without a scope (new
-    /api/pool) the default is the whole pool across all days.
+    The pool never excludes poolOnly papers or 1-star ("不感兴趣") papers.
     """
     page_num, size = _parse_page(page, page_size)
-    sort_value = sort if sort in POOL_SORTS else DEFAULT_POOL_SORT
+    sort_value = sort if sort in paper_pool.POOL_SORTS else paper_pool.DEFAULT_POOL_SORT
     date_value = _clean_date(date)
     query_value = _clean_optional_str(query, "query", 500)
     journal_value = _clean_optional_str(journal, "journal", 200) or "all"
-    availability_value = _clean_optional_str(availability, "availability", 40) or "all"
     tokens = parse_query(query_value)
 
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_effective_profile(session)
+        profile = store.read_effective_profile(session)
         runs = load_runs(session)
         journals = load_journals(session)
         favorites = load_favorites(session)
         recommendation_full = _recommendation_for(papers, ratings_all, profile)
 
     papers_by_id = {paper["id"]: paper for paper in papers}
-    all_dates = store.list_pool_days(papers)
-    if scope == "all":
-        selected_date = None
-    elif scope == "day":
-        selected_date = date_value or (all_dates[0] if all_dates else None)
-    else:
-        selected_date = date_value
+    all_dates = paper_pool.list_days(papers)
+    selected_date = date_value
 
     day_counts: dict[str, int] = {}
     for paper in papers:
-        day = store.paper_pool_day(paper)
+        day = paper_pool.pool_day(paper)
         if day:
             day_counts[day] = day_counts.get(day, 0) + 1
     date_options: list[dict[str, Any]] = [
@@ -458,86 +370,43 @@ def get_pool_page(
 
     base_pairs: list[tuple[int, dict[str, Any]]] = []
     for index, paper in enumerate(papers):
-        if selected_date and store.paper_pool_day(paper) != selected_date:
+        if selected_date and paper_pool.pool_day(paper) != selected_date:
             continue
         base_pairs.append((index, paper))
 
     base_total = len(base_pairs)
-    hidden_scope = sum(1 for _, paper in base_pairs if ratings_all.get(paper["id"]) == 1)
-    # The pool is complete: every paper remains visible regardless of rating.
-    eligible_pairs = base_pairs
-    eligible_total = len(eligible_pairs)
-
     if journal_value != "all" and not any(
-        paper.get("journal") == journal_value for _, paper in eligible_pairs
+        paper.get("journal") == journal_value for _, paper in base_pairs
     ):
         journal_value = "all"
 
-    # Journal options are computed over the date-scoped pool before query/availability filters.
+    # Journal options are computed over the date-scoped pool before query filters.
     counts: dict[str, int] = {}
-    for _, paper in eligible_pairs:
+    for _, paper in base_pairs:
         name = paper.get("journal") or ""
         counts[name] = counts.get(name, 0) + 1
     known = _all_journals(journals)
     ordered_names = [name for name in known if name in counts]
     ordered_names.extend(sorted(name for name in counts if name not in known))
-    journal_options = [{"value": "all", "label": f"全部期刊（{eligible_total}）"}]
+    journal_options = [{"value": "all", "label": f"全部期刊（{base_total}）"}]
     journal_options.extend(
         {"value": name, "label": f"{name}（{counts.get(name, 0)}）"} for name in ordered_names
     )
 
-    filtered: list[tuple[int, dict[str, Any], str]] = []
-    for index, paper in eligible_pairs:
+    filtered: list[tuple[int, dict[str, Any]]] = []
+    for index, paper in base_pairs:
         if journal_value != "all" and paper.get("journal") != journal_value:
             continue
-        if availability_value != "all" and paper.get("availability") != availability_value:
+        if not _matches_tokens(tokens, _paper_text(paper)):
             continue
-        haystack = _paper_text(paper)
-        if not _matches_query(paper, tokens, haystack):
-            continue
-        filtered.append((index, paper, haystack))
+        filtered.append((index, paper))
 
-    pair_view = [(index, paper) for index, paper, _ in filtered]
-    if sort_value == "interest":
-        ordered = _sort_interest(pair_view, ratings_all, recommendation_full)
-    elif sort_value == "curated":
-        ordered = [paper for _, paper in sorted(pair_view, key=_curated_key)]
-    elif sort_value == "collected":
-        ordered = [
-            paper for _, paper in sorted(
-                pair_view,
-                key=lambda item: (_Desc(store.paper_pool_day(item[1])), item[0]),
-            )
-        ]
-    elif sort_value == "published":
-        ordered = [
-            paper for _, paper in sorted(
-                pair_view,
-                key=lambda item: (_Desc(str(item[1].get("published") or "")), item[0]),
-            )
-        ]
-    elif sort_value == "published_asc":
-        ordered = [
-            paper for _, paper in sorted(
-                pair_view,
-                key=lambda item: (
-                    0 if item[1].get("published") else 1,
-                    str(item[1].get("published") or ""),
-                    item[0],
-                ),
-            )
-        ]
-    else:
-        ordered = [
-            paper for _, paper in sorted(
-                pair_view,
-                key=lambda item: (
-                    (item[1].get("journal") or "").lower(),
-                    _Desc(store.paper_pool_day(item[1])),
-                    item[0],
-                ),
-            )
-        ]
+    ordered = paper_pool.sort_papers(
+        filtered,
+        sort_value,
+        ratings_all,
+        recommendation_full,
+    )
 
     total = len(ordered)
     start = (page_num - 1) * size
@@ -571,53 +440,18 @@ def get_pool_page(
 
     return {
         "ok": True,
-        "scope": "day" if selected_date else "all",
         "date": selected_date,
         "query": query_value,
         "tokens": tokens,
         "journal": journal_value,
-        "availability": availability_value,
         "sort": sort_value,
-        "showHidden": True,
         "baseTotal": base_total,
-        "eligibleTotal": eligible_total,
         "poolTotal": len(papers),
-        "hiddenScope": hidden_scope,
         "dateOptions": date_options,
         "journalOptions": journal_options,
         "runLine": run_line,
-        "runs": runs,
-        "journals": journals,
         **payload,
     }
-
-
-def get_archive_page(
-    *,
-    scope: str = "day",
-    date: str | None = None,
-    query: str = "",
-    journal: str = "all",
-    availability: str = "all",
-    sort: str = DEFAULT_POOL_SORT,
-    page: Any = 1,
-    page_size: Any = DEFAULT_PAGE_SIZE,
-    show_hidden: bool = False,
-    db_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """Legacy alias for the paper pool; ``show_hidden`` is accepted but ignored."""
-    _ = show_hidden
-    return get_pool_page(
-        scope=scope,
-        date=date,
-        query=query,
-        journal=journal,
-        availability=availability,
-        sort=sort,
-        page=page,
-        page_size=page_size,
-        db_path=db_path,
-    )
 
 def get_recommendations_page(
     *,
@@ -633,15 +467,13 @@ def get_recommendations_page(
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_effective_profile(session)
+        profile = store.read_effective_profile(session)
         daily_saved = load_daily_recommendations(session)
         favorites = load_favorites(session)
         runs = load_runs(session)
         papers_by_id = {paper["id"]: paper for paper in papers}
 
-        pool_ids: dict[str, list[str]] = {}
-        for paper in papers:
-            pool_ids.setdefault(store.paper_pool_day(paper), []).append(paper["id"])
+        pool_ids = paper_pool.group_ids_by_day(papers)
 
     dates = sorted(pool_ids, reverse=True)
     records: list[dict[str, Any]] = []
@@ -710,7 +542,9 @@ def get_recommendations_page(
         recommended_shown_pairs = [
             (index, paper) for index, paper in recommended_pairs if visible(paper)
         ]
-        today_sorted = _sort_interest(recommended_shown_pairs, ratings_all, recommendation_full)
+        today_sorted = paper_pool.sort_papers(
+            recommended_shown_pairs, "interest", ratings_all, recommendation_full,
+        )
         for paper in today_sorted:
             flat.append(("today", "今日推荐", paper))
         recommended_set = set(recommended_ids)
@@ -719,7 +553,9 @@ def get_recommendations_page(
             for index, paper in enumerate(papers)
             if paper["id"] not in recommended_set and visible(paper)
         ]
-        others_sorted = _sort_interest(other_pairs, ratings_all, recommendation_full)
+        others_sorted = paper_pool.sort_papers(
+            other_pairs, "interest", ratings_all, recommendation_full,
+        )
         for paper in others_sorted:
             flat.append(("others", "其他论文 · 按感兴趣程度", paper))
 
@@ -811,7 +647,7 @@ def get_favorites_page(
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_effective_profile(session)
+        profile = store.read_effective_profile(session)
         favorites = load_favorites(session)
     papers_by_id = {paper["id"]: paper for paper in papers}
     recommendation_full = _recommendation_for(papers, ratings_all, profile)
@@ -856,11 +692,11 @@ def get_preferences(db_path: str | Path | None = None) -> dict[str, Any]:
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_recommendation_profile(session)
-        archives = store._load_archives(session)
+        profile = store.read_recommendation_profile(session)
+        archives = store.read_archives(session)
         setting = session.get(AppSetting, store.AI_SETTING_KEY)
         ai_configured = bool(setting and setting.value)
-        ai_features = store._get_ai_features_session(session)
+        ai_features = store.read_ai_features(session)
     effective = store.effective_profile(profile, ai_features)
     recommendation = _recommendation_for(papers, ratings_all, effective)
     hidden_count = sum(1 for paper in papers if ratings_all.get(paper["id"]) == 1)

@@ -9,7 +9,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from dailypaper import aiproviders, paths, store
+from dailypaper import aiproviders, paths
 from dailypaper.collector.config import CollectorConfig, ensure_user_config
 from dailypaper.collector.state import load_journal_selection, save_journal_selection
 from dailypaper.db import (

@@ -7,9 +7,7 @@ The backend is API-only. The Vue frontend runs as a separate Vite app.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import sys
 import threading
 import traceback
 from contextlib import asynccontextmanager
@@ -23,11 +21,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dailypaper import aiproviders, fulltext, migration, onboarding, page_data, pdf, pdfstore, paths, store
+from dailypaper import aiproviders, fulltext, migration, onboarding, page_data, paper_pool, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, analyze_recommendation_profile, generate_insight, translate_abstract
-from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
-from dailypaper.db import Paper, dispose_engine, init_db, load_papers, load_ratings, open_session
-from dailypaper.recommend import RATING_LABELS
+from dailypaper.config import AI_MODEL, CORS_ORIGINS
+from dailypaper.db import Paper, dispose_engine, init_db, open_session
 
 
 class FeedbackIn(BaseModel):
@@ -262,8 +259,7 @@ def create_app(db_path: Path) -> FastAPI:
         date: str | None = None,
         q: str = "",
         journal: str = "all",
-        availability: str = "all",
-        sort: str = page_data.DEFAULT_POOL_SORT,
+        sort: str = paper_pool.DEFAULT_POOL_SORT,
         page: int = 1,
         pageSize: int = page_data.DEFAULT_PAGE_SIZE,
     ) -> dict[str, Any]:
@@ -272,38 +268,9 @@ def create_app(db_path: Path) -> FastAPI:
                 date=date,
                 query=q,
                 journal=journal,
-                availability=availability,
                 sort=sort,
                 page=page,
                 page_size=pageSize,
-                db_path=db_path,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.get("/api/archive")
-    def archive_page(
-        scope: str = "day",
-        date: str | None = None,
-        q: str = "",
-        journal: str = "all",
-        availability: str = "all",
-        sort: str = page_data.DEFAULT_POOL_SORT,
-        page: int = 1,
-        pageSize: int = page_data.DEFAULT_PAGE_SIZE,
-        showHidden: bool = False,
-    ) -> dict[str, Any]:
-        try:
-            return page_data.get_archive_page(
-                scope=scope,
-                date=date,
-                query=q,
-                journal=journal,
-                availability=availability,
-                sort=sort,
-                page=page,
-                page_size=pageSize,
-                show_hidden=showHidden,
                 db_path=db_path,
             )
         except ValueError as exc:
@@ -360,42 +327,6 @@ def create_app(db_path: Path) -> FastAPI:
     def collection_hints() -> dict[str, Any]:
         return store.get_collection_hints(db_path)
 
-    @app.get("/api/preferences/export")
-    def export_preferences() -> Response:
-        with open_session(db_path) as session:
-            rating_map, _ = load_ratings(session)
-            papers = load_papers(session)
-            site_row = None
-            from dailypaper.db import Meta
-            meta_title = session.get(Meta, "title")
-            site = meta_title.value if meta_title is not None else "DailyPaper"
-        items = []
-        for paper in papers:
-            rating = rating_map.get(paper["id"])
-            if rating is None:
-                continue
-            items.append({
-                "id": paper["id"],
-                "shortTitle": paper.get("shortTitle") or paper["title"][:40],
-                "title": paper["title"],
-                "doi": paper["doi"],
-                "rating": rating,
-                "label": RATING_LABELS.get(rating, ""),
-            })
-        payload = {
-            "version": 1,
-            "site": site,
-            "exportedAt": store.utc_now(),
-            "ratings": rating_map,
-            "items": items,
-        }
-        body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-        return Response(
-            content=body,
-            media_type="application/json",
-            headers={"Content-Disposition": 'attachment; filename="paper-radar-preferences.json"'},
-        )
-
     @app.post("/api/feedback")
     def feedback(payload: FeedbackIn) -> dict[str, Any]:
         if "rating" not in payload.model_fields_set:
@@ -405,7 +336,7 @@ def create_app(db_path: Path) -> FastAPI:
             rating = None
         try:
             result = store.set_feedback(
-                _clean_paper_id(payload.paperId), rating, db_path, full_state=False,
+                _clean_paper_id(payload.paperId), rating, db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -415,17 +346,16 @@ def create_app(db_path: Path) -> FastAPI:
     def feedback_bulk(payload: FeedbackBulkIn) -> dict[str, Any]:
         try:
             result = store.set_feedback_many(
-                payload.ratings, db_path, replace=payload.replace, full_state=False,
+                payload.ratings, db_path, replace=payload.replace,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **result}
 
     @app.post("/api/feedback/reset")
-    @app.post("/api/feedback/clear")
     def feedback_reset() -> dict[str, Any]:
         # Clearing still archives active ratings first so history is never lost.
-        return {"ok": True, **store.clear_feedback(db_path, full_state=False)}
+        return {"ok": True, **store.clear_feedback(db_path)}
 
     @app.get("/api/feedback/archives")
     def feedback_archives() -> dict[str, Any]:
@@ -439,7 +369,6 @@ def create_app(db_path: Path) -> FastAPI:
                 db_path,
                 clear=payload.clear if payload else True,
                 source="manual",
-                full_state=False,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -448,7 +377,7 @@ def create_app(db_path: Path) -> FastAPI:
     @app.post("/api/feedback/archives/{archive_id}/restore")
     def feedback_archive_restore(archive_id: str) -> dict[str, Any]:
         try:
-            result = store.restore_feedback_archive(archive_id, db_path, full_state=False)
+            result = store.restore_feedback_archive(archive_id, db_path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **result}
@@ -456,7 +385,7 @@ def create_app(db_path: Path) -> FastAPI:
     @app.delete("/api/feedback/archives/{archive_id}")
     def feedback_archive_delete(archive_id: str) -> dict[str, Any]:
         try:
-            result = store.delete_feedback_archive(archive_id, db_path, full_state=False)
+            result = store.delete_feedback_archive(archive_id, db_path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **result}
@@ -466,7 +395,7 @@ def create_app(db_path: Path) -> FastAPI:
     def daily_recommendation_ensure(payload: DailyRecommendationIn) -> dict[str, Any]:
         try:
             result = store.ensure_daily_recommendation(
-                payload.date, db_path=db_path, full_state=False,
+                payload.date, db_path=db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -476,7 +405,7 @@ def create_app(db_path: Path) -> FastAPI:
     def daily_recommendation_rebuild(payload: DailyRecommendationIn) -> dict[str, Any]:
         try:
             result = store.rebuild_daily_recommendation(
-                payload.date, db_path=db_path, full_state=False,
+                payload.date, db_path=db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -546,7 +475,7 @@ def create_app(db_path: Path) -> FastAPI:
     def favorite_toggle(payload: FavoriteIn) -> dict[str, Any]:
         try:
             result = store.set_favorite(
-                _clean_paper_id(payload.paperId), payload.favorite, db_path, full_state=False,
+                _clean_paper_id(payload.paperId), payload.favorite, db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -556,7 +485,7 @@ def create_app(db_path: Path) -> FastAPI:
     def favorite_note(payload: NoteIn) -> dict[str, Any]:
         try:
             result = store.set_favorite_note(
-                _clean_paper_id(payload.paperId), payload.note, db_path, full_state=False,
+                _clean_paper_id(payload.paperId), payload.note, db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -600,7 +529,7 @@ def create_app(db_path: Path) -> FastAPI:
             raise HTTPException(status_code=503, detail=result.get("error") or "开放获取服务暂时不可用，请稍后重试")
         pdf_url = result.get("pdfUrl") if isinstance(result.get("pdfUrl"), str) else None
         oa_url = result.get("oaUrl") if isinstance(result.get("oaUrl"), str) else None
-        store.set_pdf_cache(paper_id, pdf_url, oa_url, db_path, full_state=False)
+        store.set_pdf_cache(paper_id, pdf_url, oa_url, db_path)
         found = bool(pdf_url or oa_url)
         message = (
             "已找到 PDF" if pdf_url
@@ -827,7 +756,7 @@ def create_app(db_path: Path) -> FastAPI:
         return {"ok": True, "features": features}
 
     def _provider_error(exc: aiproviders.ProviderError) -> HTTPException:
-        return HTTPException(status_code=400, detail=exc.message if hasattr(exc, "message") else str(exc))
+        return HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/ai/settings")
     def ai_settings() -> dict[str, Any]:
@@ -942,7 +871,7 @@ def create_app(db_path: Path) -> FastAPI:
             except TranslationError as exc:
                 raise HTTPException(status_code=400 if exc.category == "key" else 502, detail=exc.message) from None
             store.set_abstract_translation(
-                paper_id, translated, provider["model"], db_path, full_state=False,
+                paper_id, translated, provider["model"], db_path,
             )
             return {
                 "ok": True, "paperId": paper_id, "field": field, "text": translated,
