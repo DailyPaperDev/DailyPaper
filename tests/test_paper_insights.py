@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 import urllib.parse
@@ -341,14 +342,6 @@ class InsightPromptTests(unittest.TestCase):
         self.assertEqual(bad_field.exception.category, "input")
 
 
-class _FakePdfPage:
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def extract_text(self) -> str:
-        return self._text
-
-
 def jats_xml(body: str) -> str:
     return (
         '<article xmlns="http://jats.nlm.nih.gov/ns/archiving/1.0/">'
@@ -365,19 +358,107 @@ class FullTextLoadingTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.pdf_path = Path(self.tmp.name) / "paper.pdf"
         self.pdf_path.write_bytes(b"%PDF-1.7 test fixture")
+        env = patch.dict(os.environ, {"DAILYPAPER_DATA_DIR": str(Path(self.tmp.name) / "data")})
+        env.start()
+        self.addCleanup(env.stop)
 
-    def test_extract_pdf_text_reads_all_pages_and_rejects_empty_scans(self) -> None:
-        reader = SimpleNamespace(
-            is_encrypted=False,
-            pages=[_FakePdfPage("First page methods " * 20), _FakePdfPage("Second page results " * 20)],
-        )
-        with patch("dailypaper.fulltext.PdfReader", return_value=reader):
+    def _fake_parse(self, markdown: str = FULL_TEXT, failures: int = 0):
+        calls: list[dict[str, object]] = []
+
+        def fake_parse(input_path: str, **kwargs: object) -> SimpleNamespace:
+            calls.append({"input": str(input_path), **kwargs})
+            output_dir = kwargs.get("output_dir")
+            if output_dir:
+                out = Path(str(output_dir))
+                out.mkdir(parents=True, exist_ok=True)
+                md_path = out / f"{Path(input_path).stem}.md"
+                md_path.write_text(markdown, encoding="utf-8")
+                asset = out / "extracted_assets" / "page_1_img_1.png"
+                asset.parent.mkdir(parents=True, exist_ok=True)
+                asset.write_bytes(b"\x89PNG\r\n\x1a\nfake-png")
+                return SimpleNamespace(
+                    markdown=markdown,
+                    failures=failures,
+                    output_md_path=str(md_path),
+                    assets_dir=str(out / "extracted_assets"),
+                )
+            return SimpleNamespace(markdown=markdown, failures=failures, output_md_path="", assets_dir="")
+
+        return fake_parse, calls
+
+    def test_guttersnipe_python_api_saves_and_reuses_markdown_and_images_cache(self) -> None:
+        markdown = FULL_TEXT + "\n![Extracted Asset from Page 1](extracted_assets/page_1_img_1.png)\n"
+        fake_parse, calls = self._fake_parse(markdown)
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=fake_parse):
+            first = fulltext.load_pdf_markdown("paper-cache", self.pdf_path)
+            cache_dir = fulltext.cache_dir_for("paper-cache")
+            self.assertIn("fulltext-cache", cache_dir.parts)
+            self.assertEqual(first.text, markdown)
+            self.assertFalse(first.cache_hit)
+            self.assertEqual(first.images, ("extracted_assets/page_1_img_1.png",))
+            self.assertEqual((cache_dir / "paper.md").read_text(encoding="utf-8"), markdown)
+            self.assertTrue((cache_dir / "extracted_assets" / "page_1_img_1.png").is_file())
+            meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["parser"], "guttersnipe")
+            self.assertEqual(meta["parserVersion"], str(fulltext.guttersnipe.__version__))
+            self.assertEqual(meta["imageCount"], 1)
+            self.assertEqual(meta["pdfSize"], self.pdf_path.stat().st_size)
+            second = fulltext.load_pdf_markdown("paper-cache", self.pdf_path)
+            self.assertTrue(second.cache_hit)
+            self.assertEqual(second.text, first.text)
+            self.assertEqual(len(calls), 1)
+            kwargs = calls[0]
+            self.assertTrue(kwargs["write_files"])
+            self.assertFalse(kwargs["plain"])
+            self.assertFalse(kwargs["image_summary"])
+            self.assertFalse(kwargs["include_blocks"])
+            self.assertEqual(kwargs["workers"], 1)
+            self.assertEqual(str(kwargs["input"]), str(self.pdf_path.resolve()))
+            self.assertEqual(os.environ.get("PDF_NO_LLM"), "1")
+
+    def test_markdown_cache_rebuilds_when_pdf_or_images_change(self) -> None:
+        fake_parse, calls = self._fake_parse()
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=fake_parse):
+            first = fulltext.load_pdf_markdown("paper-stale", self.pdf_path)
+            self.assertFalse(first.cache_hit)
+            (fulltext.cache_dir_for("paper-stale") / "extracted_assets" / "page_1_img_1.png").unlink()
+            second = fulltext.load_pdf_markdown("paper-stale", self.pdf_path)
+            self.assertFalse(second.cache_hit)
+            self.pdf_path.write_bytes(b"%PDF-1.7 changed fixture")
+            third = fulltext.load_pdf_markdown("paper-stale", self.pdf_path)
+            self.assertFalse(third.cache_hit)
+            self.assertEqual(len(calls), 3)
+            cached = fulltext.load_pdf_markdown("paper-stale", self.pdf_path)
+            self.assertTrue(cached.cache_hit)
+            self.assertEqual(len(calls), 3)
+
+    def test_guttersnipe_failures_are_safe_errors_and_not_cached(self) -> None:
+        fake_parse, _ = self._fake_parse(FULL_TEXT, failures=1)
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=fake_parse):
+            with self.assertRaises(FullTextError) as ctx:
+                fulltext.load_pdf_markdown("paper-failed", self.pdf_path)
+        self.assertEqual(ctx.exception.category, "extract")
+        self.assertFalse(fulltext.cache_dir_for("paper-failed").exists())
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=RuntimeError("secret parser detail")):
+            with self.assertRaises(FullTextError) as raised:
+                fulltext.load_pdf_markdown("paper-error", self.pdf_path)
+        self.assertNotIn("secret parser detail", raised.exception.message)
+        self.assertFalse(fulltext.cache_dir_for("paper-error").exists())
+
+    def test_extract_pdf_text_uses_guttersnipe_plain_local_mode(self) -> None:
+        fake_parse, calls = self._fake_parse()
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=fake_parse):
             text = fulltext.extract_pdf_text(self.pdf_path)
-        self.assertIn("First page methods", text)
-        self.assertIn("Second page results", text)
-
-        empty_reader = SimpleNamespace(is_encrypted=False, pages=[_FakePdfPage("   ")])
-        with patch("dailypaper.fulltext.PdfReader", return_value=empty_reader):
+        self.assertEqual(text, FULL_TEXT)
+        self.assertEqual(len(calls), 1)
+        kwargs = calls[0]
+        self.assertTrue(kwargs["plain"])
+        self.assertFalse(kwargs["write_files"])
+        self.assertFalse(kwargs["image_summary"])
+        self.assertFalse(kwargs["include_blocks"])
+        self.assertEqual(kwargs["workers"], 1)
+        empty_parse, _ = self._fake_parse("   ")
+        with patch.object(fulltext.guttersnipe, "parse", side_effect=empty_parse):
             with self.assertRaises(FullTextError) as ctx:
                 fulltext.extract_pdf_text(self.pdf_path)
         self.assertEqual(ctx.exception.category, "extract")
@@ -413,10 +494,13 @@ class FullTextLoadingTests(unittest.TestCase):
         self.assertIn("DOI", urllib.parse.unquote(urls[0]))
         self.assertTrue(urls[1].endswith("/PMC123456/fullTextXML"))
 
-    def test_load_full_text_prefers_local_pdf_and_skips_network(self) -> None:
+    def test_load_full_text_prefers_cached_local_markdown_and_skips_network(self) -> None:
         record = {"paperId": "p", "fileName": "cached.pdf", "status": "ready"}
+        cached = fulltext.CachedMarkdown(
+            text="Local article body", images=("extracted_assets/a.png",), cache_hit=True
+        )
         with (
-            patch.object(fulltext, "_local_pdf_text", return_value=("Local article body", record)) as local,
+            patch.object(fulltext, "_local_pdf_markdown", return_value=(cached, record)) as local,
             patch.object(fulltext.pdf_lookup, "lookup_open_access") as lookup,
             patch.object(fulltext.pdfstore, "ensure_download") as ensure,
             patch.object(fulltext, "fetch_europepmc_full_text") as xml,
@@ -425,6 +509,7 @@ class FullTextLoadingTests(unittest.TestCase):
         self.assertEqual(result.source, "local_pdf")
         self.assertEqual(result.text, "Local article body")
         self.assertEqual(result.local_pdf, record)
+        self.assertTrue(result.cache_hit)
         local.assert_called_once_with("p", None)
         lookup.assert_not_called()
         ensure.assert_not_called()
@@ -433,9 +518,10 @@ class FullTextLoadingTests(unittest.TestCase):
     def test_load_full_text_downloads_cached_open_access_pdf_when_no_local_pdf(self) -> None:
         record = {"paperId": "p", "fileName": "downloaded.pdf", "status": "ready"}
         url = "https://example.org/open-access/paper.pdf"
+        cached = fulltext.CachedMarkdown(text=FULL_TEXT, images=(), cache_hit=False)
         with (
             patch.object(
-                fulltext, "_local_pdf_text", side_effect=[(None, None), (FULL_TEXT, record)]
+                fulltext, "_local_pdf_markdown", side_effect=[None, (cached, record)]
             ) as local,
             patch.object(
                 fulltext.store,
@@ -454,6 +540,7 @@ class FullTextLoadingTests(unittest.TestCase):
         self.assertEqual(result.source, "open_access_pdf")
         self.assertEqual(result.text, FULL_TEXT)
         self.assertEqual(result.local_pdf, record)
+        self.assertFalse(result.cache_hit)
         self.assertEqual(local.call_count, 2)
         ensure.assert_called_once_with("p", url, "test.db", opener=None)
         lookup.assert_not_called()
@@ -462,9 +549,10 @@ class FullTextLoadingTests(unittest.TestCase):
     def test_load_full_text_discovers_pdf_then_falls_back_to_europepmc_xml(self) -> None:
         url = "https://example.org/new/paper.pdf"
         record = {"paperId": "p", "fileName": "new.pdf", "status": "ready"}
+        cached = fulltext.CachedMarkdown(text=FULL_TEXT, images=(), cache_hit=False)
         with (
             patch.object(
-                fulltext, "_local_pdf_text", side_effect=[(None, None), (FULL_TEXT, record)]
+                fulltext, "_local_pdf_markdown", side_effect=[None, (cached, record)]
             ),
             patch.object(
                 fulltext.store,
@@ -495,7 +583,7 @@ class FullTextLoadingTests(unittest.TestCase):
 
     def test_load_full_text_falls_back_to_xml_and_fails_clearly_without_any_full_text(self) -> None:
         with (
-            patch.object(fulltext, "_local_pdf_text", return_value=(None, None)),
+            patch.object(fulltext, "_local_pdf_markdown", return_value=None),
             patch.object(
                 fulltext.store,
                 "get_paper_pdf_info",
@@ -514,7 +602,7 @@ class FullTextLoadingTests(unittest.TestCase):
         xml.assert_called_once_with("10.1000/example", timeout=20)
 
         with (
-            patch.object(fulltext, "_local_pdf_text", return_value=(None, None)),
+            patch.object(fulltext, "_local_pdf_markdown", return_value=None),
             patch.object(
                 fulltext.store,
                 "get_paper_pdf_info",
