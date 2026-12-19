@@ -7,3 +7,10 @@ export function ensureDailyRecommendationApi(date: string): Promise<StateRespons
     body: JSON.stringify({ date }),
   });
 }
+
+export function rebuildDailyRecommendationApi(date: string): Promise<StateResponse> {
+  return request<StateResponse>("/api/daily-recommendations/rebuild", {
+    method: "POST",
+    body: JSON.stringify({ date }),
+  });
+}

@@ -7,8 +7,10 @@ models and session queries; no SQL strings are assembled here.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,8 @@ from dailypaper.db import (
     Feedback,
     Meta,
     Paper,
+    RatingArchive,
+    RecommendationProfile,
     load_daily_recommendations,
     load_favorites,
     load_journals,
@@ -33,9 +37,208 @@ from dailypaper.db import (
     open_session,
     utc_now,
 )
-from dailypaper.recommend import RATING_LABELS, RecommendationModel
+from dailypaper.recommend import (
+    MAX_DESCRIPTION_LENGTH,
+    MAX_KEYWORD_LENGTH,
+    MAX_PROFILE_KEYWORDS,
+    RATING_LABELS,
+    RecommendationModel,
+    clean_profile_keywords,
+    normalize,
+)
 
 AI_SETTING_KEY = "opencode_go_api_key"
+RECOMMENDATION_PROFILE_ID = "default"
+ARCHIVE_SOURCES = ("manual", "reset", "auto")
+
+
+def _profile_defaults() -> dict[str, Any]:
+    return {
+        "keywords": [],
+        "description": "",
+        "aiEnabled": False,
+        "aiKeywords": [],
+        "aiSummary": "",
+        "aiModel": None,
+        "aiUpdatedAt": None,
+        "aiError": None,
+        "hasIntent": False,
+        "mode": "off",
+        "updatedAt": None,
+    }
+
+
+def _profile_from_row(row: RecommendationProfile | None) -> dict[str, Any]:
+    if row is None:
+        return _profile_defaults()
+    try:
+        keywords_raw = json.loads(row.keywords_json or "[]")
+    except (TypeError, ValueError):
+        keywords_raw = []
+    try:
+        ai_raw = json.loads(row.ai_keywords_json or "[]")
+    except (TypeError, ValueError):
+        ai_raw = []
+    keywords = clean_profile_keywords(keywords_raw)
+    ai_enabled = bool(row.ai_enabled)
+    ai_keywords = clean_profile_keywords(ai_raw) if ai_enabled else []
+    description = str(row.description or "").strip()
+    has_intent = bool(keywords or description or ai_keywords)
+    mode = "ai" if (ai_enabled and ai_keywords) else ("keyword" if (keywords or description) else "off")
+    return {
+        "keywords": keywords,
+        "description": description,
+        "aiEnabled": ai_enabled,
+        "aiKeywords": ai_keywords,
+        "aiSummary": str(row.ai_summary or "").strip(),
+        "aiModel": row.ai_model,
+        "aiUpdatedAt": row.ai_updated_at,
+        "aiError": row.ai_error,
+        "hasIntent": has_intent,
+        "mode": mode,
+        "updatedAt": row.updated_at,
+    }
+
+
+def _load_recommendation_profile(session: Any) -> dict[str, Any]:
+    return _profile_from_row(session.get(RecommendationProfile, RECOMMENDATION_PROFILE_ID))
+
+
+def _validate_profile_input(
+    keywords: Any,
+    description: Any,
+    ai_enabled: Any,
+) -> tuple[list[str], str, bool]:
+    if keywords is None:
+        raw_keywords: list[Any] = []
+    elif isinstance(keywords, list):
+        raw_keywords = keywords
+    else:
+        raise ValueError("keywords 必须是字符串列表")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_keywords:
+        if not isinstance(raw, str):
+            raise ValueError("关键词必须是文本")
+        text = " ".join(raw.split()).strip()
+        if not text:
+            continue
+        if len(text) > MAX_KEYWORD_LENGTH:
+            raise ValueError(f"单个关键词不能超过 {MAX_KEYWORD_LENGTH} 个字符")
+        key = normalize(text)
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(text)
+    if len(cleaned) > MAX_PROFILE_KEYWORDS:
+        raise ValueError(f"关键词最多 {MAX_PROFILE_KEYWORDS} 个")
+    if not isinstance(description, str):
+        raise ValueError("描述必须是文本")
+    desc = description.strip()
+    if len(desc) > MAX_DESCRIPTION_LENGTH:
+        raise ValueError(f"描述不能超过 {MAX_DESCRIPTION_LENGTH} 个字符")
+    enabled = bool(ai_enabled)
+    if enabled and not cleaned and not desc:
+        raise ValueError("启用 AI 辅助推荐前请填写关键词或描述")
+    return cleaned, desc, enabled
+
+
+def _archive_public(row: RatingArchive) -> dict[str, Any]:
+    try:
+        raw = json.loads(row.ratings_json or "{}")
+    except (TypeError, ValueError):
+        raw = {}
+    ratings: dict[str, int] = {}
+    if isinstance(raw, dict):
+        for paper_id, value in raw.items():
+            if isinstance(paper_id, str) and isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5:
+                ratings[paper_id] = value
+    values = list(ratings.values())
+    return {
+        "id": row.id,
+        "label": row.label,
+        "source": row.source,
+        "createdAt": row.created_at,
+        "count": len(values) if values else int(row.count or 0),
+        "stats": {
+            "positive": sum(1 for value in values if value >= 4),
+            "negative": sum(1 for value in values if value <= 2),
+            "neutral": sum(1 for value in values if value == 3),
+        },
+        "ratings": ratings,
+    }
+
+
+def _load_archives(session: Any) -> list[dict[str, Any]]:
+    rows = session.scalars(
+        select(RatingArchive).order_by(RatingArchive.created_at.desc(), RatingArchive.id.desc())
+    ).all()
+    return [_archive_public(row) for row in rows]
+
+
+def _archive_label(label: Any) -> str:
+    if label is None:
+        label = ""
+    if not isinstance(label, str):
+        raise ValueError("档案名称必须是文本")
+    text = " ".join(label.split()).strip()
+    if len(text) > 80:
+        raise ValueError("档案名称不能超过 80 个字符")
+    if text:
+        return text
+    local_now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+    return "评分档案 " + local_now.strftime("%Y-%m-%d %H:%M")
+
+
+def _create_archive_row(
+    session: Any,
+    ratings: dict[str, int],
+    *,
+    label: Any = None,
+    source: str = "manual",
+) -> RatingArchive:
+    if source not in ARCHIVE_SOURCES:
+        raise ValueError("不支持的归档来源")
+    clean = {
+        paper_id: int(rating)
+        for paper_id, rating in ratings.items()
+        if isinstance(paper_id, str)
+        and isinstance(rating, int)
+        and not isinstance(rating, bool)
+        and 1 <= rating <= 5
+    }
+    if not clean:
+        raise ValueError("当前没有可归档的评分")
+    row = RatingArchive(
+        id="arch-" + uuid.uuid4().hex[:12],
+        label=_archive_label(label),
+        source=source,
+        count=len(clean),
+        created_at=utc_now(),
+        ratings_json=json.dumps(clean, ensure_ascii=False),
+    )
+    session.add(row)
+    return row
+
+
+def _select_daily_ids(
+    papers: list[dict[str, Any]],
+    pool: list[dict[str, Any]],
+    ratings: dict[str, int],
+    profile: dict[str, Any],
+    size: int,
+) -> list[str]:
+    model = RecommendationModel(papers)
+    scores = model.recommend(ratings, profile).get("scores", {})
+    order = {paper["id"]: index for index, paper in enumerate(papers)}
+    selected = sorted(
+        pool,
+        key=lambda paper: (
+            -(scores.get(paper["id"], {}).get("score") or 0.0),
+            order.get(paper["id"], 0),
+        ),
+    )
+    return [paper["id"] for paper in selected[:size]]
 
 
 def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
@@ -49,9 +252,10 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
         papers = load_papers(session)
         ratings, feedback_updated = load_ratings(session)
 
+        profile = _load_recommendation_profile(session)
         model = RecommendationModel(papers)
-        recommendation = model.recommend(ratings)
-        hints = model.collection_hints(ratings)
+        recommendation = model.recommend(ratings, profile)
+        hints = model.collection_hints(ratings, profile)
 
         daily_saved = load_daily_recommendations(session)
         daily_pool_ids: dict[str, list[str]] = {}
@@ -90,8 +294,10 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
                 "ratings": ratings,
                 "updatedAt": feedback_updated,
                 "ratingsLabels": {str(k): v for k, v in RATING_LABELS.items()},
+                "archives": _load_archives(session),
             },
             "recommendation": recommendation,
+            "recommendationProfile": profile,
             "hints": hints,
             "dailyRecommendations": daily_recommendations,
             "favorites": favorites,
@@ -141,28 +347,73 @@ def ensure_daily_recommendation(
             })
             return state
         ratings, _ = load_ratings(session)
-        model = RecommendationModel(papers)
-        scores = model.recommend(ratings).get("scores", {})
-        order = {paper["id"]: index for index, paper in enumerate(papers)}
-        pool.sort(
-            key=lambda paper: (
-                -(scores.get(paper["id"], {}).get("score") or 0.0),
-                order[paper["id"]],
-            )
-        )
-        selected = pool[:size]
-        selected_ids = [paper["id"] for paper in selected]
+        profile = _load_recommendation_profile(session)
+        selected_ids = _select_daily_ids(papers, pool, ratings, profile, size)
         session.add(DailyRecommendation(
             recommend_date=recommend_date,
             created_at=utc_now(),
             pool_count=len(pool),
-            target_size=len(selected),
+            target_size=len(selected_ids),
             recommended_json=json.dumps(selected_ids, ensure_ascii=False),
         ))
         session.commit()
         state = get_state(db_path)
         state.update({
             "created": True,
+            "date": recommend_date,
+            "recommendedIds": selected_ids,
+        })
+        return state
+
+
+def rebuild_daily_recommendation(
+    recommend_date: str,
+    size: int = 20,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Refresh a not-yet-completed snapshot with the latest preferences.
+
+    Completed snapshots are frozen: the reader has already rated the whole
+    list and its grouping/order must not change.
+    """
+    if not isinstance(recommend_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", recommend_date):
+        raise ValueError("推荐日期必须为 YYYY-MM-DD")
+    if isinstance(size, bool) or not isinstance(size, int) or not (1 <= size <= 100):
+        raise ValueError("每日推荐数量必须是 1–100 的整数")
+    with open_session(db_path) as session:
+        papers = load_papers(session)
+        pool = [paper for paper in papers if paper.get("collectedDate") == recommend_date]
+        if not pool:
+            raise ValueError("该日期没有采集到论文")
+        ratings, _ = load_ratings(session)
+        existing = session.get(DailyRecommendation, recommend_date)
+        if existing is not None:
+            existing_ids = json.loads(existing.recommended_json)
+            if existing_ids and all(paper_id in ratings for paper_id in existing_ids):
+                state = get_state(db_path)
+                state.update({
+                    "created": False,
+                    "rebuilt": False,
+                    "date": recommend_date,
+                    "recommendedIds": existing_ids,
+                })
+                return state
+            session.delete(existing)
+            session.flush()
+        profile = _load_recommendation_profile(session)
+        selected_ids = _select_daily_ids(papers, pool, ratings, profile, size)
+        session.add(DailyRecommendation(
+            recommend_date=recommend_date,
+            created_at=utc_now(),
+            pool_count=len(pool),
+            target_size=len(selected_ids),
+            recommended_json=json.dumps(selected_ids, ensure_ascii=False),
+        ))
+        session.commit()
+        state = get_state(db_path)
+        state.update({
+            "created": True,
+            "rebuilt": True,
             "date": recommend_date,
             "recommendedIds": selected_ids,
         })
@@ -235,10 +486,181 @@ def set_feedback_many(
 
 
 def clear_feedback(db_path: str | Path | None = None) -> dict[str, Any]:
+    """Clear active ratings only after archiving them (no silent history loss)."""
+    archived_public: dict[str, Any] | None = None
     with open_session(db_path) as session:
+        ratings, _ = load_ratings(session)
+        if ratings:
+            row = _create_archive_row(session, ratings, source="reset")
+            session.flush()
+            archived_public = _archive_public(row)
         session.execute(delete(Feedback))
         session.commit()
+    state = get_state(db_path)
+    if archived_public is not None:
+        state["archive"] = archived_public
+    return state
+
+
+def archive_feedback(
+    label: Any = None,
+    db_path: str | Path | None = None,
+    *,
+    clear: bool = True,
+    source: str = "manual",
+) -> dict[str, Any]:
+    """Snapshot current ratings into a restorable archive (optionally clearing active ones)."""
+    with open_session(db_path) as session:
+        ratings, _ = load_ratings(session)
+        if not ratings:
+            raise ValueError("当前没有可归档的评分")
+        row = _create_archive_row(session, ratings, label=label, source=source)
+        session.flush()
+        public = _archive_public(row)
+        if clear:
+            session.execute(delete(Feedback))
+        session.commit()
+    state = get_state(db_path)
+    state["archive"] = public
+    return state
+
+
+def list_feedback_archives(db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    with open_session(db_path) as session:
+        return _load_archives(session)
+
+
+def restore_feedback_archive(archive_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+    """Re-enable an archive's ratings; any different active ratings are archived first."""
+    if not isinstance(archive_id, str) or not archive_id.strip():
+        raise ValueError("缺少评分档案 id")
+    with open_session(db_path) as session:
+        row = session.get(RatingArchive, archive_id.strip())
+        if row is None:
+            raise ValueError("评分档案不存在")
+        try:
+            stored = json.loads(row.ratings_json or "{}")
+        except (TypeError, ValueError):
+            stored = {}
+        known_ids = set(session.scalars(select(Paper.id)).all())
+        clean: dict[str, int] = {}
+        if isinstance(stored, dict):
+            for paper_id, value in stored.items():
+                if paper_id not in known_ids or isinstance(value, bool):
+                    continue
+                if isinstance(value, int) and 1 <= value <= 5:
+                    clean[paper_id] = value
+        if not clean:
+            raise ValueError("该评分档案没有可恢复的有效评分")
+        restored_public = _archive_public(row)
+        current, _ = load_ratings(session)
+        archived_current_public: dict[str, Any] | None = None
+        if current and current != clean:
+            auto_row = _create_archive_row(
+                session, current, label="启用前自动归档", source="auto",
+            )
+            session.flush()
+            archived_current_public = _archive_public(auto_row)
+        if current != clean:
+            session.execute(delete(Feedback))
+            now = utc_now()
+            for paper_id, rating in clean.items():
+                session.add(Feedback(paper_id=paper_id, rating=rating, updated_at=now))
+        session.commit()
+    state = get_state(db_path)
+    state["restoredArchive"] = restored_public
+    state["archivedCurrent"] = archived_current_public
+    return state
+
+
+def delete_feedback_archive(archive_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+    if not isinstance(archive_id, str) or not archive_id.strip():
+        raise ValueError("缺少评分档案 id")
+    with open_session(db_path) as session:
+        row = session.get(RatingArchive, archive_id.strip())
+        if row is None:
+            raise ValueError("评分档案不存在")
+        session.delete(row)
+        session.commit()
     return get_state(db_path)
+
+
+def get_recommendation_profile(db_path: str | Path | None = None) -> dict[str, Any]:
+    with open_session(db_path) as session:
+        return _load_recommendation_profile(session)
+
+
+def set_recommendation_profile(
+    keywords: Any,
+    description: Any,
+    ai_enabled: Any,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    cleaned, desc, enabled = _validate_profile_input(keywords, description, ai_enabled)
+    now = utc_now()
+    with open_session(db_path) as session:
+        row = session.get(RecommendationProfile, RECOMMENDATION_PROFILE_ID)
+        if row is None:
+            row = RecommendationProfile(id=RECOMMENDATION_PROFILE_ID)
+            session.add(row)
+        row.keywords_json = json.dumps(cleaned, ensure_ascii=False)
+        row.description = desc
+        row.ai_enabled = enabled
+        # Derived AI terms are cleared until a fresh analysis succeeds (never stale).
+        row.ai_keywords_json = "[]"
+        row.ai_summary = ""
+        row.ai_model = None
+        row.ai_updated_at = None
+        row.ai_error = None
+        row.updated_at = now
+        session.commit()
+    return get_recommendation_profile(db_path)
+
+
+def set_recommendation_profile_ai(
+    ai_keywords: Any,
+    summary: Any,
+    model: Any,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    keywords = clean_profile_keywords(ai_keywords)
+    summary_text = str(summary or "").strip()[:300]
+    model_name = str(model or "").strip()[:200] or None
+    now = utc_now()
+    with open_session(db_path) as session:
+        row = session.get(RecommendationProfile, RECOMMENDATION_PROFILE_ID)
+        if row is None:
+            row = RecommendationProfile(id=RECOMMENDATION_PROFILE_ID)
+            session.add(row)
+        row.ai_keywords_json = json.dumps(keywords, ensure_ascii=False)
+        row.ai_summary = summary_text
+        row.ai_model = model_name
+        row.ai_updated_at = now
+        row.ai_error = None
+        row.updated_at = now
+        session.commit()
+    return get_recommendation_profile(db_path)
+
+
+def set_recommendation_profile_ai_error(
+    message: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    safe_message = str(message or "AI 解析失败").strip()[:300]
+    now = utc_now()
+    with open_session(db_path) as session:
+        row = session.get(RecommendationProfile, RECOMMENDATION_PROFILE_ID)
+        if row is None:
+            row = RecommendationProfile(id=RECOMMENDATION_PROFILE_ID)
+            session.add(row)
+        row.ai_keywords_json = "[]"
+        row.ai_summary = ""
+        row.ai_model = None
+        row.ai_updated_at = None
+        row.ai_error = safe_message
+        row.updated_at = now
+        session.commit()
+    return get_recommendation_profile(db_path)
 
 
 def get_collection_hints(db_path: str | Path | None = None) -> dict[str, Any]:

@@ -28,11 +28,11 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 | `config.py` | Project paths, defaults, CORS and application constants |
 | `paths.py` | Data directory, database/PDF path resolution and local path configuration |
 | `db.py` | ORM schema, engine/session lifecycle and first-run schema/default metadata initialization |
-| `store.py` | API state, daily recommendation snapshots, ratings, favorites and settings |
+| `store.py` | API state, daily recommendation snapshots/rebuilds, rating archives, recommendation profile, ratings, favorites and settings |
 | `onboarding.py` | First-run setup status, safe empty data-directory switch and completion marker |
-| `recommend.py` | Typed recommendation scoring and collection hints |
+| `recommend.py` | Multi-signal explainable recommendation scoring, diversity reranking and collection hints |
 | `api.py` | FastAPI routes, validation, exception handling and collector lifecycle |
-| `ai.py`, `aiproviders.py` | On-demand translation and local provider CRUD; API keys remain in SQLite |
+| `ai.py`, `aiproviders.py` | On-demand abstract translation, optional AI recommendation-profile analysis and local provider CRUD; API keys remain in SQLite |
 | `pdf.py`, `pdfstore.py` | Open-access lookup, validated PDF download, local file metadata and serving |
 | `collector/config.py` | Bundled collection defaults and first-run local copy |
 | `collector/normalize.py` | DOI/title/date normalization and stable deduplication keys |
@@ -75,7 +75,9 @@ Every database read/write uses the SQLAlchemy ORM and session helpers in `db.py`
 | `Journal` | Journal name, group and ordering |
 | `Run` | Collection date, source window, report and checked journals |
 | `Paper` | Collected paper metadata, abstract, tags, availability and cached links |
-| `Feedback` | Private 1–5 ratings |
+| `Feedback` | Private active 1–5 ratings |
+| `RatingArchive` | Restorable snapshots of private ratings with label/source/count |
+| `RecommendationProfile` | User keywords/description, AI enable flag and derived AI keywords/summary |
 | `DailyRecommendation` | Frozen per-day recommendation IDs |
 | `Favorite` | Private favorites, folders and notes |
 | `AiProvider` | Private AI provider configuration and API keys |
@@ -84,24 +86,30 @@ Every database read/write uses the SQLAlchemy ORM and session helpers in `db.py`
 
 The DB and local PDF directory are private runtime data and must not be used as committed test fixtures. Unit tests create temporary databases with synthetic papers.
 
-## Daily recommendations
+## Daily recommendations and recommendation pipeline
 
 1. Collection inserts candidate papers with a collection date and `pool_only` status.
 2. `store.get_state` exposes papers grouped by collection date and any saved recommendation snapshot.
-3. `POST /api/daily-recommendations/ensure` generates one snapshot for a date with papers; repeated calls reuse the existing snapshot.
+3. `POST /api/daily-recommendations/ensure` generates one snapshot for a date with papers; repeated calls reuse the existing snapshot. `POST /api/daily-recommendations/rebuild` refreshes an incomplete snapshot using the latest ratings/profile, while completed snapshots stay frozen.
 4. The frontend keeps the order frozen while rating. After all recommended papers are rated, it displays the “今日推荐” group and the remaining non-hidden papers in a second group.
 
-The recommendation model is pure typed logic. Its score is an interest ranking, not a probability.
+`recommend.py` is pure deterministic local logic inspired by social/content recommendation pipelines. It combines (a) weighted TF-IDF topic similarity and tag affinity to positive/negative ratings, (b) journal affinity, (c) custom keyword and description matching, (d) freshness, (e) exploration novelty with bounded diversity re-ranking across the top candidate pool, and (f) negative-feedback suppression. Cold start returns neutral/no fabricated reasons. Each candidate carries user-facing dimensions (e.g. 主题相近, 关键词匹配, 描述匹配, 期刊偏好, 新鲜度, 探索发现) with percentages and concise Chinese reasons; the frontend `PaperCard` renders these as compact dimension chips under the existing `entry-fit` line. Internal weights are never exposed.
+
+User preference intent is stored in `RecommendationProfile` via `GET/POST /api/recommendation/profile` (`keywords`, `description`, `aiEnabled`). When AI recommendation is disabled or no provider is configured, matching uses only local keyword/description terms. When enabled with a configured active provider, the backend calls `ai.analyze_recommendation_profile` to derive bounded keywords/summary; provider keys remain private, responses never echo keys, and any AI error stores a safe message and falls back to local keyword matching. Saving a profile rebuilds the incomplete current daily snapshot in the frontend so the new intent takes effect immediately.
+
+### Rating archives
+
+Active ratings live in `Feedback`; historical sets are preserved in `RatingArchive`. `POST /api/feedback/archives` snapshots the current non-empty ratings (optionally clearing active ones, which the preferences UI does after two-step confirmation). `POST /api/feedback/archives/{id}/restore` re-enables an archive; if different active ratings exist they are auto-archived first so nothing is lost. `DELETE /api/feedback/archives/{id}` removes only an explicitly confirmed archive. Legacy `/api/feedback/reset` and `/api/feedback/clear` also archive active ratings before clearing, so no API path silently discards history.
 
 ## Frontend modules and routes
 
 | Path | Responsibility |
 | --- | --- |
 | `frontend/src/App.vue` | Application initialization, first-run gate, tabs, global collection progress, route view and PDF overlay |
-| `frontend/src/pages/` | Onboarding (app-level), recommendation, favorites, archive, preferences and compact settings pages |
+| `frontend/src/pages/` | Onboarding (app-level), recommendation, favorites, archive, preferences (profile form + archives) and compact settings pages |
 | `frontend/src/components/` | Shared layout, unified paper card, favorite tools, PDF viewer and archive controls |
 | `frontend/src/stores/` | Pinia state and cross-page operations, including onboarding and collector progress |
-| `frontend/src/services/` | HTTP API functions, including `/api/setup/*` |
+| `frontend/src/services/` | HTTP API functions, including setup, recommendation profile and archive operations |
 | `frontend/src/domain/` | Pure sorting, formatting, signatures, prompt and provider preset logic |
 | `frontend/src/router/index.ts` | `/recommend`, `/favorites`, `/daily/:date?`, `/preferences`, `/settings` and legacy-date redirect |
 | `frontend/src/styles.css` | Sole source for the established visual design |
@@ -115,8 +123,10 @@ Pages compose UI and own page-level lifecycle. Reusable behavior belongs in stor
 | GET | `/api/health` | Health and database summary |
 | GET/POST | `/api/setup/status`, `/api/setup/data-dir`, `/api/setup/complete` | First-run status, empty data-directory switch and onboarding completion |
 | GET | `/api/data` | Papers, reader state, recommendations and local PDF metadata |
-| POST | `/api/daily-recommendations/ensure` | Create/retrieve a date snapshot |
-| POST | `/api/feedback`, `/api/feedback/bulk`, `/api/feedback/reset` | Rating operations |
+| POST | `/api/daily-recommendations/ensure`, `/api/daily-recommendations/rebuild` | Create/retrieve a snapshot or rebuild an incomplete snapshot |
+| GET/POST | `/api/recommendation/profile` | Read/save custom recommendation keywords/description and optional AI assistance |
+| POST | `/api/feedback`, `/api/feedback/bulk`, `/api/feedback/reset` | Rating operations (reset archives before clearing) |
+| GET/POST/DELETE | `/api/feedback/archives`, `/api/feedback/archives/{id}/restore` | List/create, re-enable and delete rating archives |
 | POST | `/api/favorites`, `/api/favorites/note`, `/api/favorites/pdf` | Favorite/note/PDF lookup operations |
 | GET | `/api/paths` | Effective data/database/PDF paths |
 | GET/POST | `/api/collect/status`, `/api/collect/run`, `/api/collect/journals`, `/api/collect/schedule` | Collector status/progress, trigger, grouped journal selection and multiple schedule times |

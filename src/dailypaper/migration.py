@@ -27,6 +27,8 @@ from dailypaper.db import (
     LocalPdf,
     Meta,
     Paper,
+    RatingArchive,
+    RecommendationProfile,
     Run,
     dispose_engine,
     get_engine,
@@ -42,6 +44,8 @@ KEY_MODELS: dict[str, type] = {
     "favorites": Favorite,
     "app_settings": AppSetting,
     "local_pdfs": LocalPdf,
+    "rating_archives": RatingArchive,
+    "recommendation_profile": RecommendationProfile,
 }
 
 

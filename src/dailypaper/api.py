@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dailypaper import aiproviders, migration, onboarding, pdf, pdfstore, paths, store
-from dailypaper.ai import TranslationError, translate_abstract
+from dailypaper.ai import TranslationError, analyze_recommendation_profile, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
 from dailypaper.db import Paper, dispose_engine, init_db, open_session
 from dailypaper.recommend import RATING_LABELS
@@ -42,6 +42,17 @@ class FeedbackBulkIn(BaseModel):
 
 class DailyRecommendationIn(BaseModel):
     date: str
+
+
+class FeedbackArchiveIn(BaseModel):
+    label: str | None = None
+    clear: bool = True
+
+
+class RecommendationProfileIn(BaseModel):
+    keywords: list[str] = []
+    description: str = ""
+    aiEnabled: bool = False
 
 
 class FavoriteIn(BaseModel):
@@ -142,7 +153,7 @@ def create_app(db_path: Path) -> FastAPI:
             collector_manager.stop()
 
     app = FastAPI(
-        title="DailyPaper API", version="0.4.0", docs_url="/api/docs", redoc_url=None,
+        title="DailyPaper API", version="0.5.0", docs_url="/api/docs", redoc_url=None,
         lifespan=lifespan,
     )
     app.state.db_path = db_path
@@ -296,7 +307,41 @@ def create_app(db_path: Path) -> FastAPI:
     @app.post("/api/feedback/reset")
     @app.post("/api/feedback/clear")
     def feedback_reset() -> dict[str, Any]:
+        # Clearing still archives active ratings first so history is never lost.
         return {"ok": True, **store.clear_feedback(db_path)}
+
+    @app.get("/api/feedback/archives")
+    def feedback_archives() -> dict[str, Any]:
+        return {"ok": True, "archives": store.list_feedback_archives(db_path)}
+
+    @app.post("/api/feedback/archives")
+    def feedback_archive(payload: FeedbackArchiveIn | None = None) -> dict[str, Any]:
+        try:
+            result = store.archive_feedback(
+                payload.label if payload else None,
+                db_path,
+                clear=payload.clear if payload else True,
+                source="manual",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **result}
+
+    @app.post("/api/feedback/archives/{archive_id}/restore")
+    def feedback_archive_restore(archive_id: str) -> dict[str, Any]:
+        try:
+            result = store.restore_feedback_archive(archive_id, db_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **result}
+
+    @app.delete("/api/feedback/archives/{archive_id}")
+    def feedback_archive_delete(archive_id: str) -> dict[str, Any]:
+        try:
+            result = store.delete_feedback_archive(archive_id, db_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **result}
 
     # ---------- 每日推荐 ----------
     @app.post("/api/daily-recommendations/ensure")
@@ -306,6 +351,67 @@ def create_app(db_path: Path) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, **state}
+
+    @app.post("/api/daily-recommendations/rebuild")
+    def daily_recommendation_rebuild(payload: DailyRecommendationIn) -> dict[str, Any]:
+        try:
+            state = store.rebuild_daily_recommendation(payload.date, db_path=db_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **state}
+
+    # ---------- 自定义推荐偏好与可选 AI 辅助 ----------
+    @app.get("/api/recommendation/profile")
+    def recommendation_profile_get() -> dict[str, Any]:
+        return {"ok": True, "profile": store.get_recommendation_profile(db_path)}
+
+    @app.post("/api/recommendation/profile")
+    async def recommendation_profile_save(payload: RecommendationProfileIn) -> dict[str, Any]:
+        keywords = [item.strip() for item in payload.keywords if isinstance(item, str) and item.strip()]
+        description = payload.description.strip()
+        if payload.aiEnabled:
+            if not keywords and not description:
+                raise HTTPException(status_code=400, detail="启用 AI 辅助推荐前请填写关键词或描述")
+            provider = aiproviders.get_active(db_path)
+            if provider is None or not provider.get("apiKey"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="请先在“设置”中配置 AI provider 与 API Key，或关闭 AI 辅助推荐",
+                )
+        else:
+            provider = None
+        try:
+            store.set_recommendation_profile(keywords, description, payload.aiEnabled, db_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        ai_status: dict[str, Any] | None = None
+        if payload.aiEnabled and provider is not None:
+            profile = store.get_recommendation_profile(db_path)
+            try:
+                analysis = await analyze_recommendation_profile(
+                    profile["keywords"], profile["description"], provider,
+                )
+                store.set_recommendation_profile_ai(
+                    analysis.get("keywords", []),
+                    analysis.get("summary", ""),
+                    provider.get("model", ""),
+                    db_path,
+                )
+                ai_status = {
+                    "applied": True,
+                    "fallback": False,
+                    "keywordCount": len(analysis.get("keywords", [])),
+                    "summary": analysis.get("summary", ""),
+                }
+            except TranslationError as exc:
+                store.set_recommendation_profile_ai_error(exc.message, db_path)
+                ai_status = {"applied": False, "fallback": True, "error": exc.message}
+            except Exception:  # noqa: BLE001 - never leak provider details
+                message = "AI 推荐服务暂时不可用，请稍后重试"
+                store.set_recommendation_profile_ai_error(message, db_path)
+                ai_status = {"applied": False, "fallback": True, "error": message}
+        return {"ok": True, "aiStatus": ai_status, **store.get_state(db_path)}
 
     # ---------- 收藏夹、笔记、PDF ----------
     @app.post("/api/favorites")

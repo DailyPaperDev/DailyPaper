@@ -19,6 +19,8 @@ from dailypaper.db import (
     LocalPdf,
     Meta,
     Paper,
+    RatingArchive,
+    RecommendationProfile,
     Run,
     init_db,
     open_session,
@@ -36,7 +38,10 @@ class SetupError(ValueError):
 
 def _has_user_data(db_path: Path) -> bool:
     with open_session(db_path) as session:
-        for model in (Paper, Feedback, Favorite, Run, DailyRecommendation, LocalPdf):
+        for model in (
+            Paper, Feedback, Favorite, Run, DailyRecommendation, LocalPdf,
+            RatingArchive, RecommendationProfile,
+        ):
             if session.scalar(select(func.count()).select_from(model)):
                 return True
     providers = aiproviders.list_providers(db_path)["providers"]

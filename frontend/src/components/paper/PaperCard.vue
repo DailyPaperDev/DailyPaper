@@ -80,6 +80,18 @@ function ratingTitle(level: number): string {
       <span class="fit-score">偏好匹配 {{ fit.match }}%</span>
       <span class="fit-reason">{{ fit.reason }}</span>
     </p>
+    <div v-if="fit && fit.dimensions.length" class="fit-dimensions" aria-label="推荐依据">
+      <span
+        v-for="dimension in fit.dimensions"
+        :key="dimension.key"
+        class="fit-dimension"
+        :class="`is-${dimension.tone}`"
+        :title="dimension.note || dimension.label"
+      >
+        <span class="fit-dim-label">{{ dimension.label }}</span>
+        <strong>{{ dimension.percent }}%</strong>
+      </span>
+    </div>
 
     <div class="entry-line entry-abstract">
       <span class="entry-label is-method">摘要</span>
