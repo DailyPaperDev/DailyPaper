@@ -9,6 +9,7 @@ import type {
   Paper,
   RankingContext,
   RecommendationInfo,
+  RecommendationProfile,
   Run,
   StateResponse,
 } from "../types/api";
@@ -21,6 +22,7 @@ export const useContentStore = defineStore("content", () => {
   const runs = computed<Run[]>(() => data.value?.runs || []);
   const feedback = computed<FeedbackState | null>(() => data.value?.feedback || null);
   const recommendation = computed<RecommendationInfo | null>(() => data.value?.recommendation || null);
+  const recommendationProfile = computed<RecommendationProfile | null>(() => data.value?.recommendationProfile || null);
   const dailyRecommendations = computed<DailyRecommendation[]>(() => data.value?.dailyRecommendations || []);
   const favorites = computed<Favorite[]>(() => data.value?.favorites || []);
   const rankingContext = computed<RankingContext | null>(() => {
@@ -75,6 +77,7 @@ export const useContentStore = defineStore("content", () => {
     runs,
     feedback,
     recommendation,
+    recommendationProfile,
     dailyRecommendations,
     favorites,
     rankingContext,

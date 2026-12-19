@@ -7,6 +7,8 @@ credentials or raw request headers.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 from openai import AsyncOpenAI
@@ -28,8 +30,16 @@ TRANSLATION_INSTRUCTIONS = (
 )
 
 
+RECOMMENDATION_INSTRUCTIONS = (
+    "你是严谨的学术论文推荐助手。请把用户提供的关键词和/或研究需求描述，整理成用于本地论文检索的关键词。"
+    "只输出一个合法 JSON 对象，格式为 {\"keywords\": [\"关键词1\", \"关键词2\"], \"summary\": \"一句话概括\"}。"
+    "keywords 给出 3–10 个简洁的中英文词或短语，贴近用户原意，不编造用户没有表达的方向；"
+    "summary 不超过 80 个汉字。不要输出 Markdown 代码块、解释或额外文字。"
+)
+
+
 class TranslationError(RuntimeError):
-    """A classified, safe-to-display translation failure."""
+    """A classified, safe-to-display AI failure."""
 
     def __init__(self, category: str, message: str) -> None:
         super().__init__(message)
@@ -61,7 +71,7 @@ def _model_for(provider: dict[str, Any]):
     raise TranslationError("config", "不支持的 provider 类型")
 
 
-def _classify(exc: Exception) -> TranslationError:
+def _classify(exc: Exception, *, service: str = "翻译") -> TranslationError:
     """Map provider exceptions to a safe category; never echo the raw message."""
     name = type(exc).__name__.lower()
     text = str(exc).lower()
@@ -73,7 +83,7 @@ def _classify(exc: Exception) -> TranslationError:
         return TranslationError("rate", "请求过于频繁或额度不足，请稍后再试")
     if any(token in name or token in text for token in ("timeout", "connect", "network", "api connection", "apiconnection")):
         return TranslationError("connection", "连接失败，请检查网络与 Base URL")
-    return TranslationError("unknown", "翻译服务暂时不可用，请稍后重试")
+    return TranslationError("unknown", f"{service}服务暂时不可用，请稍后重试")
 
 
 async def translate_abstract(text: str, provider: dict[str, Any]) -> str:
@@ -110,6 +120,88 @@ async def translate_abstract(text: str, provider: dict[str, Any]) -> str:
         if client is not None:
             await client.close()
 
+
+def _parse_recommendation_json(text: str) -> dict[str, Any]:
+    """Extract the first JSON object from a model reply and validate its shape."""
+    value = (text or "").strip()
+    if value.startswith("```"):
+        value = re.sub(r"^```(?:json)?\s*", "", value, flags=re.IGNORECASE)
+        value = re.sub(r"\s*```$", "", value)
+    start, end = value.find("{"), value.rfind("}")
+    if start < 0 or end <= start:
+        raise TranslationError("format", "AI 返回的推荐关键词格式无法解析")
+    try:
+        payload = json.loads(value[start:end + 1])
+    except (TypeError, ValueError):
+        raise TranslationError("format", "AI 返回的推荐关键词格式无法解析") from None
+    if not isinstance(payload, dict):
+        raise TranslationError("format", "AI 返回的推荐关键词格式无法解析")
+    raw_keywords = payload.get("keywords")
+    keywords: list[str] = []
+    seen: set[str] = set()
+    if isinstance(raw_keywords, list):
+        for item in raw_keywords:
+            if not isinstance(item, str):
+                continue
+            cleaned = " ".join(item.split()).strip().strip("\"'")
+            if not cleaned or len(cleaned) > 40:
+                continue
+            key = cleaned.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            keywords.append(cleaned)
+            if len(keywords) >= 12:
+                break
+    if not keywords:
+        raise TranslationError("empty", "AI 未返回可用的推荐关键词")
+    summary = payload.get("summary")
+    summary_text = " ".join(summary.split()).strip()[:240] if isinstance(summary, str) else ""
+    return {"keywords": keywords, "summary": summary_text}
+
+
+async def analyze_recommendation_profile(
+    keywords: list[str],
+    description: str,
+    provider: dict[str, Any],
+) -> dict[str, Any]:
+    """Ask the configured AI provider to expand user recommendation intent.
+
+    Called only when the reader explicitly enables AI recommendation. The API
+    key stays inside the provider dict and is never included in prompts/errors.
+    """
+    keyword_text = "、".join(str(item).strip() for item in keywords or [] if str(item).strip())
+    desc_text = str(description or "").strip()
+    if not keyword_text and not desc_text:
+        raise TranslationError("input", "请先填写推荐关键词或描述")
+    if not provider.get("apiKey"):
+        raise TranslationError("key", "请先在“设置”中配置 API Key")
+    if not provider.get("baseUrl") or not provider.get("model"):
+        raise TranslationError("config", "请先配置 Base URL 与模型")
+
+    model, client = _model_for(provider)
+    try:
+        agent = Agent(
+            model,
+            output_type=str,
+            instructions=RECOMMENDATION_INSTRUCTIONS,
+            model_settings=ModelSettings(temperature=0.2),
+            retries=1,
+        )
+        prompt = (
+            "请根据以下用户推荐偏好输出 JSON：\n"
+            f"关键词：{keyword_text or '（未提供）'}\n"
+            f"描述：{desc_text or '（未提供）'}"
+        )
+        result = await agent.run(prompt)
+        return _parse_recommendation_json(str(result.output or ""))
+    except TranslationError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - classify and hide provider details
+        raise _classify(exc, service="AI 推荐") from None
+    finally:
+        if client is not None:
+            await client.close()
 
 INSIGHT_INSTRUCTIONS: dict[str, str] = {
     "method": (
@@ -173,7 +265,7 @@ async def generate_insight(paper: dict[str, Any], field: str, provider: dict[str
     except TranslationError:
         raise
     except Exception as exc:  # noqa: BLE001 - classify and hide provider details
-        raise _classify(exc) from None
+        raise _classify(exc, service="AI 解读") from None
     finally:
         if client is not None:
             await client.close()

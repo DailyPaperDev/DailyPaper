@@ -14,3 +14,23 @@ export function resetFeedbackApi(): Promise<StateResponse> {
     body: "{}",
   });
 }
+
+export function archiveFeedbackApi(label?: string): Promise<StateResponse> {
+  return request<StateResponse>("/api/feedback/archives", {
+    method: "POST",
+    body: JSON.stringify({ label, clear: true }),
+  });
+}
+
+export function restoreFeedbackArchiveApi(archiveId: string): Promise<StateResponse> {
+  return request<StateResponse>(`/api/feedback/archives/${encodeURIComponent(archiveId)}/restore`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function deleteFeedbackArchiveApi(archiveId: string): Promise<StateResponse> {
+  return request<StateResponse>(`/api/feedback/archives/${encodeURIComponent(archiveId)}`, {
+    method: "DELETE",
+  });
+}

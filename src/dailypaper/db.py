@@ -98,6 +98,36 @@ class Feedback(Base):
     __table_args__ = (CheckConstraint("rating BETWEEN 1 AND 5"),)
 
 
+class RatingArchive(Base):
+    """A restorable snapshot of private ratings (never silently discarded)."""
+
+    __tablename__ = "rating_archives"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="manual")
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    ratings_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class RecommendationProfile(Base):
+    """User-defined recommendation keywords/description and optional AI refinement."""
+
+    __tablename__ = "recommendation_profile"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ai_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ai_keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    ai_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ai_model: Mapped[str | None] = mapped_column(Text)
+    ai_updated_at: Mapped[str | None] = mapped_column(Text)
+    ai_error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[str | None] = mapped_column(Text)
+
+
 class DailyRecommendation(Base):
     __tablename__ = "daily_recommendations"
 

@@ -14,7 +14,9 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 ## Features
 
 - Daily recommendation snapshots and date-based archives.
-- Rating-driven recommendations; score changes do not reorder the visible list.
+- Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
+- Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
+- Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
 - Favorites, notes, PDF lookup/download/viewing, and Markdown export.
 - On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers; insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
 - A 「补充材料」 entry under each paper's DOI: a verified direct supplementary-material URL when available, otherwise the publisher's DOI landing page.
@@ -69,7 +71,7 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 
 | Path | Purpose |
 | --- | --- |
-| `radar.db` | Papers, ratings, favorites, notes, translations, AI insight metadata, provider settings and PDF metadata |
+| `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings and PDF metadata |
 | `pdfs/` | Downloaded open-access PDFs |
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
 | `collector-state.json` | Collection history and de-duplication state |
@@ -132,7 +134,7 @@ frontend/src/
   stores/               Pinia application and feature state
   services/             API clients
   domain/               Typed pure logic (ranking, formatting, provider presets)
-tests/                  Offline tests using synthetic paper records
+tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile)
 config/collector.json   Public collection defaults (not a paper corpus)
 scripts/                Windows start/stop scripts
 start.sh                Linux start script

@@ -85,10 +85,25 @@ export interface DailyRecommendation {
   completed: boolean;
 }
 
+export interface RatingArchive {
+  id: string;
+  label: string;
+  source: string;
+  createdAt: string;
+  count: number;
+  stats: {
+    positive: number;
+    negative: number;
+    neutral: number;
+  };
+  ratings: Record<string, number>;
+}
+
 export interface FeedbackState {
   ratings: Record<string, number>;
   updatedAt: string | null;
   ratingsLabels: Record<string, string>;
+  archives: RatingArchive[];
 }
 
 export interface RecommendationSource {
@@ -96,11 +111,23 @@ export interface RecommendationSource {
   rating: number;
 }
 
+export interface RecommendationDimension {
+  key: string;
+  label: string;
+  percent: number;
+  tone: string;
+  note?: string;
+}
+
 export interface RecommendationScore {
+  id?: string;
   score: number;
   match: number;
   tone: string;
   signal?: boolean;
+  dimensions?: RecommendationDimension[];
+  reasons?: string[];
+  reason?: string;
   topPositive?: RecommendationSource | null;
   topNegative?: RecommendationSource | null;
 }
@@ -118,6 +145,33 @@ export interface RecommendationInfo {
   scores: Record<string, RecommendationScore>;
   positiveTags: string[];
   negativeTags: string[];
+  signals?: {
+    ratings: boolean;
+    intent: boolean;
+    ai: boolean;
+  };
+}
+
+export interface RecommendationProfile {
+  keywords: string[];
+  description: string;
+  aiEnabled: boolean;
+  aiKeywords: string[];
+  aiSummary: string;
+  aiModel: string | null;
+  aiUpdatedAt: string | null;
+  aiError: string | null;
+  hasIntent: boolean;
+  mode: "ai" | "keyword" | "off" | string;
+  updatedAt: string | null;
+}
+
+export interface RecommendationAiStatus {
+  applied: boolean;
+  fallback?: boolean;
+  keywordCount?: number;
+  summary?: string;
+  error?: string;
 }
 
 export interface Favorite {
@@ -164,6 +218,7 @@ export interface AppData {
   papers: Paper[];
   feedback: FeedbackState;
   recommendation: RecommendationInfo;
+  recommendationProfile: RecommendationProfile;
   dailyRecommendations: DailyRecommendation[];
   favorites: Favorite[];
   aiConfigured: boolean;
@@ -175,6 +230,11 @@ export interface AppData {
 export interface StateResponse extends AppData {
   ok: boolean;
   created?: boolean;
+  rebuilt?: boolean;
+  archive?: RatingArchive;
+  restoredArchive?: RatingArchive;
+  archivedCurrent?: RatingArchive | null;
+  aiStatus?: RecommendationAiStatus | null;
   date?: string;
   recommendedIds?: string[];
   picked?: number;
@@ -305,10 +365,20 @@ export interface RankingContext {
   recommendation: RecommendationInfo;
 }
 
+export interface FitDimension {
+  key: string;
+  label: string;
+  percent: number;
+  tone: string;
+  note?: string;
+}
+
 export interface FitInfo {
   tone: string;
   match: number;
   reason: string;
+  reasons: string[];
+  dimensions: FitDimension[];
 }
 
 export interface ToastState {

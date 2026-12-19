@@ -38,14 +38,14 @@ export const useAppStore = defineStore("app", () => {
     }
   }
 
-  async function checkForUpdates(manual = false): Promise<void> {
+  async function checkForUpdates(manual = false, silent = false): Promise<void> {
     if (updateCheckInFlight.value || !content.data) return;
     updateCheckInFlight.value = true;
     try {
       const fresh = await fetchAppData();
       const signature = contentSignature(fresh);
       if (signature === content.dataSignature) {
-        if (manual) ui.showToast(`已是最新 · 共 ${fresh.papers.length} 篇论文`);
+        if (manual && !silent) ui.showToast(`已是最新 · 共 ${fresh.papers.length} 篇论文`);
         return;
       }
       const oldLatest = content.data.meta.latestRun || content.data.runs[0]?.date;
@@ -69,9 +69,9 @@ export const useAppStore = defineStore("app", () => {
       }
       archive.rebuild();
       const added = fresh.papers.length - oldCount;
-      ui.showToast(added > 0 ? `已载入更新：新增 ${added} 篇论文` : "日报内容已更新");
+      if (!silent) ui.showToast(added > 0 ? `已载入更新：新增 ${added} 篇论文` : "日报内容已更新");
     } catch (error) {
-      if (manual) ui.showToast(`检查更新失败：${error instanceof Error ? error.message : String(error)}`, true);
+      if (manual && !silent) ui.showToast(`检查更新失败：${error instanceof Error ? error.message : String(error)}`, true);
     } finally {
       updateCheckInFlight.value = false;
     }

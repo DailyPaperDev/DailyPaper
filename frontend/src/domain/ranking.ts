@@ -1,5 +1,6 @@
 import type {
   ArchiveSort,
+  FitDimension,
   FitInfo,
   Paper,
   RankingContext,
@@ -82,6 +83,12 @@ export interface FitContext {
   ratingsLabels: Record<string, string>;
 }
 
+function visibleDimensions(dimensions: FitDimension[] | undefined): FitDimension[] {
+  if (!dimensions || !dimensions.length) return [];
+  const meaningful = dimensions.filter((dim) => dim.percent >= 10);
+  return meaningful.length ? meaningful.slice(0, 6) : dimensions.slice(0, 3);
+}
+
 export function computeFit(paper: Paper, currentRating: number | null, context: FitContext): FitInfo | null {
   const rec = context.recommendation;
   const info = rec.scores[paper.id];
@@ -91,17 +98,24 @@ export function computeFit(paper: Paper, currentRating: number | null, context: 
     return target ? (target.shortTitle || target.title.slice(0, 30)) : "已评论文";
   };
   const labels = context.ratingsLabels;
-  let reason = "";
-  if (info.tone === "positive" && info.topPositive) {
+  const reasons = (info.reasons || []).filter((item) => Boolean(item));
+  let reason = info.reason || reasons[0] || "";
+  if (!reason && info.tone === "positive" && info.topPositive) {
     const source = info.topPositive;
-    reason = `因为你将《${nameOf(source.paperId)}》评为“${labels[String(source.rating)] || ""}”（${source.rating} 档）`;
-  } else if (info.tone === "negative" && info.topNegative) {
+    reason = `与《${nameOf(source.paperId)}》方向相近（你评为${source.rating}档）`;
+  } else if (!reason && info.tone === "negative" && info.topNegative) {
     const source = info.topNegative;
-    reason = `因为你将《${nameOf(source.paperId)}》评为“${labels[String(source.rating)] || ""}”（${source.rating} 档），相似主题被下调`;
-  } else {
-    return null;
+    reason = `与《${nameOf(source.paperId)}》方向相近，但你评为${source.rating}档`;
   }
-  return { tone: info.tone, match: info.match, reason };
+  if (!reason) return null;
+  if (!reasons.length) reasons.push(reason);
+  return {
+    tone: info.tone,
+    match: info.match,
+    reason: reasons.slice(0, 2).join("；"),
+    reasons,
+    dimensions: visibleDimensions(info.dimensions),
+  };
 }
 
 export function hiddenCountIn(papers: Paper[], ratings: Record<string, number>): number {
