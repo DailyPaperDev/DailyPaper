@@ -288,6 +288,7 @@ def _bootstrap_signature(session: Any, db_path: str | Path | None) -> str:
     daily_updated = session.scalar(select(func.max(DailyRecommendation.created_at))) or ""
     setting = session.get(AppSetting, store.AI_SETTING_KEY)
     ai_configured = bool(setting and setting.value)
+    ai_features = store._get_ai_features_session(session)
     raw = json.dumps(
         [
             meta.get("latestRun", latest_paper),
@@ -304,6 +305,9 @@ def _bootstrap_signature(session: Any, db_path: str | Path | None) -> str:
             daily_count,
             daily_updated,
             ai_configured,
+            ai_features.get("translation"),
+            ai_features.get("insights"),
+            ai_features.get("recommendation"),
         ],
         ensure_ascii=False,
     )
@@ -326,6 +330,7 @@ def get_bootstrap(db_path: str | Path | None = None) -> dict[str, Any]:
         favorite_count = session.scalar(select(func.count()).select_from(Favorite)) or 0
         setting = session.get(AppSetting, store.AI_SETTING_KEY)
         ai_configured = bool(setting and setting.value)
+        ai_features = store._get_ai_features_session(session)
         signature = _bootstrap_signature(session, db_path)
         db = {
             "path": str(Path(db_path).expanduser().resolve()) if db_path else str(store.db_path_from(None)),
@@ -342,6 +347,7 @@ def get_bootstrap(db_path: str | Path | None = None) -> dict[str, Any]:
         "journals": journals,
         "runs": runs,
         "aiConfigured": ai_configured,
+        "aiFeatures": ai_features,
         "summary": {
             "paperCount": papers_count,
             "dailyCount": papers_count - pool_only_count,
@@ -407,7 +413,7 @@ def get_archive_page(
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_recommendation_profile(session)
+        profile = store._load_effective_profile(session)
         runs = load_runs(session)
         journals = load_journals(session)
         favorites = load_favorites(session)
@@ -563,7 +569,7 @@ def get_recommendations_page(
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_recommendation_profile(session)
+        profile = store._load_effective_profile(session)
         daily_saved = load_daily_recommendations(session)
         favorites = load_favorites(session)
         runs = load_runs(session)
@@ -741,7 +747,7 @@ def get_favorites_page(
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings_all, _ = load_ratings(session)
-        profile = store._load_recommendation_profile(session)
+        profile = store._load_effective_profile(session)
         favorites = load_favorites(session)
     papers_by_id = {paper["id"]: paper for paper in papers}
     recommendation_full = _recommendation_for(papers, ratings_all, profile)
@@ -790,7 +796,9 @@ def get_preferences(db_path: str | Path | None = None) -> dict[str, Any]:
         archives = store._load_archives(session)
         setting = session.get(AppSetting, store.AI_SETTING_KEY)
         ai_configured = bool(setting and setting.value)
-    recommendation = _recommendation_for(papers, ratings_all, profile)
+        ai_features = store._get_ai_features_session(session)
+    effective = store.effective_profile(profile, ai_features)
+    recommendation = _recommendation_for(papers, ratings_all, effective)
     hidden_count = sum(1 for paper in papers if ratings_all.get(paper["id"]) == 1)
     return {
         "ok": True,
@@ -804,6 +812,7 @@ def get_preferences(db_path: str | Path | None = None) -> dict[str, Any]:
         "recommendationProfile": profile,
         "archives": archives,
         "aiConfigured": ai_configured,
+        "aiFeatures": ai_features,
     }
 
 

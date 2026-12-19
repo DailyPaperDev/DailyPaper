@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dailypaper import aiproviders, fulltext, migration, onboarding, page_data, pdf, pdfstore, paths, store
@@ -82,6 +82,14 @@ class InterpretIn(BaseModel):
 class ApiSettingsIn(BaseModel):
     apiKey: str | None = None
     clear: bool = False
+
+
+class AiFeaturesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    translation: bool | None = None
+    insights: bool | None = None
+    recommendation: bool | None = None
 
 
 class AiProviderIn(BaseModel):
@@ -460,6 +468,8 @@ def create_app(db_path: Path) -> FastAPI:
         keywords = [item.strip() for item in payload.keywords if isinstance(item, str) and item.strip()]
         description = payload.description.strip()
         if payload.aiEnabled:
+            if not store.get_ai_features(db_path)["recommendation"]:
+                raise HTTPException(status_code=400, detail="AI 推荐偏好辅助已在设置中关闭")
             if not keywords and not description:
                 raise HTTPException(status_code=400, detail="启用 AI 辅助推荐前请填写关键词或描述")
             provider = aiproviders.get_active(db_path)
@@ -778,7 +788,20 @@ def create_app(db_path: Path) -> FastAPI:
             "localPdf": result.get("localPdf"),
         }
 
-    # ---------- AI：provider 配置与按需翻译 ----------
+    # ---------- AI：功能开关、provider 配置与按需翻译 ----------
+    @app.get("/api/ai/features")
+    def ai_features_get() -> dict[str, Any]:
+        return {"ok": True, "features": store.get_ai_features(db_path)}
+
+    @app.post("/api/ai/features")
+    def ai_features_save(payload: AiFeaturesIn) -> dict[str, Any]:
+        updates = payload.model_dump(exclude_none=True)
+        try:
+            features = store.set_ai_features(updates, db_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "features": features}
+
     def _provider_error(exc: aiproviders.ProviderError) -> HTTPException:
         return HTTPException(status_code=400, detail=exc.message if hasattr(exc, "message") else str(exc))
 
@@ -871,6 +894,8 @@ def create_app(db_path: Path) -> FastAPI:
         field = payload.field or "abstract"
         if field != "abstract":
             raise HTTPException(status_code=400, detail="暂不支持翻译该字段")
+        if not store.get_ai_features(db_path)["translation"]:
+            raise HTTPException(status_code=400, detail="摘要翻译已在设置中关闭")
         lock = translation_locks.setdefault(f"{paper_id}:{field}", asyncio.Lock())
         async with lock:
             paper = store.get_paper_abstract_source(paper_id, db_path)
@@ -907,6 +932,8 @@ def create_app(db_path: Path) -> FastAPI:
         field = payload.field or "method"
         if field not in ("method", "contribution"):
             raise HTTPException(status_code=400, detail="field 只能是 method 或 contribution")
+        if not store.get_ai_features(db_path)["insights"]:
+            raise HTTPException(status_code=400, detail="AI 总结与解读已在设置中关闭")
         lock = insight_locks.setdefault(f"{paper_id}:{field}", asyncio.Lock())
         async with lock:
             paper = store.get_insight_source(paper_id, db_path)
