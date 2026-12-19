@@ -13,5 +13,8 @@ export function contentSignature(data: AppData): string {
     )).join(","),
     data.favorites?.length || 0,
     (data.favorites || []).reduce((total, item) => total + (item.note || "").length, 0),
+    // AI configuration can change in another tab. Without it in the signature, polling
+    // treats the fresh state as unchanged and an already-open tab stays "not configured".
+    data.aiConfigured ? "ai:1" : "ai:0",
   ].join("|");
 }

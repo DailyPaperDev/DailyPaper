@@ -101,8 +101,12 @@ def _raw_features(paper: dict[str, Any]) -> Counter[str]:
     _add_text_features(raw, " ".join(tags), 2.5)
     for tag in tags:
         raw[f"tag:{normalize(tag)}"] += 4.8
-    _add_text_features(raw, paper.get("method", ""), 1.65)
-    _add_text_features(raw, paper.get("contribution", ""), 1.2)
+    # AI-generated insights are display-only: skip them so on-demand generation
+    # never changes recommendation scores, feature counts or list order.
+    if not paper.get("methodGeneratedAt"):
+        _add_text_features(raw, paper.get("method", ""), 1.65)
+    if not paper.get("contributionGeneratedAt"):
+        _add_text_features(raw, paper.get("contribution", ""), 1.2)
     raw[f"journal:{normalize(paper.get('journal', ''))}"] += 0.55
     return raw
 

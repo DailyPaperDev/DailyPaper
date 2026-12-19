@@ -32,7 +32,7 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 | `onboarding.py` | First-run setup status, safe empty data-directory switch and completion marker |
 | `recommend.py` | Typed recommendation scoring and collection hints |
 | `api.py` | FastAPI routes, validation, exception handling and collector lifecycle |
-| `ai.py`, `aiproviders.py` | On-demand translation and local provider CRUD; API keys remain in SQLite |
+| `ai.py`, `aiproviders.py` | On-demand abstract translation and title/abstract-grounded methods/contribution insights; local provider CRUD; API keys remain in SQLite |
 | `pdf.py`, `pdfstore.py` | Open-access lookup, validated PDF download, local file metadata and serving |
 | `collector/config.py` | Bundled collection defaults and first-run local copy |
 | `collector/normalize.py` | DOI/title/date normalization and stable deduplication keys |
@@ -75,6 +75,7 @@ Every database read/write uses the SQLAlchemy ORM and session helpers in `db.py`
 | `Journal` | Journal name, group and ordering |
 | `Run` | Collection date, source window, report and checked journals |
 | `Paper` | Collected paper metadata, abstract, tags, availability and cached links |
+| `PaperInsight` | 1:1 cache metadata for AI-generated method/contribution timestamps, model, and a verified supplementary-material URL; generated text stays in `Paper.method` / `Paper.contribution` |
 | `Feedback` | Private 1–5 ratings |
 | `DailyRecommendation` | Frozen per-day recommendation IDs |
 | `Favorite` | Private favorites, folders and notes |
@@ -92,6 +93,13 @@ The DB and local PDF directory are private runtime data and must not be used as 
 4. The frontend keeps the order frozen while rating. After all recommended papers are rated, it displays the “今日推荐” group and the remaining non-hidden papers in a second group.
 
 The recommendation model is pure typed logic. Its score is an interest ranking, not a probability.
+
+## AI insights and supplementary-material links
+
+- `POST /api/interpret` accepts `paperId` and `field` (`method` | `contribution`). It uses the active provider to turn the paper title and abstract into bulleted Simplified Chinese points: method covers algorithms, models, datasets, experimental design or analysis flow; contribution covers conclusions, key findings, evidence and significance. The prompt requires grounding in the supplied title/abstract, keeps professional terms in their English original form, and forbids inventing unsupported details. Existing `method`/`contribution` text is returned as a cache without calling the model; missing abstracts and unconfigured providers are rejected with a clear error.
+- Generated answers are stored in `papers.method` / `papers.contribution`; `paper_insights` records `methodGeneratedAt`, `contributionGeneratedAt` and `insightModel`. The frontend renders newline-separated `- ` points as a bulleted list (with the existing expand/collapse action), labels generated text as AI-generated, and keeps rating/recommendation ordering untouched. `contentSignature` includes `aiConfigured`, so an already-open tab can pick up a provider/API-key change on polling or window focus without a reload.
+- AI-generated `method` / `contribution` text is display-only and excluded from recommendation feature extraction (the model skips a field when its generated timestamp is present), so on-demand generation cannot change recommendation scores, feature counts or snapshot order.
+- `paper_insights.supplementary_url` caches a verified direct supplementary-material URL from the publisher page when one can be established. `GET /api/data` exposes it as `supplementaryUrl`; the DOI area renders a 「补充材料」 link that uses this URL when present and otherwise falls back to the DOI publisher landing page. Links always open in a new tab.
 
 ## Frontend modules and routes
 
@@ -123,6 +131,7 @@ Pages compose UI and own page-level lifecycle. Reusable behavior belongs in stor
 | POST/GET | `/api/paths/migrate`, `/api/paths/migrate/status` | Start validated background data-directory migration and poll live progress/result |
 | GET/POST/PATCH/DELETE | `/api/ai/providers` and provider subroutes | Private provider configuration and connection tests |
 | POST | `/api/translate` | Explicit on-demand abstract translation |
+| POST | `/api/interpret` | On-demand, cached methods/contribution insight generated from title and abstract; field is `method` or `contribution` |
 | GET/POST | `/api/pdf/settings` | PDF auto-download configuration |
 | POST | `/api/papers/{id}/pdf/download` | Download/retry a local PDF |
 | GET/HEAD | `/api/papers/{id}/pdf` | Serve a validated local PDF |

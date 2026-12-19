@@ -159,6 +159,18 @@ class AiProvider(Base):
     )
 
 
+class PaperInsight(Base):
+    """Per-paper cache metadata for AI-generated fields and verified resource links."""
+
+    __tablename__ = "paper_insights"
+
+    paper_id: Mapped[str] = mapped_column(Text, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True)
+    method_generated_at: Mapped[str | None] = mapped_column(Text)
+    contribution_generated_at: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    supplementary_url: Mapped[str | None] = mapped_column(Text)
+
+
 _ENGINES: dict[str, Engine] = {}
 _SESSIONMAKERS: dict[str, sessionmaker[Session]] = {}
 
@@ -241,7 +253,7 @@ def open_session(value: str | Path | None = None) -> Iterator[Session]:
         session.close()
 
 
-def _row_to_paper(paper: Paper) -> dict[str, Any]:
+def _row_to_paper(paper: Paper, insight: PaperInsight | None = None) -> dict[str, Any]:
     item: dict[str, Any] = {
         "id": paper.id,
         "runDate": paper.run_date,
@@ -271,6 +283,16 @@ def _row_to_paper(paper: Paper) -> dict[str, Any]:
         value = getattr(paper, attribute)
         if value:
             item[field] = value
+    if insight is not None:
+        for attribute, field in (
+            ("method_generated_at", "methodGeneratedAt"),
+            ("contribution_generated_at", "contributionGeneratedAt"),
+            ("model", "insightModel"),
+            ("supplementary_url", "supplementaryUrl"),
+        ):
+            value = getattr(insight, attribute)
+            if value:
+                item[field] = value
     if paper.pool_only:
         item["poolOnly"] = True
     collected_date = paper.run_date
@@ -309,7 +331,8 @@ def _row_to_run(run: Run) -> dict[str, Any]:
 
 def load_papers(session: Session) -> list[dict[str, Any]]:
     papers = session.scalars(select(Paper).order_by(Paper.position.asc(), Paper.id.asc())).all()
-    return [_row_to_paper(paper) for paper in papers]
+    insights = {row.paper_id: row for row in session.scalars(select(PaperInsight)).all()}
+    return [_row_to_paper(paper, insights.get(paper.id)) for paper in papers]
 
 
 def load_runs(session: Session) -> list[dict[str, Any]]:

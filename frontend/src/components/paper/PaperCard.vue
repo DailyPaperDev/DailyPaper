@@ -6,6 +6,7 @@ import {
   highlightText,
   shortTitleOf,
 } from "../../domain";
+import { insightPoints } from "../../domain/insights";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { usePdfStore } from "../../stores/pdf";
@@ -33,6 +34,7 @@ const currentRating = computed<number | null>(() => content.feedback?.ratings[pr
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
 const labels = computed(() => content.feedback?.ratingsLabels || {});
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
+const supplementUrl = computed(() => props.paper.supplementaryUrl || doiUrl.value);
 const tags = computed(() => (props.paper.tags || []).slice(0, 4));
 const links = computed(() => props.paper.links || []);
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
@@ -49,13 +51,17 @@ const fit = computed(() => {
 // Unified card fields: every paper shows 摘要 / 方法 / 贡献 in the same order.
 // Missing data uses one consistent placeholder instead of a different card layout.
 const abstractText = computed(() => props.paper.abstract || "");
-const methodText = computed(() => props.paper.poolOnly ? "" : (props.paper.method || ""));
-const contributionText = computed(() => props.paper.poolOnly ? "" : (props.paper.contribution || ""));
+const methodText = computed(() => props.paper.method || "");
+const contributionText = computed(() => props.paper.contribution || "");
+const methodPoints = computed(() => insightPoints(methodText.value));
+const contributionPoints = computed(() => insightPoints(contributionText.value));
 const showChinese = computed(() => reading.showChinese(props.paper.id) && Boolean(props.paper.abstractZh));
 const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh || "") : abstractText.value);
 const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
 const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
+const generatingMethod = computed(() => reading.isGeneratingInsight(props.paper.id, "method"));
+const generatingContribution = computed(() => reading.isGeneratingInsight(props.paper.id, "contribution"));
 
 function ratingAriaLabel(level: number): string {
   return `将《${shortTitleOf(props.paper)}》的兴趣评为 ${level} 档：${labels.value[String(level)] || ""}`;
@@ -117,15 +123,17 @@ function ratingTitle(level: number): string {
     <div class="entry-line">
       <span class="entry-label is-method">方法</span>
       <div class="entry-text">
-        <span
-          v-if="methodText"
-          class="abstract-text"
+        <ul
+          v-if="methodPoints.length"
+          class="insight-points"
           :class="{ 'is-expanded': reading.isExpanded(paper.id, 'method') }"
-          v-html="highlightText(methodText, tokens)"
-        ></span>
+        >
+          <li v-for="(point, pointIndex) in methodPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
+        </ul>
         <span v-else class="entry-placeholder">尚未精编，暂无结构化方法说明</span>
-        <div v-if="reading.isLong(methodText)" class="abstract-actions">
+        <div v-if="reading.isLong(methodText) || !methodText || paper.methodGeneratedAt" class="abstract-actions">
           <button
+            v-if="reading.isLong(methodText)"
             type="button"
             class="text-btn"
             data-action="toggle-field"
@@ -134,6 +142,21 @@ function ratingTitle(level: number): string {
             :aria-expanded="reading.isExpanded(paper.id, 'method') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'method')"
           >{{ reading.isExpanded(paper.id, "method") ? "收起" : "显示全部" }}</button>
+          <button
+            v-if="!methodText"
+            type="button"
+            class="text-btn"
+            data-action="generate-insight"
+            data-field="method"
+            :data-paper-id="paper.id"
+            :disabled="generatingMethod"
+            @click="reading.generateInsight(paper.id, 'method')"
+          >{{ generatingMethod ? "生成中…" : "AI 生成方法解读" }}</button>
+          <span
+            v-if="paper.methodGeneratedAt"
+            class="insight-note"
+            :title="paper.insightModel ? `由 ${paper.insightModel} 根据标题和摘要生成，仅供参考` : '由 AI 根据标题和摘要生成，仅供参考'"
+          >AI 生成 · 仅供参考</span>
         </div>
       </div>
     </div>
@@ -141,15 +164,17 @@ function ratingTitle(level: number): string {
     <div class="entry-line">
       <span class="entry-label is-contribution">贡献</span>
       <div class="entry-text">
-        <span
-          v-if="contributionText"
-          class="abstract-text"
+        <ul
+          v-if="contributionPoints.length"
+          class="insight-points"
           :class="{ 'is-expanded': reading.isExpanded(paper.id, 'contribution') }"
-          v-html="highlightText(contributionText, tokens)"
-        ></span>
+        >
+          <li v-for="(point, pointIndex) in contributionPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
+        </ul>
         <span v-else class="entry-placeholder">尚未精编，暂无结构化贡献说明</span>
-        <div v-if="reading.isLong(contributionText)" class="abstract-actions">
+        <div v-if="reading.isLong(contributionText) || !contributionText || paper.contributionGeneratedAt" class="abstract-actions">
           <button
+            v-if="reading.isLong(contributionText)"
             type="button"
             class="text-btn"
             data-action="toggle-field"
@@ -158,6 +183,21 @@ function ratingTitle(level: number): string {
             :aria-expanded="reading.isExpanded(paper.id, 'contribution') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'contribution')"
           >{{ reading.isExpanded(paper.id, "contribution") ? "收起" : "显示全部" }}</button>
+          <button
+            v-if="!contributionText"
+            type="button"
+            class="text-btn"
+            data-action="generate-insight"
+            data-field="contribution"
+            :data-paper-id="paper.id"
+            :disabled="generatingContribution"
+            @click="reading.generateInsight(paper.id, 'contribution')"
+          >{{ generatingContribution ? "生成中…" : "AI 生成贡献解读" }}</button>
+          <span
+            v-if="paper.contributionGeneratedAt"
+            class="insight-note"
+            :title="paper.insightModel ? `由 ${paper.insightModel} 根据标题和摘要生成，仅供参考` : '由 AI 根据标题和摘要生成，仅供参考'"
+          >AI 生成 · 仅供参考</span>
         </div>
       </div>
     </div>
@@ -182,7 +222,16 @@ function ratingTitle(level: number): string {
           target="_blank"
           rel="noopener noreferrer"
         >开放获取 PDF ↗</a>
-        <span class="doi-link">DOI：<a :href="doiUrl" target="_blank" rel="noopener noreferrer" v-html="highlightText(paper.doi, tokens)"></a></span>
+        <div class="doi-stack">
+          <span class="doi-link">DOI：<a :href="doiUrl" target="_blank" rel="noopener noreferrer" v-html="highlightText(paper.doi, tokens)"></a></span>
+          <a
+            class="supplement-link"
+            :href="supplementUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            :title="paper.supplementaryUrl ? '打开论文补充材料' : '前往出版商页面查找补充材料'"
+          >补充材料 ↗</a>
+        </div>
       </div>
       <div v-if="tags.length" class="entry-tags">
         主题：<span v-html="tags.map((tag) => highlightText(tag, tokens)).join('、')"></span>

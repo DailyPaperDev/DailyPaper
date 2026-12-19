@@ -25,3 +25,4 @@
 | [DP-008](DP-008-private-data-backup-restore.md) | 提供本地私有数据备份与恢复 | P1 | done |
 | [DP-009](DP-009-onboarding-compact-settings-parallel-collect.md) | 首次启动引导、精简设置与并行采集进度 | P1 | done |
 | [DP-010](DP-010-collection-schedule-and-data-path-migration.md) | 采集时间配置与设置页数据目录迁移 | P1 | done |
+| [DP-012](DP-012-ai-insights-supplement.md) | AI 生成方法与贡献解读、补充材料链接与 AI 状态同步修复 | P1 | done |

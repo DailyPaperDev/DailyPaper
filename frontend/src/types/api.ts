@@ -34,6 +34,22 @@ export interface Paper {
   abstractZh?: string;
   translatedAt?: string;
   translationModel?: string;
+  methodGeneratedAt?: string;
+  contributionGeneratedAt?: string;
+  insightModel?: string;
+  supplementaryUrl?: string;
+}
+
+export type InsightField = "method" | "contribution";
+
+export interface InsightResponse {
+  ok: boolean;
+  paperId: string;
+  field: InsightField;
+  text: string;
+  cached: boolean;
+  model: string;
+  generatedAt?: string;
 }
 
 export interface CheckedJournal {

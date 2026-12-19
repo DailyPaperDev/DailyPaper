@@ -149,9 +149,16 @@ export const useSettingsStore = defineStore("settings", () => {
   async function resumePendingTranslation(): Promise<void> {
     const pending = reading.pendingTranslationPaperId;
     reading.pendingTranslationPaperId = null;
-    if (pending) {
+    const pendingInsight = reading.pendingInsight;
+    reading.pendingInsight = null;
+    if (pending || pendingInsight) {
       await router.push({ name: "recommend" });
+    }
+    if (pending) {
       await reading.translateAbstract(pending);
+    }
+    if (pendingInsight) {
+      await reading.generateInsight(pendingInsight.paperId, pendingInsight.field);
     }
   }
 

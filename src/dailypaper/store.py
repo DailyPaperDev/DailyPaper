@@ -23,6 +23,7 @@ from dailypaper.db import (
     Feedback,
     Meta,
     Paper,
+    PaperInsight,
     load_daily_recommendations,
     load_favorites,
     load_journals,
@@ -364,3 +365,51 @@ def set_abstract_translation(
         paper.translation_model = model
         session.commit()
     return get_state(db_path)
+
+
+def get_insight_source(paper_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    """Return only the fields needed to generate a methods/contribution insight."""
+    with open_session(db_path) as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            return None
+        insight = session.get(PaperInsight, paper_id)
+        return {
+            "id": paper.id,
+            "title": paper.title,
+            "abstract": paper.abstract or "",
+            "method": paper.method or "",
+            "contribution": paper.contribution or "",
+            "insightModel": (insight.model if insight is not None else "") or "",
+        }
+
+
+def set_generated_insight(
+    paper_id: str,
+    field: str,
+    text: str,
+    model: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Persist an on-demand AI insight into the existing paper field and return its cache metadata."""
+    if field not in ("method", "contribution"):
+        raise ValueError("不支持的解读字段")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("生成内容不能为空")
+    with open_session(db_path) as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            raise ValueError(f"未知的论文 id：{paper_id!r}")
+        now = utc_now()
+        setattr(paper, field, text.strip())
+        insight = session.get(PaperInsight, paper_id)
+        if insight is None:
+            insight = PaperInsight(paper_id=paper_id)
+            session.add(insight)
+        if field == "method":
+            insight.method_generated_at = now
+        else:
+            insight.contribution_generated_at = now
+        insight.model = model
+        session.commit()
+        return {"text": text.strip(), "model": model, "generatedAt": now}
