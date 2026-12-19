@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from dailypaper import store
 from dailypaper.api import create_app
-from dailypaper.db import dispose_engine
+from dailypaper.db import Paper, dispose_engine, open_session
 from tests.factories import seed_test_database
 
 
@@ -49,87 +49,190 @@ class PageDataApiTests(unittest.TestCase):
         self.assertNotEqual(fresh["signature"], signature)
         self.assertEqual(fresh["summary"]["ratingCount"], 1)
 
-    def test_archive_page_pagination_hidden_filter_query_and_sorts(self) -> None:
-        response = self.client.get("/api/archive", params={
-            "scope": "day", "date": "2026-12-18", "page": 1, "pageSize": 2,
-        })
+    def test_pool_page_is_complete_paginated_filtered_and_sorted(self) -> None:
+        response = self.client.get("/api/pool")
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        self.assertEqual(body["baseTotal"], 6)
-        self.assertEqual(body["eligibleTotal"], 6)
-        self.assertEqual(body["total"], 6)
-        self.assertEqual(body["totalPages"], 3)
-        self.assertEqual(len(body["items"]), 2)
-        self.assertNotIn("papers", body)
-        self.assertIn("ratingsLabels", body)
+        self.assertEqual(body["baseTotal"], 100)
+        self.assertEqual(body["eligibleTotal"], 100)
+        self.assertEqual(body["poolTotal"], 100)
+        self.assertEqual(body["total"], 100)
+        self.assertEqual(body["totalPages"], 10)
+        self.assertEqual(len(body["items"]), 10)
+        self.assertEqual(body["scope"], "all")
+        self.assertIsNone(body["date"])
+        self.assertEqual(body["sort"], "published")
+        self.assertEqual(body["dateOptions"][0]["value"], "")
+        self.assertEqual(body["dateOptions"][0]["count"], 100)
+        self.assertTrue(body["dateOptions"][1]["label"].startswith("2026-12-18"))
         self.assertTrue(set(body["ratings"]).issubset({item["id"] for item in body["items"]}))
-        self.assertTrue(body["journalOptions"])
-        self.assertIn("2026-12-18", body["runLine"])
-        ids_page1 = [item["id"] for item in body["items"]]
-        page2 = self.client.get("/api/archive", params={
-            "scope": "day", "date": "2026-12-18", "page": 2, "pageSize": 2,
-        }).json()
+        self.assertTrue(body["ratingsLabels"])
+        self.assertNotIn("papers", body)
+
+        # Full pool includes both regular and poolOnly papers.
+        everything = self.client.get("/api/pool", params={"page": 1, "pageSize": 100}).json()
+        ids = {item["id"] for item in everything["items"]}
+        self.assertEqual(len(ids), 100)
+        self.assertIn(self.ids[37], ids)
+        self.assertTrue(any(item.get("poolOnly") for item in everything["items"]))
+        self.assertTrue(any(not item.get("poolOnly") for item in everything["items"]))
+
+        # Page 2 is disjoint and keeps the same server-side order.
+        first_page = self.client.get("/api/pool", params={"page": 1, "pageSize": 2}).json()
+        page2 = self.client.get("/api/pool", params={"page": 2, "pageSize": 2}).json()
         self.assertEqual(page2["page"], 2)
         self.assertEqual(len(page2["items"]), 2)
-        self.assertTrue(set(ids_page1).isdisjoint({item["id"] for item in page2["items"]}))
+        self.assertTrue({item["id"] for item in page2["items"]}.isdisjoint({item["id"] for item in first_page["items"]}))
 
-        # Journal filter and journal option counts.
-        by_journal = self.client.get("/api/archive", params={
-            "scope": "all", "journal": "Nature Methods", "pageSize": 100,
-        }).json()
-        self.assertTrue(by_journal["items"])
+        # Day filter includes poolOnly papers collected that day.
+        day = self.client.get("/api/pool", params={"date": "2026-12-17", "pageSize": 100}).json()
+        self.assertEqual(day["date"], "2026-12-17")
+        self.assertEqual(day["scope"], "day")
+        self.assertEqual(day["baseTotal"], 81)
+        self.assertEqual(day["total"], 81)
+        self.assertEqual(day["poolTotal"], 100)
+        self.assertIn(self.ids[37], {item["id"] for item in day["items"]})
+        self.assertIn("2026-12-17", day["runLine"])
+
+        day18 = self.client.get("/api/pool", params={"date": "2026-12-18", "pageSize": 10}).json()
+        self.assertEqual(day18["baseTotal"], 6)
+        self.assertEqual(day18["total"], 6)
+        self.assertEqual(len(day18["items"]), 6)
+
+        # Journal filter and per-day journal option counts.
+        by_journal = self.client.get("/api/pool", params={"journal": "Nature Methods", "pageSize": 100}).json()
+        self.assertEqual(by_journal["baseTotal"], 100)
+        self.assertEqual(by_journal["total"], 50)
         self.assertTrue(all(item["journal"] == "Nature Methods" for item in by_journal["items"]))
-        self.assertEqual(by_journal["total"], by_journal["eligibleTotal"] // 2)
-        option_values = [option["value"] for option in by_journal["journalOptions"]]
-        self.assertIn("Nature Methods", option_values)
+        option_map = {option["value"]: option["label"] for option in by_journal["journalOptions"]}
+        self.assertIn("全部期刊（100）", option_map["all"])
+        self.assertIn("Nature Methods（50）", option_map["Nature Methods"])
+        day_journals = {
+            option["value"]: option["label"]
+            for option in day18["journalOptions"]
+        }
+        self.assertIn("全部期刊（6）", day_journals["all"])
+        self.assertIn("Nature Methods（3）", day_journals["Nature Methods"])
 
         # Search tokens match title text; quoted multi-word tokens work.
-        searched = self.client.get("/api/archive", params={
-            "scope": "all", "q": '"Paper 1"', "pageSize": 100,
-        }).json()
+        searched = self.client.get("/api/pool", params={"q": '"Paper 1"', "pageSize": 100}).json()
         self.assertEqual(searched["tokens"], ["Paper 1"])
         self.assertTrue(searched["items"])
         self.assertTrue(all("paper 1" in item["shortTitle"].lower() for item in searched["items"]))
+        self.assertEqual(searched["baseTotal"], 100)
 
-        # Sorting options return distinct deterministic orderings on the same page size.
-        interest = self.client.get("/api/archive", params={
-            "scope": "all", "sort": "interest", "pageSize": 100,
+        # Published-date sorting (desc and asc, missing dates last, stable ties).
+        with open_session(self.db) as session:
+            pick = [self.ids[2], self.ids[5], self.ids[40], self.ids[41]]
+            for paper_id, published in zip(pick, ("2026-01-01", "2026-12-31", "2026-06-15", "")):
+                row = session.get(Paper, paper_id)
+                self.assertIsNotNone(row)
+                row.published = published
+            session.commit()
+        published_desc = self.client.get("/api/pool", params={"sort": "published", "pageSize": 100}).json()
+        ordered_ids = [item["id"] for item in published_desc["items"]]
+        self.assertEqual(ordered_ids[0], self.ids[5])
+        self.assertEqual(ordered_ids[-3:], [self.ids[40], self.ids[2], self.ids[41]])
+        published_values = [item["published"] or "" for item in published_desc["items"]]
+        self.assertEqual(published_values, sorted(published_values, reverse=True))
+        published_page2 = self.client.get("/api/pool", params={
+            "sort": "published", "page": 2, "pageSize": 2,
         }).json()
-        curated = self.client.get("/api/archive", params={
-            "scope": "all", "sort": "curated", "pageSize": 100,
-        }).json()
-        self.assertEqual([item["id"] for item in curated["items"]], self.ids[:37])
-        self.assertEqual(interest["total"], 37)
-        # Rate a later paper highly so interest sort places it before lower-rated tier 3.5 papers.
-        target = curated["items"][5]["id"]
+        self.assertEqual(
+            [item["id"] for item in published_page2["items"]],
+            ordered_ids[2:4],
+        )
+
+        published_asc = self.client.get("/api/pool", params={"sort": "published_asc", "pageSize": 100}).json()
+        asc_ids = [item["id"] for item in published_asc["items"]]
+        self.assertEqual(asc_ids[0], self.ids[2])
+        self.assertEqual(asc_ids[1], self.ids[40])
+        self.assertEqual(asc_ids[-2], self.ids[5])
+        self.assertEqual(asc_ids[-1], self.ids[41])
+        asc_values = [item["published"] or "" for item in published_asc["items"][:-1]]
+        self.assertEqual(asc_values, sorted(asc_values))
+
+        # Collection-time sort puts the newest collection day first, including poolOnly.
+        collected = self.client.get("/api/pool", params={"sort": "collected", "pageSize": 100}).json()
+        self.assertEqual(collected["items"][0]["collectedDate"], "2026-12-18")
+        self.assertEqual(collected["items"][-1]["collectedDate"], "2026-12-16")
+
+        # Interest sort still works and includes 1-star papers.
+        target = self.ids[3]
         self.client.post("/api/feedback", json={"paperId": target, "rating": 5})
-        rated_interest = self.client.get("/api/archive", params={
-            "scope": "all", "sort": "interest", "pageSize": 100,
+        interested = self.client.get("/api/pool", params={
+            "date": "2026-12-18", "sort": "interest", "pageSize": 10,
         }).json()
-        self.assertEqual(rated_interest["items"][0]["id"], target)
-        self.assertEqual(rated_interest["ratings"], {target: 5})
+        self.assertEqual(interested["items"][0]["id"], target)
+        self.assertEqual(interested["ratings"], {target: 5})
 
-        # Hidden (1-star) papers are excluded unless showHidden is requested.
-        self.client.post("/api/feedback", json={"paperId": self.ids[2], "rating": 1})
-        hidden_off = self.client.get("/api/archive", params={
+        # 1-star ("不感兴趣") papers remain visible in the complete pool.
+        hidden_id = self.ids[2]
+        self.client.post("/api/feedback", json={"paperId": hidden_id, "rating": 1})
+        hidden = self.client.get("/api/pool", params={
+            "date": "2026-12-18", "pageSize": 10,
+        }).json()
+        self.assertEqual(hidden["baseTotal"], 6)
+        self.assertEqual(hidden["eligibleTotal"], 6)
+        self.assertEqual(hidden["total"], 6)
+        self.assertEqual(hidden["hiddenScope"], 1)
+        self.assertIn(hidden_id, {item["id"] for item in hidden["items"]})
+        self.assertEqual(hidden["ratings"].get(hidden_id), 1)
+        # Legacy /api/archive is the same complete pool (never hides 1-star papers).
+        legacy = self.client.get("/api/archive", params={
             "scope": "day", "date": "2026-12-18", "pageSize": 10,
         }).json()
-        hidden_on = self.client.get("/api/archive", params={
-            "scope": "day", "date": "2026-12-18", "pageSize": 10, "showHidden": "true",
-        }).json()
-        self.assertEqual(hidden_off["hiddenScope"], 1)
-        self.assertEqual(hidden_off["eligibleTotal"], 5)
-        self.assertEqual(hidden_on["eligibleTotal"], 6)
-        self.assertEqual(hidden_on["hiddenScope"], 1)
-        self.assertEqual(hidden_on["ratings"].get(self.ids[2]), 1)
-        self.assertNotIn(self.ids[2], hidden_off["ratings"])
+        self.assertEqual(legacy["total"], 6)
+        self.assertEqual(legacy["eligibleTotal"], 6)
+        self.assertIn(hidden_id, {item["id"] for item in legacy["items"]})
+        legacy_all = self.client.get("/api/archive", params={"scope": "all", "pageSize": 100}).json()
+        self.assertEqual(legacy_all["total"], 100)
+        legacy_latest = self.client.get("/api/archive", params={"pageSize": 10}).json()
+        self.assertEqual(legacy_latest["date"], "2026-12-18")
+        self.assertEqual(legacy_latest["baseTotal"], 6)
 
-    def test_archive_and_favorites_reject_invalid_pagination(self) -> None:
-        for path in ("/api/archive", "/api/recommendations", "/api/favorites/page"):
+    def test_pool_and_archive_reject_invalid_pagination(self) -> None:
+        for path in ("/api/pool", "/api/archive", "/api/recommendations", "/api/favorites/page"):
             self.assertEqual(self.client.get(path, params={"page": 0}).status_code, 400)
             self.assertEqual(self.client.get(path, params={"pageSize": 0}).status_code, 400)
             self.assertEqual(self.client.get(path, params={"pageSize": 101}).status_code, 400)
+        self.assertEqual(self.client.get("/api/pool", params={"date": "bad-date"}).status_code, 400)
         self.assertEqual(self.client.get("/api/archive", params={"date": "bad-date"}).status_code, 400)
+
+    def test_pool_candidates_feed_daily_recommendations(self) -> None:
+        pool_only_id = self.ids[0]
+        hidden_id = self.ids[1]
+        with open_session(self.db) as session:
+            row = session.get(Paper, pool_only_id)
+            self.assertIsNotNone(row)
+            row.pool_only = True
+            row.pool_added_at = "2026-12-18T00:00:00Z"
+            row.method = ""
+            row.contribution = ""
+            session.commit()
+
+        feedback = self.client.post("/api/feedback", json={"paperId": hidden_id, "rating": 1})
+        self.assertEqual(feedback.status_code, 200)
+
+        pool_day = self.client.get("/api/pool", params={"date": "2026-12-18", "pageSize": 100}).json()
+        pool_ids = {item["id"] for item in pool_day["items"]}
+        self.assertEqual(pool_day["baseTotal"], 6)
+        self.assertIn(pool_only_id, pool_ids)
+        self.assertIn(hidden_id, pool_ids)
+        self.assertIn(self.ids[0], pool_ids)
+
+        pending = self.client.get("/api/recommendations", params={"date": "2026-12-18"}).json()
+        record_pool_ids = set(pending["record"]["poolIds"])
+        self.assertEqual(record_pool_ids, pool_ids)
+        self.assertEqual(pending["record"]["poolCount"], 6)
+
+        ensured = self.client.post("/api/daily-recommendations/ensure", json={"date": "2026-12-18"})
+        self.assertEqual(ensured.status_code, 200, ensured.text)
+        recommended_ids = ensured.json()["recommendedIds"]
+        self.assertEqual(set(recommended_ids), pool_ids)
+        self.assertIn(pool_only_id, recommended_ids)
+        self.assertIn(hidden_id, recommended_ids)
+        self.assertTrue(set(recommended_ids).issubset(record_pool_ids))
 
     def test_daily_recommendation_flow_and_pagination(self) -> None:
         pending = self.client.get("/api/recommendations", params={"date": "2026-12-18"}).json()
