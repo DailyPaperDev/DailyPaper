@@ -31,3 +31,4 @@
 | [DP-014](DP-014-docs-layering-agents-index.md) | 文档分层整理与 AGENTS.md 文件索引化 | P1 | done |
 | [DP-015](DP-015-api-page-data-pagination.md) | 页面级 API 数据裁剪与论文列表分页 | P1 | done |
 | [DP-016](DP-016-fulltext-insights-unlimited-pdf.md) | AI 方法/贡献解读改为全文依据并移除本地 PDF 大小限制 | P1 | done |
+| [DP-017](DP-017-windows-test-compatibility.md) | 修复 Windows 下 7 项既有测试失败 | P2 | in_progress |
