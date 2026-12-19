@@ -17,6 +17,8 @@
 ### 规范化与去重
 
 - `collector/normalize.py` 负责 DOI、标题、日期等归一化及稳定去重键。
+- 摘要文本规范化：来源摘要（尤其 Europe PMC `abstractText`）可能含 JATS/HTML 标签与实体。`require_abstract` 先用 `html_to_text` 转成纯文本再检查最小长度：解码实体，移除真实 HTML/JATS 标签；`<h4>`/`<p>`/`<br>` 等块级标签转为词边界，`<sup>`/`<i>` 等内联标签不插入空格；`x<y and z>w`、`p<0.05`、`FPs + FNs` 等正文比较符保留。清洗后的摘要用于入库、标签/翻译/推荐。
+- 启动时 `create_app` 调用 `store.repair_abstract_markup`，幂等清洗历史 `Paper.abstract` 与 `Paper.abstract_zh` 中残留的 HTML/JATS 标签与实体；只在文本实际变化时写回，不改译文时间/模型、评分、收藏、PDF 或 AI 字段。
 - 候选与数据库论文按归一化 DOI/标题去重；已见键保存在本地采集状态中。
 - 结果写入时创建/复用采集日期对应的 `Run`、`Journal` 与 `Paper` 记录，保持事务一致性。
 

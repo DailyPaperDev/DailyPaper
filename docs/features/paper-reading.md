@@ -22,6 +22,7 @@
 
 - 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击“中文”时触发；未配置 AI（`content.aiConfigured` 为 false，来自轻量 bootstrap/偏好/设置同步）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
 - 后端：`POST /api/translate` 接受 `paperId`、`field`（仅支持 `abstract`）：
+  - 摘要源文本在采集入库或启动修复时已转为纯文本；翻译只发送清洗后的英文摘要，历史 `Paper.abstractZh` 中的残留 HTML/JATS 标签也会被幂等清除（不改变译文时间、模型等元数据）。
   - 已有 `abstractZh` 直接返回缓存（`cached: true`），不调用模型。
   - 无摘要返回 400；未配置活动 provider/API Key 返回 400。
   - 调用活动 provider 翻译英文摘要，成功后将译文、模型与时间写入 `Paper.abstractZh` / `translationModel` / `translatedAt`，返回 `cached: false` 与模型名。
