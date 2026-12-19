@@ -3,17 +3,18 @@
 ## 每日推荐快照
 
 1. 采集将候选论文写入数据库，并记录采集日期与 `poolOnly` 状态。
-2. `store.get_state` 按采集日期暴露论文分组与已保存的每日推荐快照。
-3. `POST /api/daily-recommendations/ensure` 仅为存在论文的日期生成一次快照；重复调用复用现有快照，空日期返回客户端错误而不是伪造快照。
-4. `POST /api/daily-recommendations/rebuild` 在快照尚未完成时，按最新评分与自定义偏好重新生成推荐 ID；若该快照内论文已全部评分（完成态），则保持冻结、返回 `rebuilt: false` 与原有 `recommendedIds`。
-5. 日期切换会确保对应日期快照存在；切换日期、重新进入页面或修改筛选条件允许重建前端排序快照。
+2. `GET /api/data` 只返回轻量 bootstrap（元数据、计数摘要、`aiConfigured` 与状态签名）；每日推荐数据由 `GET /api/recommendations` 按日期分页返回（`records` 日期摘要、`record` 当前快照、`complete`、当前页 `sections`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs`、分页与隐藏计数），不再全量返回全部 `poolIds`/论文/分数。
+3. `POST /api/daily-recommendations/ensure` 仅为存在论文的日期生成一次快照；重复调用复用现有快照，空日期返回客户端错误而不是伪造快照。响应只返回 `{created, date, recommendedIds, completed}` 等摘要，不附带完整状态。
+4. `POST /api/daily-recommendations/rebuild` 在快照尚未完成时，按最新评分与自定义偏好重新生成推荐 ID；若该快照内论文已全部评分（完成态），则保持冻结、返回 `rebuilt: false` 与原有 `recommendedIds`。响应同样瘦身。
+5. 日期切换会确保对应日期快照存在；切换日期、重新进入页面或修改筛选条件只重新请求当前页。
 
 ### 前端展示与顺序冻结
 
-- 每日推荐未完成时只显示“今日推荐”；当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”，两组不重复并覆盖全部非 1 档论文。
-- 评分后当前卡片原地更新，**不能因为评分而重新排序或跳动**。完成态顺序由 `useRecommendationStore().recommendOrder` 冻结；日报归档顺序由 `useArchiveStore().dailyOrderIds` 冻结。评分后卡片隐藏推荐解释也不得触发重排。
-- 1 档论文默认隐藏；偏好页“显示”可展开，隐藏论文仍保留在数据中。
-- 修改自定义偏好保存后，前端仅刷新未完成的当前/选中快照；已完成快照仍保持冻结。
+- 每日推荐未完成时只显示“今日推荐”；当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”，两组不重复并覆盖全部非 1 档论文。分组顺序与分页由服务端 `/api/recommendations` 计算；前端把当前页 `sections` 渲染为紧凑分组，同一页切片可跨组展示，跨页不重复。
+- 评分后当前卡片原地更新，**不能因为评分而重新排序或跳动**。完成态顺序由服务端冻结（今日推荐按兴趣排序、其余论文按兴趣排序；已完成快照 rebuild 保持冻结）；前端 `preferences.submitRating` 直接更新内容缓存，只在完成态发生变化、取消完成评分或 1 档隐藏时重新请求当前页，普通评分（如在完成态更改档位）不重新请求也不重排卡片。日报归档/收藏夹评分不重新请求当前页，保持当前页顺序并本地更新隐藏状态。
+- 1 档论文默认隐藏；偏好页“显示”可展开，隐藏论文仍保留在数据中；展开/收起通过 `showHidden` 重新请求当前页。
+- 修改自定义偏好保存后，前端仅刷新未完成的当前/选中快照（保存响应只含 `profile`/`aiStatus`）；已完成快照仍保持冻结。
+- 推荐页、日报归档、收藏夹的论文列表支持分页：顶部每页条数选择 10/20/50（`ui.pageSize` 持久化）与 `.pagination-bar` 上一页/下一页/页码信息；切换条数或筛选回到第 1 页。保留 `#recommend-pagination`、`#recommend-page-size` 等控件 ID 和既有卡片结构。
 
 ## 多信号可解释推荐算法
 
@@ -86,20 +87,23 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/api/data` | 完整应用状态（含 `recommendation`、`recommendationProfile`、`feedback.archives`） |
-| GET | `/api/collection-hints` | 将评分与自定义偏好汇总为下一次采集可用的提示词 |
-| POST | `/api/daily-recommendations/ensure` | 为日期创建/复用每日推荐快照 |
-| POST | `/api/daily-recommendations/rebuild` | 重建未完成快照；已完成快照保持冻结 |
-| GET/POST | `/api/recommendation/profile` | 读取/保存推荐关键词、描述与 AI 辅助开关 |
-| POST | `/api/feedback` | 保存或取消（`rating: null`）单篇评分 |
-| POST | `/api/feedback/bulk` | 批量导入评分（可选替换） |
-| POST | `/api/feedback/reset`、`/api/feedback/clear` | 先自动归档再清空活动评分 |
-| GET/POST | `/api/feedback/archives` | 列出/创建评分档案 |
-| POST | `/api/feedback/archives/{id}/restore` | 重新启用档案（必要时自动归档当前评分） |
-| DELETE | `/api/feedback/archives/{id}` | 删除单个评分档案 |
+| GET | `/api/data` | 轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`db`、`signature`），不含论文/推荐全量数据 |
+| GET | `/api/recommendations` | 分页获取每日推荐：`date`、`page`、`pageSize`、`showHidden`；返回日期摘要、当前快照与分组、当前页 ratings/scores/favorites/localPdfs |
+| GET | `/api/preferences` | 偏好页紧凑数据：推荐统计/标签、隐藏数量、自定义偏好、评分档案、`aiConfigured` |
+| GET | `/api/collection-hints` | 只读取论文/评分/偏好，将评分与自定义偏好汇总为下一次采集提示词 |
+| POST | `/api/daily-recommendations/ensure` | 为日期创建/复用每日推荐快照，返回瘦身摘要（`created`/`recommendedIds`/`completed` 等） |
+| POST | `/api/daily-recommendations/rebuild` | 重建未完成快照；已完成快照保持冻结，返回瘦身摘要 |
+| GET/POST | `/api/recommendation/profile` | 读取/保存推荐关键词、描述与 AI 辅助开关；保存响应只含 `profile` 与 `aiStatus` |
+| POST | `/api/feedback` | 保存或取消（`rating: null`）单篇评分，只返回 `{paperId, rating}` |
+| POST | `/api/feedback/bulk` | 批量导入评分（可选替换），只返回更新数量 |
+| POST | `/api/feedback/reset`、`/api/feedback/clear` | 先自动归档再清空活动评分，只返回新建档案 |
+| GET/POST | `/api/feedback/archives` | 列出/创建评分档案；创建只返回档案摘要 |
+| POST | `/api/feedback/archives/{id}/restore` | 重新启用档案（必要时自动归档当前评分），只返回恢复/自动归档摘要 |
+| DELETE | `/api/feedback/archives/{id}` | 删除单个评分档案，只返回 `deletedId` |
 
 ## 相关测试与验证
 
 - `tests/test_daily_recommendations.py`：日期快照、幂等、完成态、API 与状态保留。
-- `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结。
-- 浏览器回归需检查：卡片多维标签、评分不重排、归档/恢复/删除确认、偏好保存、AI 启用/降级提示、移动端无溢出与 Console 无错误。
+- `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结、瘦身响应。
+- `tests/test_page_data.py`：轻量 bootstrap/签名、推荐页分页与完成态分组、归档分页/搜索/排序/隐藏、收藏夹分页、偏好紧凑数据、非法分页校验与瘦身响应。
+- 浏览器回归需检查：卡片多维标签、评分不重排、顶部每页条数选择与翻页、归档/恢复/删除确认、偏好保存、AI 启用/降级提示、移动端无溢出与 Console 无错误。
