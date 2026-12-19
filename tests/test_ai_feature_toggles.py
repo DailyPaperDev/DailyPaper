@@ -36,7 +36,7 @@ class AiFeatureToggleTests(unittest.TestCase):
         self.client.close()
 
     def _target_translation_id(self) -> str:
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         return next(
             item["id"] for item in page["items"]
             if item.get("abstract") and not item.get("abstractZh")
@@ -172,13 +172,13 @@ class AiFeatureToggleTests(unittest.TestCase):
         store.set_recommendation_profile(["localterm"], "", True, self.db)
         store.set_recommendation_profile_ai(["aiunique"], "AI 摘要", "model", self.db)
 
-        before = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        before = self.client.get("/api/pool?pageSize=100").json()
         self.assertTrue(before["recommendation"]["signals"]["ai"])
         self.assertIn("aiunique", self.client.get("/api/collection-hints").json()["aiKeywords"])
 
         off = self.client.post("/api/ai/features", json={"recommendation": False})
         self.assertEqual(off.status_code, 200)
-        after = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        after = self.client.get("/api/pool?pageSize=100").json()
         self.assertFalse(after["recommendation"]["signals"]["ai"])
         self.assertEqual(after["recommendation"]["signals"]["intent"], True)
         # Stored profile remains visible for editing, but scoring ignores AI expansion.

@@ -1,5 +1,4 @@
-import type { AppData, Paper, Run } from "../types/api";
-import { AVAILABILITY } from "./constants";
+import type { Paper } from "../types/api";
 
 const HTML_ESCAPES: Record<string, string> = {
   "&": "&amp;",
@@ -15,10 +14,6 @@ export function escapeHtml(value: unknown): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function normalize(value: unknown): string {
-  return String(value ?? "").normalize("NFKC").toLowerCase();
 }
 
 export function parseQuery(raw: string): string[] {
@@ -46,42 +41,4 @@ export function highlightText(text: unknown, tokens: string[]): string {
 export function shortTitleOf(paper: Paper): string {
   if (paper.shortTitle) return paper.shortTitle;
   return paper.title.length > 32 ? `${paper.title.slice(0, 30)}…` : paper.title;
-}
-
-export function allJournals(data: AppData | null): string[] {
-  const groups = data?.journals;
-  if (!groups) return [];
-  return [...new Set([...(groups.core || []), ...(groups.extended || []), ...(groups.flagship || [])])];
-}
-
-export function paperText(paper: Paper): string {
-  return normalize([
-    paper.title,
-    paper.journal,
-    paper.journalGroup === "core" ? "核心期刊" : "扩展期刊",
-    paper.doi,
-    `https://doi.org/${paper.doi}`,
-    paper.published,
-    paper.runDate,
-    paper.method,
-    paper.contribution,
-    paper.dataCode,
-    (paper.tags || []).join(" "),
-    (paper.links || []).map((link) => `${link.label} ${link.url}`).join(" "),
-    AVAILABILITY[paper.availability] || "",
-  ].join(" "));
-}
-
-export function matchesQuery(paper: Paper, tokens: string[]): boolean {
-  if (!tokens.length) return true;
-  const haystack = paperText(paper);
-  return tokens.every((token) => haystack.includes(normalize(token)));
-}
-
-export function fmtDateTime(value: string | undefined | null): string {
-  return String(value || "").slice(0, 16).replace("T", " ");
-}
-
-export function runRecordCount(run: Run | undefined): number {
-  return (run?.checkedJournals || []).reduce((sum, item) => sum + Number(item.records || 0), 0);
 }

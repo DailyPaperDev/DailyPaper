@@ -1,6 +1,6 @@
 import { watchEffect } from "vue";
 import { useRoute } from "vue-router";
-import { useArchiveStore } from "../stores/archive";
+import { usePoolStore } from "../stores/pool";
 import { useContentStore } from "../stores/content";
 import { useFavoritesStore } from "../stores/favorites";
 import { useRecommendationStore } from "../stores/recommendation";
@@ -9,7 +9,7 @@ export function useDocumentTitle(): void {
   const route = useRoute();
   const content = useContentStore();
   const recommendation = useRecommendationStore();
-  const archive = useArchiveStore();
+  const pool = usePoolStore();
   const favorites = useFavoritesStore();
 
   watchEffect(() => {
@@ -29,8 +29,8 @@ export function useDocumentTitle(): void {
         break;
       }
       case "daily":
-        document.title = archive.date
-          ? `${archive.date} 论文池 · 论文日报`
+        document.title = pool.date
+          ? `${pool.date} 论文池 · 论文日报`
           : "论文池 · 论文日报";
         break;
       case "preferences":

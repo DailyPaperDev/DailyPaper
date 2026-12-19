@@ -10,10 +10,10 @@
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
 | `src/services/` | `fetch` 与后端 API 操作函数 |
-| `src/domain/` | 类型化纯逻辑：排序、搜索、高亮、提示词、provider 预设、解读要点解析（列表顺序/筛选由服务端页面接口权威计算） |
+| `src/domain/` | 类型化纯逻辑：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
-| `src/composables/` | 可复用组合式函数 |
+| `src/composables/` | 可复用组合式函数：文档标题同步与 `usePagedRequest` 服务端分页共享逻辑 |
 
 当前 `components/` 只保留六个组件，不要扩成大量微组件：
 
@@ -22,7 +22,7 @@
 - `paper/PaperCard.vue`
 - `paper/FavoriteTools.vue`
 - `paper/PdfViewer.vue`
-- `archive/ArchiveControls.vue`
+- `pool/PoolControls.vue`
 
 页面专属的标题、空状态、统计块、按钮、设置表单直接写在对应 `pages` 中；只有跨页面复用或自身构成完整 UI 单元时才新增组件。也不要把完整页面做成一个巨大的 `view` 文件。
 
@@ -37,10 +37,10 @@
 ## 页面级数据与分页
 
 - `stores/app.ts` 启动与轮询只请求轻量 `/api/data` bootstrap（`content.applyBootstrap`），通过 `summary`/`runs`/`signature` 判断更新；**不要**在页面进入、轮询或变更后重新拉取完整应用状态。
-- `stores/content.ts` 是页面级缓存：`applyPage` 合并当前页的 `papers`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs` 与 `ratingsLabels`，并保留 `paperById`、`favoriteRecord`、`localPdf`、`ratingOf` 等按需查询；`applyPreferences` 只更新紧凑的推荐统计/标签/偏好/档案/`aiConfigured`/`aiFeatures`。`aiFeatures` 是由轻量 bootstrap 派生的响应式 AI 功能开关（缺省全开），`setAiFeatures` 在设置保存后立即更新所有已挂载页面。
+- `stores/content.ts` 是页面级缓存：`applyPage` 合并当前页的 `papers`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs` 与 `ratingsLabels`，并保留 `paperById`、`favoriteRecord`、`localPdf`、`ratingOf` 等按需查询；`applyPreferences` 只更新紧凑的推荐统计/标签/偏好/档案/`aiConfigured`/`aiFeatures`。`aiFeatures` 是由轻量 bootstrap 派生的响应式 AI 功能开关（缺省全开），`setAiFeatures` 在设置保存后立即更新所有已挂载页面。store 只导出页面实际使用的最小接口。
 - AI 功能开关的前端裁剪只由 `content.aiFeatures` 控制：`PaperCard` 在 `translation` 关闭时隐藏语言切换按钮且不展示缓存译文；`insights` 关闭时不渲染方法/贡献解读区、AI 生成标记与 `FavoriteTools` 的复制提示词按钮；`recommendation` 关闭时偏好页隐藏 AI 开关与 AI 解析结果，保存按本地关键词/描述模式提交。设置页 `stores/settings.ts` 的 `setFeature` 调用 `/api/ai/features`，修改推荐开关时刷新已加载的推荐/归档/收藏/偏好页。
-- 每个页面 store 只通过 `services/archive.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、论文池页 `stores/archive.ts`、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整 `AppData`。
-- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；论文池 `GET /api/pool` 的 `date`、`q`、`journal`、`availability`、`sort` 由服务端执行并以响应回写归一化状态，响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`eligibleTotal`、`poolTotal`、`hiddenScope`、`runLine` 与总数/总页数。论文池不做 1 档隐藏，也不再使用 `scope-select` 或向服务端传递 `showHidden`。
+- 每个页面 store 只通过 `services/pool.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、论文池页 `stores/pool.ts`（页面 `PaperPoolPage.vue`）、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整应用状态。
+- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`journal`、`sort` 由服务端执行并以响应回写归一化状态，响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。
 - `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
 
@@ -52,7 +52,7 @@
 | --- | --- | --- |
 | `/recommend` | `RecommendPage.vue` | 每日推荐、分组与评分 |
 | `/favorites` | `FavoritesPage.vue` | 收藏夹、笔记、PDF/工具 |
-| `/daily/:date?` | `DailyArchivePage.vue` | 论文池（兼容别名 `/pool/:date?`）；无日期为全池，带日期按采集日筛选 |
+| `/daily/:date?` | `PaperPoolPage.vue` | 论文池（兼容别名 `/pool/:date?`）；无日期为全池，带日期按采集日筛选 |
 | `/preferences` | `PreferencesPage.vue` | 评分统计、推荐偏好、评分档案 |
 | `/settings` | `SettingsPage.vue` | 论文采集、AI 功能开关与 provider、本地数据设置 |
 | `/YYYY-MM-DD/` | 重定向 | 旧链接重定向到 `/daily/YYYY-MM-DD` |

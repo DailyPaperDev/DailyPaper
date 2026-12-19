@@ -1,20 +1,18 @@
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import type {
-  ArchivePageResponse,
-  AiFeatureKey,
   AiFeatures,
   BootstrapData,
   FavoritesPageResponse,
-  RecommendationPageResponse,
   Favorite,
   FavoriteMutationResponse,
   FavoritePdfResponse,
   LocalPdf,
   Paper,
+  PoolPageResponse,
   PreferencesResponse,
-  RankingContext,
   RecommendationInfo,
+  RecommendationPageResponse,
   RecommendationProfile,
   RatingArchive,
 } from "../types/api";
@@ -30,7 +28,7 @@ function emptyRecommendation(): RecommendationInfo {
   };
 }
 
-export const DEFAULT_AI_FEATURES: AiFeatures = {
+const DEFAULT_AI_FEATURES: AiFeatures = {
   translation: true,
   insights: true,
   recommendation: true,
@@ -47,11 +45,7 @@ export const useContentStore = defineStore("content", () => {
   const recommendationProfile = ref<RecommendationProfile | null>(null);
   const archives = ref<RatingArchive[]>([]);
   const favoriteCount = ref(0);
-  const loadingPage = ref(false);
 
-  const meta = computed<Record<string, string>>(() => bootstrap.value?.meta || {});
-  const journals = computed(() => bootstrap.value?.journals || { core: [], extended: [], flagship: [] });
-  const runs = computed(() => bootstrap.value?.runs || []);
   const aiConfigured = computed<boolean>(() => Boolean(bootstrap.value?.aiConfigured));
   const aiFeatures = computed<AiFeatures>(() => ({
     ...DEFAULT_AI_FEATURES,
@@ -60,10 +54,6 @@ export const useContentStore = defineStore("content", () => {
   const summary = computed(() => bootstrap.value?.summary || null);
   const signature = computed<string>(() => bootstrap.value?.signature || "");
   const ready = computed<boolean>(() => bootstrap.value !== null);
-  const rankingContext = computed<RankingContext>(() => ({
-    ratings: { ...ratings },
-    recommendation: recommendation as RecommendationInfo,
-  }));
 
   function applyBootstrap(data: BootstrapData): void {
     bootstrap.value = data;
@@ -79,17 +69,8 @@ export const useContentStore = defineStore("content", () => {
     };
   }
 
-  function aiFeatureEnabled(key: AiFeatureKey): boolean {
-    return aiFeatures.value[key];
-  }
-
   function setAiConfigured(value: boolean): void {
-    if (bootstrap.value) {
-      bootstrap.value.aiConfigured = value;
-      if (bootstrap.value.summary) {
-        // summary remains structural counts only; signature is not changed locally.
-      }
-    }
+    if (bootstrap.value) bootstrap.value.aiConfigured = value;
   }
 
   function rememberPaper(paper: Paper): Paper {
@@ -100,10 +81,6 @@ export const useContentStore = defineStore("content", () => {
     }
     papersById[paper.id] = paper;
     return papersById[paper.id];
-  }
-
-  function rememberPapers(papers: Paper[]): Paper[] {
-    return papers.map((paper) => rememberPaper(paper));
   }
 
   function paperById(paperId: string): Paper | null {
@@ -157,11 +134,11 @@ export const useContentStore = defineStore("content", () => {
     }
   }
 
-  function applyPage(payload: ArchivePageResponse | RecommendationPageResponse | FavoritesPageResponse): void {
-    const rawItems = payload.items
-      || ("sections" in payload ? payload.sections.flatMap((section) => section.items) : []);
-    const papers = rememberPapers(rawItems);
-    const ids = papers.map((paper) => paper.id);
+  function applyPage(payload: PoolPageResponse | RecommendationPageResponse | FavoritesPageResponse): void {
+    const rawItems = "items" in payload
+      ? payload.items
+      : payload.sections.flatMap((section) => section.items);
+    const ids = rawItems.map((paper) => rememberPaper(paper).id);
     const idSet = new Set(ids);
     syncFavoriteRecords(ids, payload.favorites || []);
     syncLocalPdfs(ids, payload.localPdfs || {});
@@ -240,46 +217,29 @@ export const useContentStore = defineStore("content", () => {
     favoriteCount.value = Math.max(0, favoriteCount.value + delta);
   }
 
-  function clearPageScores(): void {
-    for (const key of Object.keys(recommendation.scores)) delete recommendation.scores[key];
-  }
-
   return {
-    bootstrap,
-    meta,
-    journals,
-    runs,
     aiConfigured,
     aiFeatures,
     summary,
     signature,
     ready,
     papersById,
-    favoritesById,
-    localPdfsById,
-    ratings,
     ratingsLabels,
     recommendation,
     recommendationProfile,
     archives,
     favoriteCount,
-    loadingPage,
-    rankingContext,
     applyBootstrap,
     applyPage,
     applyPreferences,
     applyFavoriteMutation,
     applyFavoritePdf,
     rememberPaper,
-    rememberPapers,
     paperById,
     favoriteRecord,
     localPdf,
     ratingOf,
     setRating,
-    setFavoriteRecord,
-    syncFavoriteRecords,
-    syncLocalPdfs,
     setLocalPdf,
     clearRatings,
     replaceRatings,
@@ -288,7 +248,5 @@ export const useContentStore = defineStore("content", () => {
     adjustFavoriteCount,
     setAiConfigured,
     setAiFeatures,
-    aiFeatureEnabled,
-    clearPageScores,
   };
 });

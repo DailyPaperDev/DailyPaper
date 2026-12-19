@@ -26,11 +26,6 @@ def is_http_url(value: Any) -> bool:
     return isinstance(value, str) and value.startswith(("https://", "http://"))
 
 
-def build_url(base: str, params: dict[str, Any]) -> str:
-    query = urllib.parse.urlencode({key: value for key, value in params.items() if value is not None})
-    return f"{base}?{query}" if query else base
-
-
 def fetch_raw(
     url: str,
     *,

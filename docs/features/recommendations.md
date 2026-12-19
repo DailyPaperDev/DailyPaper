@@ -2,7 +2,7 @@
 
 ## 每日推荐快照
 
-1. 采集将候选论文写入数据库，并记录采集日期与 `poolOnly` 状态。论文池按采集日（`collectedDate`）汇集当天全部论文（含 `poolOnly` 与 1 档论文），每日推荐候选与论文池使用同一按天口径（`store.papers_for_pool_day`），`recommendedIds` 始终是论文池对应日期 `poolIds` 的子集；即使某天只有 `poolOnly` 论文，也可以从该日论文池生成推荐。
+1. 采集将候选论文写入数据库，并记录采集日期与 `poolOnly` 状态。论文池按采集日（`collectedDate`）汇集当天全部论文（含 `poolOnly` 与 1 档论文），每日推荐候选与论文池使用同一按天口径（`paper_pool.pool_day` / `paper_pool.papers_for_day`），`recommendedIds` 始终是论文池对应日期 `poolIds` 的子集；即使某天只有 `poolOnly` 论文，也可以从该日论文池生成推荐。
 2. `GET /api/data` 只返回轻量 bootstrap（元数据、计数摘要、`aiConfigured` 与状态签名）；每日推荐数据由 `GET /api/recommendations` 按日期分页返回（`records` 日期摘要、`record` 当前快照、`complete`、当前页 `sections`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs`、分页与隐藏计数），不再全量返回全部 `poolIds`/论文/分数。
 3. `POST /api/daily-recommendations/ensure` 仅为存在论文的日期生成一次快照；重复调用复用现有快照，空日期返回客户端错误而不是伪造快照。响应只返回 `{created, date, recommendedIds, completed}` 等摘要，不附带完整状态。
 4. `POST /api/daily-recommendations/rebuild` 在快照尚未完成时，按最新评分与自定义偏好重新生成推荐 ID；若该快照内论文已全部评分（完成态），则保持冻结、返回 `rebuilt: false` 与原有 `recommendedIds`。响应同样瘦身。
@@ -71,7 +71,7 @@
 - **归档**：`POST /api/feedback/archives` 对当前非空评分创建快照（`label`、`source`、`count`、`ratings_json`），默认同时清空活动评分；空评分归档返回 400。偏好页按钮需二次确认，显示“再次点击确认归档”后才执行。
 - **重新启用**：`POST /api/feedback/archives/{id}/restore` 将档案评分恢复为活动评分并保留该档案。如果当前存在不同的非空活动评分，先自动创建 `source: auto` 的“启用前自动归档”快照，避免丢失当前评分。
 - **删除档案**：`DELETE /api/feedback/archives/{id}` 仅删除选定档案；偏好页删除需二次确认“再次点击确认删除”。
-- **重置兼容**：`/api/feedback/reset` 与 `/api/feedback/clear` 仍清空活动评分，但会先自动归档当前非空评分（`source: reset`）；CLI 的清空操作复用同一逻辑。
+- **重置**：`/api/feedback/reset` 清空活动评分前会先自动归档当前非空评分（`source: reset`）；旧 `/api/feedback/clear` 重复别名已移除；CLI 的清空操作复用同一逻辑。
 - 档案恢复只接受当前数据库中存在的论文 id 与 1–5 评分；无有效评分的档案返回 400。
 - 恢复/归档后前端刷新内容、排序快照与页面状态，不触发不必要的评分卡片跳动。
 
@@ -88,7 +88,7 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/api/data` | 轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`db`、`signature`），不含论文/推荐全量数据 |
+| GET | `/api/data` | 轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`aiFeatures`、`db`、`signature`），不含论文/推荐全量数据 |
 | GET | `/api/recommendations` | 分页获取每日推荐：`date`、`page`、`pageSize`、`showHidden`；返回日期摘要、当前快照与分组、当前页 ratings/scores/favorites/localPdfs |
 | GET | `/api/preferences` | 偏好页紧凑数据：推荐统计/标签、隐藏数量、自定义偏好、评分档案、`aiConfigured` |
 | GET | `/api/collection-hints` | 只读取论文/评分/偏好，将评分与自定义偏好汇总为下一次采集提示词 |
@@ -98,7 +98,7 @@
 | GET/POST | `/api/ai/features` | 读取/更新 AI 功能开关；关闭 `recommendation` 后推荐回退本地关键词/描述匹配 |
 | POST | `/api/feedback` | 保存或取消（`rating: null`）单篇评分，只返回 `{paperId, rating}` |
 | POST | `/api/feedback/bulk` | 批量导入评分（可选替换），只返回更新数量 |
-| POST | `/api/feedback/reset`、`/api/feedback/clear` | 先自动归档再清空活动评分，只返回新建档案 |
+| POST | `/api/feedback/reset` | 先自动归档再清空活动评分，只返回新建档案 |
 | GET/POST | `/api/feedback/archives` | 列出/创建评分档案；创建只返回档案摘要 |
 | POST | `/api/feedback/archives/{id}/restore` | 重新启用档案（必要时自动归档当前评分），只返回恢复/自动归档摘要 |
 | DELETE | `/api/feedback/archives/{id}` | 删除单个评分档案，只返回 `deletedId` |
@@ -107,6 +107,6 @@
 
 - `tests/test_daily_recommendations.py`：日期快照、幂等、完成态、API 与状态保留。
 - `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结、瘦身响应。
-- `tests/test_page_data.py`：轻量 bootstrap/签名、推荐页分页与完成态分组、完整论文池（含 `poolOnly` 与 1 档）分页/按天/期刊/搜索/发表时间等排序、推荐候选来自论文池、收藏夹分页、偏好紧凑数据、非法分页校验与瘦身响应。
+- `tests/test_page_data.py`：轻量 bootstrap/签名、推荐页分页与完成态分组、完整论文池（含 `poolOnly` 与 1 档）分页/按天/期刊/搜索/发表时间等排序、推荐候选来自论文池、收藏夹分页、偏好紧凑数据、非法分页校验、旧端点 404 与瘦身响应。
 - `tests/test_ai_feature_toggles.py`：推荐偏好 AI 开关关闭时拒绝 AI 保存、推荐信号回退本地关键词匹配且偏好档案保留。
 - 浏览器回归需检查：卡片多维标签、评分不重排、顶部每页条数选择与翻页、论文池完整性/按天按期刊筛选/发表时间排序与 1 档保留、评分档案恢复/删除确认、偏好保存、AI 功能开关关闭后偏好 AI 行隐藏与本地模式提示、AI 启用/降级提示、移动端无溢出与 Console 无错误。

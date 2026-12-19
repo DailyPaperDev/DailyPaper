@@ -14,7 +14,7 @@ import {
 } from "../services/recommendation";
 import { rebuildDailyRecommendationApi } from "../services/daily";
 import type { RatingArchive } from "../types/api";
-import { useArchiveStore } from "./archive";
+import { usePoolStore } from "./pool";
 import { useContentStore } from "./content";
 import { useFavoritesStore } from "./favorites";
 import { useRecommendationStore } from "./recommendation";
@@ -24,7 +24,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
   const content = useContentStore();
   const ui = useUiStore();
   const recommendation = useRecommendationStore();
-  const archive = useArchiveStore();
+  const pool = usePoolStore();
   const favorites = useFavoritesStore();
 
   const saving = ref(false);
@@ -130,7 +130,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       const result = await archiveFeedbackApi();
       content.clearRatings();
       ui.showHidden = false;
-      await Promise.all([recommendation.reload(), archive.reload(), refresh()]);
+      await Promise.all([recommendation.reload(), pool.reload(), refresh()]);
       ui.showToast(`已归档 ${result.archive?.count ?? 0} 条评分，可在下方重新启用`);
     } catch (error) {
       ui.showToast(`归档失败：${error instanceof Error ? error.message : String(error)}`, true);
@@ -149,7 +149,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       ui.showHidden = false;
       await Promise.all([
         recommendation.reload(),
-        archive.reload(),
+        pool.reload(),
         favorites.reload(),
         refresh(),
       ]);
@@ -238,7 +238,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
 
       await Promise.all([
         recommendation.reload(),
-        archive.reload(),
+        pool.reload(),
         refresh(),
       ]);
       if (saved.aiStatus?.fallback) {
@@ -273,8 +273,6 @@ export const usePreferencesStore = defineStore("preferences", () => {
     loading,
     loaded,
     refresh,
-    disarmArchive,
-    disarmDelete,
     submitRating,
     archiveAllRatings,
     restoreArchive,

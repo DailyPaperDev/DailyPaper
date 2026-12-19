@@ -1,5 +1,4 @@
 import type {
-  AiProvider,
   AiProvidersResponse,
   ProviderTestResult,
 } from "../types/api";
@@ -49,8 +48,4 @@ export function testProviderApi(id: string): Promise<ProviderTestResult> {
   return request<ProviderTestResult>(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
     method: "POST",
   });
-}
-
-export function activeProvider(providers: AiProvider[], defaultId: string | null): AiProvider | null {
-  return providers.find((item) => item.id === defaultId) ?? providers[0] ?? null;
 }

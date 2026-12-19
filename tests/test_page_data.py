@@ -6,7 +6,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from dailypaper import store
 from dailypaper.api import create_app
 from dailypaper.db import Paper, dispose_engine, open_session
 from tests.factories import seed_test_database
@@ -54,12 +53,10 @@ class PageDataApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body["baseTotal"], 100)
-        self.assertEqual(body["eligibleTotal"], 100)
         self.assertEqual(body["poolTotal"], 100)
         self.assertEqual(body["total"], 100)
         self.assertEqual(body["totalPages"], 10)
         self.assertEqual(len(body["items"]), 10)
-        self.assertEqual(body["scope"], "all")
         self.assertIsNone(body["date"])
         self.assertEqual(body["sort"], "published")
         self.assertEqual(body["dateOptions"][0]["value"], "")
@@ -87,7 +84,6 @@ class PageDataApiTests(unittest.TestCase):
         # Day filter includes poolOnly papers collected that day.
         day = self.client.get("/api/pool", params={"date": "2026-12-17", "pageSize": 100}).json()
         self.assertEqual(day["date"], "2026-12-17")
-        self.assertEqual(day["scope"], "day")
         self.assertEqual(day["baseTotal"], 81)
         self.assertEqual(day["total"], 81)
         self.assertEqual(day["poolTotal"], 100)
@@ -173,31 +169,20 @@ class PageDataApiTests(unittest.TestCase):
             "date": "2026-12-18", "pageSize": 10,
         }).json()
         self.assertEqual(hidden["baseTotal"], 6)
-        self.assertEqual(hidden["eligibleTotal"], 6)
         self.assertEqual(hidden["total"], 6)
-        self.assertEqual(hidden["hiddenScope"], 1)
         self.assertIn(hidden_id, {item["id"] for item in hidden["items"]})
         self.assertEqual(hidden["ratings"].get(hidden_id), 1)
-        # Legacy /api/archive is the same complete pool (never hides 1-star papers).
-        legacy = self.client.get("/api/archive", params={
-            "scope": "day", "date": "2026-12-18", "pageSize": 10,
-        }).json()
-        self.assertEqual(legacy["total"], 6)
-        self.assertEqual(legacy["eligibleTotal"], 6)
-        self.assertIn(hidden_id, {item["id"] for item in legacy["items"]})
-        legacy_all = self.client.get("/api/archive", params={"scope": "all", "pageSize": 100}).json()
-        self.assertEqual(legacy_all["total"], 100)
-        legacy_latest = self.client.get("/api/archive", params={"pageSize": 10}).json()
-        self.assertEqual(legacy_latest["date"], "2026-12-18")
-        self.assertEqual(legacy_latest["baseTotal"], 6)
+        # Deprecated legacy endpoints are gone.
+        self.assertEqual(self.client.get("/api/archive").status_code, 404)
+        self.assertEqual(self.client.get("/api/preferences/export").status_code, 404)
+        self.assertEqual(self.client.post("/api/feedback/clear").status_code, 404)
 
-    def test_pool_and_archive_reject_invalid_pagination(self) -> None:
-        for path in ("/api/pool", "/api/archive", "/api/recommendations", "/api/favorites/page"):
+    def test_page_endpoints_reject_invalid_pagination(self) -> None:
+        for path in ("/api/pool", "/api/recommendations", "/api/favorites/page"):
             self.assertEqual(self.client.get(path, params={"page": 0}).status_code, 400)
             self.assertEqual(self.client.get(path, params={"pageSize": 0}).status_code, 400)
             self.assertEqual(self.client.get(path, params={"pageSize": 101}).status_code, 400)
         self.assertEqual(self.client.get("/api/pool", params={"date": "bad-date"}).status_code, 400)
-        self.assertEqual(self.client.get("/api/archive", params={"date": "bad-date"}).status_code, 400)
 
     def test_pool_candidates_feed_daily_recommendations(self) -> None:
         pool_only_id = self.ids[0]

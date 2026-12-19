@@ -66,5 +66,5 @@ export const usePdfStore = defineStore("pdf", () => {
     }
   }
 
-  return { autoDownload, dir, downloadingIds, statusText, localPdf, open, refresh, setAutoDownload, download };
+  return { autoDownload, downloadingIds, statusText, localPdf, open, refresh, setAutoDownload, download };
 });

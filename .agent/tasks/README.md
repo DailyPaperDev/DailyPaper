@@ -35,3 +35,4 @@
 | [DP-018](DP-018-abstract-html-cleanup.md) | 清洗摘要中的 HTML/JATS 标记与实体 | P1 | done |
 | [DP-019](DP-019-ai-feature-toggles.md) | 设置页 AI 功能开关与界面裁剪 | P1 | done |
 | [DP-020](DP-020-paper-pool.md) | 日报归档改为论文池 | P1 | done |
+| [DP-021](DP-021-codebase-refactor.md) | 代码清理与前后端业务抽象重构 | P1 | done |

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
-from dailypaper.paths import resolve_data_dir
+from dailypaper.collector.fileio import atomic_write_json
 from dailypaper.collector.models import utc_now
+from dailypaper.paths import resolve_data_dir
 
 
 def _collector_dir() -> Path:
@@ -22,21 +21,6 @@ def _state_path() -> Path:
 
 def _journals_path() -> Path:
     return resolve_data_dir() / "collector-journals.json"
-
-
-def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    finally:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
 
 
 def load_state(path: str | Path | None = None) -> dict[str, Any]:
@@ -59,13 +43,13 @@ def load_state(path: str | Path | None = None) -> dict[str, Any]:
 
 def save_state(state: dict[str, Any], path: str | Path | None = None) -> None:
     state_path = Path(path).expanduser().resolve() if path else _state_path()
-    _atomic_write_json(state_path, state)
+    atomic_write_json(state_path, state)
 
 
 def write_staging(report: dict[str, Any], path: str | Path | None = None) -> Path:
     """Persist a run's normalized candidates as a reviewable staging file."""
     staging_path = Path(path).expanduser().resolve() if path else _collector_dir() / "latest.json"
-    _atomic_write_json(staging_path, report)
+    atomic_write_json(staging_path, report)
     return staging_path
 
 
@@ -92,7 +76,7 @@ def load_journal_selection(path: str | Path | None = None) -> list[str] | None:
 def save_journal_selection(journals: list[str], path: str | Path | None = None) -> None:
     """Persist the journal filter to git-ignored runtime config."""
     journal_path = Path(path).expanduser().resolve() if path else _journals_path()
-    _atomic_write_json(journal_path, {
+    atomic_write_json(journal_path, {
         "version": 1,
         "updatedAt": utc_now(),
         "journals": [str(name).strip() for name in journals if str(name).strip()],

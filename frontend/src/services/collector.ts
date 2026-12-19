@@ -27,10 +27,6 @@ export function saveCollectorJournalsApi(journals: string[]): Promise<CollectorJ
   });
 }
 
-export function getCollectorScheduleApi(): Promise<CollectorScheduleResponse> {
-  return request<CollectorScheduleResponse>("/api/collect/schedule");
-}
-
 export function saveCollectorScheduleApi(
   times: string[],
   enabled: boolean,

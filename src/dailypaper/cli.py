@@ -80,14 +80,18 @@ def _cmd_hints(args: argparse.Namespace) -> int:
 
 
 def _cmd_set_feedback(args: argparse.Namespace) -> int:
-    state = store.set_feedback(args.paper_id, args.rating, _db_path(args.db))
-    print(json.dumps(state["feedback"], ensure_ascii=False, indent=2))
+    db_path = _db_path(args.db)
+    store.set_feedback(args.paper_id, args.rating, db_path)
+    feedback = store.get_state(db_path)["feedback"]
+    print(json.dumps(feedback, ensure_ascii=False, indent=2))
     return 0
 
 
 def _cmd_clear_feedback(args: argparse.Namespace) -> int:
-    state = store.clear_feedback(_db_path(args.db))
-    print(json.dumps(state["feedback"], ensure_ascii=False, indent=2))
+    db_path = _db_path(args.db)
+    store.clear_feedback(db_path)
+    feedback = store.get_state(db_path)["feedback"]
+    print(json.dumps(feedback, ensure_ascii=False, indent=2))
     return 0
 
 

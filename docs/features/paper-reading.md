@@ -61,7 +61,7 @@
 - 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。成功响应包含可选 `localPdf`（全文流程触发的本地 PDF 结果，供前端立即更新）和 `source`（`local_pdf` / `open_access_pdf` / `europepmc_xml`）。
 - 全文超出模型上下文长度时归类为安全错误，不会误报为模型名称问题；provider 原始错误细节不外泄。
 - AI 生成的方法/贡献文本只作展示：`recommend.py` 对带生成时间戳的字段跳过特征提取与关键词匹配，生成过程不得改变推荐分数、特征数、提示或每日推荐快照顺序。
-- 当前页论文响应（`/api/pool`（兼容 `/api/archive`）、`/api/recommendations`、`/api/favorites/page`）暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）；`GET /api/data` 仅返回轻量 bootstrap。
+- 当前页论文响应（`/api/pool`、`/api/recommendations`、`/api/favorites/page`）暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）；`GET /api/data` 仅返回轻量 bootstrap。
 
 ### 前端
 
@@ -90,10 +90,10 @@
 
 ## 论文池与列表展示
 
-- 页签、页面标题与文档标题统一为“论文池”（`DailyArchivePage.vue` 保留路由 `/daily/:date?` 与别名 `/pool/:date?`，内部 store/service 名称保留 `archive` 兼容既有页面引用）。
-- `GET /api/pool` 是论文池唯一数据源，**完整展示全部论文**：不排除 `poolOnly` 论文、不隐藏 1 档（不感兴趣）论文，也不受全局 `showHidden` 影响。查询参数：`date`（按 `collectedDate` 采集日筛选，缺省为整个论文池）、`q`（引号短语 tokens）、`journal`、`availability`、`sort`、`page`、`pageSize`；响应返回当前页论文及当前页 ratings/scores/favorites/localPdfs、`dateOptions`（全部日期与各采集日计数，含仅含 `poolOnly` 的日期）、`journalOptions`（当前日期范围内的期刊计数）、`baseTotal`/`eligibleTotal`（当前日期范围总数）、`poolTotal`（全池总数）、`hiddenScope`（范围内 1 档数量，仅统计不隐藏）、`runLine`、`runs`、总数与总页数。
-- 排序：`published`（发表时间新→旧，默认）、`published_asc`（发表时间旧→新，空日期置后）、`collected`（采集时间新→旧）、`interest`（兴趣程度）、`curated`（收录顺序）、`journal`（期刊名称）；未知排序回落默认。`GET /api/archive` 保留兼容入口并共享同一完整池语义；只有旧参数 `scope=day` 在省略 `date` 时默认最新采集日，`scope=all` 表示全部日期。
-- 前端筛选项：`#run-select` 按天筛选（“全部日期（N）”与各采集日“YYYY-MM-DD（N）”选项，切换同步 `/daily/:date` 或 `/daily` 路由）、`#journal-select` 按期刊筛选（带计数）；`#sort-select` 默认“发表时间（新→旧）”并含旧→新与采集时间选项。列表顶部保留 `#archive-page-size`、`#archive-pagination`；切换筛选/排序/条数回到第 1 页。
+- 页签、页面标题与文档标题统一为“论文池”，按业务命名：页面 `PaperPoolPage.vue`、筛选控件 `components/pool/PoolControls.vue`、状态 `stores/pool.ts`、API 客户端 `services/pool.ts`；路由保留 `/daily/:date?` 与别名 `/pool/:date?`，DOM ID 保留 `#daily-view`、`#archive-pagination`、`#archive-page-size`、`#run-select`、`#journal-select`、`#sort-select`。
+- `GET /api/pool` 是论文池唯一数据源，**完整展示全部论文**：不排除 `poolOnly` 论文、不隐藏 1 档（不感兴趣）论文，也不受全局 `showHidden` 影响。查询参数：`date`（按 `collectedDate` 采集日筛选，缺省为整个论文池）、`q`（引号短语 tokens）、`journal`、`sort`、`page`、`pageSize`；响应返回当前页论文及当前页 ratings/scores/favorites/localPdfs、`dateOptions`（全部日期与各采集日计数，含仅含 `poolOnly` 的日期）、`journalOptions`（当前日期范围内的期刊计数）、`baseTotal`（当前日期范围总数）、`poolTotal`（全池总数）、`runLine`、总数与总页数。旧 `/api/archive` 兼容路由与 `scope`/`eligibleTotal`/`hiddenScope`/`availability`/`runs`/`journals` 字段已移除。
+- 排序：`published`（发表时间新→旧，默认）、`published_asc`（发表时间旧→新，空日期置后）、`collected`（采集时间新→旧）、`interest`（兴趣程度）、`curated`（收录顺序）、`journal`（期刊名称）；未知排序回落默认。按天口径、日期分组与排序统一由 `paper_pool.py` 提供，论文池页面与每日推荐候选/状态共用同一规则。
+- 前端筛选项：`#run-select` 按天筛选（“全部日期（N）”与各采集日“YYYY-MM-DD（N）”选项，切换同步 `/daily/:date` 或 `/daily` 路由）、`#journal-select` 按期刊筛选（带计数）；`#sort-select` 默认“发表时间（新→旧）”并含旧→新与采集时间选项。列表顶部保留 `#archive-page-size`、`#archive-pagination`；切换筛选/排序/条数回到第 1 页，分页状态与竞态保护由共享 `usePagedRequest` 维护。
 - 评分后论文池当前页顺序保持冻结、卡片原地更新：1 档论文不隐藏、不重排、不扣减分页/总数，只提示“已标记不感兴趣”；收藏夹与推荐页既有的 1 档隐藏行为保持不变。空状态区分“该日期没有论文”（查看全部日期）、“论文池还没有论文”和“没有匹配的论文”（重置搜索与筛选）。
 - 旧 `/YYYY-MM-DD/` 链接仍重定向到 `/daily/YYYY-MM-DD`，日期切换同步路由与筛选状态。
 
@@ -113,7 +113,6 @@
 | POST | `/api/translate` | 按需翻译摘要并缓存；功能关闭时 400 且不调用模型 |
 | POST | `/api/interpret` | 按需生成/缓存方法或贡献解读；功能关闭时 400 且不获取全文/调用模型 |
 | GET | `/api/pool` | 服务端按天/期刊/搜索筛选、排序、分页获取完整论文池与当前页状态 |
-| GET | `/api/archive` | 论文池兼容入口（旧 `scope` 参数；相同完整池语义） |
 | POST | `/api/favorites` | 收藏/取消收藏，返回受影响记录 |
 | POST | `/api/favorites/note` | 保存收藏笔记，返回受影响记录 |
 | POST | `/api/favorites/pdf` | 查找开放获取 PDF 链接并可选自动下载，返回链接与本地 PDF 摘要 |
@@ -130,5 +129,5 @@
 - `tests/test_pdf_download.py`：安全 URL/文件名/重定向、超过原 30MB 的 PDF 下载、本地状态与瘦身 PDF 响应。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
-- `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应。
+- `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
 - 浏览器回归：统一卡片占位与展开、翻译/全文解读按钮与错误提示、AI 开关切换后语言按钮/方法贡献区即时隐藏与恢复、补充材料链接位置、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。

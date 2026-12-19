@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from dailypaper.db import Journal, Meta, Paper, Run, init_db, open_session, utc_now
+from dailypaper.db import Journal, Meta, Paper, Run, init_db, open_session
 
 
 def seed_test_database(db_path: str | Path, *, count: int = 100) -> list[str]:

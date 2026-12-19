@@ -277,7 +277,7 @@ async function migrateDataDir(): Promise<void> {
             <span class="settings-status">北京时间</span>
           </label>
           <div v-if="scheduleDraft.length" class="schedule-times">
-            <div v-for="(time, index) in scheduleDraft" :key="index" class="schedule-row">
+            <div v-for="(_, index) in scheduleDraft" :key="index" class="schedule-row">
               <input v-model="scheduleDraft[index]" type="time" :aria-label="`采集时间 ${index + 1}`">
               <button type="button" class="text-btn" @click="removeScheduleTime(index)">移除</button>
             </div>

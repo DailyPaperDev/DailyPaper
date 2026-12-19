@@ -1,6 +1,5 @@
 import type {
   ProfileSaveResponse,
-  RecommendationProfile,
   RecommendationPageResponse,
 } from "../types/api";
 import { request } from "./http";
@@ -9,10 +8,6 @@ export interface RecommendationProfileInput {
   keywords: string[];
   description: string;
   aiEnabled: boolean;
-}
-
-export function getRecommendationProfileApi(): Promise<{ ok: boolean; profile: RecommendationProfile }> {
-  return request<{ ok: boolean; profile: RecommendationProfile }>("/api/recommendation/profile");
 }
 
 export function saveRecommendationProfileApi(

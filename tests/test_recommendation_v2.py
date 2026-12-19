@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
-from dailypaper import store
 from dailypaper.ai import TranslationError, _parse_recommendation_json
 from dailypaper.api import create_app
 from dailypaper.db import Paper, dispose_engine, open_session
@@ -245,7 +242,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertEqual(profile["mode"], "keyword")
         self.assertFalse(profile["aiEnabled"])
         self.assertTrue(profile["hasIntent"])
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         score = page["recommendation"]["scores"]["test-paper-010"]
         self.assertEqual(score["tone"], "positive")
         self.assertTrue(any(dim["key"] in ("keyword", "description") for dim in score["dimensions"]))
@@ -271,7 +268,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertEqual(profile["mode"], "ai")
         self.assertEqual(profile["aiKeywords"], ["long-read", "assembly"])
         self.assertEqual(profile["aiSummary"], "关注组装")
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         self.assertTrue(page["recommendation"]["signals"]["ai"])
         self.assertNotIn("sk-secret-9876", response.text)
 
@@ -305,7 +302,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertNotIn("feedback", body)
         prefs = self.client.get("/api/preferences").json()
         self.assertEqual(len(prefs["archives"]), 1)
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         self.assertNotIn("echosv", page["ratings"])
 
         # Re-enable restores the ratings but keeps the archive available.
@@ -314,7 +311,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         restored_body = restored.json()
         self.assertIsNone(restored_body["archivedCurrent"])
         self.assertEqual(len(restored_body["restoredArchive"]["ratings"]), 2)
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         self.assertEqual(page["ratings"], {"echosv": 5, "fibra-plus": 2})
         prefs = self.client.get("/api/preferences").json()
         self.assertEqual(len(prefs["archives"]), 1)
@@ -327,7 +324,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertEqual(restored_again["archivedCurrent"]["ratings"]["echosv"], 1)
         prefs = self.client.get("/api/preferences").json()
         self.assertEqual(len(prefs["archives"]), 2)
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         self.assertEqual(page["ratings"], {"echosv": 5, "fibra-plus": 2})
 
         # Reset also archives rather than silently discarding history.
@@ -335,7 +332,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertEqual(reset["archive"]["source"], "reset")
         prefs = self.client.get("/api/preferences").json()
         self.assertEqual(len(prefs["archives"]), 3)
-        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        page = self.client.get("/api/pool?pageSize=100").json()
         self.assertEqual(page["ratings"], {})
 
         # Empty archive request is rejected; delete removes only that archive.

@@ -201,12 +201,3 @@ def require_abstract(value: Any, minimum: int = 80) -> str:
     """Return an HTML/JATS-cleaned abstract only when it meets the validator minimum."""
     text = html_to_text(value)
     return text if len(text) >= minimum else ""
-
-
-def first_http_url(*values: Any) -> str:
-    """Return the first value that is an http(s) URL."""
-    for value in values:
-        text = clean_text(value)
-        if text.startswith(("https://", "http://")):
-            return text
-    return ""

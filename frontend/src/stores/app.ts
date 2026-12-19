@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { fetchAppData } from "../services/content";
-import { useArchiveStore } from "./archive";
+import { usePoolStore } from "./pool";
 import { useContentStore } from "./content";
 import { useFavoritesStore } from "./favorites";
 import { usePreferencesStore } from "./preferences";
@@ -10,7 +10,7 @@ import { useUiStore } from "./ui";
 
 export const useAppStore = defineStore("app", () => {
   const content = useContentStore();
-  const archive = useArchiveStore();
+  const pool = usePoolStore();
   const recommendation = useRecommendationStore();
   const favorites = useFavoritesStore();
   const preferences = usePreferencesStore();
@@ -48,7 +48,7 @@ export const useAppStore = defineStore("app", () => {
       const oldDailyTop = recommendation.records[0]?.date || null;
       content.applyBootstrap(fresh);
 
-      if (archive.loaded) archive.reload();
+      if (pool.loaded) await pool.reload();
       if (recommendation.loaded) {
         const nextTop = fresh.summary.latestRun || null;
         if (nextTop && nextTop !== oldDailyTop
@@ -84,5 +84,5 @@ export const useAppStore = defineStore("app", () => {
     window.addEventListener("focus", () => { void checkForUpdates(false); });
   }
 
-  return { ready, fatalError, updateCheckInFlight, init, checkForUpdates };
+  return { ready, fatalError, init, checkForUpdates };
 });
