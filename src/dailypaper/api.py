@@ -134,6 +134,7 @@ def _clean_paper_id(value: str) -> str:
 def create_app(db_path: Path) -> FastAPI:
     db_path = db_path.resolve()
     init_db(db_path)
+    store.repair_abstract_markup(db_path)
     aiproviders.migrate_legacy(str(db_path))
 
     from dailypaper.collector.config import load_config

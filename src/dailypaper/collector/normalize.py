@@ -10,6 +10,8 @@ import datetime as dt
 import hashlib
 import re
 import unicodedata
+from html import unescape as _html_unescape
+from html.parser import HTMLParser
 from typing import Any
 
 _MONTHS = {
@@ -20,12 +22,85 @@ _DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", re.IGNOREC
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
 _DATE_RE = re.compile(r"(\d{4})[-/]?(\d{1,2})?[-/]?(\d{1,2})?")
 
+_BLOCK_TAGS = frozenset("""
+    address article aside blockquote br caption center dd details dialog dir div dl dt
+    fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li
+    main menu nav ol p pre section summary table tbody td tfoot th thead tr ul
+    abstract sec subtitle title list list-item disp-quote speech statement boxed-text
+    table-wrap fig fn-group fn alternatives
+""".split())
+_INLINE_TAGS = frozenset("""
+    a abbr acronym b bdi bdo big cite code data del dfn em font i img ins kbd mark q rp rt
+    ruby s samp small span strike strong sub sup time tt u var wbr svg
+    bold italic underline sc monospace overline strikethrough named-content styled-content
+    xref ext-link uri email inline-formula disp-formula tex-math
+    mml:math mml:mi mml:mn mml:mo mml:mrow mml:msub mml:msup mml:mfrac mml:msqrt mml:mtext
+""".split())
+_RECOGNIZED_TAGS = _BLOCK_TAGS | _INLINE_TAGS
+_RECOGNIZED_TAG_PATTERN = re.compile(
+    r"</?(?:" + "|".join(sorted(map(re.escape, _RECOGNIZED_TAGS), key=len, reverse=True))
+    + r")(?:\s[^<>]*?)?\s*/?>",
+    re.IGNORECASE,
+)
+
+
+class _MarkupTextParser(HTMLParser):
+    """Collect text from markup while retaining unrecognized angle-bracket math."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.lower()
+        if name in _BLOCK_TAGS:
+            self.parts.append(" ")
+        elif name not in _RECOGNIZED_TAGS:
+            self.parts.append(self.get_starttag_text() or f"<{tag}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name in _BLOCK_TAGS:
+            self.parts.append(" ")
+        elif name not in _RECOGNIZED_TAGS:
+            self.parts.append(f"</{tag}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        name = tag.lower()
+        if name in _BLOCK_TAGS:
+            self.parts.append(" ")
+        elif name not in _RECOGNIZED_TAGS:
+            self.parts.append(self.get_starttag_text() or f"<{tag}/>")
+
 
 def clean_text(value: Any) -> str:
     """Collapse all whitespace runs into single spaces and strip edges."""
     if value is None:
         return ""
     return re.sub(r"\s+", " ", str(value)).strip()
+
+
+def html_to_text(value: Any) -> str:
+    """Convert HTML/JATS-like markup into clean, whitespace-normalized plain text.
+
+    Real HTML/JATS tags and comments are removed and entities decoded. Block
+    tags turn into word boundaries so headings/paragraphs do not run together;
+    inline tags keep their text without adding spaces. Unrecognized
+    angle-bracket text (e.g. ``x<y and z>w`` or ``p<0.05``) is preserved.
+    """
+    if value is None:
+        return ""
+    raw = _html_unescape(str(value))
+    parser = _MarkupTextParser()
+    try:
+        parser.feed(raw)
+        parser.close()
+    except Exception:  # noqa: BLE001 - malformed markup must never break collection
+        return clean_text(_RECOGNIZED_TAG_PATTERN.sub(" ", raw))
+    return clean_text("".join(parser.parts))
 
 
 def normalize_doi(value: Any) -> str:
@@ -123,8 +198,8 @@ def parse_pubmed_date(parts: dict[str, str]) -> str:
 
 
 def require_abstract(value: Any, minimum: int = 80) -> str:
-    """Return a cleaned abstract only when it meets the content validator minimum."""
-    text = clean_text(value)
+    """Return an HTML/JATS-cleaned abstract only when it meets the validator minimum."""
+    text = html_to_text(value)
     return text if len(text) >= minimum else ""
 
 

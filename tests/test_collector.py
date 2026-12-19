@@ -15,10 +15,12 @@ from dailypaper.collector.models import CollectedPaper
 from dailypaper.collector.normalize import (
     auto_tags,
     dedup_keys,
+    html_to_text,
     make_paper_id,
     normalize_doi,
     normalize_title,
     parse_pubmed_date,
+    require_abstract,
 )
 from dailypaper.collector.providers import EuropePmcProvider, PubMedProvider
 from dailypaper.collector.service import collect, deduplicate, resolve_window
@@ -89,6 +91,33 @@ class NormalizeTests(unittest.TestCase):
         self.assertIn("长读长", tags)
         self.assertIn("基因组基础模型", tags)
         self.assertEqual(auto_tags("nothing matching", config.tag_rules), ["基因组分析"])
+
+    def test_html_to_text_strips_markup_entities_and_keeps_math(self) -> None:
+        raw = (
+            "Risk<sup>1-3</sup>; <h4>Results</h4>By <i>TP53</i> &amp; p&lt;0.05. "
+            "Compare 3 < 5 and 7 > 2; x<y and z>w; FPs + FNs."
+        )
+        self.assertEqual(
+            html_to_text(raw),
+            "Risk1-3; Results By TP53 & p<0.05. Compare 3 < 5 and 7 > 2; x<y and z>w; FPs + FNs.",
+        )
+        self.assertEqual(html_to_text("<p>One</p><p>Two<br/>Three</p>"), "One Two Three")
+        self.assertEqual(
+            html_to_text("&lt;h4&gt;Encoded&lt;/h4&gt;Body &nbsp;tail"), "Encoded Body tail"
+        )
+        self.assertEqual(html_to_text("<!-- note -->Visible"), "Visible")
+        self.assertEqual(html_to_text("plain <unknown> text"), "plain <unknown> text")
+        self.assertEqual(html_to_text(None), "")
+
+    def test_require_abstract_strips_markup_before_length_check(self) -> None:
+        self.assertEqual(require_abstract("<p>   </p>", minimum=1), "")
+        cleaned = require_abstract(
+            "<h4>Background</h4>" + "word " * 30 + "<sup>1-3</sup>", minimum=20
+        )
+        self.assertTrue(cleaned.startswith("Background word"))
+        self.assertIn("1-3", cleaned)
+        self.assertNotIn("<h4>", cleaned)
+        self.assertNotIn("<sup>", cleaned)
 
 
 class HttpTests(unittest.TestCase):
@@ -191,6 +220,27 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(first.journal_group, config.tracked_journals["Nucleic Acids Research"])
         self.assertEqual(first.doi, "10.1093/nar/gkag9001")
         self.assertIn("长读长", first.tags)
+
+    def test_europepmc_abstract_markup_is_cleaned_before_validation(self) -> None:
+        fetcher = FakeFetcher()
+        first = fetcher.epmc_payload["resultList"]["result"][0]
+        first["abstractText"] = (
+            "<h4>Background</h4>" + first["abstractText"] + " <sup>1-3</sup> &amp; benchmark."
+        )
+        config = self.config.with_journals(["Nucleic Acids Research"])
+        provider = EuropePmcProvider(config, fetcher)  # type: ignore[arg-type]
+        report = provider.collect(
+            since="2026-12-01", until="2026-12-18", limit=25, collected_date="2026-12-18"
+        )
+        self.assertTrue(report.ok)
+        self.assertEqual(len(report.candidates), 1)
+        abstract = report.candidates[0].abstract
+        self.assertTrue(abstract.startswith("Background "))
+        self.assertIn("1-3 & benchmark.", abstract)
+        self.assertNotIn("<h4>", abstract)
+        self.assertNotIn("</h4>", abstract)
+        self.assertNotIn("<sup>", abstract)
+        self.assertNotIn("&amp;", abstract)
 
     def test_europepmc_partitions_long_query_into_bounded_urls(self) -> None:
         class UrlRecordingFetcher(FakeFetcher):
@@ -435,6 +485,50 @@ class CollectorApiTests(unittest.TestCase):
                 self.assertEqual(conflict.status_code, 409)
             bad_source = client.post("/api/collect/run", json={"apply": False, "source": "bogus"})
             self.assertEqual(bad_source.status_code, 400)
+
+
+class AbstractRepairTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from tests.factories import seed_test_database
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "test.db"
+        seed_test_database(self.db)
+        self.addCleanup(dispose_engine, self.db)
+
+    def test_startup_repair_cleans_stored_abstracts_and_translations_idempotently(self) -> None:
+        from fastapi.testclient import TestClient
+        from sqlalchemy import select
+
+        from dailypaper import store
+        from dailypaper.api import create_app
+        from dailypaper.db import Paper
+
+        with open_session(self.db) as session:
+            paper = session.scalars(select(Paper).order_by(Paper.position)).first()
+            self.assertIsNotNone(paper)
+            paper_id = paper.id
+            paper.abstract = "Finding<sup>1-3</sup> &amp; method."
+            paper.abstract_zh = "发现<sup>1-3</sup> &amp; 方法。"
+            paper.translated_at = "2026-12-19T00:00:00Z"
+            paper.translation_model = "model-x"
+            paper.method = "existing method"
+            session.commit()
+
+        with TestClient(create_app(self.db)):
+            pass
+
+        with open_session(self.db) as session:
+            paper = session.get(Paper, paper_id)
+            self.assertEqual(paper.abstract, "Finding1-3 & method.")
+            self.assertEqual(paper.abstract_zh, "发现1-3 & 方法。")
+            self.assertEqual(paper.translated_at, "2026-12-19T00:00:00Z")
+            self.assertEqual(paper.translation_model, "model-x")
+            self.assertEqual(paper.method, "existing method")
+
+        self.assertEqual(store.repair_abstract_markup(self.db), 0)
+        self.assertEqual(store.repair_abstract_markup(self.db), 0)
 
 
 if __name__ == "__main__":

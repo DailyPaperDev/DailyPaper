@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from dailypaper import pdfstore
 from dailypaper.config import AI_BASE_URL, AI_MODEL
@@ -991,3 +991,39 @@ def set_generated_insight(
         insight.model = model
         session.commit()
         return {"text": text.strip(), "model": model, "generatedAt": now}
+
+
+def repair_abstract_markup(db_path: str | Path | None = None) -> int:
+    """Clean HTML/JATS tags and entities from stored abstracts and cached translations.
+
+    Older Europe PMC rows stored raw inline markup. This startup repair is
+    idempotent and only writes fields whose text actually changes; timestamps,
+    ratings, favorites, PDF state and AI fields are left untouched. Returns the
+    number of changed abstract fields.
+    """
+    from dailypaper.collector.normalize import html_to_text
+
+    with open_session(db_path) as session:
+        rows = session.scalars(
+            select(Paper).where(
+                or_(
+                    Paper.abstract.contains("<", autoescape=True),
+                    Paper.abstract.contains("&", autoescape=True),
+                    Paper.abstract_zh.contains("<", autoescape=True),
+                    Paper.abstract_zh.contains("&", autoescape=True),
+                )
+            )
+        ).all()
+        changed = 0
+        for paper in rows:
+            for field in ("abstract", "abstract_zh"):
+                value = getattr(paper, field)
+                if not value or ("<" not in value and "&" not in value):
+                    continue
+                cleaned = html_to_text(value)
+                if cleaned != value:
+                    setattr(paper, field, cleaned)
+                    changed += 1
+        if changed:
+            session.commit()
+    return changed
