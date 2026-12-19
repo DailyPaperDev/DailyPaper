@@ -32,3 +32,4 @@
 | [DP-015](DP-015-api-page-data-pagination.md) | 页面级 API 数据裁剪与论文列表分页 | P1 | done |
 | [DP-016](DP-016-fulltext-insights-unlimited-pdf.md) | AI 方法/贡献解读改为全文依据并移除本地 PDF 大小限制 | P1 | done |
 | [DP-017](DP-017-windows-test-compatibility.md) | 修复 Windows 下 7 项既有测试失败 | P2 | done |
+| [DP-018](DP-018-abstract-html-cleanup.md) | 清洗摘要中的 HTML/JATS 标记与实体 | P1 | in_progress |
