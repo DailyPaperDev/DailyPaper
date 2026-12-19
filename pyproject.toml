@@ -10,6 +10,7 @@ dependencies = [
   "pydantic-ai>=1.0",
   "httpx>=0.27",
   "sqlalchemy>=2.0",
+  "guttersnipe>=0.1.2",
 ]
 
 [project.scripts]

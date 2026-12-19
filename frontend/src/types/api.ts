@@ -50,6 +50,8 @@ export interface InsightResponse {
   cached: boolean;
   model: string;
   generatedAt?: string;
+  localPdf?: LocalPdf | null;
+  source?: string;
 }
 
 export interface CheckedJournal {

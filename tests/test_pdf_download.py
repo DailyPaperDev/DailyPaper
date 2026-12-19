@@ -102,6 +102,15 @@ class PdfStoreUnitTests(PdfTestBase):
         self.assertEqual(opener.calls, [self.url])
         self.assertEqual(list(self.pdf_root.iterdir()), [self.file_path()])
 
+    def test_download_accepts_files_above_former_thirty_megabyte_cap(self) -> None:
+        body = b"%PDF-1.4\n" + b"x" * (30 * 1024 * 1024 + 1)
+        opener = FakeOpener(FakeResponse(body))
+        result = pdfstore.download_pdf(self.url, self.file_path(), opener=opener)
+        self.assertEqual(result["size"], len(body))
+        self.assertEqual(self.file_path().stat().st_size, len(body))
+        with self.file_path().open("rb") as handle:
+            self.assertEqual(handle.read(5), b"%PDF-")
+
     def test_download_rejects_html_content_type(self) -> None:
         opener = FakeOpener(FakeResponse(b"<html>nope</html>", "text/html; charset=utf-8"))
         with self.assertRaises(pdfstore.PdfDownloadError) as ctx:
@@ -115,13 +124,6 @@ class PdfStoreUnitTests(PdfTestBase):
             pdfstore.download_pdf(self.url, self.file_path(), opener=opener)
         self.assertEqual(ctx.exception.category, "content")
         self.assertFalse(self.file_path().exists())
-
-    def test_download_rejects_oversize(self) -> None:
-        opener = FakeOpener(FakeResponse(b"%PDF-1.4 " + b"x" * 5000))
-        with self.assertRaises(pdfstore.PdfDownloadError) as ctx:
-            pdfstore.download_pdf(self.url, self.file_path(), opener=opener, max_bytes=1000)
-        self.assertEqual(ctx.exception.category, "size")
-        self.assertEqual(list(self.pdf_root.iterdir()), [])
 
     def test_download_timeout_keeps_existing_pdf(self) -> None:
         self.pdf_root.mkdir(parents=True, exist_ok=True)

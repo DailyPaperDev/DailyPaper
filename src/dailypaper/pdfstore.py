@@ -1,8 +1,9 @@
 """Download legally open-access PDFs into a private local directory.
 
-Only http(s) open-access URLs are accepted. Downloads are size/timeout/redirect
+Only http(s) open-access URLs are accepted. Downloads are timeout/redirect
 limited, validated as PDF, written to a temporary file and atomically replaced
-so a failed attempt never damages an existing local PDF.
+so a failed attempt never damages an existing local PDF. There is no fixed
+file-size cap: large open-access PDFs are allowed.
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from sqlalchemy import select
 from dailypaper import paths
 from dailypaper.db import AppSetting, LocalPdf, Paper, open_session, utc_now
 
-MAX_PDF_BYTES = 30 * 1024 * 1024
 DOWNLOAD_TIMEOUT = 12
 MAX_REDIRECTS = 3
 CHUNK_SIZE = 64 * 1024
@@ -118,7 +118,6 @@ def download_pdf(
     dest: Path,
     *,
     opener: Any | None = None,
-    max_bytes: int = MAX_PDF_BYTES,
     timeout: int = DOWNLOAD_TIMEOUT,
 ) -> dict[str, Any]:
     """Stream one URL into ``dest`` atomically; ``opener`` is injectable for offline tests."""
@@ -143,8 +142,6 @@ def download_pdf(
                     if not chunk:
                         break
                     total += len(chunk)
-                    if total > max_bytes:
-                        raise PdfDownloadError("PDF 超过大小限制", "size")
                     handle.write(chunk)
         if total == 0:
             raise PdfDownloadError("下载内容为空", "content")

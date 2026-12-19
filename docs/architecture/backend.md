@@ -25,9 +25,10 @@
 | `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |
 | `recommend.py` | 多信号可解释推荐、探索/多样性重排与采集提示词 |
 | `api.py` | FastAPI 路由注册、输入校验、异常处理、后台任务与采集器生命周期 |
-| `ai.py` | 按需摘要翻译、基于标题/摘要的方法/贡献解读、可选 AI 推荐偏好扩展；所有 AI 输出的安全错误分类 |
+| `ai.py` | 按需摘要翻译、基于论文全文的方法/贡献解读、可选 AI 推荐偏好扩展；所有 AI 输出的安全错误分类 |
 | `aiproviders.py` | 本地 AI provider CRUD、默认 provider 选择、API Key 掩码与旧配置迁移 |
-| `pdf.py`, `pdfstore.py` | 开放获取 PDF 查找、下载校验、本地文件元数据与受控文件读取 |
+| `fulltext.py` | 按需获取并提取论文全文：通过 guttersnipe Python API 解析本地/开放获取 PDF 并把 Markdown 与图片缓存到数据目录，辅以 Europe PMC JATS XML；不可得时抛出安全全文错误，不回落摘要 |
+| `pdf.py`, `pdfstore.py` | 开放获取 PDF 查找、下载校验（无固定大小上限）、本地文件元数据与受控文件读取 |
 | `backup.py` | SQLite 在线快照、PDF 校验归档、备份检查与带回滚的恢复 |
 | `migration.py` | 显式数据库/PDF/数据目录迁移、校验、回滚与进度回调 |
 | `collector/config.py` | 公开采集默认配置、首次复制到本地数据目录、多时间点调度配置 |

@@ -38,9 +38,10 @@
 | `paths.py` | 数据目录/数据库/PDF 路径解析与配置 |
 | `migration.py` | 显式数据库/PDF/数据目录迁移、校验、回滚与进度 |
 | `backup.py` | 本地 ZIP 备份、校验与恢复 |
-| `ai.py` | 摘要翻译、AI 方法/贡献解读、AI 推荐偏好分析与安全错误分类 |
+| `ai.py` | 摘要翻译、基于论文全文的 AI 方法/贡献解读、AI 推荐偏好分析与安全错误分类 |
 | `aiproviders.py` | 本地 AI provider CRUD、默认切换、Key 掩码与迁移 |
-| `pdf.py`, `pdfstore.py` | 开放获取 PDF 查找、下载校验、本地存储与读取 |
+| `fulltext.py` | 论文全文获取与解析（guttersnipe Python API、Markdown/图片缓存、开放获取 PDF、Europe PMC JATS XML） |
+| `pdf.py`, `pdfstore.py` | 开放获取 PDF 查找、下载校验（无固定大小上限）、本地存储与读取 |
 | `config.py` | 默认配置、路径常量与 CORS 配置 |
 | `cli.py` | `serve`、`collect`、`migrate`、`backup`、`backup-check`、`restore`、`status`、`hints` 等 CLI 入口 |
 | `__init__.py`, `__main__.py` | 包入口与 `python -m dailypaper` 支持 |
