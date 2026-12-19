@@ -1,28 +1,28 @@
 <script setup lang="ts">
 import { onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import ArchiveControls from "../components/archive/ArchiveControls.vue";
+import PoolControls from "../components/pool/PoolControls.vue";
 import PaperCard from "../components/paper/PaperCard.vue";
-import { useArchiveStore } from "../stores/archive";
+import { usePoolStore } from "../stores/pool";
 import { PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
 const ui = useUiStore();
-const archive = useArchiveStore();
+const pool = usePoolStore();
 
 function syncFromRoute(): void {
   const value = typeof route.params.date === "string" && route.params.date ? route.params.date : null;
-  if (!archive.loaded || archive.date !== value) archive.setDate(value);
+  if (!pool.loaded || pool.date !== value) pool.setDate(value);
 }
 
 function showAllDates(): void {
-  archive.setDate(null);
+  pool.setDate(null);
   void router.replace({ name: "daily" });
 }
 
 function onPageSizeChange(event: Event): void {
-  archive.setPageSize(Number((event.target as HTMLSelectElement).value));
+  pool.setPageSize(Number((event.target as HTMLSelectElement).value));
 }
 
 onMounted(syncFromRoute);
@@ -37,9 +37,9 @@ watch(() => route.params.date, syncFromRoute);
       </div>
     </div>
 
-    <ArchiveControls />
+    <PoolControls />
 
-    <div v-if="archive.total > 0" class="pagination-bar" id="archive-pagination" aria-label="论文池分页">
+    <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" aria-label="论文池分页">
       <label class="pagination-size" for="archive-page-size">每页</label>
       <select
         id="archive-page-size"
@@ -50,56 +50,56 @@ watch(() => route.params.date, syncFromRoute);
       >
         <option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :value="size">{{ size }} 篇</option>
       </select>
-      <span class="pagination-info">第 {{ archive.page }} / {{ archive.totalPages }} 页 · 共 {{ archive.total }} 篇</span>
+      <span class="pagination-info">第 {{ pool.page }} / {{ pool.totalPages }} 页 · 共 {{ pool.total }} 篇</span>
       <button
         type="button"
         class="text-btn"
         data-action="prev-page"
-        :disabled="!archive.hasPrev"
-        @click="archive.setPage(archive.page - 1)"
+        :disabled="!pool.hasPrev"
+        @click="pool.setPage(pool.page - 1)"
       >上一页</button>
       <button
         type="button"
         class="text-btn"
         data-action="next-page"
-        :disabled="!archive.hasNext"
-        @click="archive.setPage(archive.page + 1)"
+        :disabled="!pool.hasNext"
+        @click="pool.setPage(pool.page + 1)"
       >下一页</button>
     </div>
 
     <div class="summary-row">
       <p id="result-line" aria-live="polite">
-        显示 <strong>{{ archive.total }}</strong> / {{ archive.baseTotal }} 篇
-        <template v-if="archive.tokens.length">
-          · 关键词：<template v-for="(token, index) in archive.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
+        显示 <strong>{{ pool.total }}</strong> / {{ pool.baseTotal }} 篇
+        <template v-if="pool.tokens.length">
+          · 关键词：<template v-for="(token, index) in pool.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
         </template>
-        <template v-if="archive.sort === 'published'"> · 按发表时间排序</template>
-        <template v-else-if="archive.sort === 'published_asc'"> · 按发表时间升序</template>
-        <template v-else-if="archive.sort === 'interest'"> · 按兴趣程度排序</template>
+        <template v-if="pool.sort === 'published'"> · 按发表时间排序</template>
+        <template v-else-if="pool.sort === 'published_asc'"> · 按发表时间升序</template>
+        <template v-else-if="pool.sort === 'interest'"> · 按兴趣程度排序</template>
       </p>
-      <p id="run-line">{{ archive.runLine }}</p>
+      <p id="run-line">{{ pool.runLine }}</p>
     </div>
-    <p v-if="archive.error" class="settings-status settings-error" role="alert">{{ archive.error }}</p>
+    <p v-if="pool.error" class="settings-status settings-error" role="alert">{{ pool.error }}</p>
 
-    <section v-if="archive.visiblePapers.length" class="paper-list" id="paper-list" aria-live="polite">
+    <section v-if="pool.visiblePapers.length" class="paper-list" id="paper-list" aria-live="polite">
       <PaperCard
-        v-for="paper in archive.visiblePapers"
+        v-for="paper in pool.visiblePapers"
         :key="paper.id"
         :paper="paper"
-        :tokens="archive.tokens"
+        :tokens="pool.tokens"
       />
     </section>
     <section v-else class="paper-list" id="paper-list" aria-live="polite">
-      <div v-if="archive.baseTotal === 0 && archive.date && !archive.loading" class="empty-state">
+      <div v-if="pool.baseTotal === 0 && pool.date && !pool.loading" class="empty-state">
         <p class="empty-title">该日期没有论文。</p>
         <button type="button" class="text-btn" data-action="all-dates" @click="showAllDates">查看全部日期</button>
       </div>
-      <div v-else-if="archive.baseTotal === 0 && !archive.loading" class="empty-state">
+      <div v-else-if="pool.baseTotal === 0 && !pool.loading" class="empty-state">
         <p class="empty-title">论文池还没有论文。</p>
       </div>
-      <div v-else-if="!archive.loading" class="empty-state">
+      <div v-else-if="!pool.loading" class="empty-state">
         <p class="empty-title">没有匹配的论文。</p>
-        <button type="button" class="text-btn" data-action="reset-filters" @click="archive.resetFilters">重置搜索与筛选</button>
+        <button type="button" class="text-btn" data-action="reset-filters" @click="pool.resetFilters">重置搜索与筛选</button>
       </div>
     </section>
   </section>

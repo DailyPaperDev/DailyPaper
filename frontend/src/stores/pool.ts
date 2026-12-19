@@ -1,0 +1,137 @@
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import { parseQuery } from "../domain";
+import { usePagedRequest } from "../composables/usePagedRequest";
+import { fetchPoolPageApi } from "../services/pool";
+import type { Paper, PoolDateOption, PoolPageResponse, PoolSort } from "../types/api";
+import { useContentStore } from "./content";
+
+export const usePoolStore = defineStore("pool", () => {
+  const content = useContentStore();
+
+  const date = ref<string | null>(null);
+  const query = ref("");
+  const journal = ref("all");
+  const sort = ref<PoolSort>("published");
+  const tokens = ref<string[]>([]);
+  const baseTotal = ref(0);
+  const dateOptions = ref<PoolDateOption[]>([{ value: "", label: "全部日期（0）", count: 0 }]);
+  const journalOptions = ref<Array<{ value: string; label: string }>>([{ value: "all", label: "全部期刊（0）" }]);
+  const runLine = ref("");
+  const pagePaperIds = ref<string[]>([]);
+  const error = ref("");
+  let queryTimer: number | undefined;
+
+  // The pool is complete: even 1-star ("不感兴趣") papers stay visible in place.
+  const visiblePapers = computed<Paper[]>(() => pagePaperIds.value
+    .map((id) => content.paperById(id))
+    .filter((paper): paper is Paper => Boolean(paper)));
+
+  function applyResponse(response: PoolPageResponse): void {
+    date.value = response.date;
+    query.value = response.query;
+    journal.value = response.journal;
+    sort.value = response.sort;
+    tokens.value = response.tokens;
+    content.applyPage(response);
+    dateOptions.value = response.dateOptions;
+    journalOptions.value = response.journalOptions;
+    runLine.value = response.runLine;
+    baseTotal.value = response.baseTotal;
+    pagePaperIds.value = response.items.map((paper) => paper.id);
+  }
+
+  const pager = usePagedRequest<PoolPageResponse>({
+    fetchPage: (page, pageSize) => {
+      error.value = "";
+      return fetchPoolPageApi({
+        date: date.value,
+        q: query.value,
+        journal: journal.value,
+        sort: sort.value,
+        page,
+        pageSize,
+      });
+    },
+    applyPage: applyResponse,
+    onError: (cause) => {
+      error.value = cause instanceof Error ? cause.message : String(cause);
+    },
+  });
+  const { page, total, totalPages, loading, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;
+
+  function setDate(value: string | null): void {
+    date.value = value && value.trim() ? value : null;
+    resetPage();
+    void load();
+  }
+
+  function setQuery(value: string): void {
+    query.value = value;
+    tokens.value = parseQuery(value);
+    resetPage();
+    if (queryTimer) window.clearTimeout(queryTimer);
+    queryTimer = window.setTimeout(() => {
+      queryTimer = undefined;
+      void load();
+    }, 180);
+  }
+
+  function setJournal(value: string): void {
+    journal.value = value;
+    resetPage();
+    void load();
+  }
+
+  function setSort(value: PoolSort): void {
+    sort.value = value;
+    resetPage();
+    void load();
+  }
+
+  function resetFilters(): void {
+    if (queryTimer) {
+      window.clearTimeout(queryTimer);
+      queryTimer = undefined;
+    }
+    query.value = "";
+    tokens.value = [];
+    journal.value = "all";
+    sort.value = "published";
+    resetPage();
+    void load();
+  }
+
+  async function reload(): Promise<void> {
+    if (loaded.value) await load();
+  }
+
+  return {
+    date,
+    query,
+    journal,
+    sort,
+    tokens,
+    page,
+    total,
+    totalPages,
+    baseTotal,
+    dateOptions,
+    journalOptions,
+    runLine,
+    loaded,
+    loading,
+    error,
+    visiblePapers,
+    hasPrev,
+    hasNext,
+    setDate,
+    setQuery,
+    setJournal,
+    setSort,
+    setPage,
+    setPageSize,
+    resetFilters,
+    reload,
+  };
+});

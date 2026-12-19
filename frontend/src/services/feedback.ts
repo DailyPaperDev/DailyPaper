@@ -8,13 +8,6 @@ export function saveFeedbackApi(paperId: string, rating: number | null): Promise
   });
 }
 
-export function resetFeedbackApi(): Promise<FeedbackMutationResponse> {
-  return request<FeedbackMutationResponse>("/api/feedback/reset", {
-    method: "POST",
-    body: "{}",
-  });
-}
-
 export function archiveFeedbackApi(label?: string): Promise<FeedbackMutationResponse> {
   return request<FeedbackMutationResponse>("/api/feedback/archives", {
     method: "POST",

@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { changeDataDirApi, completeOnboardingApi, getSetupStatusApi } from "../services/setup";
 import type { SetupStatusResponse } from "../types/api";
 import { useUiStore } from "./ui";
@@ -17,9 +17,6 @@ export const useOnboardingStore = defineStore("onboarding", () => {
   let loadingPromise: Promise<void> | null = null;
 
   const totalSteps = 4;
-  const dataDir = computed(() => status.value?.dataDir || "");
-  const journalsSelected = computed(() => status.value?.journals.selected.length || 0);
-  const aiConfigured = computed(() => Boolean(status.value?.aiConfigured));
 
   async function refresh(): Promise<SetupStatusResponse | null> {
     try {
@@ -96,8 +93,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
   }
 
   return {
-    loaded, active, status, step, saving, replay, lastError, totalSteps,
-    dataDir, journalsSelected, aiConfigured,
+    loaded, active, status, step, saving, lastError,
     load, refresh, saveDataDir, complete, open, go,
   };
 });

@@ -137,13 +137,9 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   return {
-    expandedFields,
-    chineseFields,
     translatingIds,
-    generatingInsights,
     pendingTranslationPaperId,
     pendingInsight,
-    fieldKey,
     isExpanded,
     toggleField,
     toggleAbstract,

@@ -164,6 +164,6 @@ export const useCollectorStore = defineStore("collector", () => {
   return {
     status, running, schedule, scheduleSummary, progress, percent, progressMessage, failedSources, statusText,
     availableJournals, selectedJournals, journalGroups,
-    refresh, refreshJournals, saveJournals, saveSchedule, selectAll, selectCore, clearJournals, trigger, stopPolling,
+    refresh, refreshJournals, saveJournals, saveSchedule, selectAll, selectCore, clearJournals, trigger,
   };
 });

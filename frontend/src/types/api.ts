@@ -1,9 +1,5 @@
-export type Rating = 1 | 2 | 3 | 4 | 5;
 export type JournalGroup = "core" | "extended";
-export type Availability = "verified" | "partial" | "unverified";
-export type ArchiveScope = "day" | "all";
 export type PoolSort = "published" | "published_asc" | "collected" | "interest" | "curated" | "journal";
-export type ArchiveSort = PoolSort;
 
 export interface PoolDateOption {
   value: string;
@@ -28,7 +24,6 @@ export interface Paper {
   method: string;
   contribution: string;
   dataCode: string;
-  availability: Availability;
   links: LinkItem[];
   tags: string[];
   abstract?: string;
@@ -106,13 +101,6 @@ export interface RatingArchive {
     neutral: number;
   };
   ratings: Record<string, number>;
-}
-
-export interface FeedbackState {
-  ratings: Record<string, number>;
-  updatedAt: string | null;
-  ratingsLabels: Record<string, string>;
-  archives: RatingArchive[];
 }
 
 export interface RecommendationSource {
@@ -193,14 +181,6 @@ export interface Favorite {
   updatedAt: string;
 }
 
-export interface PoolInfo {
-  total: number;
-  daily: number;
-  expanded: number;
-  unseen: number;
-  favorites: number;
-}
-
 export interface LocalPdf {
   paperId: string;
   fileName: string;
@@ -220,42 +200,6 @@ export interface DbInfo {
   runs: number;
   feedback: number;
   favorites: number;
-}
-
-export interface AppData {
-  meta: Record<string, string>;
-  journals: { core: string[]; extended: string[]; flagship: string[] };
-  runs: Run[];
-  papers: Paper[];
-  feedback: FeedbackState;
-  recommendation: RecommendationInfo;
-  recommendationProfile: RecommendationProfile;
-  dailyRecommendations: DailyRecommendation[];
-  favorites: Favorite[];
-  aiConfigured: boolean;
-  localPdfs: Record<string, LocalPdf>;
-  pool: PoolInfo;
-  db: DbInfo;
-}
-
-export interface StateResponse extends AppData {
-  ok: boolean;
-  created?: boolean;
-  rebuilt?: boolean;
-  archive?: RatingArchive;
-  restoredArchive?: RatingArchive;
-  archivedCurrent?: RatingArchive | null;
-  aiStatus?: RecommendationAiStatus | null;
-  date?: string;
-  recommendedIds?: string[];
-  picked?: number;
-  message?: string;
-  found?: boolean;
-  cached?: boolean;
-  pdfUrl?: string | null;
-  oaUrl?: string | null;
-  downloadError?: string | null;
-  localPdf?: LocalPdf;
 }
 
 export interface PdfSettingsResponse {
@@ -363,17 +307,6 @@ export interface TranslationResponse {
   text: string;
   cached: boolean;
   model: string;
-}
-
-export interface RecommendationOrder {
-  date: string;
-  todayIds: string[];
-  otherIds: string[];
-}
-
-export interface RankingContext {
-  ratings: Record<string, number>;
-  recommendation: RecommendationInfo;
 }
 
 export interface FitDimension {
@@ -577,7 +510,6 @@ export interface RecommendationPageResponse extends PageInfo {
   paperCount: number;
   poolCount: number;
   showHidden: boolean;
-  items?: Paper[];
   ratings: Record<string, number>;
   ratingsLabels: Record<string, string>;
   recommendation: RecommendationInfo;
@@ -587,23 +519,16 @@ export interface RecommendationPageResponse extends PageInfo {
 
 export interface PoolPageResponse extends PageInfo {
   ok: boolean;
-  scope: ArchiveScope;
   date: string | null;
   query: string;
   tokens: string[];
   journal: string;
-  availability: string;
   sort: PoolSort;
-  showHidden: boolean;
   baseTotal: number;
-  eligibleTotal: number;
   poolTotal: number;
-  hiddenScope: number;
   dateOptions: PoolDateOption[];
   journalOptions: Array<{ value: string; label: string }>;
   runLine: string;
-  runs: Run[];
-  journals: { core: string[]; extended: string[]; flagship: string[] };
   items: Paper[];
   ratings: Record<string, number>;
   ratingsLabels: Record<string, string>;
@@ -611,8 +536,6 @@ export interface PoolPageResponse extends PageInfo {
   favorites: Favorite[];
   localPdfs: Record<string, LocalPdf>;
 }
-
-export type ArchivePageResponse = PoolPageResponse;
 
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;

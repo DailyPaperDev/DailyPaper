@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
+import { usePagedRequest } from "../composables/usePagedRequest";
 import { buildAiPrompt, paperAnchorTop, restorePaperAnchor } from "../domain";
 import {
   exportFavoritesMarkdownApi,
@@ -18,17 +19,10 @@ export const useFavoritesStore = defineStore("favorites", () => {
 
   const favoriteBusy = ref(false);
   const pdfLoadingIds = reactive(new Set<string>());
-  const loading = ref(false);
-  const loaded = ref(false);
   const error = ref("");
-  const page = ref(1);
-  const pageSize = computed<number>(() => ui.pageSize);
-  const total = ref(0);
-  const totalPages = ref(1);
   const totalFavorites = ref(0);
   const hiddenCount = ref(0);
   const pagePaperIds = ref<string[]>([]);
-  let requestSeq = 0;
 
   const visiblePapers = computed<Paper[]>(() => {
     const papers: Paper[] = [];
@@ -43,45 +37,26 @@ export const useFavoritesStore = defineStore("favorites", () => {
   const meta = computed<string>(() => (
     totalFavorites.value ? `已收藏 ${totalFavorites.value} 篇` : "还没有收藏论文"
   ));
-  const hasPrev = computed<boolean>(() => page.value > 1);
-  const hasNext = computed<boolean>(() => page.value < totalPages.value);
 
   function applyResponse(response: FavoritesPageResponse): void {
     content.applyPage(response);
     content.setFavoriteCount(response.totalFavorites);
     totalFavorites.value = response.totalFavorites;
     hiddenCount.value = response.hiddenCount;
-    total.value = response.total;
-    totalPages.value = response.totalPages;
-    page.value = response.page;
     pagePaperIds.value = response.items.map((paper) => paper.id);
   }
 
-  async function load(): Promise<void> {
-    const seq = ++requestSeq;
-    loading.value = true;
-    error.value = "";
-    try {
-      const response = await fetchFavoritesPageApi({
-        page: page.value,
-        pageSize: ui.pageSize,
-        showHidden: ui.showHidden,
-      });
-      if (seq !== requestSeq) return;
-      if (response.total > 0 && response.page > response.totalPages) {
-        page.value = response.totalPages;
-        await load();
-        return;
-      }
-      applyResponse(response);
-      loaded.value = true;
-    } catch (cause) {
-      if (seq !== requestSeq) return;
+  const pager = usePagedRequest<FavoritesPageResponse>({
+    fetchPage: (page, pageSize) => {
+      error.value = "";
+      return fetchFavoritesPageApi({ page, pageSize, showHidden: ui.showHidden });
+    },
+    applyPage: applyResponse,
+    onError: (cause) => {
       error.value = cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      if (seq === requestSeq) loading.value = false;
-    }
-  }
+    },
+  });
+  const { page, total, totalPages, loading, loaded, hasPrev, hasNext, load, setPage, setPageSize } = pager;
 
   function markHiddenLocally(): void {
     if (total.value > 0) total.value -= 1;
@@ -91,20 +66,6 @@ export const useFavoritesStore = defineStore("favorites", () => {
 
   async function reload(): Promise<void> {
     if (loaded.value) await load();
-  }
-
-  function setPage(value: number): void {
-    const next = Math.max(1, Math.min(totalPages.value, value));
-    if (next === page.value) return;
-    page.value = next;
-    void load();
-  }
-
-  function setPageSize(value: number): void {
-    if (value === ui.pageSize) return;
-    ui.setPageSize(value);
-    page.value = 1;
-    void load();
   }
 
   async function toggleFavorite(paperId: string, favorite: boolean): Promise<void> {
@@ -221,13 +182,11 @@ export const useFavoritesStore = defineStore("favorites", () => {
   }
 
   return {
-    favoriteBusy,
     pdfLoadingIds,
     loading,
     loaded,
     error,
     page,
-    pageSize,
     total,
     totalPages,
     totalFavorites,
