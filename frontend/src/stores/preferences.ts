@@ -88,9 +88,8 @@ export const usePreferencesStore = defineStore("preferences", () => {
       content.setRating(paperId, result.rating ?? null);
       if (nextRating === 1) ui.showHidden = false;
       if (nextRating === 1 || current === 1) void refresh();
-      if (nextRating === 1 && !ui.showHidden) {
-        if (ui.currentPage === "daily" && archive.loaded) archive.markHiddenLocally();
-        if (ui.currentPage === "favorites" && favorites.loaded) favorites.markHiddenLocally();
+      if (nextRating === 1 && !ui.showHidden && ui.currentPage === "favorites" && favorites.loaded) {
+        favorites.markHiddenLocally();
       }
       if (ui.currentPage === "recommend" && recommendation.loaded) {
         const nowIds = recommendation.record?.recommendedIds;
@@ -105,6 +104,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
         restorePaperAnchor(paperId, anchorTop);
       }
       if (nextRating === null) ui.showToast("已取消评分");
+      else if (nextRating === 1 && ui.currentPage === "daily") ui.showToast("已标记不感兴趣");
       else if (nextRating === 1) ui.showToast("已隐藏");
       else ui.showToast("已保存");
     } catch (error) {
@@ -260,7 +260,6 @@ export const usePreferencesStore = defineStore("preferences", () => {
   function toggleHidden(): void {
     ui.showHidden = !ui.showHidden;
     void recommendation.reload();
-    void archive.reload();
     void favorites.reload();
   }
 

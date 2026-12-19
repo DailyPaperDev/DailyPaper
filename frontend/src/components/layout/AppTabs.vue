@@ -10,7 +10,7 @@ const favoriteCount = computed(() => content.favoriteCount);
 const tabs = [
   { id: "recommend", label: "每日推荐" },
   { id: "favorites", label: "收藏夹" },
-  { id: "daily", label: "日报归档" },
+  { id: "daily", label: "论文池" },
   { id: "preferences", label: "偏好" },
   { id: "settings", label: "设置" },
 ];

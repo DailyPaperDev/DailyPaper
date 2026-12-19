@@ -74,6 +74,17 @@ export function sortedAndFiltered(basePapers: Paper[], tokens: string[], options
   if (options.sort === "published") {
     return list.sort((a, b) => b.published.localeCompare(a.published) || a._order - b._order);
   }
+  if (options.sort === "published_asc") {
+    return list.sort((a, b) => {
+      if (!a.published !== !b.published) return a.published ? -1 : 1;
+      return a.published.localeCompare(b.published) || a._order - b._order;
+    });
+  }
+  if (options.sort === "collected") {
+    return list.sort((a, b) => (
+      (b.collectedDate || b.runDate).localeCompare(a.collectedDate || a.runDate) || a._order - b._order
+    ));
+  }
   return list.sort((a, b) => a.journal.localeCompare(b.journal, "en") || compareCurated(a, b));
 }
 

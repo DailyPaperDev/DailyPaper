@@ -1,8 +1,7 @@
-import type { ArchivePageResponse, ArchiveScope, ArchiveSort } from "../types/api";
+import type { ArchiveSort, PoolPageResponse } from "../types/api";
 import { request } from "./http";
 
-export interface ArchiveQuery {
-  scope: ArchiveScope;
+export interface PoolQuery {
   date?: string | null;
   q?: string;
   journal?: string;
@@ -10,12 +9,10 @@ export interface ArchiveQuery {
   sort?: ArchiveSort;
   page: number;
   pageSize: number;
-  showHidden: boolean;
 }
 
-export function fetchArchivePageApi(query: ArchiveQuery): Promise<ArchivePageResponse> {
+export function fetchPoolPageApi(query: PoolQuery): Promise<PoolPageResponse> {
   const params = new URLSearchParams();
-  params.set("scope", query.scope);
   if (query.date) params.set("date", query.date);
   if (query.q) params.set("q", query.q);
   if (query.journal && query.journal !== "all") params.set("journal", query.journal);
@@ -23,6 +20,5 @@ export function fetchArchivePageApi(query: ArchiveQuery): Promise<ArchivePageRes
   if (query.sort) params.set("sort", query.sort);
   params.set("page", String(query.page));
   params.set("pageSize", String(query.pageSize));
-  params.set("showHidden", query.showHidden ? "true" : "false");
-  return request<ArchivePageResponse>(`/api/archive?${params.toString()}`);
+  return request<PoolPageResponse>(`/api/pool?${params.toString()}`);
 }
