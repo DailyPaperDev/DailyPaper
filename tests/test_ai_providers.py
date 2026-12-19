@@ -162,8 +162,8 @@ class ProviderApiTests(unittest.TestCase):
         from unittest.mock import AsyncMock
         target = None
         with TestClient(create_app(self.db)) as client:
-            data = client.get("/api/data").json()
-            target = next(p for p in data["papers"] if p.get("abstract") and not p.get("abstractZh"))["id"]
+            data = client.get("/api/archive?scope=all&pageSize=100").json()
+            target = next(p for p in data["items"] if p.get("abstract") and not p.get("abstractZh"))["id"]
             with patch("dailypaper.api.translate_abstract", new=AsyncMock(return_value="译文")) as mock:
                 result = client.post("/api/translate", json={"paperId": target}).json()
             self.assertTrue(result["ok"])

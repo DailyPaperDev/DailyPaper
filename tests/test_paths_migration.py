@@ -186,9 +186,9 @@ class MigrationTests(MigrationTestBase):
         self.assertEqual(paths.describe()["pdfDir"], str(new_pdf.resolve()))
         self.assertEqual(pdfstore.pdf_dir(), new_pdf.resolve())
         with TestClient(create_app(new_db)) as client:
-            state = client.get("/api/data").json()
+            state = client.get("/api/archive?scope=all&pageSize=100").json()
             self.assertIn(self.paper_id, state["localPdfs"])
-            self.assertEqual(state["feedback"]["ratings"][self.paper_id], 5)
+            self.assertEqual(state["ratings"][self.paper_id], 5)
             response = client.get(f"/api/papers/{self.paper_id}/pdf")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.content, PDF_BODY)

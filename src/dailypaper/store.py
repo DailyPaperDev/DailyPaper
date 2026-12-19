@@ -28,6 +28,7 @@ from dailypaper.db import (
     PaperInsight,
     RatingArchive,
     RecommendationProfile,
+    Run,
     load_daily_recommendations,
     load_favorites,
     load_journals,
@@ -327,6 +328,8 @@ def ensure_daily_recommendation(
     recommend_date: str,
     size: int = 20,
     db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
 ) -> dict[str, Any]:
     """Create a daily recommendation snapshot once; existing rows are reused."""
     if not isinstance(recommend_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", recommend_date):
@@ -340,13 +343,22 @@ def ensure_daily_recommendation(
             raise ValueError("该日期没有采集到论文")
         existing = session.get(DailyRecommendation, recommend_date)
         if existing is not None:
-            state = get_state(db_path)
-            state.update({
+            existing_ids = json.loads(existing.recommended_json)
+            if full_state:
+                state = get_state(db_path)
+                state.update({
+                    "created": False,
+                    "date": recommend_date,
+                    "recommendedIds": existing_ids,
+                })
+                return state
+            ratings, _ = load_ratings(session)
+            return {
                 "created": False,
                 "date": recommend_date,
-                "recommendedIds": json.loads(existing.recommended_json),
-            })
-            return state
+                "recommendedIds": existing_ids,
+                "completed": bool(existing_ids) and all(pid in ratings for pid in existing_ids),
+            }
         ratings, _ = load_ratings(session)
         profile = _load_recommendation_profile(session)
         selected_ids = _select_daily_ids(papers, pool, ratings, profile, size)
@@ -358,6 +370,13 @@ def ensure_daily_recommendation(
             recommended_json=json.dumps(selected_ids, ensure_ascii=False),
         ))
         session.commit()
+        if not full_state:
+            return {
+                "created": True,
+                "date": recommend_date,
+                "recommendedIds": selected_ids,
+                "completed": False,
+            }
         state = get_state(db_path)
         state.update({
             "created": True,
@@ -371,6 +390,8 @@ def rebuild_daily_recommendation(
     recommend_date: str,
     size: int = 20,
     db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
 ) -> dict[str, Any]:
     """Refresh a not-yet-completed snapshot with the latest preferences.
 
@@ -391,6 +412,14 @@ def rebuild_daily_recommendation(
         if existing is not None:
             existing_ids = json.loads(existing.recommended_json)
             if existing_ids and all(paper_id in ratings for paper_id in existing_ids):
+                if not full_state:
+                    return {
+                        "created": False,
+                        "rebuilt": False,
+                        "date": recommend_date,
+                        "recommendedIds": existing_ids,
+                        "completed": True,
+                    }
                 state = get_state(db_path)
                 state.update({
                     "created": False,
@@ -411,6 +440,14 @@ def rebuild_daily_recommendation(
             recommended_json=json.dumps(selected_ids, ensure_ascii=False),
         ))
         session.commit()
+        if not full_state:
+            return {
+                "created": True,
+                "rebuilt": True,
+                "date": recommend_date,
+                "recommendedIds": selected_ids,
+                "completed": False,
+            }
         state = get_state(db_path)
         state.update({
             "created": True,
@@ -421,8 +458,15 @@ def rebuild_daily_recommendation(
         return state
 
 
-def set_feedback(paper_id: str, rating: int | None, db_path: str | Path | None = None) -> dict[str, Any]:
+def set_feedback(
+    paper_id: str,
+    rating: int | None,
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
     """Save or cancel one paper's rating (``None`` removes it)."""
+    saved_rating: int | None = None
     with open_session(db_path) as session:
         if session.get(Paper, paper_id) is None:
             raise ValueError(f"未知的论文 id：{paper_id!r}")
@@ -447,7 +491,10 @@ def set_feedback(paper_id: str, rating: int | None, db_path: str | Path | None =
             else:
                 feedback.rating = numeric
                 feedback.updated_at = now
+            saved_rating = numeric
         session.commit()
+    if not full_state:
+        return {"paperId": paper_id, "rating": saved_rating}
     return get_state(db_path)
 
 
@@ -455,6 +502,8 @@ def set_feedback_many(
     ratings: dict[str, Any],
     db_path: str | Path | None = None,
     replace: bool = True,
+    *,
+    full_state: bool = True,
 ) -> dict[str, Any]:
     """Import many ratings (API bulk restore). Invalid entries are skipped."""
     if not isinstance(ratings, dict):
@@ -483,10 +532,16 @@ def set_feedback_many(
                 feedback.rating = rating
                 feedback.updated_at = now
         session.commit()
+    if not full_state:
+        return {"updated": len(clean)}
     return get_state(db_path)
 
 
-def clear_feedback(db_path: str | Path | None = None) -> dict[str, Any]:
+def clear_feedback(
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
     """Clear active ratings only after archiving them (no silent history loss)."""
     archived_public: dict[str, Any] | None = None
     with open_session(db_path) as session:
@@ -497,6 +552,8 @@ def clear_feedback(db_path: str | Path | None = None) -> dict[str, Any]:
             archived_public = _archive_public(row)
         session.execute(delete(Feedback))
         session.commit()
+    if not full_state:
+        return {"archive": archived_public}
     state = get_state(db_path)
     if archived_public is not None:
         state["archive"] = archived_public
@@ -509,6 +566,7 @@ def archive_feedback(
     *,
     clear: bool = True,
     source: str = "manual",
+    full_state: bool = True,
 ) -> dict[str, Any]:
     """Snapshot current ratings into a restorable archive (optionally clearing active ones)."""
     with open_session(db_path) as session:
@@ -521,6 +579,8 @@ def archive_feedback(
         if clear:
             session.execute(delete(Feedback))
         session.commit()
+    if not full_state:
+        return {"archive": public}
     state = get_state(db_path)
     state["archive"] = public
     return state
@@ -531,7 +591,12 @@ def list_feedback_archives(db_path: str | Path | None = None) -> list[dict[str, 
         return _load_archives(session)
 
 
-def restore_feedback_archive(archive_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+def restore_feedback_archive(
+    archive_id: str,
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
     """Re-enable an archive's ratings; any different active ratings are archived first."""
     if not isinstance(archive_id, str) or not archive_id.strip():
         raise ValueError("缺少评分档案 id")
@@ -568,13 +633,23 @@ def restore_feedback_archive(archive_id: str, db_path: str | Path | None = None)
             for paper_id, rating in clean.items():
                 session.add(Feedback(paper_id=paper_id, rating=rating, updated_at=now))
         session.commit()
+    if not full_state:
+        return {
+            "restoredArchive": restored_public,
+            "archivedCurrent": archived_current_public,
+        }
     state = get_state(db_path)
     state["restoredArchive"] = restored_public
     state["archivedCurrent"] = archived_current_public
     return state
 
 
-def delete_feedback_archive(archive_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+def delete_feedback_archive(
+    archive_id: str,
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
     if not isinstance(archive_id, str) or not archive_id.strip():
         raise ValueError("缺少评分档案 id")
     with open_session(db_path) as session:
@@ -583,6 +658,8 @@ def delete_feedback_archive(archive_id: str, db_path: str | Path | None = None) 
             raise ValueError("评分档案不存在")
         session.delete(row)
         session.commit()
+    if not full_state:
+        return {"deletedId": archive_id.strip()}
     return get_state(db_path)
 
 
@@ -665,15 +742,30 @@ def set_recommendation_profile_ai_error(
 
 
 def get_collection_hints(db_path: str | Path | None = None) -> dict[str, Any]:
-    state = get_state(db_path)
-    hints = state["hints"]
+    """Build collection hints from papers/ratings/profile without full state."""
+    with open_session(db_path) as session:
+        papers = load_papers(session)
+        ratings, _ = load_ratings(session)
+        profile = _load_recommendation_profile(session)
+        latest_run = session.scalar(
+            select(Run.date).order_by(Run.date.desc()).limit(1)
+        )
+    model = RecommendationModel(papers)
+    hints = model.collection_hints(ratings, profile)
     hints["generatedAt"] = utc_now()
-    hints["sourceDb"] = state["db"]["path"]
-    hints["latestRun"] = state["meta"].get("latestRun")
+    hints["sourceDb"] = str(db_path_from(db_path))
+    hints["latestRun"] = latest_run
     return hints
 
 
-def set_favorite(paper_id: str, favorite: bool, db_path: str | Path | None = None) -> dict[str, Any]:
+def set_favorite(
+    paper_id: str,
+    favorite: bool,
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
+    record: dict[str, Any] | None = None
     with open_session(db_path) as session:
         if session.get(Paper, paper_id) is None:
             raise ValueError(f"未知的论文 id：{paper_id!r}")
@@ -681,20 +773,39 @@ def set_favorite(paper_id: str, favorite: bool, db_path: str | Path | None = Non
         if favorite:
             now = utc_now()
             if row is None:
-                session.add(Favorite(
+                row = Favorite(
                     paper_id=paper_id, folder="待精读", note="", created_at=now, updated_at=now,
-                ))
+                )
+                session.add(row)
             else:
                 row.updated_at = now
         elif row is not None:
             session.delete(row)
+            row = None
         session.commit()
+        if row is not None:
+            record = {
+                "paperId": row.paper_id,
+                "folder": row.folder,
+                "note": row.note,
+                "createdAt": row.created_at,
+                "updatedAt": row.updated_at,
+            }
+    if not full_state:
+        return {"paperId": paper_id, "favorite": favorite, "favoriteRecord": record}
     return get_state(db_path)
 
 
-def set_favorite_note(paper_id: str, note: str, db_path: str | Path | None = None) -> dict[str, Any]:
+def set_favorite_note(
+    paper_id: str,
+    note: str,
+    db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
+) -> dict[str, Any]:
     if not isinstance(note, str) or len(note) > 10000:
         raise ValueError("笔记必须是最多 10000 字符的文本")
+    record: dict[str, Any] | None = None
     with open_session(db_path) as session:
         favorite = session.get(Favorite, paper_id)
         if favorite is None:
@@ -702,6 +813,15 @@ def set_favorite_note(paper_id: str, note: str, db_path: str | Path | None = Non
         favorite.note = note.strip()
         favorite.updated_at = utc_now()
         session.commit()
+        record = {
+            "paperId": favorite.paper_id,
+            "folder": favorite.folder,
+            "note": favorite.note,
+            "createdAt": favorite.created_at,
+            "updatedAt": favorite.updated_at,
+        }
+    if not full_state:
+        return {"paperId": paper_id, "favoriteRecord": record}
     return get_state(db_path)
 
 
@@ -725,15 +845,25 @@ def set_pdf_cache(
     pdf_url: str | None,
     oa_url: str | None,
     db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
 ) -> dict[str, Any]:
     with open_session(db_path) as session:
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise ValueError(f"未知的论文 id：{paper_id!r}")
+        now = utc_now()
         paper.pdf_url = pdf_url
         paper.oa_url = oa_url
-        paper.pdf_checked_at = utc_now()
+        paper.pdf_checked_at = now
         session.commit()
+    if not full_state:
+        return {
+            "paperId": paper_id,
+            "pdfUrl": pdf_url,
+            "oaUrl": oa_url,
+            "pdfCheckedAt": now,
+        }
     return get_state(db_path)
 
 
@@ -775,18 +905,45 @@ def set_abstract_translation(
     text: str,
     model: str,
     db_path: str | Path | None = None,
+    *,
+    full_state: bool = True,
 ) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("译文不能为空")
+    now = utc_now()
     with open_session(db_path) as session:
         paper = session.get(Paper, paper_id)
         if paper is None:
             raise ValueError(f"未知的论文 id：{paper_id!r}")
         paper.abstract_zh = text.strip()
-        paper.translated_at = utc_now()
+        paper.translated_at = now
         paper.translation_model = model
         session.commit()
+    if not full_state:
+        return {
+            "paperId": paper_id,
+            "abstractZh": text.strip(),
+            "translatedAt": now,
+            "translationModel": model,
+        }
     return get_state(db_path)
+
+
+def get_paper_abstract_source(
+    paper_id: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Return only fields needed for on-demand abstract translation."""
+    with open_session(db_path) as session:
+        paper = session.get(Paper, paper_id)
+        if paper is None:
+            return None
+        return {
+            "id": paper.id,
+            "abstract": paper.abstract or "",
+            "abstractZh": paper.abstract_zh or "",
+            "translationModel": paper.translation_model or "",
+        }
 
 
 def get_insight_source(paper_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:

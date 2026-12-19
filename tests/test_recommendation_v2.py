@@ -240,12 +240,13 @@ class RecommendationApiV2Tests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()
         self.assertIsNone(body["aiStatus"])
-        profile = body["recommendationProfile"]
+        profile = body["profile"]
         self.assertEqual(profile["keywords"], ["Synthetic"])
         self.assertEqual(profile["mode"], "keyword")
         self.assertFalse(profile["aiEnabled"])
         self.assertTrue(profile["hasIntent"])
-        score = body["recommendation"]["scores"]["test-paper-010"]
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        score = page["recommendation"]["scores"]["test-paper-010"]
         self.assertEqual(score["tone"], "positive")
         self.assertTrue(any(dim["key"] in ("keyword", "description") for dim in score["dimensions"]))
         got = self.client.get("/api/recommendation/profile")
@@ -266,11 +267,12 @@ class RecommendationApiV2Tests(unittest.TestCase):
         body = response.json()
         self.assertTrue(body["aiStatus"]["applied"])
         self.assertFalse(body["aiStatus"]["fallback"])
-        profile = body["recommendationProfile"]
+        profile = body["profile"]
         self.assertEqual(profile["mode"], "ai")
         self.assertEqual(profile["aiKeywords"], ["long-read", "assembly"])
         self.assertEqual(profile["aiSummary"], "关注组装")
-        self.assertTrue(body["recommendation"]["signals"]["ai"])
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        self.assertTrue(page["recommendation"]["signals"]["ai"])
         self.assertNotIn("sk-secret-9876", response.text)
 
         with patch(
@@ -284,7 +286,7 @@ class RecommendationApiV2Tests(unittest.TestCase):
         fallback_body = fallback.json()
         self.assertTrue(fallback_body["aiStatus"]["fallback"])
         self.assertFalse(fallback_body["aiStatus"]["applied"])
-        fallback_profile = fallback_body["recommendationProfile"]
+        fallback_profile = fallback_body["profile"]
         self.assertEqual(fallback_profile["mode"], "keyword")
         self.assertEqual(fallback_profile["aiKeywords"], [])
         self.assertIn("AI 推荐服务暂时不可用", fallback_profile["aiError"])
@@ -300,38 +302,50 @@ class RecommendationApiV2Tests(unittest.TestCase):
         archive = body["archive"]
         self.assertEqual(archive["count"], 2)
         self.assertEqual(archive["stats"], {"positive": 1, "negative": 1, "neutral": 0})
-        self.assertEqual(body["feedback"]["ratings"], {})
-        self.assertEqual(len(body["feedback"]["archives"]), 1)
+        self.assertNotIn("feedback", body)
+        prefs = self.client.get("/api/preferences").json()
+        self.assertEqual(len(prefs["archives"]), 1)
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        self.assertNotIn("echosv", page["ratings"])
 
         # Re-enable restores the ratings but keeps the archive available.
         restored = self.client.post(f"/api/feedback/archives/{archive['id']}/restore")
         self.assertEqual(restored.status_code, 200, restored.text)
         restored_body = restored.json()
-        self.assertEqual(restored_body["feedback"]["ratings"], {"echosv": 5, "fibra-plus": 2})
         self.assertIsNone(restored_body["archivedCurrent"])
-        self.assertEqual(len(restored_body["feedback"]["archives"]), 1)
+        self.assertEqual(len(restored_body["restoredArchive"]["ratings"]), 2)
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        self.assertEqual(page["ratings"], {"echosv": 5, "fibra-plus": 2})
+        prefs = self.client.get("/api/preferences").json()
+        self.assertEqual(len(prefs["archives"]), 1)
 
         # Changing active ratings then re-enabling auto-archives the current set first.
         self.client.post("/api/feedback", json={"paperId": "echosv", "rating": 1})
         restored_again = self.client.post(f"/api/feedback/archives/{archive['id']}/restore").json()
-        self.assertEqual(restored_again["feedback"]["ratings"], {"echosv": 5, "fibra-plus": 2})
         self.assertIsNotNone(restored_again["archivedCurrent"])
         self.assertEqual(restored_again["archivedCurrent"]["source"], "auto")
         self.assertEqual(restored_again["archivedCurrent"]["ratings"]["echosv"], 1)
-        self.assertEqual(len(restored_again["feedback"]["archives"]), 2)
+        prefs = self.client.get("/api/preferences").json()
+        self.assertEqual(len(prefs["archives"]), 2)
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        self.assertEqual(page["ratings"], {"echosv": 5, "fibra-plus": 2})
 
         # Reset also archives rather than silently discarding history.
         reset = self.client.post("/api/feedback/reset").json()
-        self.assertEqual(reset["feedback"]["ratings"], {})
         self.assertEqual(reset["archive"]["source"], "reset")
-        self.assertEqual(len(reset["feedback"]["archives"]), 3)
+        prefs = self.client.get("/api/preferences").json()
+        self.assertEqual(len(prefs["archives"]), 3)
+        page = self.client.get("/api/archive?scope=all&pageSize=100").json()
+        self.assertEqual(page["ratings"], {})
 
         # Empty archive request is rejected; delete removes only that archive.
         empty = self.client.post("/api/feedback/archives", json={})
         self.assertEqual(empty.status_code, 400)
         deleted = self.client.delete(f"/api/feedback/archives/{archive['id']}")
         self.assertEqual(deleted.status_code, 200, deleted.text)
-        self.assertEqual(len(deleted.json()["feedback"]["archives"]), 2)
+        self.assertEqual(deleted.json()["deletedId"], archive["id"])
+        prefs = self.client.get("/api/preferences").json()
+        self.assertEqual(len(prefs["archives"]), 2)
         missing = self.client.post("/api/feedback/archives/arch-missing/restore")
         self.assertEqual(missing.status_code, 400)
         listed = self.client.get("/api/feedback/archives").json()

@@ -123,7 +123,7 @@ class OnboardingApiTests(unittest.TestCase):
             self.assertEqual(refused.status_code, 400)
             self.assertIn("migrate", refused.json()["error"])
             self.assertFalse((self.target / "radar.db").exists())
-            self.assertEqual(len(client.get("/api/data").json()["papers"]), 100)
+            self.assertEqual(client.get("/api/data").json()["summary"]["paperCount"], 100)
 
     def test_data_dir_rejects_relative_path_and_existing_database(self) -> None:
         app = create_app(self.db)
