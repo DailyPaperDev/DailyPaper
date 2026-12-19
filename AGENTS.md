@@ -23,15 +23,16 @@
 | `docs/features/collection.md` | 公开来源采集、并发重试、来源隔离、进度与定时调度 |
 | `docs/features/onboarding-settings.md` | 首次启动引导、精简设置、AI provider、采集时间编辑与在线数据目录迁移 |
 | `docs/features/data-management.md` | 本地备份/恢复、显式迁移与环境变量 |
-| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-014` 等任务文件记录范围、状态与验证结果） |
+| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-021` 等任务文件记录范围、状态与验证结果） |
 
 ## 后端文件索引（`src/dailypaper/`）
 
 | 路径 | 职责 |
 | --- | --- |
 | `api.py` | FastAPI 路由、输入模型、异常处理、后台任务与采集器生命周期 |
-| `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作 |
+| `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作（变更函数只返回瘦身结果） |
 | `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（论文池/推荐/收藏/偏好/导出） |
+| `paper_pool.py` | 论文池按采集日口径、日期分组与排序规则（论文池、每日推荐候选与状态共用） |
 | `db.py` | SQLAlchemy ORM 模型、引擎/session 与 schema 初始化 |
 | `recommend.py` | 多信号可解释推荐、多样性重排与采集提示 |
 | `onboarding.py` | 首次启动状态、空库数据目录切换与完成标记 |
@@ -52,6 +53,7 @@
 | `collector/models.py` | 采集层数据模型 |
 | `collector/progress.py` | 线程安全采集进度快照 |
 | `collector/state.py` | 采集运行状态与期刊选择持久化 |
+| `collector/fileio.py` | collector 本地 JSON 文件原子写入工具（配置与状态共用） |
 | `collector/service.py` | 并行采集编排与事务写入 |
 | `collector/scheduler.py` | 多时间点调度器与手动触发锁 |
 | `collector/__init__.py` | 采集包入口 |
@@ -64,18 +66,18 @@
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页 |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组 |
 | `src/pages/FavoritesPage.vue` | 收藏夹页 |
-| `src/pages/DailyArchivePage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页） |
+| `src/pages/PaperPoolPage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页） |
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页 |
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签与全局 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、字段、AI 生成按钮、补充材料、评分/收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（笔记、提示词、导出等） |
 | `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器 |
-| `src/components/archive/ArchiveControls.vue` | 论文池日期/期刊/排序筛选控件 |
+| `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选控件 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
-| `src/stores/archive.ts` | 论文池筛选、排序与分页状态 |
+| `src/stores/pool.ts` | 论文池筛选、排序与分页状态（复用 `usePagedRequest`） |
 | `src/stores/collector.ts` | 采集状态、期刊与调度轮询 |
-| `src/stores/content.ts` | 应用数据与推荐/反馈/档案读取 |
+| `src/stores/content.ts` | 页面级缓存与推荐/反馈/档案/收藏/PDF 状态合并 |
 | `src/stores/favorites.ts` | 收藏切换操作 |
 | `src/stores/onboarding.ts` | 首次引导流程状态 |
 | `src/stores/pdf.ts` | PDF 查找、下载与查看状态 |
@@ -84,11 +86,12 @@
 | `src/stores/recommendation.ts` | 每日推荐快照与完成态顺序冻结 |
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`recommendation`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf`、`paths`、`settings`、`setup`） |
-| `src/domain/*.ts` | 纯逻辑（`ranking`、`signature`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`index`） |
+| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf`、`paths`、`settings`、`setup`） |
+| `src/domain/*.ts` | 纯逻辑（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
 | `src/router/index.ts` | 路由表与旧日期链接重定向 |
 | `src/composables/useDocumentTitle.ts` | 页面标题同步 |
+| `src/composables/usePagedRequest.ts` | 服务端分页状态共享逻辑（竞态保护、页码收敛、翻页与每页数量） |
 | `src/styles.css` | 唯一样式来源与 UI 基线 |
 | `src/main.ts`, `src/env.d.ts`, `index.html` | 前端入口、类型声明与 HTML 壳 |
 | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` | 前端依赖、类型检查与构建配置 |

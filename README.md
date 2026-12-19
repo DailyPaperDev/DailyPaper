@@ -128,17 +128,19 @@ src/dailypaper/
   db.py                 SQLAlchemy ORM, schema initialization and sessions
   paths.py              Shared data-directory and resource-path resolution
   migration.py          Explicit database/PDF migration
-  store.py              State, recommendation snapshots and reader operations
+  store.py              State, recommendation snapshots and reader operations (mutations return slim results)
+  paper_pool.py         Shared paper-pool collection-day grouping and sorting rules
   fulltext.py           Full-article retrieval and cached guttersnipe Markdown/image parsing for AI insights
   page_data.py          Page-scoped API payloads: bootstrap, paper pool/recommendations/favorites pages and compact preferences
-  collector/            Public-source providers, normalization, progress and DB ingestion
+  collector/            Public-source providers, normalization, progress, atomic local JSON files and DB ingestion
   cli.py                Command-line entry point
 frontend/src/
   pages/                Route-level pages plus app-level onboarding page
   components/           Shared paper, layout and paper-pool controls
   stores/               Pinia application and feature state
   services/             API clients
-  domain/               Typed pure logic (ranking, formatting, provider presets)
+  domain/               Typed pure logic (fit explanation, formatting, provider presets)
+  composables/          Document title and shared server-pagination helpers
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)
