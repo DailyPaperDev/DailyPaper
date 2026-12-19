@@ -21,6 +21,8 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Resilient public-source requests: Europe PMC long queries are partitioned by journal ISSN groups, PubMed uses form POST with GET fallback, and transient 408/429/5xx failures are retried.
 - First-run onboarding for data directory, journal selection and optional AI provider/API key.
 - Compact user-focused settings; AI provider forms expand only when needed.
+- Configurable multiple daily collection times (Asia/Shanghai) stored in the local collector configuration.
+- In-settings data-directory migration: validates a new empty absolute path, copies and verifies the database, PDFs and local configuration with live stage/percentage progress, keeps the old directory as a backup, and switches the running service to the new path.
 - Local ZIP backup and verified restore for the SQLite database and downloaded PDFs.
 
 ## Quick start

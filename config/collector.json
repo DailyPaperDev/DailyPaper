@@ -11,6 +11,9 @@
   "minAbstractChars": 80,
   "schedule": {
     "enabled": true,
+    "times": [
+      "06:00"
+    ],
     "hour": 6
   },
   "keywords": [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -18,6 +19,43 @@ USER_CONFIG_RELATIVE_PATH = Path("config") / "collector.json"
 CONFIG_ENV = "DAILYPAPER_COLLECTOR_CONFIG"
 CONTACT_EMAIL_ENV = "DAILYPAPER_COLLECTOR_EMAIL"
 DEFAULT_USER_AGENT = "DailyPaper-collector"
+SCHEDULE_TIME_RE = re.compile(r"^(?:[01]?\d|2[0-3]):[0-5]\d$")
+MAX_SCHEDULE_TIMES = 12
+
+
+def normalize_schedule_times(values: Any) -> list[str]:
+    """Validate and normalize one or more daily HH:MM collection times."""
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("采集时间必须是时间列表")
+    result: set[str] = set()
+    for raw in values:
+        text = str(raw).strip()
+        if not SCHEDULE_TIME_RE.fullmatch(text):
+            raise ValueError("采集时间格式必须为 HH:MM（24 小时制）")
+        hour, minute = text.split(":")
+        result.add(f"{int(hour):02d}:{minute}")
+    if not result:
+        raise ValueError("至少需要设置一个采集时间")
+    if len(result) > MAX_SCHEDULE_TIMES:
+        raise ValueError(f"采集时间最多 {MAX_SCHEDULE_TIMES} 个")
+    return sorted(result)
+
+
+def schedule_times_from_config(schedule: Any) -> list[str]:
+    """Resolve configured times, falling back to the legacy single hour."""
+    source = schedule if isinstance(schedule, dict) else {}
+    raw_times = source.get("times")
+    if isinstance(raw_times, list) and raw_times:
+        try:
+            return normalize_schedule_times(raw_times)
+        except ValueError:
+            pass
+    try:
+        hour = int(source.get("hour", 6))
+    except (TypeError, ValueError):
+        hour = 6
+    hour = max(0, min(23, hour))
+    return [f"{hour:02d}:00"]
 
 
 @dataclass
@@ -136,6 +174,11 @@ def load_config(path: str | Path | None = None) -> CollectorConfig:
     schedule = data.get("schedule", {})
     if not isinstance(schedule, dict):
         schedule = {}
+    schedule = dict(schedule)
+    times = schedule_times_from_config(schedule)
+    schedule["times"] = times
+    schedule["hour"] = int(times[0].split(":")[0])
+    schedule.setdefault("enabled", True)
 
     # Contact email is optional and may come from the environment.  Never hard
     # code a personal address in the repository or log it.
@@ -191,3 +234,58 @@ def ensure_user_config(data_dir: str | Path | None = None) -> Path:
         if os.path.exists(temporary):
             os.unlink(temporary)
     return target
+
+
+def writable_config_path() -> Path:
+    """Return the local collector configuration file that user settings update."""
+    configured = os.environ.get(CONFIG_ENV, "").strip()
+    if configured:
+        path = Path(configured).expanduser().resolve()
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(DEFAULT_CONFIG_PATH, path)
+        return path
+    return ensure_user_config()
+
+
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def save_schedule_config(times: list[str], enabled: bool | None = None) -> dict[str, Any]:
+    """Persist schedule times/enabled into the user-local collector config."""
+    normalized = normalize_schedule_times(times)
+    path = writable_config_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"无法读取采集配置：{path}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("collector 配置必须是 JSON 对象")
+    schedule = data.get("schedule")
+    if not isinstance(schedule, dict):
+        schedule = {}
+    schedule = dict(schedule)
+    schedule["times"] = normalized
+    schedule["hour"] = int(normalized[0].split(":")[0])
+    if enabled is not None:
+        schedule["enabled"] = bool(enabled)
+    else:
+        schedule.setdefault("enabled", True)
+    data["schedule"] = schedule
+    try:
+        _atomic_write_json(path, data)
+    except OSError as exc:
+        raise ValueError(f"保存采集配置失败：{exc}") from exc
+    return {"enabled": bool(schedule.get("enabled", True)), "times": normalized, "hour": schedule["hour"]}

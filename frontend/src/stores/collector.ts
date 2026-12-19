@@ -4,9 +4,10 @@ import {
   getCollectorJournalsApi,
   getCollectorStatusApi,
   saveCollectorJournalsApi,
+  saveCollectorScheduleApi,
   triggerCollectApi,
 } from "../services/collector";
-import type { CollectorJournalGroups, CollectorStatus } from "../types/api";
+import type { CollectorJournalGroups, CollectorSchedule, CollectorStatus } from "../types/api";
 import { useAppStore } from "./app";
 import { useUiStore } from "./ui";
 
@@ -21,6 +22,16 @@ export const useCollectorStore = defineStore("collector", () => {
   let pollTimer: number | null = null;
 
   const running = computed(() => status.value?.running ?? false);
+  const schedule = computed<CollectorSchedule>(() => status.value?.schedule || {
+    enabled: status.value?.enabled ?? true,
+    times: [],
+    nextRunAt: status.value?.nextRunAt ?? null,
+  });
+  const scheduleSummary = computed(() => {
+    if (!schedule.value.enabled) return "已关闭";
+    const times = schedule.value.times || [];
+    return times.length ? `每日 ${times.join("、")}` : "未设置";
+  });
   const progress = computed(() => status.value?.progress ?? null);
   const percent = computed(() => progress.value?.percent ?? (status.value?.lastReport ? 100 : 0));
   const progressMessage = computed(() => {
@@ -78,6 +89,33 @@ export const useCollectorStore = defineStore("collector", () => {
     }
   }
 
+  async function saveSchedule(times: string[], enabled = true): Promise<boolean> {
+    try {
+      const data = await saveCollectorScheduleApi(times, enabled);
+      if (status.value) {
+        status.value = {
+          ...status.value,
+          enabled: data.enabled,
+          scheduledHour: data.scheduledHour ?? status.value.scheduledHour,
+          nextRunAt: data.nextRunAt,
+          schedule: {
+            enabled: data.enabled,
+            times: data.times,
+            scheduledHour: data.scheduledHour,
+            nextRunAt: data.nextRunAt,
+          },
+        };
+      } else {
+        await refresh(true);
+      }
+      ui.showToast(`采集时间已保存：${data.times.join("、")}`);
+      return true;
+    } catch (error) {
+      ui.showToast(`保存采集时间失败：${error instanceof Error ? error.message : String(error)}`, true);
+      return false;
+    }
+  }
+
   function selectAll(): void {
     selectedJournals.value = [...availableJournals.value];
   }
@@ -124,8 +162,8 @@ export const useCollectorStore = defineStore("collector", () => {
   }
 
   return {
-    status, running, progress, percent, progressMessage, failedSources, statusText,
+    status, running, schedule, scheduleSummary, progress, percent, progressMessage, failedSources, statusText,
     availableJournals, selectedJournals, journalGroups,
-    refresh, refreshJournals, saveJournals, selectAll, selectCore, clearJournals, trigger, stopPolling,
+    refresh, refreshJournals, saveJournals, saveSchedule, selectAll, selectCore, clearJournals, trigger, stopPolling,
   };
 });

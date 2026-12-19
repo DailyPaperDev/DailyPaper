@@ -1,4 +1,8 @@
-import type { CollectorJournalsResponse, CollectorStatus } from "../types/api";
+import type {
+  CollectorJournalsResponse,
+  CollectorScheduleResponse,
+  CollectorStatus,
+} from "../types/api";
 import { request } from "./http";
 
 export function getCollectorStatusApi(): Promise<CollectorStatus> {
@@ -20,5 +24,19 @@ export function saveCollectorJournalsApi(journals: string[]): Promise<CollectorJ
   return request<CollectorJournalsResponse>("/api/collect/journals", {
     method: "POST",
     body: JSON.stringify({ journals }),
+  });
+}
+
+export function getCollectorScheduleApi(): Promise<CollectorScheduleResponse> {
+  return request<CollectorScheduleResponse>("/api/collect/schedule");
+}
+
+export function saveCollectorScheduleApi(
+  times: string[],
+  enabled: boolean,
+): Promise<CollectorScheduleResponse> {
+  return request<CollectorScheduleResponse>("/api/collect/schedule", {
+    method: "POST",
+    body: JSON.stringify({ times, enabled }),
   });
 }

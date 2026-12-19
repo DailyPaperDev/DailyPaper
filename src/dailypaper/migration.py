@@ -12,7 +12,7 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
@@ -153,7 +153,13 @@ def migrate_db(db_from: str | Path, db_to: str | Path, *, purge_old: bool = Fals
     return result
 
 
-def migrate_pdfs(pdf_from: str | Path, pdf_to: str | Path, *, purge_old: bool = False) -> dict[str, Any]:
+def migrate_pdfs(
+    pdf_from: str | Path,
+    pdf_to: str | Path,
+    *,
+    purge_old: bool = False,
+    progress: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
     """Copy + verify + switch; conflicts, missing files or errors keep source intact."""
     source = _resolve(pdf_from)
     target = _resolve(pdf_to)
@@ -170,7 +176,7 @@ def migrate_pdfs(pdf_from: str | Path, pdf_to: str | Path, *, purge_old: bool = 
     total = 0
     try:
         staging.mkdir(parents=True, exist_ok=False)
-        for item in files:
+        for index, item in enumerate(files, start=1):
             data = item.read_bytes()
             if not data.startswith(b"%PDF-"):
                 raise MigrationError(f"源目录中存在非 PDF 文件：{item.name}")
@@ -179,6 +185,8 @@ def migrate_pdfs(pdf_from: str | Path, pdf_to: str | Path, *, purge_old: bool = 
             if hashlib.sha256(copied.read_bytes()).digest() != hashlib.sha256(data).digest():
                 raise MigrationError(f"复制校验失败：{item.name}")
             total += len(data)
+            if progress is not None:
+                progress(index, len(files), item.name)
         if target.exists():
             for item in staging.iterdir():
                 os.replace(item, target / item.name)
@@ -223,3 +231,190 @@ def run_migration(
     if preview["envOverrides"]["dbPath"] or preview["envOverrides"]["pdfDir"]:
         report["warning"] = "环境变量优先级高于配置文件；如需让新路径生效，请同步更新或取消 DAILYPAPER_DB_PATH / DAILYPAPER_PDF_DIR"
     return report
+
+def _copy_verified(source: Path, target: Path) -> None:
+    data = source.read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".copying")
+    try:
+        temporary.write_bytes(data)
+        if os.name == "posix":
+            os.chmod(temporary, 0o600)
+        if hashlib.sha256(temporary.read_bytes()).digest() != hashlib.sha256(data).digest():
+            raise MigrationError(f"复制校验失败：{source.name}")
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            _remove_file(temporary)
+
+
+def _validate_data_dir_target(raw: str, source_dir: Path) -> Path:
+    text = (raw or "").strip()
+    if not text:
+        raise MigrationError("请输入新的数据目录")
+    candidate = Path(text).expanduser()
+    if not candidate.is_absolute():
+        raise MigrationError("请填写绝对路径")
+    target = candidate.resolve()
+    if target == source_dir:
+        raise MigrationError("新数据目录与当前数据目录相同")
+    if target.is_relative_to(source_dir) or source_dir.is_relative_to(target):
+        raise MigrationError("新数据目录不能位于当前数据目录内，也不能包含当前数据目录")
+    if target.exists():
+        if not target.is_dir():
+            raise MigrationError("目标路径不是文件夹")
+        try:
+            if next(target.iterdir(), None) is not None:
+                raise MigrationError("目标目录不是空目录，请选择空文件夹")
+        except OSError as exc:
+            raise MigrationError(f"无法读取目标目录：{exc}") from exc
+    return target
+
+
+def validate_data_dir_migration(
+    source_db: str | Path,
+    source_pdf_dir: str | Path,
+    source_data_dir: str | Path,
+    data_to: str,
+) -> Path:
+    """Validate a requested data-directory migration without changing any files."""
+    if os.environ.get(paths.ENV_DB_PATH, "").strip() or os.environ.get(paths.ENV_PDF_DIR, "").strip():
+        raise MigrationError("检测到环境变量覆盖数据库/PDF 路径，请先移除 DAILYPAPER_DB_PATH / DAILYPAPER_PDF_DIR")
+    source_db_path = _resolve(source_db)
+    _resolve(source_pdf_dir)
+    source_dir = _resolve(source_data_dir)
+    if not source_db_path.is_file():
+        raise MigrationError(f"当前数据库不存在：{source_db_path}")
+    return _validate_data_dir_target(data_to, source_dir)
+
+
+def migrate_data_dir(
+    source_db: str | Path,
+    source_pdf_dir: str | Path,
+    source_data_dir: str | Path,
+    data_to: str,
+    *,
+    progress: Callable[[str, int, str], None] | None = None,
+) -> dict[str, Any]:
+    """Copy DB, PDFs and local collector config to a new empty data directory.
+
+    Everything is staged, verified and atomically installed before path
+    configuration is switched.  The old directory is kept as a rollback copy.
+    """
+    def report(stage: str, percent: int, message: str) -> None:
+        if progress is not None:
+            progress(stage, percent, message)
+
+    report("prepare", 5, "正在校验目标目录…")
+    source_db_path = _resolve(source_db)
+    source_pdf_path = _resolve(source_pdf_dir)
+    source_dir = _resolve(source_data_dir)
+    target = validate_data_dir_migration(source_db_path, source_pdf_path, source_dir, data_to)
+    staging = target.with_name(target.name + ".migrating")
+    if staging.exists():
+        raise MigrationError(f"存在上次中断的迁移暂存目录，请先清理：{staging}")
+    target_existed = target.exists()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise MigrationError(f"无法访问目标路径：{exc}") from exc
+
+    created_staging = False
+    installed = False
+    try:
+        report("prepare", 8, "正在准备迁移暂存目录…")
+        staging.mkdir(parents=True, exist_ok=False)
+        created_staging = True
+        if os.name == "posix":
+            staging.chmod(0o700)
+        report("database", 12, "正在复制并校验数据库…")
+        db_report = migrate_db(source_db_path, staging / "radar.db")
+        report("database", 42, "数据库校验完成")
+        if source_pdf_path.is_dir():
+            report("pdfs", 45, "正在检查 PDF 文件…")
+
+            def on_pdf(done: int, total_files: int, _name: str) -> None:
+                pct = 45 + int(35 * done / max(total_files, 1))
+                report("pdfs", pct, f"正在复制 PDF {done}/{total_files}…")
+
+            pdf_report = migrate_pdfs(source_pdf_path, staging / "pdfs", progress=on_pdf)
+            report("pdfs", 80, "PDF 校验完成")
+        else:
+            (staging / "pdfs").mkdir(parents=True, exist_ok=True)
+            pdf_report = {
+                "from": str(source_pdf_path),
+                "to": str(target / "pdfs"),
+                "files": 0,
+                "bytes": 0,
+                "verified": True,
+                "backupKept": True,
+            }
+            report("pdfs", 80, "没有需要复制的 PDF")
+
+        report("config", 84, "正在复制本地配置…")
+        from dailypaper.collector.config import ensure_user_config
+
+        ensure_user_config(staging)
+        copied = ["config/collector.json"]
+        source_config = source_dir / "config" / "collector.json"
+        if source_config.is_file():
+            _copy_verified(source_config, staging / "config" / "collector.json")
+        for name in ("collector-journals.json", "collector-state.json"):
+            source_file = source_dir / name
+            if source_file.is_file():
+                _copy_verified(source_file, staging / name)
+                copied.append(name)
+        paths.write_config_file(staging / "paths.json", {
+            "dataDir": str(target),
+            "dbPath": str(target / "radar.db"),
+            "pdfDir": str(target / "pdfs"),
+        })
+        report("config", 90, "本地配置复制完成")
+
+        report("switch", 93, "正在切换数据目录…")
+        if target.exists():
+            target.rmdir()
+        os.replace(staging, target)
+        created_staging = False
+        installed = True
+        try:
+            report("finalize", 96, "正在更新路径配置…")
+            paths.write_config(
+                db_to=target / "radar.db",
+                pdf_to=target / "pdfs",
+                data_dir=target,
+            )
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
+            installed = False
+            if target_existed:
+                target.mkdir(parents=True, exist_ok=True)
+            raise
+        report("finalize", 99, "正在切换运行路径…")
+        db_report["to"] = str(target / "radar.db")
+        pdf_report["to"] = str(target / "pdfs")
+        return {
+            "ok": True,
+            "changed": True,
+            "fromDataDir": str(source_dir),
+            "dataDir": str(target),
+            "dbPath": str(target / "radar.db"),
+            "pdfDir": str(target / "pdfs"),
+            "configPath": str(paths.config_path()),
+            "db": db_report,
+            "pdfs": pdf_report,
+            "copied": copied,
+            "verified": True,
+            "rollback": (
+                f"旧目录仍保留在 {source_dir}；如需回滚，将 {paths.config_path()} 中的路径改回旧值并重启服务。"
+            ),
+        }
+    except Exception as exc:
+        if created_staging and staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if installed and target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        if isinstance(exc, MigrationError):
+            raise
+        raise MigrationError(f"数据目录迁移失败，原数据未改动：{exc}") from exc
+

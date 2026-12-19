@@ -189,6 +189,49 @@ export interface PathsResponse {
   hint: string;
 }
 
+export interface DataMigrationReport {
+  ok?: boolean;
+  changed?: boolean;
+  fromDataDir: string;
+  dataDir: string;
+  dbPath: string;
+  pdfDir: string;
+  configPath: string;
+  copied: string[];
+  verified: boolean;
+  rollback: string;
+  db?: { from: string; to: string; tables: number; verified: boolean; backupKept: boolean };
+  pdfs?: { from: string; to: string; files: number; bytes: number; verified: boolean; backupKept: boolean };
+}
+
+export interface DataMigrationResponse extends PathsResponse {
+  changed: boolean;
+  report?: DataMigrationReport;
+}
+
+export interface MigrationProgress {
+  active: boolean;
+  stage: string;
+  percent: number;
+  message: string;
+  startedAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PathMigrationStartResponse {
+  ok: boolean;
+  running: boolean;
+  progress: MigrationProgress;
+}
+
+export interface PathMigrationStatusResponse {
+  ok: boolean;
+  running: boolean;
+  progress: MigrationProgress;
+  result: DataMigrationResponse | null;
+  error: string | null;
+}
+
 export interface AiProvider {
   id: string;
   name: string;
@@ -301,6 +344,17 @@ export interface CollectorReport {
   stagingPath: string;
 }
 
+export interface CollectorSchedule {
+  enabled: boolean;
+  times: string[];
+  scheduledHour?: number;
+  nextRunAt: string | null;
+}
+
+export interface CollectorScheduleResponse extends CollectorSchedule {
+  ok: boolean;
+}
+
 export interface CollectorStatus {
   ok: boolean;
   enabled: boolean;
@@ -308,6 +362,7 @@ export interface CollectorStatus {
   hasPapers: boolean;
   paperCount: number;
   scheduledHour: number;
+  schedule?: CollectorSchedule;
   lastRunAt: string | null;
   nextRunAt: string | null;
   lastReport: CollectorReport | null;

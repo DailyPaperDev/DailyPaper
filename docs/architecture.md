@@ -40,8 +40,8 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 | `collector/state.py` | Local run state, selected journals and temporary candidate report |
 | `collector/service.py` | Parallel collection orchestration and transactional paper/run/journal inserts |
 | `collector/progress.py` | Thread-safe overall/source progress snapshots |
-| `collector/scheduler.py` | Scheduled runs, manual trigger lock and progress/error state |
-| `migration.py` | Explicit SQLite/PDF migration with verification and rollback safeguards |
+| `collector/scheduler.py` | Multi-time scheduled runs (Asia/Shanghai), manual trigger lock and progress/error state |
+| `migration.py` | Explicit SQLite/PDF/data-directory migration with verification and rollback safeguards |
 | `backup.py` | Consistent SQLite snapshots, PDF archive checksums, validation and restore |
 | `cli.py` | `serve`, `collect`, `migrate`, `backup`, `backup-check`, `restore`, `status` and related commands |
 
@@ -51,7 +51,7 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 
 Collection runs Europe PMC and PubMed concurrently and fetches multi-batch PubMed details in parallel. A shared `Fetcher` serializes rate-limited request starts safely across threads, retries transient HTTP 408/425/429/5xx and network errors, and supports form-encoded POST bodies. Europe PMC splits long ISSN queries into bounded partitions (kept below edge-proxy URL limits) and fetches them concurrently; PubMed E-utilities uses form POST with a GET fallback on HTTP errors so long queries do not trigger 502/414 failures. Providers normalize and validate candidates; results are de-duplicated against database papers and local seen keys, then inserted with journal/run metadata in one transaction. Retry does not add a candidate already present by normalized DOI or title. A provider failure is reported independently and does not discard results from other sources. `CollectionProgress` records stage, percentage and per-source messages; `/api/collect/status` exposes it so the frontend can render a live progress bar.
 
-`config/collector.json` contains public defaults such as queries, journals, date window, limits and schedule. On first `serve`, it is copied to `<data-dir>/config/collector.json`; that user-local copy can be customized. Collection state and journal selections are stored under the local data directory, not in the repository.
+`config/collector.json` contains public defaults such as queries, journals, date window, limits and schedule. On first `serve`, it is copied to `<data-dir>/config/collector.json`; that user-local copy is customized by settings (`POST /api/collect/schedule`) and persists `schedule.times` as one or more `HH:MM` values in Asia/Shanghai. Legacy `schedule.hour` remains supported; at least one time is required, duplicate values are normalized, and up to 12 times are allowed. The scheduler triggers at the latest passed time slot not yet satisfied by `lastRunAt`, so multiple daily slots run once each. Collection state and journal selections are stored under the local data directory, not in the repository.
 
 Daily recommendation snapshots are created only for dates with papers. The API returns a client error for an empty date rather than creating a fake snapshot. After first collection, the recommendation page refreshes its data and generates the first snapshot.
 
@@ -59,7 +59,7 @@ Daily recommendation snapshots are created only for dates with papers. The API r
 
 `paths.resolve_db_path()` and `paths.resolve_pdf_dir()` are the shared resource-path resolvers. An explicit CLI path takes precedence for that resource, followed by its environment override, `paths.json`, then the data-directory default (`radar.db` and `pdfs/`). The data directory is selected by `--data-dir` or `DAILYPAPER_DATA_DIR`, then a `dataDir` entry in `paths.json`, defaulting to `runtime/`. The paths configuration file defaults to `<base-data-dir>/paths.json`; `DAILYPAPER_PATHS_CONFIG` can override it. The start scripts also read `runtime/paths.json` `dataDir` when `DAILYPAPER_DATA_DIR` is unset.
 
-The `GET /api/paths` response reports the data directory, effective resource paths, their sources and the configuration file. Changing a path does not move files; `dailypaper migrate` performs an explicit checked migration. The start scripts pass a common data directory to backend and frontend and keep logs/PID files there.
+The `GET /api/paths` response reports the data directory, effective resource paths, their sources and the configuration file. `POST /api/paths/migrate` accepts a new absolute path, rejects empty/relative/nested/occupied targets and active collection runs, stages and verifies a copy of the SQLite database, PDF directory and local collector configuration, then atomically switches the running service's database/PDF/configuration paths to the new directory while keeping the old directory as a rollback backup. `dailypaper migrate` remains available for CLI-driven database/PDF moves. The start scripts pass a common data directory to backend and frontend and keep logs/PID files there.
 
 ### Local backup and restore
 
@@ -119,7 +119,8 @@ Pages compose UI and own page-level lifecycle. Reusable behavior belongs in stor
 | POST | `/api/feedback`, `/api/feedback/bulk`, `/api/feedback/reset` | Rating operations |
 | POST | `/api/favorites`, `/api/favorites/note`, `/api/favorites/pdf` | Favorite/note/PDF lookup operations |
 | GET | `/api/paths` | Effective data/database/PDF paths |
-| GET/POST | `/api/collect/status`, `/api/collect/run`, `/api/collect/journals` | Collector status/progress, trigger and grouped journal selection |
+| GET/POST | `/api/collect/status`, `/api/collect/run`, `/api/collect/journals`, `/api/collect/schedule` | Collector status/progress, trigger, grouped journal selection and multiple schedule times |
+| POST/GET | `/api/paths/migrate`, `/api/paths/migrate/status` | Start validated background data-directory migration and poll live progress/result |
 | GET/POST/PATCH/DELETE | `/api/ai/providers` and provider subroutes | Private provider configuration and connection tests |
 | POST | `/api/translate` | Explicit on-demand abstract translation |
 | GET/POST | `/api/pdf/settings` | PDF auto-download configuration |
