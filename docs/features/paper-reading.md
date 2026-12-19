@@ -33,25 +33,33 @@
 ### 后端
 
 - `POST /api/interpret` 接受 `paperId` 与 `field`（`method` 或 `contribution`）；其他字段返回 400。
-- 通过论文加字段的 `asyncio.Lock` 防止重复并发生成；`store.get_insight_source` 只提供标题、摘要与必要缓存元数据。
+- 通过论文加字段的 `asyncio.Lock` 防止重复并发生成；`store.get_insight_source` 只提供标题、已有生成内容与缓存元数据。
 - 若 `Paper.method` / `Paper.contribution` 已有正文，直接返回缓存（`cached: true`），不覆盖已有内容、不调用模型。
-- 若无摘要返回 400；未配置活动 provider/API Key 返回 400；未知论文返回 404。
-- 提示词（`INSIGHT_INSTRUCTIONS`）分别约束：
+- 未配置活动 provider/API Key 返回 400；未知论文返回 404。
+- 需要生成时必须先通过 `fulltext.load_full_text` 取得论文全文（在 `asyncio.to_thread` 中执行，不阻塞事件循环）：
+  - 优先读取已下载的本地 PDF，并用 guttersnipe 的 Python API（`guttersnipe.parse(..., plain=False, write_files=True, include_blocks=False, image_summary=False, workers=1)`）解析为带结构与图片引用的 Markdown；进程强制 `PDF_NO_LLM=1`，PDF 解析阶段不使用视觉 LLM，也不外发论文内容。
+  - 解析产物持久化到 `<dataDir>/fulltext-cache/<paperId sha1 前 24 位>/`：`<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（schema 版本、guttersnipe 版本、PDF 大小与 `mtime_ns`、Markdown 文件名/字符数、图片相对路径清单）；Markdown 内的图片引用保持相对路径。
+  - `load_pdf_markdown` 命中有效缓存时直接读取 Markdown（不重复解析、不重写文件）；PDF 大小/修改时间变化、guttersnipe 版本或缓存 schema 变化、Markdown 缺失/过短或清单中的图片缺失/为空时重新解析。构建在缓存父目录的 staging 目录中完成，成功后原子替换目标目录；解析异常、`failures > 0` 或正文过短时不发布缓存。
+  - 否则读取已缓存的开放获取 PDF 链接，或在需要时通过 OpenAlex/Unpaywall 查询并用 `pdfstore.ensure_download` 下载开放获取 PDF（成功后同步本地 PDF 状态）后走同一解析/缓存流程；PDF 来源失败或提取不到正文时，再尝试 Europe PMC 按 DOI 查询并读取 JATS `fullTextXML` 的 `<body>` 正文（该路径不写入本地 PDF Markdown 缓存）。
+  - 所有来源都拿不到可用正文（下载失败、扫描版/空文本、解析失败等）时返回 400 安全错误，提示「无法获取论文全文，暂时无法生成方法与贡献解读」，不调用模型、不写入 AI 缓存，也不得回退到摘要生成。
+- 成功后向 `generate_insight` 只传标题与全文。提示词分别约束：
   - **方法**：使用 3–6 个要点说明算法、模型/工具、数据集、实验设计或分析流程；不写结论与意义。
-  - **贡献**：使用 2–5 个要点说明主要结论、关键发现、支持证据与意义；不展开方法细节。
-  - 两者均要求仅依据标题和摘要、不推测摘要未说明的细节、专业术语保留英文原词（必要时括号简注中文）、不要硬译/猜测/自问自答/输出思考过程，每个要点单独一行以 `- ` 开头。
-- 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。
+  - **贡献**：使用 2–5 个要点说明主要结论、关键发现、支持结论的证据与意义；不展开方法细节。
+  - 两者均要求仅依据论文全文、不推测原文未说明的细节、专业术语保留英文原词（必要时括号简注中文）、不要硬译/猜测/自问自答/输出思考过程，每个要点单独一行以 `- ` 开头。
+- 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。成功响应包含可选 `localPdf`（全文流程触发的本地 PDF 结果，供前端立即更新）和 `source`（`local_pdf` / `open_access_pdf` / `europepmc_xml`）。
+- 全文超出模型上下文长度时归类为安全错误，不会误报为模型名称问题；provider 原始错误细节不外泄。
 - AI 生成的方法/贡献文本只作展示：`recommend.py` 对带生成时间戳的字段跳过特征提取与关键词匹配，生成过程不得改变推荐分数、特征数、提示或每日推荐快照顺序。
 - 当前页论文响应（`/api/archive`、`/api/recommendations`、`/api/favorites/page`）暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）；`GET /api/data` 仅返回轻量 bootstrap。
 
 ### 前端
 
 - `stores/reading.ts` 维护 `generatingInsights`、`pendingInsight`：
-  - 没有摘要时提示无法生成。
+  - 摘要不再是生成门槛；点击后直接请求，是否能生成由后端全文结果决定。
   - 未配置 AI 时提示并跳转设置页，保存 provider 后 `stores/settings.ts` 恢复 `pendingInsight` 并自动返回继续生成对应字段。
-  - 成功后直接更新 `content` 中对应论文的 `method` / `contribution`、生成时间戳与模型，原地显示，不重排卡片。
-  - 失败用现有 toast 显示安全错误。
+  - 成功后直接更新 `content` 中对应论文的 `method` / `contribution`、生成时间戳与模型；若响应带 `localPdf` 则同步本地 PDF 状态，原地显示，不重排卡片。
+  - 全文获取失败用现有 toast 显示后端「无法获取论文全文」等安全错误；其他失败同样显示安全错误。
 - `domain/insights.ts` 将 AI 输出的 `- `、编号或列表行整理为要点数组；`PaperCard.vue` 用 `<ul class="insight-points">` 渲染，保留长列表“显示全部/收起”，并显示“AI 生成 · 仅供参考”标记。
+- `PaperCard.vue` 的 AI 提示文案为「根据论文全文生成，仅供参考」。
 - 旧标签页同步：轻量 bootstrap 的 `signature` 包含 `aiConfigured`（以及评分/收藏/档案/偏好/每日快照等摘要变更），设置页保存 provider 也会同步 `content.setAiConfigured`，使已打开的页面在轮询或窗口聚焦时能感知其他标签页完成的 AI 配置；AI 配置变化后当前页按需加载数据，不再拉取全量状态。
 
 ## 补充材料链接
@@ -76,7 +84,7 @@
 
 ## 本地 PDF 查看器
 
-- PDF 查找/下载：`pdf.py` 负责开放获取查询与安全 URL 校验；`pdfstore.py` 负责本地 PDF 文件名安全校验、下载验证（PDF 文件头）、元数据与按需内容读取。
+- PDF 查找/下载：`pdf.py` 负责开放获取查询与安全 URL 校验；`pdfstore.py` 负责本地 PDF 文件名安全校验、下载验证（PDF 文件头）、元数据与按需内容读取。本地下载没有固定文件大小上限（删除原 30MB 限制），自动下载与手动下载共用同一链路；仍保留安全 URL、重定向次数、超时、Content-Type 与 `%PDF-` 文件头校验及临时文件原子替换。全文解读的 PDF 解析依赖 guttersnipe Python API（Windows 等平台由 `pypdfium2` 提供 PDFium）。
 - `POST /api/favorites/pdf` 查找开放获取 PDF，若 `AppSetting` 开启自动下载则尽力下载本地文件，下载失败不使查询本身失败。
 - `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF。
 - 查看器是 `App.vue` 中的覆盖层（由 `ui.pdfViewerId` 控制），不新增路由、不改变页签；关闭后回到原列表，不因下载或打开 PDF 而重排或跳动。无本地 PDF 时仍回退到开放获取链接。
@@ -101,8 +109,8 @@
 ## 相关测试与验证
 
 - `tests/test_unified_paper_card.py`：schema/初始化、翻译缓存与按需调用。
-- `tests/test_paper_insights.py`：AI 解读生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
-- `tests/test_pdf_download.py`：安全 URL/文件名/重定向、PDF 下载与本地状态、瘦身 PDF 响应。
+- `tests/test_paper_insights.py`：全文来源选择、guttersnipe Markdown/图片缓存及其命中与失效、解析失败不落缓存、JATS 文本提取、全文不可得时拒绝生成且不调用模型、生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
+- `tests/test_pdf_download.py`：安全 URL/文件名/重定向、超过原 30MB 的 PDF 下载、本地状态与瘦身 PDF 响应。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_page_data.py`：页面级收藏/归档/翻译相关响应裁剪、分页与导出。
-- 浏览器回归：统一卡片占位与展开、翻译/解读按钮与错误、补充材料链接位置、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。
+- 浏览器回归：统一卡片占位与展开、翻译/全文解读按钮与错误提示、补充材料链接位置、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。

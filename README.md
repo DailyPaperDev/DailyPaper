@@ -19,8 +19,8 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
 - Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
 - Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
-- Favorites, notes, PDF lookup/download/viewing, and Markdown export.
-- On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers; insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
+- Favorites, notes, PDF lookup/download/viewing (no fixed PDF file-size cap), and Markdown export.
+- On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers. Methods and contributions are summarized from the full article (local PDF, open-access PDF, or Europe PMC full-text XML); if no full text can be obtained, generation is refused with a clear message instead of falling back to the abstract. PDF parsing uses the guttersnipe Python API in local-only mode: Markdown and extracted images are cached under the data directory. Insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
 - A 「补充材料」 entry under each paper's DOI: a verified direct supplementary-material URL when available, otherwise the publisher's DOI landing page.
 - Scheduled and manually triggered literature collection, with parallel source/batch fetching, live progress and per-source errors.
 - Resilient public-source requests: Europe PMC long queries are partitioned by journal ISSN groups, PubMed uses form POST with GET fallback, and transient 408/429/5xx failures are retried.
@@ -75,6 +75,7 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 | --- | --- |
 | `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings and PDF metadata |
 | `pdfs/` | Downloaded open-access PDFs |
+| `fulltext-cache/` | Reusable guttersnipe parse cache: per-paper Markdown, extracted PNG images and metadata (`meta.json`) |
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
 | `collector-state.json` | Collection history and de-duplication state |
 | `collector-journals.json` | The selected journal filter |
@@ -128,6 +129,7 @@ src/dailypaper/
   paths.py              Shared data-directory and resource-path resolution
   migration.py          Explicit database/PDF migration
   store.py              State, recommendation snapshots and reader operations
+  fulltext.py           Full-article retrieval and cached guttersnipe Markdown/image parsing for AI insights
   page_data.py          Page-scoped API payloads: bootstrap, archive/recommendations/favorites pages and compact preferences
   collector/            Public-source providers, normalization, progress and DB ingestion
   cli.py                Command-line entry point

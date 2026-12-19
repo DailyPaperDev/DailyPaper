@@ -34,7 +34,8 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 | 路径 | 用途 |
 | --- | --- |
 | `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置与 PDF 元数据 |
-| `pdfs/` | 下载的开放获取 PDF |
+| `pdfs/` | 下载的开放获取 PDF（也作为 AI 方法/贡献解读的本地全文来源） |
+| `fulltext-cache/` | guttersnipe PDF 解析缓存：每篇论文目录含 `<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（PDF 指纹、解析器版本、图片清单；可重建，不写入数据库） |
 | `config/collector.json` | 首次启动从 `config/collector.json` 复制的本地可编辑采集默认配置 |
 | `collector-state.json` | 采集历史与去重状态 |
 | `collector-journals.json` | 已选期刊过滤范围 |
