@@ -1,7 +1,9 @@
 import { defineStore } from "pinia";
 import { nextTick, reactive, ref } from "vue";
 import { router } from "../router";
+import { generateInsightApi } from "../services/insights";
 import { translatePaperApi } from "../services/translation";
+import type { InsightField } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
 
@@ -16,7 +18,9 @@ export const useReadingStore = defineStore("reading", () => {
   const expandedFields = reactive(new Set<string>());
   const chineseFields = reactive(new Set<string>());
   const translatingIds = reactive(new Set<string>());
+  const generatingInsights = reactive(new Set<string>());
   const pendingTranslationPaperId = ref<string | null>(null);
+  const pendingInsight = ref<{ paperId: string; field: InsightField } | null>(null);
 
   function fieldKey(paperId: string, field: CardField): string {
     return `${paperId}::${field}`;
@@ -88,11 +92,58 @@ export const useReadingStore = defineStore("reading", () => {
     }
   }
 
+  function isGeneratingInsight(paperId: string, field: InsightField): boolean {
+    return generatingInsights.has(fieldKey(paperId, field));
+  }
+
+  async function generateInsight(paperId: string, field: InsightField): Promise<void> {
+    const paper = content.paperById(paperId);
+    if (!paper) return;
+    if ((paper[field] || "").trim()) return;
+    const key = fieldKey(paperId, field);
+    if (generatingInsights.has(key)) return;
+    if (!paper.abstract?.trim()) {
+      ui.showToast("这篇论文暂无公开摘要，无法生成方法/贡献解读", true);
+      return;
+    }
+    if (!content.data?.aiConfigured) {
+      pendingInsight.value = { paperId, field };
+      ui.showToast("请先配置 API Key");
+      await router.push({ name: "settings" });
+      await nextTick();
+      document.getElementById("ai-settings-form")?.scrollIntoView({ block: "center" });
+      return;
+    }
+    generatingInsights.add(key);
+    try {
+      const result = await generateInsightApi(paperId, field);
+      if (!result.text?.trim()) throw new Error("没有返回解读内容");
+      const fresh = content.paperById(paperId);
+      if (fresh) {
+        if (field === "method") {
+          fresh.method = result.text;
+          fresh.methodGeneratedAt = result.generatedAt || new Date().toISOString();
+        } else {
+          fresh.contribution = result.text;
+          fresh.contributionGeneratedAt = result.generatedAt || new Date().toISOString();
+        }
+        if (result.model) fresh.insightModel = result.model;
+      }
+      ui.showToast(field === "method" ? "方法解读已生成" : "贡献解读已生成");
+    } catch (error) {
+      ui.showToast(`生成失败：${error instanceof Error ? error.message : String(error)}`, true);
+    } finally {
+      generatingInsights.delete(key);
+    }
+  }
+
   return {
     expandedFields,
     chineseFields,
     translatingIds,
+    generatingInsights,
     pendingTranslationPaperId,
+    pendingInsight,
     fieldKey,
     isExpanded,
     toggleField,
@@ -100,5 +151,7 @@ export const useReadingStore = defineStore("reading", () => {
     isLong,
     showChinese,
     translateAbstract,
+    isGeneratingInsight,
+    generateInsight,
   };
 });

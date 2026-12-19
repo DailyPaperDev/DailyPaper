@@ -16,7 +16,8 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Daily recommendation snapshots and date-based archives.
 - Rating-driven recommendations; score changes do not reorder the visible list.
 - Favorites, notes, PDF lookup/download/viewing, and Markdown export.
-- On-demand abstract translation through configurable AI providers; AI is optional.
+- On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers; insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
+- A 「补充材料」 entry under each paper's DOI: a verified direct supplementary-material URL when available, otherwise the publisher's DOI landing page.
 - Scheduled and manually triggered literature collection, with parallel source/batch fetching, live progress and per-source errors.
 - Resilient public-source requests: Europe PMC long queries are partitioned by journal ISSN groups, PubMed uses form POST with GET fallback, and transient 408/429/5xx failures are retried.
 - First-run onboarding for data directory, journal selection and optional AI provider/API key.
@@ -68,7 +69,7 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 
 | Path | Purpose |
 | --- | --- |
-| `radar.db` | Papers, ratings, favorites, notes, translations, provider settings and PDF metadata |
+| `radar.db` | Papers, ratings, favorites, notes, translations, AI insight metadata, provider settings and PDF metadata |
 | `pdfs/` | Downloaded open-access PDFs |
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
 | `collector-state.json` | Collection history and de-duplication state |

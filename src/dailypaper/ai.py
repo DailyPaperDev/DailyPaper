@@ -109,3 +109,71 @@ async def translate_abstract(text: str, provider: dict[str, Any]) -> str:
     finally:
         if client is not None:
             await client.close()
+
+
+INSIGHT_INSTRUCTIONS: dict[str, str] = {
+    "method": (
+        "你是严谨的基因组学与计算生物学论文解读助手。"
+        "请仅依据用户提供的论文标题和摘要，用简体中文总结该研究的「方法」。"
+        "用 3–6 个要点说明：使用了哪些算法、模型或工具，采用了哪些数据集，以及实验设计或分析流程。"
+        "每个要点单独一行，以「- 」开头；不要输出标题、序号或其他说明，只输出要点列表。"
+        "只写摘要能够直接支持的信息；摘要没有说明的细节不要推测或补全，必要时写「摘要未说明」。"
+        "基因、蛋白、软件、算法、数据集、方法名等专业术语保留英文原词，必要时在括号中简注中文；"
+        "不要硬译、猜测或自问自答；"
+        "只输出最终正文，不要包含思考过程或自我纠正。"
+        "不要写研究结论或意义，不要使用其他 Markdown 格式。"
+    ),
+    "contribution": (
+        "你是严谨的基因组学与计算生物学论文解读助手。"
+        "请仅依据用户提供的论文标题和摘要，用简体中文总结该研究的「贡献」。"
+        "用 2–5 个要点说明：主要结论、关键发现、支持结论的结果证据，以及这项工作的重要意义。"
+        "每个要点单独一行，以「- 」开头；不要输出标题、序号或其他说明，只输出要点列表。"
+        "只写摘要能够直接支持的信息；摘要没有说明的内容不要推测或编造，必要时写「摘要未说明」。"
+        "基因、蛋白、软件、算法、数据集、方法名等专业术语保留英文原词，必要时在括号中简注中文；"
+        "不要硬译、猜测或自问自答；"
+        "只输出最终正文，不要包含思考过程或自我纠正。"
+        "不要展开方法细节，不要使用其他 Markdown 格式。"
+    ),
+}
+INSIGHT_LABELS = {"method": "方法", "contribution": "贡献"}
+
+
+async def generate_insight(paper: dict[str, Any], field: str, provider: dict[str, Any]) -> str:
+    """Generate one Chinese methods/contribution insight from the paper's title and abstract."""
+    instructions = INSIGHT_INSTRUCTIONS.get(field)
+    if instructions is None:
+        raise TranslationError("input", "不支持的解读字段")
+    title = str(paper.get("title") or "").strip()
+    source = str(paper.get("abstract") or "").strip()
+    if not source:
+        raise TranslationError("input", "这篇论文没有摘要，无法生成方法与贡献解读")
+    if not provider.get("apiKey"):
+        raise TranslationError("key", "请先在“设置”中配置 API Key")
+    if not provider.get("baseUrl") or not provider.get("model"):
+        raise TranslationError("config", "请先配置 Base URL 与模型")
+
+    model, client = _model_for(provider)
+    try:
+        agent = Agent(
+            model,
+            output_type=str,
+            instructions=instructions,
+            model_settings=ModelSettings(temperature=0.1),
+            retries=1,
+        )
+        prompt = (
+            f"论文标题：{title}\n\n论文摘要：\n{source}\n\n"
+            f"请按要求只输出对「{INSIGHT_LABELS[field]}」的要点列表。"
+        )
+        result = await agent.run(prompt)
+        output = str(result.output or "").strip()
+        if not output:
+            raise TranslationError("empty", "模型返回了空内容")
+        return output
+    except TranslationError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - classify and hide provider details
+        raise _classify(exc) from None
+    finally:
+        if client is not None:
+            await client.close()
