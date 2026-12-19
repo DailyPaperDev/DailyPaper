@@ -1,7 +1,7 @@
 ---
 id: DP-013
 title: 多人协作防冲突与 PR 流程规范
-status: in_progress
+status: done
 priority: P1
 area: docs/process
 created: 2026-12-19
@@ -28,8 +28,15 @@ claimed_at: 2026-12-19
 
 ## 验收标准
 
-- [ ] `AGENTS.md` 第 5 节明确“分支 + Draft PR 先行”的认领成功标志与命令。
-- [ ] 明确小步提交拆分原则、提交信息格式、频繁推送与禁止强制推送规则。
-- [ ] 明确共享文件/共享文档/数据库与 API 的防冲突约束，以及跨 PR 遇冲突时的处理顺序。
-- [ ] 明确完成、Ready、PR 自动合并、任务放弃/暂停和本地 `main` 同步流程。
-- [ ] 本次规范更新自身通过 Draft PR → Ready → PR 合并流程合入 `main`。
+- [x] `AGENTS.md` 第 5 节明确“分支 + Draft PR 先行”的认领成功标志与命令。
+- [x] 明确小步提交拆分原则、提交信息格式、频繁推送与禁止强制推送规则。
+- [x] 明确共享文件/共享文档/数据库与 API 的防冲突约束，以及跨 PR 遇冲突时的处理顺序。
+- [x] 明确完成、Ready、PR 自动合并、任务放弃/暂停和本地 `main` 同步流程。
+- [x] 本次规范更新自身通过 Draft PR → Ready → PR 合并流程合入 `main`。
+
+## 实现与验证记录
+
+- 更新 `AGENTS.md` 第 5 节：分支与 Draft PR 先行认领、已发布分支禁止 rebase/force-push、合入 `origin/main` 同步、小步提交与增量推送、共享热点文件最小增量规则、冲突解决责任、Ready 与仅 PR 自动合并流程、任务放弃/暂停清理规则。
+- 更新 `.agent/tasks/README.md` 约定，明确 Draft PR 认领标志与禁止直接推送 `main`。
+- 本次更新自身按新规则执行：任务分支 -> 认领提交 -> Draft PR #7 -> 小步 docs 提交 -> 状态 done -> Ready PR -> PR 合并。
+- 纯文档流程更新，无代码改动；已执行 `git diff --check` 与 Markdown/命令检查。
