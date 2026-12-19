@@ -29,15 +29,17 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 | `paths.py` | Data directory, database/PDF path resolution and local path configuration |
 | `db.py` | ORM schema, engine/session lifecycle and first-run schema/default metadata initialization |
 | `store.py` | API state, daily recommendation snapshots, ratings, favorites and settings |
+| `onboarding.py` | First-run setup status, safe empty data-directory switch and completion marker |
 | `recommend.py` | Typed recommendation scoring and collection hints |
 | `api.py` | FastAPI routes, validation, exception handling and collector lifecycle |
 | `ai.py`, `aiproviders.py` | On-demand translation and local provider CRUD; API keys remain in SQLite |
 | `pdf.py`, `pdfstore.py` | Open-access lookup, validated PDF download, local file metadata and serving |
 | `collector/config.py` | Bundled collection defaults and first-run local copy |
 | `collector/normalize.py` | DOI/title/date normalization and stable deduplication keys |
-| `collector/providers.py` | Europe PMC and PubMed public-source adapters |
+| `collector/providers.py` | Europe PMC (bounded partitioned queries) and PubMed (form POST/GET fallback) adapters |
 | `collector/state.py` | Local run state, selected journals and temporary candidate report |
-| `collector/service.py` | Collection orchestration and transactional paper/run/journal inserts |
+| `collector/service.py` | Parallel collection orchestration and transactional paper/run/journal inserts |
+| `collector/progress.py` | Thread-safe overall/source progress snapshots |
 | `collector/scheduler.py` | Scheduled runs, manual trigger lock and progress/error state |
 | `migration.py` | Explicit SQLite/PDF migration with verification and rollback safeguards |
 | `backup.py` | Consistent SQLite snapshots, PDF archive checksums, validation and restore |
@@ -45,7 +47,9 @@ Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
 
 ### First-run database and collection
 
-`dailypaper serve` initializes all ORM tables and inserts default application metadata if absent. Existing records are left intact. The UI can request collection immediately without an AI provider. Collection normalizes and validates each candidate, de-duplicates against database papers and local seen keys, then inserts papers and corresponding journal/run metadata in one transaction. Retry does not add a candidate already present by normalized DOI or title. A provider failure is reported independently and does not discard results from other sources.
+`dailypaper serve` initializes all ORM tables and inserts default application metadata if absent. Existing records are left intact. The UI can request collection immediately without an AI provider. Fresh installations see an onboarding flow that covers the data directory, journals and optional AI provider/key; completion is stored in the local database `meta` table. Empty installations may switch to a new data directory from onboarding (`POST /api/setup/data-dir`), which initializes an empty target and updates `paths.json`; installations with papers or reader data are refused and must use `dailypaper migrate`.
+
+Collection runs Europe PMC and PubMed concurrently and fetches multi-batch PubMed details in parallel. A shared `Fetcher` serializes rate-limited request starts safely across threads, retries transient HTTP 408/425/429/5xx and network errors, and supports form-encoded POST bodies. Europe PMC splits long ISSN queries into bounded partitions (kept below edge-proxy URL limits) and fetches them concurrently; PubMed E-utilities uses form POST with a GET fallback on HTTP errors so long queries do not trigger 502/414 failures. Providers normalize and validate candidates; results are de-duplicated against database papers and local seen keys, then inserted with journal/run metadata in one transaction. Retry does not add a candidate already present by normalized DOI or title. A provider failure is reported independently and does not discard results from other sources. `CollectionProgress` records stage, percentage and per-source messages; `/api/collect/status` exposes it so the frontend can render a live progress bar.
 
 `config/collector.json` contains public defaults such as queries, journals, date window, limits and schedule. On first `serve`, it is copied to `<data-dir>/config/collector.json`; that user-local copy can be customized. Collection state and journal selections are stored under the local data directory, not in the repository.
 
@@ -53,7 +57,7 @@ Daily recommendation snapshots are created only for dates with papers. The API r
 
 ### Path resolution and data directory
 
-`paths.resolve_db_path()` and `paths.resolve_pdf_dir()` are the shared resource-path resolvers. An explicit CLI path takes precedence for that resource, followed by its environment override, `paths.json`, then the data-directory default (`radar.db` and `pdfs/`). The data directory is selected by `--data-dir` or `DAILYPAPER_DATA_DIR`, defaulting to `runtime/`. The paths configuration file defaults to `<data-dir>/paths.json`; `DAILYPAPER_PATHS_CONFIG` can override it.
+`paths.resolve_db_path()` and `paths.resolve_pdf_dir()` are the shared resource-path resolvers. An explicit CLI path takes precedence for that resource, followed by its environment override, `paths.json`, then the data-directory default (`radar.db` and `pdfs/`). The data directory is selected by `--data-dir` or `DAILYPAPER_DATA_DIR`, then a `dataDir` entry in `paths.json`, defaulting to `runtime/`. The paths configuration file defaults to `<base-data-dir>/paths.json`; `DAILYPAPER_PATHS_CONFIG` can override it. The start scripts also read `runtime/paths.json` `dataDir` when `DAILYPAPER_DATA_DIR` is unset.
 
 The `GET /api/paths` response reports the data directory, effective resource paths, their sources and the configuration file. Changing a path does not move files; `dailypaper migrate` performs an explicit checked migration. The start scripts pass a common data directory to backend and frontend and keep logs/PID files there.
 
@@ -93,12 +97,12 @@ The recommendation model is pure typed logic. Its score is an interest ranking, 
 
 | Path | Responsibility |
 | --- | --- |
-| `frontend/src/App.vue` | Application initialization, tabs, route view and PDF overlay |
-| `frontend/src/pages/` | Recommendation, favorites, archive, preferences and settings pages |
+| `frontend/src/App.vue` | Application initialization, first-run gate, tabs, global collection progress, route view and PDF overlay |
+| `frontend/src/pages/` | Onboarding (app-level), recommendation, favorites, archive, preferences and compact settings pages |
 | `frontend/src/components/` | Shared layout, unified paper card, favorite tools, PDF viewer and archive controls |
-| `frontend/src/stores/` | Pinia state and cross-page operations |
-| `frontend/src/services/` | HTTP API functions |
-| `frontend/src/domain/` | Pure sorting, formatting, signatures and prompt logic |
+| `frontend/src/stores/` | Pinia state and cross-page operations, including onboarding and collector progress |
+| `frontend/src/services/` | HTTP API functions, including `/api/setup/*` |
+| `frontend/src/domain/` | Pure sorting, formatting, signatures, prompt and provider preset logic |
 | `frontend/src/router/index.ts` | `/recommend`, `/favorites`, `/daily/:date?`, `/preferences`, `/settings` and legacy-date redirect |
 | `frontend/src/styles.css` | Sole source for the established visual design |
 
@@ -109,12 +113,13 @@ Pages compose UI and own page-level lifecycle. Reusable behavior belongs in stor
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Health and database summary |
+| GET/POST | `/api/setup/status`, `/api/setup/data-dir`, `/api/setup/complete` | First-run status, empty data-directory switch and onboarding completion |
 | GET | `/api/data` | Papers, reader state, recommendations and local PDF metadata |
 | POST | `/api/daily-recommendations/ensure` | Create/retrieve a date snapshot |
 | POST | `/api/feedback`, `/api/feedback/bulk`, `/api/feedback/reset` | Rating operations |
 | POST | `/api/favorites`, `/api/favorites/note`, `/api/favorites/pdf` | Favorite/note/PDF lookup operations |
 | GET | `/api/paths` | Effective data/database/PDF paths |
-| GET/POST | `/api/collect/status`, `/api/collect/run`, `/api/collect/journals` | Collector status, trigger and journal selection |
+| GET/POST | `/api/collect/status`, `/api/collect/run`, `/api/collect/journals` | Collector status/progress, trigger and grouped journal selection |
 | GET/POST/PATCH/DELETE | `/api/ai/providers` and provider subroutes | Private provider configuration and connection tests |
 | POST | `/api/translate` | Explicit on-demand abstract translation |
 | GET/POST | `/api/pdf/settings` | PDF auto-download configuration |

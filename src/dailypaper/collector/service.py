@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from dailypaper.collector.config import CollectorConfig, load_config
 from dailypaper.collector.http import Fetcher
 from dailypaper.collector.models import CollectedPaper, ProviderReport, RunReport, utc_now
 from dailypaper.collector.normalize import dedup_keys
+from dailypaper.collector.progress import CollectionProgress
 from dailypaper.collector.providers import BaseProvider, build_providers
 from dailypaper.collector.state import load_state, merge_seen_keys, save_state, write_staging
 from dailypaper.db import Journal, Meta, Paper as PaperRow, Run, open_session
@@ -68,18 +70,40 @@ def _collect_from_providers(
     until: str,
     limit: int,
     collected_date: str,
+    progress: CollectionProgress | None = None,
 ) -> list[ProviderReport]:
-    """Run each provider independently; one failure never aborts the others."""
-    reports: list[ProviderReport] = []
-    for provider in providers:
+    """Run providers in parallel; one failure never aborts the others."""
+    if not providers:
+        return []
+    if progress is not None:
+        progress.set_sources([provider.name for provider in providers])
+        progress.set_stage("collecting", "正在并行检索公开来源…")
+
+    def run(provider: BaseProvider) -> ProviderReport:
         try:
-            reports.append(provider.collect(
-                since=since, until=until, limit=limit, collected_date=collected_date,
-            ))
+            return provider.collect(
+                since=since,
+                until=until,
+                limit=limit,
+                collected_date=collected_date,
+                progress=progress,
+            )
         except Exception as exc:  # noqa: BLE001 - isolation is the point
-            failed = ProviderReport(source=provider.name, error=f"{type(exc).__name__}: {exc}")
-            reports.append(failed)
-    return reports
+            return ProviderReport(source=provider.name, error=f"{type(exc).__name__}: {exc}")
+
+    reports_by_source: dict[str, ProviderReport] = {}
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=len(providers),
+        thread_name_prefix="collector-provider",
+    ) as pool:
+        futures = {pool.submit(run, provider): provider for provider in providers}
+        for future in concurrent.futures.as_completed(futures):
+            provider = futures[future]
+            report = future.result()
+            reports_by_source[provider.name] = report
+            if progress is not None:
+                progress.finish_source(provider.name, report)
+    return [reports_by_source[provider.name] for provider in providers]
 
 
 def collect(
@@ -98,6 +122,7 @@ def collect(
     staging_path: str | Path | None = None,
     sleep: Callable[[float], None] | None = None,
     journals: list[str] | None = None,
+    progress: CollectionProgress | None = None,
 ) -> RunReport:
     """Run collection and optionally insert validated candidates into SQLite."""
 
@@ -135,10 +160,14 @@ def collect(
     if not selected:
         raise ValueError("没有启用的采集来源，请检查 config/collector.json")
 
+    tracker = progress or CollectionProgress()
     reports = _collect_from_providers(
         selected,
         since=start_date, until=end_date, limit=per_source_limit, collected_date=collected,
+        progress=tracker,
     )
+    if progress is not None:
+        progress.set_stage("deduplicating", "正在去重并核对已有论文…", percent=90)
     raw_hits = sum(report.raw_hits for report in reports)
     all_candidates = [paper for report in reports for paper in report.candidates]
 
@@ -176,6 +205,8 @@ def collect(
     report.staging_path = str(staging)
 
     if apply:
+        if progress is not None:
+            progress.set_stage("saving", "正在写入本地论文库…", percent=96)
         report.applied = _apply_candidates_to_database(db_path, new_papers, config, report)
         applied_keys: list[str] = []
         for paper in new_papers:
@@ -186,6 +217,8 @@ def collect(
     state["runs"] = ([report.as_dict()] + state.get("runs", []))[:20]
     state["lastError"] = None
     save_state(state, state_path)
+    if progress is not None:
+        progress.complete(f"采集完成：新增 {len(new_papers)} 篇候选" + ("，已入池" if apply else "（预览）"))
     return report
 
 

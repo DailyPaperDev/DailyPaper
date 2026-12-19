@@ -17,7 +17,10 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Rating-driven recommendations; score changes do not reorder the visible list.
 - Favorites, notes, PDF lookup/download/viewing, and Markdown export.
 - On-demand abstract translation through configurable AI providers; AI is optional.
-- Scheduled and manually triggered literature collection, with progress and per-source errors.
+- Scheduled and manually triggered literature collection, with parallel source/batch fetching, live progress and per-source errors.
+- Resilient public-source requests: Europe PMC long queries are partitioned by journal ISSN groups, PubMed uses form POST with GET fallback, and transient 408/429/5xx failures are retried.
+- First-run onboarding for data directory, journal selection and optional AI provider/API key.
+- Compact user-focused settings; AI provider forms expand only when needed.
 - Local ZIP backup and verified restore for the SQLite database and downloaded PDFs.
 
 ## Quick start
@@ -37,7 +40,7 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173/`. The first backend launch creates the data directory, database schema, and default application metadata. Open **每日推荐** and choose **开始采集论文** to add the first papers; no AI key or preloaded files are needed.
+Open `http://127.0.0.1:5173/`. The first backend launch creates the data directory, database schema, and default application metadata. A fresh installation opens a short onboarding flow: choose the local data directory, select journals, optionally configure an AI provider/key, then collect the first papers. No AI key or preloaded files are required; collection can also be started from **每日推荐**.
 
 ### Start scripts
 
@@ -68,10 +71,10 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
 | `collector-state.json` | Collection history and de-duplication state |
 | `collector-journals.json` | The selected journal filter |
-| `paths.json` | Optional database/PDF path overrides written by the explicit migration command |
+| `paths.json` | Optional data-directory/database/PDF path configuration written by onboarding or explicit migration |
 | `logs/` | Start-script logs |
 
-`DAILYPAPER_DB_PATH` and `DAILYPAPER_PDF_DIR` can override individual locations. `DAILYPAPER_PATHS_CONFIG` selects a different path configuration file. A custom collector configuration can be selected with `DAILYPAPER_COLLECTOR_CONFIG`. Path changes do not move existing data; use `dailypaper migrate` for explicit, verified migration.
+`DAILYPAPER_DB_PATH` and `DAILYPAPER_PDF_DIR` can override individual locations. `DAILYPAPER_PATHS_CONFIG` selects a different path configuration file. A custom collector configuration can be selected with `DAILYPAPER_COLLECTOR_CONFIG`. During first-run onboarding, an empty installation can select another data directory; existing papers or reader data are never moved implicitly and must use `dailypaper migrate`. The start scripts honor a saved `dataDir` in `runtime/paths.json` when `DAILYPAPER_DATA_DIR` is not explicitly set.
 
 | Variable | Purpose |
 | --- | --- |
@@ -113,18 +116,19 @@ Collection supports `--source pubmed|europepmc`, `--since`, `--until`, `--collec
 src/dailypaper/
   api.py                FastAPI API
   backup.py             Verified local backup and restore
+  onboarding.py         First-run status, empty data-directory switch and completion flag
   db.py                 SQLAlchemy ORM, schema initialization and sessions
   paths.py              Shared data-directory and resource-path resolution
   migration.py          Explicit database/PDF migration
   store.py              State, recommendation snapshots and reader operations
-  collector/            Public-source providers, normalization and DB ingestion
+  collector/            Public-source providers, normalization, progress and DB ingestion
   cli.py                Command-line entry point
 frontend/src/
-  pages/                Route-level pages
+  pages/                Route-level pages plus app-level onboarding page
   components/           Shared paper, layout and archive UI
   stores/               Pinia application and feature state
   services/             API clients
-  domain/               Typed pure logic
+  domain/               Typed pure logic (ranking, formatting, provider presets)
 tests/                  Offline tests using synthetic paper records
 config/collector.json   Public collection defaults (not a paper corpus)
 scripts/                Windows start/stop scripts

@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from dailypaper.collector.config import CollectorConfig
 from dailypaper.collector.models import RunReport
+from dailypaper.collector.progress import CollectionProgress
 from dailypaper.collector.service import collect
 from dailypaper.collector.state import load_journal_selection, load_state, save_state
 from dailypaper.db import db_path_from, open_session
@@ -43,6 +44,7 @@ class CollectorManager:
         self._running = False
         self._last_report: dict[str, Any] | None = None
         self._last_error: str | None = None
+        self._progress: CollectionProgress | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_scheduled_day: str | None = None
@@ -77,6 +79,7 @@ class CollectorManager:
             "nextRunAt": self._next_run_at(),
             "lastReport": self._last_report or previous_report,
             "lastError": self._last_error or state.get("lastError"),
+            "progress": self._progress.snapshot() if self._progress is not None else None,
         }
 
     def _next_run_at(self) -> str:
@@ -118,6 +121,8 @@ class CollectorManager:
             return {"ok": False, "error": "已有采集任务正在运行", "running": True}
         self._running = True
         self._last_error = None
+        progress = CollectionProgress()
+        self._progress = progress
 
         selected_journals = load_journal_selection() if journals is None else journals
 
@@ -125,7 +130,7 @@ class CollectorManager:
             try:
                 report = collect(
                     apply=apply, source=source, db_path=self.db_path,
-                    journals=selected_journals,
+                    journals=selected_journals, progress=progress,
                 )
                 self._last_report = report.as_dict()
                 self._last_scheduled_day = _shanghai_now().date().isoformat()
@@ -133,6 +138,7 @@ class CollectorManager:
                     self.on_finish(report)
             except Exception as exc:  # noqa: BLE001 - isolate background failures
                 self._last_error = f"{type(exc).__name__}: {exc}"
+                progress.fail(self._last_error)
                 print(f"[collector] {self._last_error}\n{traceback.format_exc()}", file=__import__("sys").stderr)
                 state = load_state()
                 state["lastError"] = self._last_error

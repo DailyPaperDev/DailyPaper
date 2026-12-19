@@ -5,7 +5,17 @@ $backendPort = 8765
 $frontendPort = 5173
 $projectDir = Split-Path -Parent $PSScriptRoot
 $frontendDir = Join-Path $projectDir "frontend"
-$dataDir = if ($env:DAILYPAPER_DATA_DIR) { $env:DAILYPAPER_DATA_DIR } else { Join-Path $projectDir "runtime" }
+$dataDir = $env:DAILYPAPER_DATA_DIR
+if (-not $dataDir) {
+    $bootstrapPaths = Join-Path $projectDir "runtime\paths.json"
+    if (Test-Path -LiteralPath $bootstrapPaths) {
+        try {
+            $bootstrap = Get-Content -LiteralPath $bootstrapPaths -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($bootstrap.dataDir) { $dataDir = [string]$bootstrap.dataDir }
+        } catch {}
+    }
+}
+if (-not $dataDir) { $dataDir = Join-Path $projectDir "runtime" }
 $env:DAILYPAPER_DATA_DIR = $dataDir
 $logDir = Join-Path $dataDir "logs"
 $backendUrl = "http://127.0.0.1:$backendPort/"

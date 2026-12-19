@@ -6,7 +6,7 @@ import {
   saveCollectorJournalsApi,
   triggerCollectApi,
 } from "../services/collector";
-import type { CollectorStatus } from "../types/api";
+import type { CollectorJournalGroups, CollectorStatus } from "../types/api";
 import { useAppStore } from "./app";
 import { useUiStore } from "./ui";
 
@@ -17,26 +17,36 @@ export const useCollectorStore = defineStore("collector", () => {
   const status = ref<CollectorStatus | null>(null);
   const availableJournals = ref<string[]>([]);
   const selectedJournals = ref<string[]>([]);
+  const journalGroups = ref<CollectorJournalGroups>({ core: [], extended: [] });
   let pollTimer: number | null = null;
 
   const running = computed(() => status.value?.running ?? false);
+  const progress = computed(() => status.value?.progress ?? null);
+  const percent = computed(() => progress.value?.percent ?? (status.value?.lastReport ? 100 : 0));
+  const progressMessage = computed(() => {
+    if (progress.value?.message) return progress.value.message;
+    return running.value ? "正在采集…" : "";
+  });
+  const failedSources = computed(() => (status.value?.lastReport?.sources ?? []).filter((item) => !item.ok));
   const statusText = computed(() => {
     if (!status.value) return "读取中…";
-    if (status.value.running) return "采集中，请稍候…";
+    if (status.value.running) return progressMessage.value || "正在采集…";
     if (status.value.lastError) return `上次采集失败：${status.value.lastError}`;
     const report = status.value.lastReport;
-    if (!status.value.hasPapers && !report) return "尚无论文，请开始首次采集。";
-    if (!status.value.hasPapers && report?.rawHits === 0) return "采集已完成，当前没有匹配论文；可调整期刊后重试。";
-    if (!report) return status.value.lastRunAt ? `上次采集 ${status.value.lastRunAt}` : "尚未运行过采集";
-    const applied = report.applied ? `，入池 ${report.applied} 篇` : "，无新增";
-    return `上次采集：命中 ${report.rawHits} · 新增 ${report.newCount}${applied}`;
+    if (!status.value.hasPapers && !report) return "尚未采集，可从公开来源获取首批论文。";
+    if (!status.value.hasPapers && report?.rawHits === 0) return "采集完成，暂无匹配论文；可调整期刊后重试。";
+    if (!report) return status.value.lastRunAt ? `上次采集：${status.value.lastRunAt}` : "尚未运行过采集";
+    const added = report.applied || report.newCount;
+    if (!added) return `上次采集：命中 ${report.rawHits} 条，无新增`;
+    return `上次采集：新增 ${added} 篇${report.applied ? "已入池" : "（预览）"}`;
   });
 
-  async function refresh(): Promise<void> {
+  async function refresh(silent = false): Promise<void> {
     try {
       status.value = await getCollectorStatusApi();
+      if (status.value.running && pollTimer === null) startPolling();
     } catch (error) {
-      ui.showToast(`读取采集状态失败：${error instanceof Error ? error.message : String(error)}`, true);
+      if (!silent) ui.showToast(`读取采集状态失败：${error instanceof Error ? error.message : String(error)}`, true);
     }
   }
 
@@ -45,30 +55,38 @@ export const useCollectorStore = defineStore("collector", () => {
       const data = await getCollectorJournalsApi();
       availableJournals.value = data.available;
       selectedJournals.value = data.selected;
+      journalGroups.value = data.groups || { core: data.available, extended: [] };
     } catch (error) {
       ui.showToast(`读取期刊列表失败：${error instanceof Error ? error.message : String(error)}`, true);
     }
   }
 
-  async function saveJournals(): Promise<void> {
+  async function saveJournals(quiet = false): Promise<boolean> {
     if (selectedJournals.value.length === 0) {
       ui.showToast("至少选择一个期刊", true);
-      return;
+      return false;
     }
     try {
       const data = await saveCollectorJournalsApi(selectedJournals.value);
       selectedJournals.value = data.selected;
-      ui.showToast(`已保存 ${data.selected.length} 个期刊`);
+      if (data.groups) journalGroups.value = data.groups;
+      if (!quiet) ui.showToast(`已保存 ${data.selected.length} 个期刊`);
+      return true;
     } catch (error) {
       ui.showToast(`保存期刊列表失败：${error instanceof Error ? error.message : String(error)}`, true);
+      return false;
     }
   }
 
-  async function selectAll(): Promise<void> {
+  function selectAll(): void {
     selectedJournals.value = [...availableJournals.value];
   }
 
-  async function clearJournals(): Promise<void> {
+  function selectCore(): void {
+    selectedJournals.value = [...journalGroups.value.core];
+  }
+
+  function clearJournals(): void {
     selectedJournals.value = [];
   }
 
@@ -82,12 +100,12 @@ export const useCollectorStore = defineStore("collector", () => {
   function startPolling(): void {
     stopPolling();
     pollTimer = window.setInterval(async () => {
-      await refresh();
+      await refresh(true);
       if (!running.value) {
         stopPolling();
         await app.checkForUpdates(true);
       }
-    }, 2000);
+    }, 800);
   }
 
   async function trigger(apply: boolean): Promise<void> {
@@ -97,8 +115,8 @@ export const useCollectorStore = defineStore("collector", () => {
     }
     try {
       await triggerCollectApi(apply);
-      ui.showToast(apply ? "已启动采集并自动入池" : "已启动预览采集（不入池）");
-      await refresh();
+      ui.showToast(apply ? "已启动采集，稍候自动刷新" : "已启动预览采集（不入池）");
+      await refresh(true);
       startPolling();
     } catch (error) {
       ui.showToast(`启动采集失败：${error instanceof Error ? error.message : String(error)}`, true);
@@ -106,8 +124,8 @@ export const useCollectorStore = defineStore("collector", () => {
   }
 
   return {
-    status, running, statusText,
-    availableJournals, selectedJournals,
-    refresh, refreshJournals, saveJournals, selectAll, clearJournals, trigger, stopPolling,
+    status, running, progress, percent, progressMessage, failedSources, statusText,
+    availableJournals, selectedJournals, journalGroups,
+    refresh, refreshJournals, saveJournals, selectAll, selectCore, clearJournals, trigger, stopPolling,
   };
 });
