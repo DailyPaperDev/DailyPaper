@@ -98,7 +98,9 @@ def create_backup(
                 bundle.writestr(MANIFEST_ENTRY, json.dumps(manifest, ensure_ascii=False, indent=2))
             if os.name == "posix":
                 staged_archive.chmod(stat.S_IRUSR | stat.S_IWUSR)
-            with staged_archive.open("rb") as handle:
+            # Windows' os.fsync requires a writable descriptor; a read-only
+            # handle raises EBADF there even though POSIX accepts it.
+            with staged_archive.open("r+b") as handle:
                 os.fsync(handle.fileno())
             os.link(staged_archive, archive)
             staged_archive.unlink()

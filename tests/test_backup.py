@@ -57,6 +57,7 @@ class BackupTests(unittest.TestCase):
         )
 
         restored_db = self.root / "restored" / "radar.db"
+        self.addCleanup(dispose_engine, restored_db)
         with open_session(restored_db) as session:
             self.assertEqual(session.get(Feedback, self.paper_id).rating, 5)
             self.assertEqual(session.get(Favorite, self.paper_id).note, "private note")
@@ -77,6 +78,7 @@ class BackupTests(unittest.TestCase):
             connection.close()
 
         restored_db = self.root / "wal-restored" / "radar.db"
+        self.addCleanup(dispose_engine, restored_db)
         restore_backup(archive, restored_db, self.root / "wal-restored" / "pdfs")
         with open_session(restored_db) as session:
             self.assertEqual(session.get(Meta, "wal-fixture").value, "committed")
