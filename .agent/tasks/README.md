@@ -29,3 +29,4 @@
 | [DP-012](DP-012-ai-insights-supplement.md) | AI 生成方法与贡献解读、补充材料链接与 AI 状态同步修复 | P1 | done |
 | [DP-013](DP-013-multi-agent-conflict-prevention.md) | 多人协作防冲突与 PR 流程规范 | P1 | done |
 | [DP-014](DP-014-docs-layering-agents-index.md) | 文档分层整理与 AGENTS.md 文件索引化 | P1 | done |
+| [DP-015](DP-015-api-page-data-pagination.md) | 页面级 API 数据裁剪与论文列表分页 | P1 | in_progress |
