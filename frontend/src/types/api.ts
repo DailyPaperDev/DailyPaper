@@ -505,11 +505,25 @@ export interface BootstrapSummary {
   latestRun: string | null;
 }
 
+export type AiFeatureKey = "translation" | "insights" | "recommendation";
+
+export interface AiFeatures {
+  translation: boolean;
+  insights: boolean;
+  recommendation: boolean;
+}
+
+export interface AiFeaturesResponse {
+  ok: boolean;
+  features: AiFeatures;
+}
+
 export interface BootstrapData {
   meta: Record<string, string>;
   journals: { core: string[]; extended: string[]; flagship: string[] };
   runs: Run[];
   aiConfigured: boolean;
+  aiFeatures: AiFeatures;
   summary: BootstrapSummary;
   db: DbInfo;
   signature: string;
@@ -614,6 +628,7 @@ export interface PreferencesResponse {
   recommendationProfile: RecommendationProfile;
   archives: RatingArchive[];
   aiConfigured: boolean;
+  aiFeatures: AiFeatures;
 }
 
 export interface FeedbackMutationResponse {

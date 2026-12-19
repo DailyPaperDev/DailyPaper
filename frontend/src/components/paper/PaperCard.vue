@@ -30,6 +30,8 @@ const pdf = usePdfStore();
 const preferences = usePreferencesStore();
 const reading = useReadingStore();
 
+const translationEnabled = computed<boolean>(() => content.aiFeatures.translation);
+const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
 const currentRating = computed<number | null>(() => content.ratingOf(props.paper.id));
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
 const labels = computed(() => content.ratingsLabels || {});
@@ -55,7 +57,11 @@ const methodText = computed(() => props.paper.method || "");
 const contributionText = computed(() => props.paper.contribution || "");
 const methodPoints = computed(() => insightPoints(methodText.value));
 const contributionPoints = computed(() => insightPoints(contributionText.value));
-const showChinese = computed(() => reading.showChinese(props.paper.id) && Boolean(props.paper.abstractZh));
+const showChinese = computed(() => (
+  translationEnabled.value
+  && reading.showChinese(props.paper.id)
+  && Boolean(props.paper.abstractZh)
+));
 const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh || "") : abstractText.value);
 const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
 const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
@@ -120,7 +126,7 @@ function ratingTitle(level: number): string {
             @click="reading.toggleAbstract(paper.id)"
           >{{ expanded ? "收起" : "显示全部" }}</button>
           <button
-            v-if="abstractText"
+            v-if="abstractText && translationEnabled"
             type="button"
             class="text-btn"
             data-action="toggle-language"
@@ -132,7 +138,7 @@ function ratingTitle(level: number): string {
       </div>
     </div>
 
-    <div class="entry-line">
+    <div v-if="insightsEnabled" class="entry-line">
       <span class="entry-label is-method">方法</span>
       <div class="entry-text">
         <ul
@@ -173,7 +179,7 @@ function ratingTitle(level: number): string {
       </div>
     </div>
 
-    <div class="entry-line">
+    <div v-if="insightsEnabled" class="entry-line">
       <span class="entry-label is-contribution">贡献</span>
       <div class="entry-text">
         <ul

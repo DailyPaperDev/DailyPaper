@@ -3,7 +3,9 @@ import { computed, ref } from "vue";
 import { router } from "../router";
 import {
   clearAiKeyApi,
+  getAiFeaturesApi,
   getAiSettingsApi,
+  saveAiFeaturesApi,
   saveAiKeyApi,
 } from "../services/settings";
 import {
@@ -15,9 +17,13 @@ import {
   updateProviderApi,
   type ProviderInput,
 } from "../services/aiproviders";
-import type { AiProvider, AiProvidersResponse, AiSettingsResponse } from "../types/api";
+import type { AiFeatureKey, AiFeatures, AiProvider, AiProvidersResponse, AiSettingsResponse } from "../types/api";
+import { useArchiveStore } from "./archive";
 import { useContentStore } from "./content";
+import { useFavoritesStore } from "./favorites";
+import { usePreferencesStore } from "./preferences";
 import { useReadingStore } from "./reading";
+import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
 
 export const useSettingsStore = defineStore("settings", () => {
@@ -28,6 +34,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const aiSettings = ref<AiSettingsResponse | null>(null);
   const providers = ref<AiProvider[]>([]);
   const defaultId = ref<string | null>(null);
+  const featureSaving = ref(false);
 
   const activeProvider = computed<AiProvider | null>(
     () => providers.value.find((item) => item.id === defaultId.value) ?? providers.value[0] ?? null,
@@ -46,14 +53,50 @@ export const useSettingsStore = defineStore("settings", () => {
 
   async function refresh(): Promise<void> {
     try {
-      const [settings, providerState] = await Promise.all([
+      const [settings, providerState, featureState] = await Promise.all([
         getAiSettingsApi(),
         getProvidersApi(),
+        getAiFeaturesApi(),
       ]);
       aiSettings.value = settings;
       applyProviderState(providerState);
+      content.setAiFeatures(featureState.features);
     } catch (error) {
       ui.showToast(`读取 AI 设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  }
+
+  async function setFeature(key: AiFeatureKey, enabled: boolean): Promise<boolean> {
+    if (featureSaving.value) return false;
+    featureSaving.value = true;
+    const previous = content.aiFeatures[key];
+    try {
+      const result = await saveAiFeaturesApi({ [key]: enabled });
+      content.setAiFeatures(result.features);
+      if (key === "recommendation" && previous !== enabled) {
+        const recommendation = useRecommendationStore();
+        const archive = useArchiveStore();
+        const favorites = useFavoritesStore();
+        const preferences = usePreferencesStore();
+        const tasks: Promise<unknown>[] = [];
+        if (recommendation.loaded) tasks.push(recommendation.reload());
+        if (archive.loaded) archive.reload();
+        if (favorites.loaded) tasks.push(favorites.reload());
+        if (preferences.loaded) tasks.push(preferences.refresh());
+        await Promise.all(tasks);
+      }
+      const labels: Record<AiFeatureKey, string> = {
+        translation: "摘要翻译",
+        insights: "AI 总结与解读",
+        recommendation: "AI 推荐偏好辅助",
+      };
+      ui.showToast(`${enabled ? "已开启" : "已关闭"}：${labels[key]}`);
+      return true;
+    } catch (error) {
+      ui.showToast(`保存 AI 功能设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+      return false;
+    } finally {
+      featureSaving.value = false;
     }
   }
 
@@ -161,7 +204,7 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   return {
-    aiSettings, providers, defaultId, activeProvider, statusText,
-    refresh, save, clear, create, update, remove, setDefault, test,
+    aiSettings, providers, defaultId, activeProvider, statusText, featureSaving,
+    refresh, save, clear, create, update, remove, setDefault, test, setFeature,
   };
 });

@@ -103,6 +103,7 @@
 | `start.sh`, `start.cmd`, `scripts/start.ps1`, `scripts/stop.ps1` | 本地服务启动/停止脚本 |
 | `tests/factories.py` | 合成论文与临时测试数据库辅助 |
 | `tests/test_ai_providers.py` | AI provider 管理与安全 |
+| `tests/test_ai_feature_toggles.py` | AI 功能开关持久化、接口门控与推荐回退 |
 | `tests/test_backup.py` | 备份/恢复与回滚 |
 | `tests/test_bootstrap.py` | 空数据首次启动 |
 | `tests/test_collector.py` | 采集源、并发、重试与去重 |

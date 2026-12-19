@@ -50,8 +50,87 @@ from dailypaper.recommend import (
 )
 
 AI_SETTING_KEY = "opencode_go_api_key"
+AI_FEATURES_KEY = "ai_features"
+AI_FEATURE_KEYS = ("translation", "insights", "recommendation")
 RECOMMENDATION_PROFILE_ID = "default"
 ARCHIVE_SOURCES = ("manual", "reset", "auto")
+
+
+def _default_ai_features() -> dict[str, bool]:
+    return {key: True for key in AI_FEATURE_KEYS}
+
+
+def _parse_ai_features(raw: str | None) -> dict[str, bool]:
+    features = _default_ai_features()
+    if not raw:
+        return features
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return features
+    if isinstance(data, dict):
+        for key in AI_FEATURE_KEYS:
+            value = data.get(key)
+            if isinstance(value, bool):
+                features[key] = value
+    return features
+
+
+def _get_ai_features_session(session: Any) -> dict[str, bool]:
+    row = session.get(AppSetting, AI_FEATURES_KEY)
+    return _parse_ai_features(row.value if row is not None else None)
+
+
+def get_ai_features(db_path: str | Path | None = None) -> dict[str, bool]:
+    """Return per-feature AI switches; defaults are all enabled."""
+    with open_session(db_path) as session:
+        return _get_ai_features_session(session)
+
+
+def set_ai_features(values: Any, db_path: str | Path | None = None) -> dict[str, bool]:
+    """Persist a partial or full update of AI feature switches."""
+    if not isinstance(values, dict):
+        raise ValueError("AI 功能设置必须是对象")
+    updates: dict[str, bool] = {}
+    for key, value in values.items():
+        if key not in AI_FEATURE_KEYS:
+            raise ValueError(f"不支持的 AI 功能：{key}")
+        if not isinstance(value, bool):
+            raise ValueError("AI 功能开关必须是布尔值")
+        updates[key] = value
+    with open_session(db_path) as session:
+        features = _get_ai_features_session(session)
+        features.update(updates)
+        row = session.get(AppSetting, AI_FEATURES_KEY)
+        raw = json.dumps(features, ensure_ascii=False)
+        if row is None:
+            session.add(AppSetting(key=AI_FEATURES_KEY, value=raw))
+        else:
+            row.value = raw
+        session.commit()
+    return features
+
+
+def effective_profile(profile: dict[str, Any], features: dict[str, bool] | None = None) -> dict[str, Any]:
+    """Return the profile used for recommendation scoring with AI switched off when disabled."""
+    if features is None:
+        features = _default_ai_features()
+    if features.get("recommendation", True):
+        return profile
+    gated = dict(profile)
+    keywords = list(gated.get("keywords") or [])
+    description = str(gated.get("description") or "")
+    gated.update({
+        "aiEnabled": False,
+        "aiKeywords": [],
+        "aiSummary": "",
+        "aiModel": None,
+        "aiUpdatedAt": None,
+        "aiError": None,
+        "hasIntent": bool(keywords or description),
+        "mode": "keyword" if (keywords or description) else "off",
+    })
+    return gated
 
 
 def _profile_defaults() -> dict[str, Any]:
@@ -104,6 +183,13 @@ def _profile_from_row(row: RecommendationProfile | None) -> dict[str, Any]:
 
 def _load_recommendation_profile(session: Any) -> dict[str, Any]:
     return _profile_from_row(session.get(RecommendationProfile, RECOMMENDATION_PROFILE_ID))
+
+
+def _load_effective_profile(session: Any) -> dict[str, Any]:
+    return effective_profile(
+        _load_recommendation_profile(session),
+        _get_ai_features_session(session),
+    )
 
 
 def _validate_profile_input(
@@ -255,9 +341,11 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
         ratings, feedback_updated = load_ratings(session)
 
         profile = _load_recommendation_profile(session)
+        features = _get_ai_features_session(session)
+        effective = effective_profile(profile, features)
         model = RecommendationModel(papers)
-        recommendation = model.recommend(ratings, profile)
-        hints = model.collection_hints(ratings, profile)
+        recommendation = model.recommend(ratings, effective)
+        hints = model.collection_hints(ratings, effective)
 
         daily_saved = load_daily_recommendations(session)
         daily_pool_ids: dict[str, list[str]] = {}
@@ -300,6 +388,7 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
             },
             "recommendation": recommendation,
             "recommendationProfile": profile,
+            "aiFeatures": features,
             "hints": hints,
             "dailyRecommendations": daily_recommendations,
             "favorites": favorites,
@@ -360,7 +449,7 @@ def ensure_daily_recommendation(
                 "completed": bool(existing_ids) and all(pid in ratings for pid in existing_ids),
             }
         ratings, _ = load_ratings(session)
-        profile = _load_recommendation_profile(session)
+        profile = _load_effective_profile(session)
         selected_ids = _select_daily_ids(papers, pool, ratings, profile, size)
         session.add(DailyRecommendation(
             recommend_date=recommend_date,
@@ -430,7 +519,7 @@ def rebuild_daily_recommendation(
                 return state
             session.delete(existing)
             session.flush()
-        profile = _load_recommendation_profile(session)
+        profile = _load_effective_profile(session)
         selected_ids = _select_daily_ids(papers, pool, ratings, profile, size)
         session.add(DailyRecommendation(
             recommend_date=recommend_date,
@@ -746,7 +835,7 @@ def get_collection_hints(db_path: str | Path | None = None) -> dict[str, Any]:
     with open_session(db_path) as session:
         papers = load_papers(session)
         ratings, _ = load_ratings(session)
-        profile = _load_recommendation_profile(session)
+        profile = _load_effective_profile(session)
         latest_run = session.scalar(
             select(Run.date).order_by(Run.date.desc()).limit(1)
         )
