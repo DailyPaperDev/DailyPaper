@@ -1,7 +1,7 @@
 ---
 id: DP-014
 title: 文档分层整理与 AGENTS.md 文件索引化
-status: in_progress
+status: done
 priority: P1
 area: docs/process
 created: 2026-12-19
@@ -32,8 +32,17 @@ claimed_at: 2026-12-19
 
 ## 验收标准
 
-- [ ] `AGENTS.md` 只包含阅读/更新文档提示和文件索引，不再承载大段功能规则。
-- [ ] `docs/` 按 workflows / architecture / features 分层，每个功能有独立文档，内容不重复且保留既有约束。
-- [ ] `docs/README.md` 明确每次开发后必须更新对应文档的矩阵与规则。
-- [ ] 所有文档内部链接和文件路径指向真实存在的文件/目录；无残留旧架构文档引用。
-- [ ] 本次更新遵循 DP-013 流程：任务分支、Draft PR、小步提交、Ready、仅 PR 合并。
+- [x] `AGENTS.md` 只包含阅读/更新文档提示和文件索引，不再承载大段功能规则。
+- [x] `docs/` 按 workflows / architecture / features 分层，每个功能有独立文档，内容不重复且保留既有约束。
+- [x] `docs/README.md` 明确每次开发后必须更新对应文档的矩阵与规则。
+- [x] 所有文档内部链接和文件路径指向真实存在的文件/目录；无残留旧架构文档引用。
+- [x] 本次更新遵循 DP-013 流程：任务分支、Draft PR、小步提交、Ready、仅 PR 合并。
+
+## 实现与验证记录
+
+- 新增文档总览 `docs/README.md`：定义 workflows / architecture / features 分层、阅读顺序与每次开发后的强制文档更新矩阵。
+- 新增流程文档 `docs/workflows/development.md`、`docs/workflows/verification.md`，完整迁移原 `AGENTS.md` 的协作规则与运行验证要求。
+- 将原单文件架构文档拆分为 `docs/architecture/overview.md`、`backend.md`、`frontend.md`、`data.md`；保留 `docs/architecture.md` 作为兼容跳转页。
+- 按功能新增 `docs/features/recommendations.md`、`paper-reading.md`、`collection.md`、`onboarding-settings.md`、`data-management.md`，保留既有交互不变量、API 与测试说明。
+- 将 `AGENTS.md` 重写为纯文件索引（115 行），明确“开始开发前阅读 docs/README.md”和“每次开发完成后必须更新对应文档”；同步更新 `README.md` 文档入口与 `.agent/tasks/README.md`。
+- 验证（纯文档改动）：`git diff --check` 通过；Markdown 相对链接检查 15 个文档 0 缺失；AGENTS 目录/文件索引与源码、测试、配置、脚本实际路径核对一致；按 DP-013 流程通过任务分支、Draft PR、小步提交与 PR 自动合并。
