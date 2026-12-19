@@ -257,6 +257,30 @@ def create_app(db_path: Path) -> FastAPI:
         """Lightweight bootstrap: page data is loaded per view via page-scoped endpoints."""
         return page_data.get_bootstrap(db_path)
 
+    @app.get("/api/pool")
+    def pool_page(
+        date: str | None = None,
+        q: str = "",
+        journal: str = "all",
+        availability: str = "all",
+        sort: str = page_data.DEFAULT_POOL_SORT,
+        page: int = 1,
+        pageSize: int = page_data.DEFAULT_PAGE_SIZE,
+    ) -> dict[str, Any]:
+        try:
+            return page_data.get_pool_page(
+                date=date,
+                query=q,
+                journal=journal,
+                availability=availability,
+                sort=sort,
+                page=page,
+                page_size=pageSize,
+                db_path=db_path,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/archive")
     def archive_page(
         scope: str = "day",
@@ -264,7 +288,7 @@ def create_app(db_path: Path) -> FastAPI:
         q: str = "",
         journal: str = "all",
         availability: str = "all",
-        sort: str = "interest",
+        sort: str = page_data.DEFAULT_POOL_SORT,
         page: int = 1,
         pageSize: int = page_data.DEFAULT_PAGE_SIZE,
         showHidden: bool = False,

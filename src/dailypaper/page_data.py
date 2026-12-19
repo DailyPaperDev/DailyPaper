@@ -47,7 +47,16 @@ AVAILABILITY_LABELS = {
     "partial": "部分公开",
     "unverified": "未核实",
 }
-ARCHIVE_SORTS = ("interest", "curated", "published", "journal")
+POOL_SORTS = (
+    "published",
+    "published_asc",
+    "collected",
+    "interest",
+    "curated",
+    "journal",
+)
+DEFAULT_POOL_SORT = "published"
+ARCHIVE_SORTS = POOL_SORTS
 QUERY_PATTERN = re.compile(r'"([^"]+)"|“([^”]+)”|(\S+)')
 
 
@@ -116,6 +125,7 @@ def _paper_text(paper: dict[str, Any]) -> str:
         f"https://doi.org/{paper.get('doi')}",
         paper.get("published"),
         paper.get("runDate"),
+        paper.get("collectedDate"),
         paper.get("method"),
         paper.get("contribution"),
         paper.get("dataCode"),
@@ -388,22 +398,27 @@ def _all_journals(groups: dict[str, list[str]]) -> list[str]:
     return list(dict.fromkeys(ordered))
 
 
-def get_archive_page(
+def get_pool_page(
     *,
-    scope: str = "day",
+    scope: str | None = None,
     date: str | None = None,
     query: str = "",
     journal: str = "all",
     availability: str = "all",
-    sort: str = "interest",
+    sort: str = DEFAULT_POOL_SORT,
     page: Any = 1,
     page_size: Any = DEFAULT_PAGE_SIZE,
-    show_hidden: bool = False,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
+    """Return the complete paper pool with server-side filters and pagination.
+
+    The pool never excludes poolOnly papers or 1-star ("不感兴趣") papers. ``scope``
+    is only kept for the legacy /api/archive entry point: ``all`` means all dates,
+    ``day`` (or an explicit date) selects one collection day; without a scope (new
+    /api/pool) the default is the whole pool across all days.
+    """
     page_num, size = _parse_page(page, page_size)
-    scope_value = "all" if scope == "all" else "day"
-    sort_value = sort if sort in ARCHIVE_SORTS else "interest"
+    sort_value = sort if sort in POOL_SORTS else DEFAULT_POOL_SORT
     date_value = _clean_date(date)
     query_value = _clean_optional_str(query, "query", 500)
     journal_value = _clean_optional_str(journal, "journal", 200) or "all"
@@ -417,35 +432,40 @@ def get_archive_page(
         runs = load_runs(session)
         journals = load_journals(session)
         favorites = load_favorites(session)
-        latest_run = runs[0]["date"] if runs else None
-        run_dates = {run["date"] for run in runs}
-        if scope_value == "day":
-            selected_date = date_value or latest_run
-            if selected_date and selected_date not in run_dates and runs:
-                selected_date = latest_run
-        else:
-            selected_date = date_value or latest_run
         recommendation_full = _recommendation_for(papers, ratings_all, profile)
 
     papers_by_id = {paper["id"]: paper for paper in papers}
+    all_dates = store.list_pool_days(papers)
+    if scope == "all":
+        selected_date = None
+    elif scope == "day":
+        selected_date = date_value or (all_dates[0] if all_dates else None)
+    else:
+        selected_date = date_value
+
+    day_counts: dict[str, int] = {}
+    for paper in papers:
+        day = store.paper_pool_day(paper)
+        if day:
+            day_counts[day] = day_counts.get(day, 0) + 1
+    date_options: list[dict[str, Any]] = [
+        {"value": "", "label": f"全部日期（{len(papers)}）", "count": len(papers)}
+    ]
+    date_options.extend(
+        {"value": day, "label": f"{day}（{day_counts.get(day, 0)}）", "count": day_counts.get(day, 0)}
+        for day in all_dates
+    )
+
     base_pairs: list[tuple[int, dict[str, Any]]] = []
-    all_pairs: list[tuple[int, dict[str, Any]]] = []
     for index, paper in enumerate(papers):
-        if paper.get("poolOnly"):
+        if selected_date and store.paper_pool_day(paper) != selected_date:
             continue
-        all_pairs.append((index, paper))
-        if scope_value == "day":
-            if paper.get("runDate") != selected_date:
-                continue
         base_pairs.append((index, paper))
 
     base_total = len(base_pairs)
     hidden_scope = sum(1 for _, paper in base_pairs if ratings_all.get(paper["id"]) == 1)
-    eligible_pairs = (
-        base_pairs
-        if show_hidden
-        else [(index, paper) for index, paper in base_pairs if ratings_all.get(paper["id"]) != 1]
-    )
+    # The pool is complete: every paper remains visible regardless of rating.
+    eligible_pairs = base_pairs
     eligible_total = len(eligible_pairs)
 
     if journal_value != "all" and not any(
@@ -453,7 +473,7 @@ def get_archive_page(
     ):
         journal_value = "all"
 
-    # Journal options are computed over eligible papers before query/availability filters.
+    # Journal options are computed over the date-scoped pool before query/availability filters.
     counts: dict[str, int] = {}
     for _, paper in eligible_pairs:
         name = paper.get("journal") or ""
@@ -482,11 +502,29 @@ def get_archive_page(
         ordered = _sort_interest(pair_view, ratings_all, recommendation_full)
     elif sort_value == "curated":
         ordered = [paper for _, paper in sorted(pair_view, key=_curated_key)]
+    elif sort_value == "collected":
+        ordered = [
+            paper for _, paper in sorted(
+                pair_view,
+                key=lambda item: (_Desc(store.paper_pool_day(item[1])), item[0]),
+            )
+        ]
     elif sort_value == "published":
         ordered = [
             paper for _, paper in sorted(
                 pair_view,
-                key=lambda item: (_Desc(item[1].get("published", "")), item[0]),
+                key=lambda item: (_Desc(str(item[1].get("published") or "")), item[0]),
+            )
+        ]
+    elif sort_value == "published_asc":
+        ordered = [
+            paper for _, paper in sorted(
+                pair_view,
+                key=lambda item: (
+                    0 if item[1].get("published") else 1,
+                    str(item[1].get("published") or ""),
+                    item[0],
+                ),
             )
         ]
     else:
@@ -495,7 +533,7 @@ def get_archive_page(
                 pair_view,
                 key=lambda item: (
                     (item[1].get("journal") or "").lower(),
-                    _Desc(item[1].get("runDate", "")),
+                    _Desc(store.paper_pool_day(item[1])),
                     item[0],
                 ),
             )
@@ -504,9 +542,6 @@ def get_archive_page(
     total = len(ordered)
     start = (page_num - 1) * size
     page_items = ordered[start:start + size]
-    if total and not page_items and page_num > 1:
-        # Keep a valid last page when callers ask past the end; return empty slice.
-        page_items = []
     item_ids = {paper["id"] for paper in page_items}
     favorites_page = [fav for fav in favorites if fav["paperId"] in item_ids]
 
@@ -522,31 +557,33 @@ def get_archive_page(
         total=total,
     )
 
-    run_line = ""
-    if scope_value == "all":
-        run_line = f"全部历史 · {len(runs)} 期 · {len(papers)} 篇"
+    if selected_date:
+        run = next((item for item in runs if item["date"] == selected_date), None)
+        if run:
+            run_line = f"{selected_date} {run.get('label', '')} · 论文池 {base_total} 篇"
+        else:
+            run_line = f"{selected_date} · 论文池 {base_total} 篇"
     else:
-        run = next((item for item in runs if item["date"] == selected_date), runs[0] if runs else None)
-        checked = (run or {}).get("checkedJournals") or []
-        records = sum(int(item.get("records") or 0) for item in checked)
         run_line = (
-            f"{selected_date or ''} {(run or {}).get('label', '')} · "
-            f"核查 {len(checked)} 本期刊 / {records} 条记录"
+            f"全部论文池 · {len(papers)} 篇 · {len(all_dates)} 个采集日"
+            if papers else "论文池为空"
         )
 
     return {
         "ok": True,
-        "scope": scope_value,
+        "scope": "day" if selected_date else "all",
         "date": selected_date,
         "query": query_value,
         "tokens": tokens,
         "journal": journal_value,
         "availability": availability_value,
         "sort": sort_value,
-        "showHidden": show_hidden,
+        "showHidden": True,
         "baseTotal": base_total,
         "eligibleTotal": eligible_total,
+        "poolTotal": len(papers),
         "hiddenScope": hidden_scope,
+        "dateOptions": date_options,
         "journalOptions": journal_options,
         "runLine": run_line,
         "runs": runs,
@@ -554,6 +591,33 @@ def get_archive_page(
         **payload,
     }
 
+
+def get_archive_page(
+    *,
+    scope: str = "day",
+    date: str | None = None,
+    query: str = "",
+    journal: str = "all",
+    availability: str = "all",
+    sort: str = DEFAULT_POOL_SORT,
+    page: Any = 1,
+    page_size: Any = DEFAULT_PAGE_SIZE,
+    show_hidden: bool = False,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Legacy alias for the paper pool; ``show_hidden`` is accepted but ignored."""
+    _ = show_hidden
+    return get_pool_page(
+        scope=scope,
+        date=date,
+        query=query,
+        journal=journal,
+        availability=availability,
+        sort=sort,
+        page=page,
+        page_size=page_size,
+        db_path=db_path,
+    )
 
 def get_recommendations_page(
     *,
@@ -577,7 +641,7 @@ def get_recommendations_page(
 
         pool_ids: dict[str, list[str]] = {}
         for paper in papers:
-            pool_ids.setdefault(paper.get("collectedDate") or paper.get("runDate") or "", []).append(paper["id"])
+            pool_ids.setdefault(store.paper_pool_day(paper), []).append(paper["id"])
 
     dates = sorted(pool_ids, reverse=True)
     records: list[dict[str, Any]] = []
