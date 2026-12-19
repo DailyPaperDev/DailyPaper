@@ -109,6 +109,8 @@ export interface FeedbackState {
 export interface RecommendationSource {
   paperId: string;
   rating: number;
+  title?: string;
+  shortTitle?: string;
 }
 
 export interface RecommendationDimension {
@@ -488,4 +490,179 @@ export interface SetupStatusResponse {
   };
   aiConfigured: boolean;
   providerCount: number;
+}
+
+
+export interface BootstrapSummary {
+  paperCount: number;
+  dailyCount: number;
+  poolOnlyCount: number;
+  favoriteCount: number;
+  ratingCount: number;
+  runCount: number;
+  latestRun: string | null;
+}
+
+export interface BootstrapData {
+  meta: Record<string, string>;
+  journals: { core: string[]; extended: string[]; flagship: string[] };
+  runs: Run[];
+  aiConfigured: boolean;
+  summary: BootstrapSummary;
+  db: DbInfo;
+  signature: string;
+}
+
+export interface PageInfo {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface RecommendationRecordSummary {
+  date: string;
+  poolCount: number;
+  recommendedIds: string[] | null;
+  createdAt: string | null;
+  completed: boolean;
+}
+
+export interface RecommendationSection {
+  key: string;
+  title: string;
+  items: Paper[];
+}
+
+export interface RecommendationPageResponse extends PageInfo {
+  ok: boolean;
+  date: string | null;
+  records: RecommendationRecordSummary[];
+  record: DailyRecommendation | null;
+  complete: boolean;
+  hasRecommended: boolean;
+  hasGroups: boolean;
+  showEmpty: boolean;
+  emptyKind: string;
+  meta: string;
+  sections: RecommendationSection[];
+  todayVisible: number;
+  othersVisible: number;
+  recommendedVisible: number;
+  hiddenRecommended: number;
+  hiddenAll: number;
+  paperCount: number;
+  poolCount: number;
+  showHidden: boolean;
+  items?: Paper[];
+  ratings: Record<string, number>;
+  ratingsLabels: Record<string, string>;
+  recommendation: RecommendationInfo;
+  favorites: Favorite[];
+  localPdfs: Record<string, LocalPdf>;
+}
+
+export interface ArchivePageResponse extends PageInfo {
+  ok: boolean;
+  scope: ArchiveScope;
+  date: string | null;
+  query: string;
+  tokens: string[];
+  journal: string;
+  availability: string;
+  sort: ArchiveSort;
+  showHidden: boolean;
+  baseTotal: number;
+  eligibleTotal: number;
+  hiddenScope: number;
+  journalOptions: Array<{ value: string; label: string }>;
+  runLine: string;
+  runs: Run[];
+  journals: { core: string[]; extended: string[]; flagship: string[] };
+  items: Paper[];
+  ratings: Record<string, number>;
+  ratingsLabels: Record<string, string>;
+  recommendation: RecommendationInfo;
+  favorites: Favorite[];
+  localPdfs: Record<string, LocalPdf>;
+}
+
+export interface FavoritesPageResponse extends PageInfo {
+  ok: boolean;
+  items: Paper[];
+  ratings: Record<string, number>;
+  ratingsLabels: Record<string, string>;
+  recommendation: RecommendationInfo;
+  favorites: Favorite[];
+  localPdfs: Record<string, LocalPdf>;
+  totalFavorites: number;
+  hiddenCount: number;
+  showHidden: boolean;
+}
+
+export interface PreferencesResponse {
+  ok: boolean;
+  recommendation: {
+    hasSignal: boolean;
+    stats: RecommendationStats;
+    positiveTags: string[];
+    negativeTags: string[];
+  };
+  hiddenCount: number;
+  recommendationProfile: RecommendationProfile;
+  archives: RatingArchive[];
+  aiConfigured: boolean;
+}
+
+export interface FeedbackMutationResponse {
+  ok: boolean;
+  paperId?: string;
+  rating?: number | null;
+  updated?: number;
+  archive?: RatingArchive | null;
+  restoredArchive?: RatingArchive;
+  archivedCurrent?: RatingArchive | null;
+  deletedId?: string;
+}
+
+export interface FavoriteMutationResponse {
+  ok: boolean;
+  paperId: string;
+  favorite?: boolean;
+  favoriteRecord?: Favorite | null;
+}
+
+export interface FavoritePdfResponse {
+  ok: boolean;
+  found: boolean;
+  cached: boolean;
+  paperId: string;
+  pdfUrl: string | null;
+  oaUrl: string | null;
+  pdfCheckedAt?: string | null;
+  message: string;
+  downloadError: string | null;
+  localPdf: LocalPdf | null;
+}
+
+export interface PdfDownloadResponse {
+  ok: boolean;
+  cached: boolean;
+  paperId: string;
+  localPdf: LocalPdf | null;
+}
+
+export interface DailyMutationResponse {
+  ok: boolean;
+  created: boolean;
+  rebuilt?: boolean;
+  date: string;
+  recommendedIds: string[];
+  completed: boolean;
+}
+
+export interface ProfileSaveResponse {
+  ok: boolean;
+  aiStatus: RecommendationAiStatus | null;
+  profile: RecommendationProfile;
 }

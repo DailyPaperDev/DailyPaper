@@ -2,11 +2,35 @@ import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
 import type { ToastState } from "../types/api";
 
+const PAGE_SIZE_KEY = "dailypaper.pageSize";
+export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+const DEFAULT_PAGE_SIZE = 10;
+
+function loadPageSize(): number {
+  try {
+    const raw = window.localStorage.getItem(PAGE_SIZE_KEY);
+    const parsed = Number(raw);
+    if (PAGE_SIZE_OPTIONS.includes(parsed as (typeof PAGE_SIZE_OPTIONS)[number])) return parsed;
+  } catch {
+    // localStorage may be unavailable in private contexts.
+  }
+  return DEFAULT_PAGE_SIZE;
+}
+
+function savePageSize(value: number): void {
+  try {
+    window.localStorage.setItem(PAGE_SIZE_KEY, String(value));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export const useUiStore = defineStore("ui", () => {
   const toast = reactive<ToastState>({ message: "", isError: false, visible: false });
   const showHidden = ref(false);
   const currentPage = ref("recommend");
   const pdfViewerId = ref<string | null>(null);
+  const pageSize = ref<number>(loadPageSize());
   let toastTimer: number | undefined;
 
   function showToast(message: string, isError = false): void {
@@ -27,5 +51,21 @@ export const useUiStore = defineStore("ui", () => {
     pdfViewerId.value = null;
   }
 
-  return { toast, showHidden, currentPage, pdfViewerId, showToast, openPdfViewer, closePdfViewer };
+  function setPageSize(value: number): void {
+    if (!PAGE_SIZE_OPTIONS.includes(value as (typeof PAGE_SIZE_OPTIONS)[number])) return;
+    pageSize.value = value;
+    savePageSize(value);
+  }
+
+  return {
+    toast,
+    showHidden,
+    currentPage,
+    pdfViewerId,
+    pageSize,
+    showToast,
+    openPdfViewer,
+    closePdfViewer,
+    setPageSize,
+  };
 });

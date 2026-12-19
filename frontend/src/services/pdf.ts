@@ -1,4 +1,4 @@
-import type { PdfSettingsResponse, StateResponse } from "../types/api";
+import type { PdfDownloadResponse, PdfSettingsResponse } from "../types/api";
 import { request } from "./http";
 
 export function pdfFileUrl(paperId: string): string {
@@ -16,8 +16,8 @@ export function savePdfSettingsApi(autoDownload: boolean): Promise<PdfSettingsRe
   });
 }
 
-export function downloadPaperPdfApi(paperId: string): Promise<StateResponse> {
-  return request<StateResponse>(`/api/papers/${encodeURIComponent(paperId)}/pdf/download`, {
+export function downloadPaperPdfApi(paperId: string): Promise<PdfDownloadResponse> {
+  return request<PdfDownloadResponse>(`/api/papers/${encodeURIComponent(paperId)}/pdf/download`, {
     method: "POST",
     body: "{}",
   });

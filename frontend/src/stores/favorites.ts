@@ -1,12 +1,14 @@
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
-import { buildAiPrompt, buildFavoritesMarkdown, paperAnchorTop, restorePaperAnchor } from "../domain";
+import { buildAiPrompt, paperAnchorTop, restorePaperAnchor } from "../domain";
 import {
+  exportFavoritesMarkdownApi,
+  fetchFavoritesPageApi,
   lookupFavoritePdfApi,
   saveFavoriteNoteApi,
   setFavoriteApi,
 } from "../services/favorites";
-import type { Paper } from "../types/api";
+import type { FavoritesPageResponse, Paper } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
 
@@ -16,25 +18,108 @@ export const useFavoritesStore = defineStore("favorites", () => {
 
   const favoriteBusy = ref(false);
   const pdfLoadingIds = reactive(new Set<string>());
+  const loading = ref(false);
+  const loaded = ref(false);
+  const error = ref("");
+  const page = ref(1);
+  const pageSize = computed<number>(() => ui.pageSize);
+  const total = ref(0);
+  const totalPages = ref(1);
+  const totalFavorites = ref(0);
+  const hiddenCount = ref(0);
+  const pagePaperIds = ref<string[]>([]);
+  let requestSeq = 0;
 
-  const favorites = computed(() => content.favorites);
-  const all = computed<Paper[]>(() => content.favoritePapers);
-  const eligible = computed<Paper[]>(() => {
-    const ratings = content.feedback?.ratings || {};
-    if (ui.showHidden) return all.value;
-    return all.value.filter((paper) => ratings[paper.id] !== 1);
+  const visiblePapers = computed<Paper[]>(() => {
+    const papers: Paper[] = [];
+    for (const id of pagePaperIds.value) {
+      const paper = content.paperById(id);
+      if (!paper) continue;
+      if (!ui.showHidden && content.ratingOf(id) === 1) continue;
+      papers.push(paper);
+    }
+    return papers;
   });
   const meta = computed<string>(() => (
-    favorites.value.length ? `已收藏 ${favorites.value.length} 篇` : "还没有收藏论文"
+    totalFavorites.value ? `已收藏 ${totalFavorites.value} 篇` : "还没有收藏论文"
   ));
+  const hasPrev = computed<boolean>(() => page.value > 1);
+  const hasNext = computed<boolean>(() => page.value < totalPages.value);
+
+  function applyResponse(response: FavoritesPageResponse): void {
+    content.applyPage(response);
+    content.setFavoriteCount(response.totalFavorites);
+    totalFavorites.value = response.totalFavorites;
+    hiddenCount.value = response.hiddenCount;
+    total.value = response.total;
+    totalPages.value = response.totalPages;
+    page.value = response.page;
+    pagePaperIds.value = response.items.map((paper) => paper.id);
+  }
+
+  async function load(): Promise<void> {
+    const seq = ++requestSeq;
+    loading.value = true;
+    error.value = "";
+    try {
+      const response = await fetchFavoritesPageApi({
+        page: page.value,
+        pageSize: ui.pageSize,
+        showHidden: ui.showHidden,
+      });
+      if (seq !== requestSeq) return;
+      if (response.total > 0 && response.page > response.totalPages) {
+        page.value = response.totalPages;
+        await load();
+        return;
+      }
+      applyResponse(response);
+      loaded.value = true;
+    } catch (cause) {
+      if (seq !== requestSeq) return;
+      error.value = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (seq === requestSeq) loading.value = false;
+    }
+  }
+
+  function markHiddenLocally(): void {
+    if (total.value > 0) total.value -= 1;
+    hiddenCount.value += 1;
+    totalPages.value = total.value > 0 ? Math.max(1, Math.ceil(total.value / ui.pageSize)) : 1;
+  }
+
+  async function reload(): Promise<void> {
+    if (loaded.value) await load();
+  }
+
+  function setPage(value: number): void {
+    const next = Math.max(1, Math.min(totalPages.value, value));
+    if (next === page.value) return;
+    page.value = next;
+    void load();
+  }
+
+  function setPageSize(value: number): void {
+    if (value === ui.pageSize) return;
+    ui.setPageSize(value);
+    page.value = 1;
+    void load();
+  }
 
   async function toggleFavorite(paperId: string, favorite: boolean): Promise<void> {
     if (favoriteBusy.value) return;
     favoriteBusy.value = true;
     const anchorTop = paperAnchorTop(paperId);
+    const wasFavorite = Boolean(content.favoriteRecord(paperId));
     try {
-      const updated = await setFavoriteApi(paperId, favorite);
-      content.applyData(updated);
+      const result = await setFavoriteApi(paperId, favorite);
+      content.applyFavoriteMutation(result);
+      const delta = (result.favorite ? 1 : 0) - (wasFavorite ? 1 : 0);
+      if (delta) content.adjustFavoriteCount(delta);
+      if (loaded.value && ui.currentPage === "favorites") {
+        await load();
+      }
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
       ui.showToast(favorite ? "已收藏" : "已取消收藏");
@@ -50,8 +135,8 @@ export const useFavoritesStore = defineStore("favorites", () => {
     favoriteBusy.value = true;
     const anchorTop = paperAnchorTop(paperId);
     try {
-      const updated = await saveFavoriteNoteApi(paperId, note);
-      content.applyData(updated);
+      const result = await saveFavoriteNoteApi(paperId, note);
+      content.applyFavoriteMutation(result);
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
       ui.showToast("笔记已保存");
@@ -70,7 +155,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
     let failure: unknown = null;
     try {
       result = await lookupFavoritePdfApi(paperId);
-      content.applyData(result);
+      content.applyFavoritePdf(result);
     } catch (error) {
       failure = error;
     }
@@ -114,35 +199,47 @@ export const useFavoritesStore = defineStore("favorites", () => {
     ui.showToast(copied ? "已复制解读提示词" : "复制失败", !copied);
   }
 
-  function exportFavoritesMarkdown(): void {
-    if (!content.data) return;
-    const markdown = buildFavoritesMarkdown(
-      content.data.favorites,
-      content.paperById,
-      content.data.feedback.ratings,
-      content.data.feedback.ratingsLabels,
-    );
-    if (!markdown) return;
-    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const date = new Date().toISOString().slice(0, 10);
-    link.href = url;
-    link.download = `DailyPaper-favorites-${date}.md`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    ui.showToast(`已导出 ${content.data.favorites.length} 篇收藏为 Markdown`);
+  async function exportFavoritesMarkdown(): Promise<void> {
+    try {
+      const markdown = await exportFavoritesMarkdownApi();
+      if (!markdown) return;
+      const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const date = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `DailyPaper-favorites-${date}.md`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      ui.showToast(`已导出 ${totalFavorites.value} 篇收藏为 Markdown`);
+    } catch (error) {
+      ui.showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, true);
+    }
   }
 
   return {
     favoriteBusy,
     pdfLoadingIds,
-    favorites,
-    all,
-    eligible,
+    loading,
+    loaded,
+    error,
+    page,
+    pageSize,
+    total,
+    totalPages,
+    totalFavorites,
+    hiddenCount,
+    visiblePapers,
     meta,
+    hasPrev,
+    hasNext,
+    load,
+    markHiddenLocally,
+    reload,
+    setPage,
+    setPageSize,
     toggleFavorite,
     saveFavoriteNote,
     lookupFavoritePdf,

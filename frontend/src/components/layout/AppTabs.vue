@@ -6,7 +6,7 @@ import { useContentStore } from "../../stores/content";
 const route = useRoute();
 const router = useRouter();
 const content = useContentStore();
-const favoriteCount = computed(() => content.favorites.length);
+const favoriteCount = computed(() => content.favoriteCount);
 const tabs = [
   { id: "recommend", label: "每日推荐" },
   { id: "favorites", label: "收藏夹" },

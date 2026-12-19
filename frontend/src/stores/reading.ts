@@ -64,7 +64,7 @@ export const useReadingStore = defineStore("reading", () => {
       ui.showToast("这篇论文暂无公开摘要可翻译", true);
       return;
     }
-    if (!content.data?.aiConfigured) {
+    if (!content.aiConfigured) {
       pendingTranslationPaperId.value = paperId;
       ui.showToast("请先配置 API Key");
       await router.push({ name: "settings" });
@@ -106,7 +106,7 @@ export const useReadingStore = defineStore("reading", () => {
       ui.showToast("这篇论文暂无公开摘要，无法生成方法/贡献解读", true);
       return;
     }
-    if (!content.data?.aiConfigured) {
+    if (!content.aiConfigured) {
       pendingInsight.value = { paperId, field };
       ui.showToast("请先配置 API Key");
       await router.push({ name: "settings" });

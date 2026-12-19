@@ -41,9 +41,7 @@ export const useSettingsStore = defineStore("settings", () => {
   function applyProviderState(data: AiProvidersResponse): void {
     providers.value = data.providers;
     defaultId.value = data.defaultId;
-    if (content.data) {
-      content.data.aiConfigured = Boolean(data.configured);
-    }
+    content.setAiConfigured(Boolean(data.configured));
   }
 
   async function refresh(): Promise<void> {

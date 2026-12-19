@@ -13,7 +13,7 @@ export function useDocumentTitle(): void {
   const favorites = useFavoritesStore();
 
   watchEffect(() => {
-    if (!content.data) {
+    if (!content.ready) {
       document.title = "DailyPaper · 论文日报";
       return;
     }
@@ -24,7 +24,7 @@ export function useDocumentTitle(): void {
           : "每日推荐 · 论文日报";
         break;
       case "favorites": {
-        const count = favorites.favorites.length;
+        const count = content.favoriteCount || favorites.totalFavorites;
         document.title = `收藏夹${count ? `（${count}）` : ""} · 论文日报`;
         break;
       }

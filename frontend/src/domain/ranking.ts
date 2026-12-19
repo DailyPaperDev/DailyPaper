@@ -93,19 +93,22 @@ export function computeFit(paper: Paper, currentRating: number | null, context: 
   const rec = context.recommendation;
   const info = rec.scores[paper.id];
   if (!rec.hasSignal || currentRating || !info || !info.signal || info.tone === "neutral") return null;
-  const nameOf = (id: string): string => {
-    const target = context.papers.find((item) => item.id === id);
-    return target ? (target.shortTitle || target.title.slice(0, 30)) : "已评论文";
-  };
   const labels = context.ratingsLabels;
   const reasons = (info.reasons || []).filter((item) => Boolean(item));
+  const nameOfSource = (source: { paperId: string; title?: string; shortTitle?: string }): string => {
+    const target = context.papers.find((item) => item.id === source.paperId);
+    if (target) return target.shortTitle || target.title.slice(0, 30);
+    if (source.shortTitle) return source.shortTitle;
+    if (source.title) return source.title.length > 30 ? `${source.title.slice(0, 30)}…` : source.title;
+    return "已评论文";
+  };
   let reason = info.reason || reasons[0] || "";
   if (!reason && info.tone === "positive" && info.topPositive) {
     const source = info.topPositive;
-    reason = `与《${nameOf(source.paperId)}》方向相近（你评为${source.rating}档）`;
+    reason = `与《${nameOfSource(source)}》方向相近（你评为${source.rating}档）`;
   } else if (!reason && info.tone === "negative" && info.topNegative) {
     const source = info.topNegative;
-    reason = `与《${nameOf(source.paperId)}》方向相近，但你评为${source.rating}档`;
+    reason = `与《${nameOfSource(source)}》方向相近，但你评为${source.rating}档`;
   }
   if (!reason) return null;
   if (!reasons.length) reasons.push(reason);
