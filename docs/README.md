@@ -13,8 +13,8 @@
    - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、路由与 UI 基线。
    - [data.md](architecture/data.md)：数据库模型、ORM 规则、运行时数据目录、路径解析与私有数据安全。
 3. **功能层 `docs/features/`**：按功能撰写行为、API、交互不变量与验证点：
-   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照、多维解释、自定义偏好、AI 辅助与评分归档。
-   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、按需翻译、基于全文的 AI 方法/贡献解读、补充材料链接、收藏/笔记与本地 PDF 查看器。
+   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助与评分归档。
+   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、完整论文池（按天/期刊/时间排序）、按需翻译、基于全文的 AI 方法/贡献解读、补充材料链接、收藏/笔记与本地 PDF 查看器。
    - [collection.md](features/collection.md)：公开来源采集、并发与重试、来源隔离、进度与多时间点定时调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider 配置、采集时间编辑与在线数据目录迁移。
    - [data-management.md](features/data-management.md)：本地备份/恢复、显式迁移与运行时配置安全。

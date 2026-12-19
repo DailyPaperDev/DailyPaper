@@ -216,10 +216,6 @@ main {
   max-width: 205px;
 }
 
-#scope-select {
-  width: 104px;
-}
-
 #journal-select {
   max-width: 210px;
 }
@@ -229,7 +225,7 @@ main {
 }
 
 #sort-select {
-  max-width: 170px;
+  max-width: 190px;
 }
 
 .control-hint {
@@ -833,7 +829,6 @@ mark {
     max-width: none;
   }
 
-  #scope-select,
   #availability-select {
     width: auto;
   }
@@ -2485,4 +2480,9 @@ mark {
   color: var(--body);
   font-size: 12.5px;
   font-weight: 650;
+}
+
+/* 论文池标题与控件间距 */
+.view-head + .controls {
+  margin-top: 10px;
 }

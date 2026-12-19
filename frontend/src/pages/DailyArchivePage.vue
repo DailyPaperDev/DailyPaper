@@ -1,24 +1,24 @@
 <script setup lang="ts">
 import { onMounted, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import ArchiveControls from "../components/archive/ArchiveControls.vue";
 import PaperCard from "../components/paper/PaperCard.vue";
 import { useArchiveStore } from "../stores/archive";
-import { usePreferencesStore } from "../stores/preferences";
 import { PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 
 const route = useRoute();
+const router = useRouter();
 const ui = useUiStore();
 const archive = useArchiveStore();
-const preferences = usePreferencesStore();
 
 function syncFromRoute(): void {
-  const value = typeof route.params.date === "string" ? route.params.date : null;
-  if (value) {
-    if (value !== archive.date || !archive.loaded) archive.setDate(value);
-  } else {
-    archive.ensureDefaults();
-  }
+  const value = typeof route.params.date === "string" && route.params.date ? route.params.date : null;
+  if (!archive.loaded || archive.date !== value) archive.setDate(value);
+}
+
+function showAllDates(): void {
+  archive.setDate(null);
+  void router.replace({ name: "daily" });
 }
 
 function onPageSizeChange(event: Event): void {
@@ -30,10 +30,16 @@ watch(() => route.params.date, syncFromRoute);
 </script>
 
 <template>
-  <section class="tab-view" id="daily-view" aria-label="日报归档">
+  <section class="tab-view" id="daily-view" aria-label="论文池">
+    <div class="view-head">
+      <div>
+        <h2 class="section-title" id="pool-title">论文池</h2>
+      </div>
+    </div>
+
     <ArchiveControls />
 
-    <div v-if="archive.total > 0" class="pagination-bar" id="archive-pagination" aria-label="日报归档分页">
+    <div v-if="archive.total > 0" class="pagination-bar" id="archive-pagination" aria-label="论文池分页">
       <label class="pagination-size" for="archive-page-size">每页</label>
       <select
         id="archive-page-size"
@@ -63,11 +69,13 @@ watch(() => route.params.date, syncFromRoute);
 
     <div class="summary-row">
       <p id="result-line" aria-live="polite">
-        显示 <strong>{{ archive.total }}</strong> / {{ archive.eligibleTotal }} 篇
+        显示 <strong>{{ archive.total }}</strong> / {{ archive.baseTotal }} 篇
         <template v-if="archive.tokens.length">
           · 关键词：<template v-for="(token, index) in archive.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
         </template>
-        <template v-if="archive.sort === 'interest'"> · 按兴趣程度排序</template>
+        <template v-if="archive.sort === 'published'"> · 按发表时间排序</template>
+        <template v-else-if="archive.sort === 'published_asc'"> · 按发表时间升序</template>
+        <template v-else-if="archive.sort === 'interest'"> · 按兴趣程度排序</template>
       </p>
       <p id="run-line">{{ archive.runLine }}</p>
     </div>
@@ -82,13 +90,12 @@ watch(() => route.params.date, syncFromRoute);
       />
     </section>
     <section v-else class="paper-list" id="paper-list" aria-live="polite">
-      <div v-if="archive.baseTotal === 0 && !archive.loading" class="empty-state">
-        <p class="empty-title">本期没有新增论文。</p>
-        <button type="button" class="text-btn" data-action="all-history" @click="archive.showAllHistory">查看全部历史</button>
+      <div v-if="archive.baseTotal === 0 && archive.date && !archive.loading" class="empty-state">
+        <p class="empty-title">该日期没有论文。</p>
+        <button type="button" class="text-btn" data-action="all-dates" @click="showAllDates">查看全部日期</button>
       </div>
-      <div v-else-if="archive.eligibleTotal === 0 && archive.hiddenScope && !archive.loading" class="empty-state">
-        <p class="empty-title">{{ archive.scope === "all" ? "当前历史范围内的论文都已隐藏。" : "本期的论文都已隐藏。" }}</p>
-        <button type="button" class="text-btn" data-action="show-hidden" @click="preferences.toggleHidden">显示已隐藏的 {{ archive.hiddenScope }} 篇</button>
+      <div v-else-if="archive.baseTotal === 0 && !archive.loading" class="empty-state">
+        <p class="empty-title">论文池还没有论文。</p>
       </div>
       <div v-else-if="!archive.loading" class="empty-state">
         <p class="empty-title">没有匹配的论文。</p>

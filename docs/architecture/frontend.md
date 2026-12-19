@@ -39,9 +39,9 @@
 - `stores/app.ts` 启动与轮询只请求轻量 `/api/data` bootstrap（`content.applyBootstrap`），通过 `summary`/`runs`/`signature` 判断更新；**不要**在页面进入、轮询或变更后重新拉取完整应用状态。
 - `stores/content.ts` 是页面级缓存：`applyPage` 合并当前页的 `papers`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs` 与 `ratingsLabels`，并保留 `paperById`、`favoriteRecord`、`localPdf`、`ratingOf` 等按需查询；`applyPreferences` 只更新紧凑的推荐统计/标签/偏好/档案/`aiConfigured`/`aiFeatures`。`aiFeatures` 是由轻量 bootstrap 派生的响应式 AI 功能开关（缺省全开），`setAiFeatures` 在设置保存后立即更新所有已挂载页面。
 - AI 功能开关的前端裁剪只由 `content.aiFeatures` 控制：`PaperCard` 在 `translation` 关闭时隐藏语言切换按钮且不展示缓存译文；`insights` 关闭时不渲染方法/贡献解读区、AI 生成标记与 `FavoriteTools` 的复制提示词按钮；`recommendation` 关闭时偏好页隐藏 AI 开关与 AI 解析结果，保存按本地关键词/描述模式提交。设置页 `stores/settings.ts` 的 `setFeature` 调用 `/api/ai/features`，修改推荐开关时刷新已加载的推荐/归档/收藏/偏好页。
-- 每个页面 store 只通过 `services/archive.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、归档页 `stores/archive.ts`、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整 `AppData`。
-- 服务端分页参数统一为 `page`/`pageSize`/`showHidden`；日报归档的 `scope`、`date`、`q`、`journal`、`availability`、`sort` 也由服务端执行并以响应回写归一化后的筛选状态。
-- `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、归档页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
+- 每个页面 store 只通过 `services/archive.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、论文池页 `stores/archive.ts`、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整 `AppData`。
+- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；论文池 `GET /api/pool` 的 `date`、`q`、`journal`、`availability`、`sort` 由服务端执行并以响应回写归一化状态，响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`eligibleTotal`、`poolTotal`、`hiddenScope`、`runLine` 与总数/总页数。论文池不做 1 档隐藏，也不再使用 `scope-select` 或向服务端传递 `showHidden`。
+- `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
 
 ## 路由与页签
@@ -52,7 +52,7 @@
 | --- | --- | --- |
 | `/recommend` | `RecommendPage.vue` | 每日推荐、分组与评分 |
 | `/favorites` | `FavoritesPage.vue` | 收藏夹、笔记、PDF/工具 |
-| `/daily/:date?` | `DailyArchivePage.vue` | 日报归档与按日期浏览 |
+| `/daily/:date?` | `DailyArchivePage.vue` | 论文池（兼容别名 `/pool/:date?`）；无日期为全池，带日期按采集日筛选 |
 | `/preferences` | `PreferencesPage.vue` | 评分统计、推荐偏好、评分档案 |
 | `/settings` | `SettingsPage.vue` | 论文采集、AI 功能开关与 provider、本地数据设置 |
 | `/YYYY-MM-DD/` | 重定向 | 旧链接重定向到 `/daily/YYYY-MM-DD` |

@@ -9,7 +9,7 @@
 - **依赖管理**：Python 依赖使用 `uv`；依赖变更需同步 `pyproject.toml` 与 `uv.lock`，并运行 `uv sync --locked`。
 - **数据访问**：所有数据库读写通过 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；禁止拼接 SQL 字符串。模型与存储细节见 [data.md](data.md)。
 - **请求/错误约定**：API 输入由 Pydantic 模型校验；错误返回安全的用户可读信息，不泄露 provider 原始异常、API Key、请求头或带凭据 URL。成功响应通常包含 `ok: true` 及所需状态字段。
-- **状态端点与页面级数据**：`GET /api/health` 只做数据库计数摘要；`GET /api/data` 只返回轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`aiFeatures`、`db`、`signature`），不包含 `papers`、完整 `recommendation.scores`、`dailyRecommendations` 或全部 `favorites`。页面数据由 `page_data.py` 按当前视图提供：`GET /api/archive`（范围/日期/搜索/期刊/可用性/排序/分页/隐藏过滤）、`GET /api/recommendations`（日期列表、快照与分组、当前页）、`GET /api/favorites/page`、`GET /api/preferences`（仅统计/标签/偏好/档案/隐藏数量/`aiConfigured`）。
+- **状态端点与页面级数据**：`GET /api/health` 只做数据库计数摘要；`GET /api/data` 只返回轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`aiFeatures`、`db`、`signature`），不包含 `papers`、完整 `recommendation.scores`、`dailyRecommendations` 或全部 `favorites`。页面数据由 `page_data.py` 按当前视图提供：`GET /api/pool`（完整论文池：日期/搜索/期刊/可用性/排序/分页；不排除 `poolOnly` 或 1 档论文，默认按发表时间新→旧）、`GET /api/recommendations`（日期列表、快照与分组、当前页）、`GET /api/favorites/page`、`GET /api/preferences`（仅统计/标签/偏好/档案/隐藏数量/`aiConfigured`）。`GET /api/archive` 保留为兼容入口，与论文池共享完整池语义（仅用 `scope` 兼容旧默认日期行为）。
 - **分页与裁剪约定**：页面接口查询参数 `page` 从 1 开始，`pageSize` 为 1–100 的整数；非法值返回 400 安全错误。响应只加载当前页论文及对应当前页的 `ratings`、`recommendation.scores`、`favorites`、`localPdfs`（以及 `ratingsLabels`），推荐页分组内容只在 `sections` 返回一次，不重复返回 `items`。评分、收藏、笔记、PDF 查找/下载、每日推荐 ensure/rebuild、归档/恢复/删除、自定义偏好保存等变更接口只返回受影响字段或紧凑元数据，不附带完整应用状态。`/api/collection-hints` 只读取论文/评分/偏好计算提示，不构造完整状态；`/api/translate` 只读取目标论文摘要字段。
 - **AI 功能开关**：`AppSetting` 键 `ai_features` 持久化 JSON `{translation, insights, recommendation}`（缺省全为 `true`，非法/损坏值回落默认）。`GET/POST /api/ai/features` 读取与部分更新开关（拒绝未知字段/非布尔值）；开关加入 bootstrap、`/api/preferences` 与状态签名。关闭时 `/api/translate`、`/api/interpret` 与启用 AI 的 `/api/recommendation/profile` 返回安全 400 且不调用模型/全文获取；推荐计算通过 `effective_profile` 忽略 AI 扩展词，保留用户关键词与描述走本地匹配。
 - **隐私**：API Key 只保存在本地 SQLite 的 provider/setting 表中；公开响应只返回掩码提示或 `configured` 布尔值。私有数据库、PDF、日志、备份不得作为测试夹具提交。
@@ -22,7 +22,7 @@
 | `paths.py` | 数据目录、数据库/PDF 路径解析和本地路径配置；所有模块共享的唯一路径入口 |
 | `db.py` | ORM 模型、引擎/session 生命周期、首次启动 schema 与默认元数据初始化 |
 | `store.py` | 应用状态、每日推荐快照/重建、评分归档、推荐偏好、AI 功能开关、评分、收藏与设置操作；变更函数支持 `full_state=False` 返回瘦身结果 |
-| `page_data.py` | 轻量 bootstrap、健康摘要、服务端分页的日报归档/每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
+| `page_data.py` | 轻量 bootstrap、健康摘要、服务端筛选/排序/分页的完整论文池与每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
 | `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |
 | `recommend.py` | 多信号可解释推荐、探索/多样性重排与采集提示词 |
 | `api.py` | FastAPI 路由注册、输入校验、异常处理、后台任务与采集器生命周期 |
@@ -49,9 +49,9 @@ API 按功能记录在对应功能文档中：
 
 | 功能 | 文档 | 主要路由 |
 | --- | --- | --- |
-| 状态引导与页面数据 | [frontend.md](frontend.md)、[verification.md](../workflows/verification.md) | `/api/health`、`/api/data`、`/api/archive`、`/api/recommendations`、`/api/preferences` |
+| 状态引导与页面数据 | [frontend.md](frontend.md)、[verification.md](../workflows/verification.md) | `/api/health`、`/api/data`、`/api/pool`（兼容 `/api/archive`）、`/api/recommendations`、`/api/preferences` |
 | 推荐、评分、归档、自定义偏好 | [recommendations.md](../features/recommendations.md) | `/api/recommendations`、`/api/preferences`、`/api/daily-recommendations/*`、`/api/recommendation/profile`、`/api/feedback/*`、`/api/collection-hints` |
-| 论文卡片、翻译、AI 解读、收藏、PDF | [paper-reading.md](../features/paper-reading.md) | `/api/archive`、`/api/translate`、`/api/interpret`、`/api/favorites/*`（含 `/page`、`/export`）、`/api/pdf/settings`、`/api/papers/*/pdf*` |
+| 论文卡片、论文池、翻译、AI 解读、收藏、PDF | [paper-reading.md](../features/paper-reading.md) | `/api/pool`（兼容 `/api/archive`）、`/api/translate`、`/api/interpret`、`/api/favorites/*`（含 `/page`、`/export`）、`/api/pdf/settings`、`/api/papers/*/pdf*` |
 | 采集、期刊与调度 | [collection.md](../features/collection.md) | `/api/collect/*` |
 | 首次引导、设置与在线迁移 | [onboarding-settings.md](../features/onboarding-settings.md) | `/api/setup/*`、`/api/ai/*`（含 `/api/ai/features`）、`/api/paths*` |
 | 备份与显式迁移（CLI） | [data-management.md](../features/data-management.md) | CLI |

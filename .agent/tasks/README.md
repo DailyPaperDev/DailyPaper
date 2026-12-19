@@ -34,3 +34,4 @@
 | [DP-017](DP-017-windows-test-compatibility.md) | 修复 Windows 下 7 项既有测试失败 | P2 | done |
 | [DP-018](DP-018-abstract-html-cleanup.md) | 清洗摘要中的 HTML/JATS 标记与实体 | P1 | done |
 | [DP-019](DP-019-ai-feature-toggles.md) | 设置页 AI 功能开关与界面裁剪 | P1 | done |
+| [DP-020](DP-020-paper-pool.md) | 日报归档改为论文池 | P1 | done |

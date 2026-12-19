@@ -309,6 +309,20 @@ def _create_archive_row(
     return row
 
 
+def paper_pool_day(paper: dict[str, Any]) -> str:
+    """Canonical pool day for a paper (same day used by the paper pool and daily picks)."""
+    return str(paper.get("collectedDate") or paper.get("runDate") or "")
+
+
+def papers_for_pool_day(papers: list[dict[str, Any]], day: str) -> list[dict[str, Any]]:
+    """Every paper in the paper pool for one day, regardless of poolOnly or rating."""
+    return [paper for paper in papers if paper_pool_day(paper) == day]
+
+
+def list_pool_days(papers: list[dict[str, Any]]) -> list[str]:
+    return sorted({paper_pool_day(paper) for paper in papers if paper_pool_day(paper)}, reverse=True)
+
+
 def _select_daily_ids(
     papers: list[dict[str, Any]],
     pool: list[dict[str, Any]],
@@ -350,7 +364,7 @@ def get_state(db_path: str | Path | None = None) -> dict[str, Any]:
         daily_saved = load_daily_recommendations(session)
         daily_pool_ids: dict[str, list[str]] = {}
         for paper in papers:
-            daily_pool_ids.setdefault(paper["collectedDate"], []).append(paper["id"])
+            daily_pool_ids.setdefault(paper_pool_day(paper), []).append(paper["id"])
         daily_recommendations: list[dict[str, Any]] = []
         for day in sorted(daily_pool_ids, reverse=True):
             saved = daily_saved.get(day)
@@ -427,7 +441,7 @@ def ensure_daily_recommendation(
         raise ValueError("每日推荐数量必须是 1–100 的整数")
     with open_session(db_path) as session:
         papers = load_papers(session)
-        pool = [paper for paper in papers if paper.get("collectedDate") == recommend_date]
+        pool = papers_for_pool_day(papers, recommend_date)
         if not pool:
             raise ValueError("该日期没有采集到论文")
         existing = session.get(DailyRecommendation, recommend_date)
@@ -493,7 +507,7 @@ def rebuild_daily_recommendation(
         raise ValueError("每日推荐数量必须是 1–100 的整数")
     with open_session(db_path) as session:
         papers = load_papers(session)
-        pool = [paper for paper in papers if paper.get("collectedDate") == recommend_date]
+        pool = papers_for_pool_day(papers, recommend_date)
         if not pool:
             raise ValueError("该日期没有采集到论文")
         ratings, _ = load_ratings(session)

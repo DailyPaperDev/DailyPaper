@@ -6,7 +6,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/", redirect: { name: "recommend" } },
   { path: "/recommend", name: "recommend", component: () => import("../pages/RecommendPage.vue") },
   { path: "/favorites", name: "favorites", component: () => import("../pages/FavoritesPage.vue") },
-  { path: "/daily/:date?", name: "daily", component: () => import("../pages/DailyArchivePage.vue") },
+  { path: "/daily/:date?", alias: "/pool/:date?", name: "daily", component: () => import("../pages/DailyArchivePage.vue") },
   { path: "/preferences", name: "preferences", component: () => import("../pages/PreferencesPage.vue") },
   { path: "/settings", name: "settings", component: () => import("../pages/SettingsPage.vue") },
   {

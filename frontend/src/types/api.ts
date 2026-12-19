@@ -2,7 +2,14 @@ export type Rating = 1 | 2 | 3 | 4 | 5;
 export type JournalGroup = "core" | "extended";
 export type Availability = "verified" | "partial" | "unverified";
 export type ArchiveScope = "day" | "all";
-export type ArchiveSort = "interest" | "curated" | "published" | "journal";
+export type PoolSort = "published" | "published_asc" | "collected" | "interest" | "curated" | "journal";
+export type ArchiveSort = PoolSort;
+
+export interface PoolDateOption {
+  value: string;
+  label: string;
+  count: number;
+}
 
 export interface LinkItem {
   label: string;
@@ -578,7 +585,7 @@ export interface RecommendationPageResponse extends PageInfo {
   localPdfs: Record<string, LocalPdf>;
 }
 
-export interface ArchivePageResponse extends PageInfo {
+export interface PoolPageResponse extends PageInfo {
   ok: boolean;
   scope: ArchiveScope;
   date: string | null;
@@ -586,11 +593,13 @@ export interface ArchivePageResponse extends PageInfo {
   tokens: string[];
   journal: string;
   availability: string;
-  sort: ArchiveSort;
+  sort: PoolSort;
   showHidden: boolean;
   baseTotal: number;
   eligibleTotal: number;
+  poolTotal: number;
   hiddenScope: number;
+  dateOptions: PoolDateOption[];
   journalOptions: Array<{ value: string; label: string }>;
   runLine: string;
   runs: Run[];
@@ -602,6 +611,8 @@ export interface ArchivePageResponse extends PageInfo {
   favorites: Favorite[];
   localPdfs: Record<string, LocalPdf>;
 }
+
+export type ArchivePageResponse = PoolPageResponse;
 
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;

@@ -44,21 +44,11 @@ export const useAppStore = defineStore("app", () => {
         if (manual && !silent) ui.showToast(`已是最新 · 共 ${fresh.summary.paperCount} 篇论文`);
         return;
       }
-      const oldLatest = content.summary?.latestRun || content.meta.latestRun || null;
       const oldCount = content.summary?.paperCount ?? 0;
-      const wasShowingLatestDay = archive.loaded && archive.scope === "day" && archive.date === oldLatest;
       const oldDailyTop = recommendation.records[0]?.date || null;
       content.applyBootstrap(fresh);
 
-      if (archive.loaded) {
-        if (wasShowingLatestDay && fresh.summary.latestRun && fresh.summary.latestRun !== oldLatest) {
-          archive.setDate(fresh.summary.latestRun);
-        } else if (archive.date && !fresh.runs.some((run) => run.date === archive.date)) {
-          archive.setDate(fresh.summary.latestRun || fresh.runs[0]?.date || "");
-        } else {
-          archive.reload();
-        }
-      }
+      if (archive.loaded) archive.reload();
       if (recommendation.loaded) {
         const nextTop = fresh.summary.latestRun || null;
         if (nextTop && nextTop !== oldDailyTop

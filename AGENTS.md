@@ -31,7 +31,7 @@
 | --- | --- |
 | `api.py` | FastAPI 路由、输入模型、异常处理、后台任务与采集器生命周期 |
 | `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作 |
-| `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（归档/推荐/收藏/偏好/导出） |
+| `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（论文池/推荐/收藏/偏好/导出） |
 | `db.py` | SQLAlchemy ORM 模型、引擎/session 与 schema 初始化 |
 | `recommend.py` | 多信号可解释推荐、多样性重排与采集提示 |
 | `onboarding.py` | 首次启动状态、空库数据目录切换与完成标记 |
@@ -64,16 +64,16 @@
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页 |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组 |
 | `src/pages/FavoritesPage.vue` | 收藏夹页 |
-| `src/pages/DailyArchivePage.vue` | 日报归档页 |
+| `src/pages/DailyArchivePage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页） |
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页 |
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签与全局 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、字段、AI 生成按钮、补充材料、评分/收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（笔记、提示词、导出等） |
 | `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器 |
-| `src/components/archive/ArchiveControls.vue` | 日报归档筛选控件 |
+| `src/components/archive/ArchiveControls.vue` | 论文池日期/期刊/排序筛选控件 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
-| `src/stores/archive.ts` | 日报归档筛选与排序状态 |
+| `src/stores/archive.ts` | 论文池筛选、排序与分页状态 |
 | `src/stores/collector.ts` | 采集状态、期刊与调度轮询 |
 | `src/stores/content.ts` | 应用数据与推荐/反馈/档案读取 |
 | `src/stores/favorites.ts` | 收藏切换操作 |
@@ -110,7 +110,7 @@
 | `tests/test_daily_recommendations.py` | 每日推荐快照与完成态 |
 | `tests/test_onboarding_parallel.py` | 首次引导、并行采集与进度 |
 | `tests/test_paper_insights.py` | AI 方法/贡献解读与补充材料 |
-| `tests/test_page_data.py` | 页面级 API 裁剪、轻量 bootstrap、分页/筛选/排序与瘦身变更响应 |
+| `tests/test_page_data.py` | 页面级 API 裁剪、轻量 bootstrap、论文池完整性/分页/筛选/排序与瘦身变更响应 |
 | `tests/test_paths_migration.py` | 路径解析与显式迁移 |
 | `tests/test_pdf_download.py` | PDF 查找、下载与安全 |
 | `tests/test_recommendation_v2.py` | 推荐 v2、偏好与评分归档 |

@@ -29,9 +29,9 @@ export function useDocumentTitle(): void {
         break;
       }
       case "daily":
-        document.title = archive.scope === "all"
-          ? "全部历史 · 论文日报"
-          : `${archive.date || ""} 日报归档 · 论文日报`;
+        document.title = archive.date
+          ? `${archive.date} 论文池 · 论文日报`
+          : "论文池 · 论文日报";
         break;
       case "preferences":
         document.title = "偏好 · 论文日报";
