@@ -170,6 +170,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
   }
 
   async function copyAiPrompt(paperId: string): Promise<void> {
+    if (!content.aiFeatures.insights) return;
     const paper = content.paperById(paperId);
     if (!paper) return;
     const text = buildAiPrompt(paper);

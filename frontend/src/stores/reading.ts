@@ -45,10 +45,11 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   function showChinese(paperId: string): boolean {
-    return chineseFields.has(fieldKey(paperId, "abstract"));
+    return content.aiFeatures.translation && chineseFields.has(fieldKey(paperId, "abstract"));
   }
 
   async function translateAbstract(paperId: string): Promise<void> {
+    if (!content.aiFeatures.translation) return;
     const paper = content.paperById(paperId);
     if (!paper) return;
     const key = fieldKey(paperId, "abstract");
@@ -97,6 +98,7 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   async function generateInsight(paperId: string, field: InsightField): Promise<void> {
+    if (!content.aiFeatures.insights) return;
     const paper = content.paperById(paperId);
     if (!paper) return;
     if ((paper[field] || "").trim()) return;

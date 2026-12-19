@@ -16,7 +16,8 @@ const negativeTags = computed(() => content.recommendation.negativeTags || []);
 const hiddenCount = computed(() => preferences.hiddenCount);
 const profile = computed(() => content.recommendationProfile);
 const archives = computed(() => content.archives);
-const aiAvailable = computed(() => Boolean(content.aiConfigured));
+const aiFeatureEnabled = computed(() => content.aiFeatures.recommendation);
+const aiAvailable = computed(() => Boolean(content.aiConfigured && aiFeatureEnabled.value));
 
 const keywordDraft = ref("");
 const descriptionDraft = ref("");
@@ -26,10 +27,11 @@ const localError = ref("");
 function syncProfileDraft(): void {
   keywordDraft.value = (profile.value?.keywords || []).join("，");
   descriptionDraft.value = profile.value?.description || "";
-  aiEnabledDraft.value = Boolean(profile.value?.aiEnabled);
+  aiEnabledDraft.value = Boolean(profile.value?.aiEnabled) && aiFeatureEnabled.value;
 }
 
 watch(() => profile.value?.updatedAt, syncProfileDraft, { immediate: true });
+watch(aiFeatureEnabled, syncProfileDraft);
 
 onMounted(() => {
   void preferences.refresh();
@@ -38,6 +40,7 @@ onMounted(() => {
 const modeText = computed<string>(() => {
   const current = profile.value;
   if (!current?.hasIntent) return "尚未设置自定义偏好，将根据评分学习你的兴趣";
+  if (!aiFeatureEnabled.value) return "AI 推荐偏好辅助已关闭，当前使用本地关键词与描述匹配";
   if (current.mode === "ai") {
     return `AI 辅助推荐已启用 · 已扩展 ${current.aiKeywords.length} 个关键词`;
   }
@@ -68,15 +71,16 @@ async function saveProfile(): Promise<void> {
   localError.value = "";
   const keywords = parseKeywords();
   const description = descriptionDraft.value.trim();
-  if (aiEnabledDraft.value && !aiAvailable.value) {
+  const wantAi = aiEnabledDraft.value && aiFeatureEnabled.value;
+  if (wantAi && !aiAvailable.value) {
     router.push({ name: "settings" });
     return;
   }
-  if (aiEnabledDraft.value && !keywords.length && !description) {
+  if (wantAi && !keywords.length && !description) {
     localError.value = "启用 AI 辅助推荐前请填写关键词或描述";
     return;
   }
-  await preferences.saveProfile(keywords, description, aiEnabledDraft.value);
+  await preferences.saveProfile(keywords, description, wantAi);
 }
 
 function formatArchiveTime(value: string): string {
@@ -152,7 +156,7 @@ function archiveSourceLabel(source: string): string {
           placeholder="描述希望关注的研究方向（可选）"
           :disabled="preferences.profileSaving"
         ></textarea>
-        <div class="pref-ai-row">
+        <div v-if="aiFeatureEnabled" class="pref-ai-row">
           <label class="provider-check" for="recommend-ai-toggle">
             <input
               id="recommend-ai-toggle"
@@ -173,13 +177,13 @@ function archiveSourceLabel(source: string): string {
             {{ aiEnabledDraft ? "保存时调用已配置 AI 解析关键词" : "未启用时只做本地关键词/描述匹配" }}
           </span>
         </div>
-        <p v-if="profile?.aiSummary" class="pref-line pref-ai-summary">
+        <p v-if="aiFeatureEnabled && profile?.aiSummary" class="pref-line pref-ai-summary">
           AI 解析：{{ profile.aiSummary }}
         </p>
-        <p v-if="profile?.aiEnabled && profile.aiKeywords.length" class="pref-line">
+        <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiKeywords.length" class="pref-line">
           AI 扩展词：{{ profile.aiKeywords.join("、") }}
         </p>
-        <p v-if="profile?.aiEnabled && profile.aiError" class="pref-line pref-error" role="alert">
+        <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiError" class="pref-line pref-error" role="alert">
           AI 解析未生效：{{ profile.aiError }}（当前使用关键词匹配）
         </p>
         <p v-if="profileErrorText" class="pref-line pref-error" role="alert">{{ profileErrorText }}</p>

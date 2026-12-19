@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { usePdfStore } from "../../stores/pdf";
 import type { Favorite, Paper } from "../../types/api";
 
 const props = defineProps<{ paper: Paper; favorite: Favorite }>();
+const content = useContentStore();
 const favorites = useFavoritesStore();
 const pdf = usePdfStore();
 const noteDraft = ref(props.favorite.note || "");
@@ -58,6 +60,7 @@ watch(() => props.favorite.note, (note) => {
         @click="favorites.lookupFavoritePdf(paper.id)"
       >查找开放获取 PDF</button>
       <button
+        v-if="content.aiFeatures.insights"
         type="button"
         class="text-btn"
         data-action="copy-ai-prompt"

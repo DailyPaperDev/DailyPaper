@@ -194,7 +194,12 @@ export const usePreferencesStore = defineStore("preferences", () => {
     profileError.value = "";
     profileSaving.value = true;
     try {
-      const saved = await saveRecommendationProfileApi({ keywords, description, aiEnabled });
+      const requestAiEnabled = Boolean(aiEnabled && content.aiFeatures.recommendation);
+      const saved = await saveRecommendationProfileApi({
+        keywords,
+        description,
+        aiEnabled: requestAiEnabled,
+      });
       content.setProfile(saved.profile);
 
       let rebuilt = false;

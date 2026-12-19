@@ -2,6 +2,8 @@ import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import type {
   ArchivePageResponse,
+  AiFeatureKey,
+  AiFeatures,
   BootstrapData,
   FavoritesPageResponse,
   RecommendationPageResponse,
@@ -28,6 +30,12 @@ function emptyRecommendation(): RecommendationInfo {
   };
 }
 
+export const DEFAULT_AI_FEATURES: AiFeatures = {
+  translation: true,
+  insights: true,
+  recommendation: true,
+};
+
 export const useContentStore = defineStore("content", () => {
   const bootstrap = ref<BootstrapData | null>(null);
   const papersById = reactive<Record<string, Paper>>({});
@@ -45,6 +53,10 @@ export const useContentStore = defineStore("content", () => {
   const journals = computed(() => bootstrap.value?.journals || { core: [], extended: [], flagship: [] });
   const runs = computed(() => bootstrap.value?.runs || []);
   const aiConfigured = computed<boolean>(() => Boolean(bootstrap.value?.aiConfigured));
+  const aiFeatures = computed<AiFeatures>(() => ({
+    ...DEFAULT_AI_FEATURES,
+    ...(bootstrap.value?.aiFeatures || {}),
+  }));
   const summary = computed(() => bootstrap.value?.summary || null);
   const signature = computed<string>(() => bootstrap.value?.signature || "");
   const ready = computed<boolean>(() => bootstrap.value !== null);
@@ -56,6 +68,19 @@ export const useContentStore = defineStore("content", () => {
   function applyBootstrap(data: BootstrapData): void {
     bootstrap.value = data;
     favoriteCount.value = data.summary.favoriteCount;
+  }
+
+  function setAiFeatures(features: Partial<AiFeatures>): void {
+    if (!bootstrap.value) return;
+    bootstrap.value.aiFeatures = {
+      ...DEFAULT_AI_FEATURES,
+      ...(bootstrap.value.aiFeatures || {}),
+      ...features,
+    };
+  }
+
+  function aiFeatureEnabled(key: AiFeatureKey): boolean {
+    return aiFeatures.value[key];
   }
 
   function setAiConfigured(value: boolean): void {
@@ -166,7 +191,12 @@ export const useContentStore = defineStore("content", () => {
     recommendation.stats = prefs.recommendation.stats;
     recommendation.positiveTags = prefs.recommendation.positiveTags;
     recommendation.negativeTags = prefs.recommendation.negativeTags;
-    if (bootstrap.value) bootstrap.value.aiConfigured = prefs.aiConfigured;
+    if (bootstrap.value) {
+      bootstrap.value.aiConfigured = prefs.aiConfigured;
+      if (prefs.aiFeatures) {
+        bootstrap.value.aiFeatures = { ...DEFAULT_AI_FEATURES, ...prefs.aiFeatures };
+      }
+    }
   }
 
   function applyFavoriteMutation(result: FavoriteMutationResponse): void {
@@ -220,6 +250,7 @@ export const useContentStore = defineStore("content", () => {
     journals,
     runs,
     aiConfigured,
+    aiFeatures,
     summary,
     signature,
     ready,
@@ -256,6 +287,8 @@ export const useContentStore = defineStore("content", () => {
     setFavoriteCount,
     adjustFavoriteCount,
     setAiConfigured,
+    setAiFeatures,
+    aiFeatureEnabled,
     clearPageScores,
   };
 });

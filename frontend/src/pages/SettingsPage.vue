@@ -15,7 +15,7 @@ import { usePdfStore } from "../stores/pdf";
 import { useReadingStore } from "../stores/reading";
 import { useSettingsStore } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
-import type { AiProvider, DataMigrationResponse, MigrationProgress, PathsResponse } from "../types/api";
+import type { AiFeatureKey, AiProvider, DataMigrationResponse, MigrationProgress, PathsResponse } from "../types/api";
 
 const app = useAppStore();
 const content = useContentStore();
@@ -71,6 +71,13 @@ function onAutoDownloadChange(event: Event): void {
   void pdf.setAutoDownload(target.checked);
 }
 
+async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
+  const target = event.target as HTMLInputElement;
+  const wanted = target.checked;
+  const ok = await settings.setFeature(key, wanted);
+  if (!ok) target.checked = !wanted;
+}
+
 function resetForm(provider: AiProvider | null): void {
   if (provider) {
     editing.value = provider;
@@ -89,7 +96,7 @@ function resetForm(provider: AiProvider | null): void {
     editing.value = null;
     previousType.value = type;
     form.value = {
-      name: active?.name || "AI 翻译",
+      name: active?.name || "AI 服务",
       providerType: type,
       baseUrl: active?.baseUrl || providerOption(type).baseUrl,
       model: "",
@@ -337,10 +344,45 @@ async function migrateDataDir(): Promise<void> {
 
       <div class="settings-panel" id="ai-settings-form">
         <div class="settings-head">
-          <h2 class="section-title">AI 翻译</h2>
+          <h2 class="section-title">AI 功能</h2>
           <button v-if="!showProviderForm" type="button" class="text-btn" @click="startCreate">配置 / 添加</button>
         </div>
         <p class="settings-status" id="ai-settings-status">{{ settings.statusText }}</p>
+        <div class="ai-feature-toggles" id="ai-feature-toggles" role="group" aria-label="AI 功能开关">
+          <label class="provider-check ai-feature-toggle" for="ai-feature-translation">
+            <input
+              id="ai-feature-translation"
+              type="checkbox"
+              :checked="content.aiFeatures.translation"
+              :disabled="settings.featureSaving"
+              @change="onFeatureChange('translation', $event)"
+            >
+            <span class="ai-feature-name">摘要翻译</span>
+            <span class="settings-status">论文卡片显示“中文”翻译按钮与译文</span>
+          </label>
+          <label class="provider-check ai-feature-toggle" for="ai-feature-insights">
+            <input
+              id="ai-feature-insights"
+              type="checkbox"
+              :checked="content.aiFeatures.insights"
+              :disabled="settings.featureSaving"
+              @change="onFeatureChange('insights', $event)"
+            >
+            <span class="ai-feature-name">AI 总结与解读</span>
+            <span class="settings-status">显示 AI 生成方法与贡献解读</span>
+          </label>
+          <label class="provider-check ai-feature-toggle" for="ai-feature-recommendation">
+            <input
+              id="ai-feature-recommendation"
+              type="checkbox"
+              :checked="content.aiFeatures.recommendation"
+              :disabled="settings.featureSaving"
+              @change="onFeatureChange('recommendation', $event)"
+            >
+            <span class="ai-feature-name">AI 推荐偏好辅助</span>
+            <span class="settings-status">在偏好页用 AI 解析关键词与描述</span>
+          </label>
+        </div>
 
         <div v-if="settings.providers.length && !showProviderForm" class="provider-list">
           <div v-for="provider in settings.providers" :key="provider.id" class="provider-row provider-row-compact">
@@ -361,7 +403,7 @@ async function migrateDataDir(): Promise<void> {
         </div>
 
         <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent="submitProvider">
-          <h3 class="provider-form-title">{{ isNew ? "配置 AI 翻译" : `编辑 ${editing?.name}` }}</h3>
+          <h3 class="provider-form-title">{{ isNew ? "配置 AI 服务" : `编辑 ${editing?.name}` }}</h3>
           <div class="provider-grid">
             <label>
               服务类型
