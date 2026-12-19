@@ -30,3 +30,4 @@
 | [DP-013](DP-013-multi-agent-conflict-prevention.md) | 多人协作防冲突与 PR 流程规范 | P1 | done |
 | [DP-014](DP-014-docs-layering-agents-index.md) | 文档分层整理与 AGENTS.md 文件索引化 | P1 | done |
 | [DP-015](DP-015-api-page-data-pagination.md) | 页面级 API 数据裁剪与论文列表分页 | P1 | done |
+| [DP-016](DP-016-fulltext-insights-unlimited-pdf.md) | AI 方法/贡献解读改为全文依据并移除本地 PDF 大小限制 | P1 | in_progress |
