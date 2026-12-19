@@ -1,0 +1,57 @@
+# 运行与验证
+
+## 启动服务
+
+要求 Python 3.12、`uv`、Node.js 与 npm。首次使用先同步依赖：
+
+```sh
+uv sync --locked
+cd frontend
+npm install
+```
+
+开发启动（两个终端）：
+
+```sh
+uv run dailypaper serve
+```
+
+```sh
+cd frontend
+npm run dev
+```
+
+后端默认 `http://127.0.0.1:8765`（仅 `/api/*`），前端默认 `http://127.0.0.1:5173`，Vite 将 `/api` 代理到后端。也可使用根目录脚本：Linux `./start.sh`，Windows `start.cmd` 或 `scripts/start.ps1` / `scripts/stop.ps1`。脚本会检查健康状态；`DAILYPAPER_NO_BROWSER=1` 可跳过自动打开浏览器。
+
+`DAILYPAPER_DATA_DIR` 可指定本地数据目录（默认 `runtime/`）。恢复备份前必须先停止服务。若端口被其他服务占用，先确认进程命令行确实属于 DailyPaper 再停止，不要误杀其他服务。
+
+## 提交前验证
+
+代码改动在提交/标记 PR Ready 前至少运行：
+
+```sh
+uv run python -m unittest discover -s tests -v
+cd frontend
+npm run typecheck
+npm run build
+```
+
+- 依赖变化后同步 `pyproject.toml`、`uv.lock` 并运行 `uv sync --locked`。
+- 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。
+- **纯文档改动**：至少运行 `git diff --check`，核对新增/修改的相对链接、文件路径、命令和任务索引是否指向真实存在的文件；不要求重复运行与改动无关的代码测试。
+
+## UI 与交互回归
+
+涉及 UI、路由、Pinia 状态、评分、收藏、日期切换等改动的任务，除 `npm run typecheck` 与 `npm run build` 外，还必须用真实浏览器核对：
+
+- 桌面宽度（约 1280px）与移动宽度（约 390px）：布局不横向溢出，Console 无错误。
+- 视觉保持既有基线，不引入新的设计系统或破坏既有页签/卡片样式。
+- 评分后当前卡片原地更新，不因评分重新排序或跳动；完成态“今日推荐/其他论文”分组正确且不重复。
+- 旧 `/YYYY-MM-DD/` 链接仍重定向到 `/daily/YYYY-MM-DD`。
+- 新功能对应的交互、错误提示、空状态和移动端布局正常；按功能文档中的不变量逐项检查。
+
+## 数据安全与测试约束
+
+- 单元测试使用临时数据库和合成论文记录，不依赖 `runtime/`、私有数据库、API Key 或网络。
+- 测试结束清理引擎/临时目录；不要将测试数据库、PDF、日志或备份写入仓库。
+- 涉及备份恢复时，先停止服务；恢复前默认拒绝覆盖，显式覆盖前会创建回滚备份。详见 [data-management.md](../features/data-management.md) 与 [data.md](../architecture/data.md)。

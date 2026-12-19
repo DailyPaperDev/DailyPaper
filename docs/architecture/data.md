@@ -1,0 +1,57 @@
+# 数据模型、存储与路径
+
+## SQLite 与 ORM
+
+SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据库读写必须使用 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；业务模块使用 ORM 查询/映射实体，禁止拼接 SQL 字符串。
+
+- SQLite 连接启用外键与 WAL 日志模式。
+- `init_db` 在首次启动时创建全部当前 ORM 表并写入安全默认元数据；已有记录保持不变。
+- 新增表由 `Base.metadata.create_all` 自动创建；修改既有表结构需考虑已有本地数据的兼容与迁移。
+- 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
+
+## ORM 模型
+
+| 模型/表 | 存储内容 |
+| --- | --- |
+| `Meta` | 站点标题、描述、最新采集日期、同步/引导状态等元数据 |
+| `Journal` | 期刊名称、分组与排序 |
+| `Run` | 采集日期、来源时间窗、摘要与检查期刊 |
+| `Paper` | 采集论文元数据、摘要、标签、可用性、缓存链接与（AI 生成的）方法/贡献字段 |
+| `PaperInsight` | 1:1 缓存元数据：AI 生成方法/贡献的时间戳、模型与已核实补充材料 URL；生成正文保存在 `Paper.method` / `Paper.contribution` |
+| `Feedback` | 当前活动私有 1–5 档评分 |
+| `RatingArchive` | 可恢复的评分档案快照（标签、来源、数量、评分 JSON） |
+| `RecommendationProfile` | 用户自定义关键词/描述、AI 推荐开关、AI 扩展关键词/摘要与错误信息 |
+| `DailyRecommendation` | 每日冻结的推荐 ID 快照 |
+| `Favorite` | 私有收藏、文件夹与笔记 |
+| `AiProvider` | 私有 AI provider 配置与 API Key |
+| `AppSetting` | 兼容设置与 PDF 自动下载等选项 |
+| `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
+
+## 运行时数据目录
+
+默认数据目录为项目下 `runtime/`，可用 `DAILYPAPER_DATA_DIR` 指定。目录内容：
+
+| 路径 | 用途 |
+| --- | --- |
+| `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置与 PDF 元数据 |
+| `pdfs/` | 下载的开放获取 PDF |
+| `config/collector.json` | 首次启动从 `config/collector.json` 复制的本地可编辑采集默认配置 |
+| `collector-state.json` | 采集历史与去重状态 |
+| `collector-journals.json` | 已选期刊过滤范围 |
+| `paths.json` | 首次引导或显式迁移写入的数据目录/数据库/PDF 路径配置 |
+| `logs/` | 启动脚本日志 |
+
+`config/collector.json` 只提供公开采集默认值；用户配置、采集状态和期刊选择保存在数据目录，不写回仓库。
+
+## 路径解析
+
+- 数据库与 PDF 路径统一由 `src/dailypaper/paths.py` 解析；优先级为：资源级 CLI 参数 > 资源环境变量（`DAILYPAPER_DB_PATH` / `DAILYPAPER_PDF_DIR`）> `<data-dir>/paths.json` > `<data-dir>` 默认值（`radar.db` / `pdfs/`）。
+- 数据目录优先级：`--data-dir` 或 `DAILYPAPER_DATA_DIR` > `paths.json` 的 `dataDir` > 默认 `runtime/`。
+- 路径配置文件默认在 `<base-data-dir>/paths.json`，可用 `DAILYPAPER_PATHS_CONFIG` 覆盖。启动脚本在未显式设置 `DAILYPAPER_DATA_DIR` 时读取保存的 `dataDir`。
+- 不要在业务模块中另拼默认路径；移动已有数据必须通过显式迁移流程并保留回滚入口，详见 [data-management.md](../features/data-management.md) 和 [onboarding-settings.md](../features/onboarding-settings.md)。
+
+## 私有数据与安全
+
+- `runtime/radar.db` 是本机私有数据库，可能包含评分、收藏、笔记、译文、AI 生成内容与 API Key；不要作为公开测试夹具或提交进 Git。
+- 不提交敏感信息、API Key、读者数据库、下载 PDF、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份。
+- 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。

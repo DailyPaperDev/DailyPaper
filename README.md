@@ -135,10 +135,23 @@ frontend/src/
   services/             API clients
   domain/               Typed pure logic (ranking, formatting, provider presets)
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile)
+docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)
 scripts/                Windows start/stop scripts
 start.sh                Linux start script
 ```
+
+## Documentation
+
+Detailed documentation is layered under [`docs/`](docs/README.md):
+
+- [Documentation map and mandatory doc-update rules](docs/README.md)
+- [Development workflow](docs/workflows/development.md) and [verification](docs/workflows/verification.md)
+- [Architecture](docs/architecture/overview.md): [backend](docs/architecture/backend.md), [frontend](docs/architecture/frontend.md), [data](docs/architecture/data.md)
+- Feature docs: [recommendations](docs/features/recommendations.md), [paper reading & AI](docs/features/paper-reading.md), [collection](docs/features/collection.md), [onboarding & settings](docs/features/onboarding-settings.md), [data management](docs/features/data-management.md)
+- [`AGENTS.md`](AGENTS.md) is the repository file index. Every development must update the affected documentation listed in the docs update matrix.
+
+Tests use temporary databases and synthetic records; they do not require private runtime data, API keys, or network access.
 
 ## Development and tests
 
@@ -149,5 +162,3 @@ cd frontend
 npm run typecheck
 npm run build
 ```
-
-Tests use temporary databases and synthetic records; they do not require private runtime data, API keys, or network access. Follow [AGENTS.md](AGENTS.md) for UI invariants and repository workflow. The system boundaries, database, routes and data flow are described in [docs/architecture.md](docs/architecture.md).

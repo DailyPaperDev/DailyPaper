@@ -1,0 +1,105 @@
+# 推荐、自定义偏好与评分归档
+
+## 每日推荐快照
+
+1. 采集将候选论文写入数据库，并记录采集日期与 `poolOnly` 状态。
+2. `store.get_state` 按采集日期暴露论文分组与已保存的每日推荐快照。
+3. `POST /api/daily-recommendations/ensure` 仅为存在论文的日期生成一次快照；重复调用复用现有快照，空日期返回客户端错误而不是伪造快照。
+4. `POST /api/daily-recommendations/rebuild` 在快照尚未完成时，按最新评分与自定义偏好重新生成推荐 ID；若该快照内论文已全部评分（完成态），则保持冻结、返回 `rebuilt: false` 与原有 `recommendedIds`。
+5. 日期切换会确保对应日期快照存在；切换日期、重新进入页面或修改筛选条件允许重建前端排序快照。
+
+### 前端展示与顺序冻结
+
+- 每日推荐未完成时只显示“今日推荐”；当天推荐全部评分后，自动显示“今日推荐”和“其他论文 · 按感兴趣程度”，两组不重复并覆盖全部非 1 档论文。
+- 评分后当前卡片原地更新，**不能因为评分而重新排序或跳动**。完成态顺序由 `useRecommendationStore().recommendOrder` 冻结；日报归档顺序由 `useArchiveStore().dailyOrderIds` 冻结。评分后卡片隐藏推荐解释也不得触发重排。
+- 1 档论文默认隐藏；偏好页“显示”可展开，隐藏论文仍保留在数据中。
+- 修改自定义偏好保存后，前端仅刷新未完成的当前/选中快照；已完成快照仍保持冻结。
+
+## 多信号可解释推荐算法
+
+`src/dailypaper/recommend.py` 是纯确定性本地逻辑（Python 标准库，无网络依赖），参考内容/社交推荐的多信号排序与重排思路：
+
+1. **主题内容相似**：加权 TF-IDF 余弦相似度 + 标签偏好，来自正向/负向评分论文的加权贡献；负向反馈抑制相似论文。
+2. **期刊偏好**：按期刊聚合评分权重并平滑，避免仅凭单篇论文判断。
+3. **自定义关键词/描述匹配**：显式关键词、描述词项（以及仅在启用 AI 时得到的扩展词）与论文标题/标签/摘要等方法/贡献文本匹配。
+4. **新鲜度**：基于论文发表日期相对语料最新日期计算，越新越高。
+5. **探索发现与多样性重排**：提升较少阅读期刊/主题与语料中较稀缺方向的探索分；对顶部候选池按同期刊/标签重叠做有界多样性惩罚，减少重复内容造成的单一化。
+6. **负向反馈**：低分评分对相似主题与期刊产生负向贡献，并下调原有正向信号。
+
+冷启动（无评分且无有效自定义偏好）返回 `hasSignal: false`，不生成虚假推荐理由；AI 生成的 `method`/`contribution` 文本带生成时间戳时跳过特征提取与关键词匹配，仅作展示，不改变分数、特征数、提示或快照顺序。
+
+### 可解释输出
+
+每个候选 `recommendation.scores[paperId]` 包含：
+
+- `score` / `match` / `tone` / `signal`：供排序与界面匹配度使用；`score` 是兴趣排序值，不是概率。
+- `dimensions`：面向用户的维度列表，每项含 `key`、`label`、`percent`、`tone`、可选 `note`：
+  - 主题相近 / 方向偏离（topic）
+  - 关键词匹配 / AI 方向匹配 / 描述匹配（keyword、description）
+  - 期刊偏好 / 期刊偏低（journal）
+  - 新鲜度（freshness）
+  - 探索发现（explore）
+- `reasons` / `reason`：1–2 条自然语言中文依据（如“与《…》方向相近”“命中关键词：…”）。
+- `topPositive` / `topNegative`：兼容字段，记录贡献最大的正/负向参考论文。
+
+前端 `computeFit` 只为有信号、未评分且 tone 非 neutral 的卡片生成解释；`PaperCard.vue` 在既有 `entry-fit` 行下展示紧凑的 `.fit-dimensions` 标签（最多 6 个有效维度，过滤极弱维度）。不暴露内部特征权重、特征名或开发字段。不得只显示推荐关键词。
+
+## 自定义关键词/描述与 AI 辅助
+
+用户偏好保存在 `RecommendationProfile`（单例 default 行）：
+
+- `keywords`: 最多 20 个去重关键词，每个最多 40 字符。
+- `description`: 最多 1000 字符的自由描述。
+- `aiEnabled`: 是否启用 AI 辅助；启用时必须已填写关键词或描述，且当前存在已配置 API Key 的活动 provider，否则 API 返回 400。
+- `aiKeywords` / `aiSummary` / `aiModel` / `aiUpdatedAt` / `aiError`: AI 派生结果与安全错误信息。
+
+调用逻辑：
+
+- **未启用 AI 或未配置 provider**：只使用本地关键词与描述词项做匹配，不发起任何 AI 网络请求。
+- **启用 AI 且已配置活动 provider**：`POST /api/recommendation/profile` 调用 `ai.analyze_recommendation_profile`，要求模型返回 JSON `{"keywords": [...], "summary": "..."}`；解析后去重、截断并保存。响应只返回 `aiStatus` 摘要，不回显 API Key。
+- **AI 调用失败**：保存原始关键词/描述与 `aiError`，清除不完整的派生词，返回 HTTP 200 且 `aiStatus.fallback: true`；前端提示“AI 解析失败，当前使用关键词匹配”，推荐严格回退到本地关键词/描述匹配。
+- 保存偏好时若 `aiEnabled` 为 false，会清除旧 AI 派生字段，避免过期词继续生效。
+- 偏好页无可用 AI 配置时禁用 AI 开关并提供“去设置 AI”链接；已配置后通过包含 `aiConfigured` 的 `contentSignature` 在轮询/聚焦/返回偏好页时同步状态。
+- 响应与日志不得泄露 API Key；AI 提示词只包含用户填写的关键词/描述。
+
+## 评分归档与重新启用
+
+活动评分存于 `Feedback`，历史集合保存在 `RatingArchive`，任何路径都不得静默清空历史评分：
+
+- **归档**：`POST /api/feedback/archives` 对当前非空评分创建快照（`label`、`source`、`count`、`ratings_json`），默认同时清空活动评分；空评分归档返回 400。偏好页按钮需二次确认，显示“再次点击确认归档”后才执行。
+- **重新启用**：`POST /api/feedback/archives/{id}/restore` 将档案评分恢复为活动评分并保留该档案。如果当前存在不同的非空活动评分，先自动创建 `source: auto` 的“启用前自动归档”快照，避免丢失当前评分。
+- **删除档案**：`DELETE /api/feedback/archives/{id}` 仅删除选定档案；偏好页删除需二次确认“再次点击确认删除”。
+- **重置兼容**：`/api/feedback/reset` 与 `/api/feedback/clear` 仍清空活动评分，但会先自动归档当前非空评分（`source: reset`）；CLI 的清空操作复用同一逻辑。
+- 档案恢复只接受当前数据库中存在的论文 id 与 1–5 评分；无有效评分的档案返回 400。
+- 恢复/归档后前端刷新内容、排序快照与页面状态，不触发不必要的评分卡片跳动。
+
+## 偏好页组成
+
+`PreferencesPage.vue` 保持既有浅色卡片风格，包含：
+
+- 评分统计、正向/负向标签、隐藏论文数量与显示/收起按钮（`#toggle-hidden`）。
+- 归档评分操作（保留 `#clear-ratings` 元素 ID，文案为“归档评分”/“再次点击确认归档”，附带“先保存为档案，之后可重新启用”提示）。
+- 推荐偏好表单：关键词输入、描述文本域、AI 辅助开关/“去设置 AI”链接、保存按钮，显示当前模式、AI 摘要/扩展词与安全错误提示。
+- 评分档案列表：标签、时间、来源（手动/重置/自动）、数量、正负向统计，以及“重新启用”和二次确认“删除”。
+
+## 功能 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/data` | 完整应用状态（含 `recommendation`、`recommendationProfile`、`feedback.archives`） |
+| GET | `/api/collection-hints` | 将评分与自定义偏好汇总为下一次采集可用的提示词 |
+| POST | `/api/daily-recommendations/ensure` | 为日期创建/复用每日推荐快照 |
+| POST | `/api/daily-recommendations/rebuild` | 重建未完成快照；已完成快照保持冻结 |
+| GET/POST | `/api/recommendation/profile` | 读取/保存推荐关键词、描述与 AI 辅助开关 |
+| POST | `/api/feedback` | 保存或取消（`rating: null`）单篇评分 |
+| POST | `/api/feedback/bulk` | 批量导入评分（可选替换） |
+| POST | `/api/feedback/reset`、`/api/feedback/clear` | 先自动归档再清空活动评分 |
+| GET/POST | `/api/feedback/archives` | 列出/创建评分档案 |
+| POST | `/api/feedback/archives/{id}/restore` | 重新启用档案（必要时自动归档当前评分） |
+| DELETE | `/api/feedback/archives/{id}` | 删除单个评分档案 |
+
+## 相关测试与验证
+
+- `tests/test_daily_recommendations.py`：日期快照、幂等、完成态、API 与状态保留。
+- `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结。
+- 浏览器回归需检查：卡片多维标签、评分不重排、归档/恢复/删除确认、偏好保存、AI 启用/降级提示、移动端无溢出与 Console 无错误。

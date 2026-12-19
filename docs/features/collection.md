@@ -1,0 +1,65 @@
+# 论文采集与定时调度
+
+## 来源与采集管线
+
+公开来源为 Europe PMC 与 PubMed。采集结果经规范化、校验、去重后，直接事务写入 SQLite（论文、期刊、运行记录），不依赖静态论文语料或内容构建步骤。
+
+### 并行与可靠性
+
+- 两个来源并行执行；PubMed 多批次详情抓取也并行执行。
+- 共享 `Fetcher` 以线程安全限速锁串行化限速请求开始时间，避免并发触发上游限流。
+- 瞬时错误重试：HTTP 408、425、429、5xx 与网络错误按配置重试/退避；不要将超长查询直接拼成单个 GET URL。
+- Fetcher 支持表单 URL 编码的 POST body 与 GET 回退。
+- **Europe PMC**：长 ISSN 查询按期刊分组分批（每批有界，保持在边缘代理 URL 限制以下），并发获取各批并全局去重；部分批次失败不得丢失其他成功批次。
+- **PubMed**：E-utilities 优先使用表单 POST，HTTP 错误时回退 GET；附带 `tool=DailyPaper` 与可选联系邮箱（`DAILYPAPER_COLLECTOR_EMAIL`）。
+- 单来源失败必须隔离并上报来源错误，不得影响其他来源结果；重试不得重复加入已存在的归一化 DOI/标题候选。
+
+### 规范化与去重
+
+- `collector/normalize.py` 负责 DOI、标题、日期等归一化及稳定去重键。
+- 候选与数据库论文按归一化 DOI/标题去重；已见键保存在本地采集状态中。
+- 结果写入时创建/复用采集日期对应的 `Run`、`Journal` 与 `Paper` 记录，保持事务一致性。
+
+### 进度上报
+
+- `collector/progress.py` 提供线程安全的 `CollectionProgress` 快照：阶段、百分比、消息、开始/更新时间与每来源状态（请求数、原始命中、新候选、错误等）。
+- `GET /api/collect/status` 暴露运行状态、进度快照、来源状态、最近运行/错误和调度信息。
+- 前端全局顶部横幅、首次引导页、推荐页空状态与设置页显示阶段、百分比、来源进度条和失败来源；单来源失败只显示对应错误。
+
+## 调度
+
+- `config/collector.json` 提供公开采集默认值（关键词、期刊、窗口、限制、调度等）；首次 `serve` 复制到 `<data-dir>/config/collector.json`，用户本地修改不回写仓库。
+- `schedule.times` 支持一个或多个每日采集时间（北京时间 `Asia/Shanghai`，`HH:MM`）：
+  - 最多 12 个；空列表/非法时间被拒绝；重复值规范化去重。
+  - 兼容旧的 `schedule.hour`；保存时写入用户本地配置并同步第一项到 `hour`。
+- 调度器按最近已到达且尚未被 `lastRunAt` 满足的时间点触发，同一时间点每天只触发一次；多时间点互不重复；计算并暴露下一次运行时间。
+- 设置页与 `/api/collect/schedule`（GET/POST）读取/保存时间与启用开关。
+- 数据目录迁移进行中触发采集返回 409；采集运行中触发数据目录迁移也被拒绝。
+
+## 期刊与状态
+
+- `/api/collect/journals` GET/POST 读取与保存期刊范围；按 `core` / `extended` 分组返回可用期刊与已选列表；未知期刊/超过 200 本被拒绝。
+- 采集历史：`GET /api/collect/history` 返回本地运行历史记录（`collector-state.json`）。
+- 期刊选择保存在数据目录的 `collector-journals.json`，与仓库配置分离。
+
+## CLI 采集
+
+- `dailypaper collect --dry-run` / `--apply`；支持 `--source pubmed|europepmc`、`--since`、`--until`、`--collected-date`、`--limit`。
+- `--apply` 直接将验证后的新候选写入 SQLite；不读取或写入论文内容文件。
+
+## 功能 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/collect/status` | 采集运行状态、实时进度、来源状态与调度摘要 |
+| POST | `/api/collect/run` | 手动触发采集（可选 `source`、`apply`）；迁移中返回 409 |
+| GET/POST | `/api/collect/journals` | 读取/保存分组期刊选择 |
+| GET/POST | `/api/collect/schedule` | 读取/保存多个每日采集时间与启用状态 |
+| GET | `/api/collect/history` | 本地采集历史与最近运行时间 |
+
+## 相关测试与验证
+
+- `tests/test_collector.py`：来源适配、Europe PMC 分批、PubMed POST/GET 回退、重试、去重、进度与并行。
+- `tests/test_schedule_and_migration.py`：时间格式规范化、旧 `hour` 兼容、多槽触发去重、下次运行时间与配置持久化。
+- `tests/test_onboarding_parallel.py`：并行进度快照与来源失败隔离。
+- 真实网络可靠性检查：Europe PMC/PubMed 在长查询/瞬时错误下仍可返回候选；测试默认离线使用合成响应，不访问网络。

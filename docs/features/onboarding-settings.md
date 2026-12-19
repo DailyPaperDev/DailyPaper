@@ -1,0 +1,63 @@
+# 首次引导、精简设置与数据目录迁移
+
+## 首次启动引导
+
+- **触发**：`App.vue` 在应用数据与引导状态加载后，对未完成且尚无论文/数据的首次安装显示应用级 `OnboardingPage.vue`（不新增路由）。
+- **视觉**：居中于视口，类似 Windows 开机引导；浅色、简洁、最少解释文字，不堆叠开发配置或说明段落；沿用既有颜色/卡片/按钮样式。
+- **步骤**：数据目录 → 期刊范围 → AI 翻译（可跳过） → 开始采集。
+  - 数据目录：可选填绝对路径（空库切换）；保存后初始化目标目录。
+  - 期刊范围：分组期刊列表在单一滚动区中展示，可全选/核心/清空或逐项选择。
+  - AI 翻译：可选启用 provider 类型/模型/API Key（名称、Base URL 等高级字段可折叠）；不配置也可继续。
+  - 开始采集：触发采集并显示阶段/百分比/来源进度；完成后刷新应用数据并可进入推荐页。
+- **完成/跳过状态**：保存在本地数据库 `Meta`：`onboardingCompleted`、`onboardingCompletedAt`、`onboardingSkipped`；设置页提供“重新打开引导”入口。
+- 首次引导数据目录切换（`POST /api/setup/data-dir`）仅允许当前数据库为空且未配置 API Key/provider 时使用：
+  - 校验绝对路径/不与当前目录相同/不嵌套/目标可初始化；拒绝环境变量覆盖。
+  - 在目标目录初始化空数据库与配置并更新 `paths.json`；已有论文或读者数据时拒绝，必须使用显式迁移。
+- 引导期间的提示保持低干扰（quiet toast 策略），采集失败仅在已开始采集后展示可恢复错误。
+
+## 精简设置页
+
+`SettingsPage.vue` 聚焦用户真正关心的少数卡片，保持既有 UI 基线：
+
+- **论文采集**：期刊选择（按需展开）、自动采集时间摘要与“立即采集”按钮（不提供仅预览按钮）、展开后的多时间编辑区（添加/移除时间、启用开关、保存）、采集运行时的阶段/百分比/来源进度与错误信息。
+- **AI 翻译**：provider 列表与按需展开的新增/编辑表单（provider 类型、模型、API Key；名称/Base URL 等放在高级折叠区或现有紧凑表单中）；默认 provider 标记与连接测试；只显示掩码 Key 提示。
+- **本地数据**：数据目录/数据库/PDF 路径、自动下载 PDF 开关、路径迁移编辑器（默认折叠，展开后输入新绝对路径并确认迁移、展示实时迁移进度条与错误）、技术信息折叠区。
+- 设置页不长期展示开发/兼容细节，不把每个配置占成一大段；保留已有 ID/类名/交互不变量（如 `#settings-view`、provider 表单、`#paths-settings`、`#refresh-button`、`#onboarding-reopen-btn` 等）。
+
+## AI provider 配置
+
+- Provider CRUD 保存在 `AiProvider` 表；API Key 仅返回掩码尾部或 `configured` 布尔值，支持多 provider、默认 provider 切换、清除 Key 与连通性测试。
+- 兼容旧的单 Key `/api/ai/settings` 接口与 `AppSetting` 旧 Key 迁移；默认 provider 的 Key 同步到兼容设置供旧路径/状态标记使用。
+- 活动默认 provider 被用于摘要翻译、方法/贡献解读和用户启用后的 AI 推荐偏好扩展；无 Key 或未配置时这些功能不会自动调用外部服务。
+- 旧标签页通过 `contentSignature` 中的 `aiConfigured` 在轮询/窗口聚焦时同步配置变化。
+
+## 在线数据目录迁移
+
+- `GET /api/paths` 返回有效数据目录、数据库/PDF 路径、来源与配置路径。
+- `POST /api/paths/migrate` 启动后台迁移任务：
+  - **前置校验**：采集运行中、迁移进行中拒绝；目标必须是绝对路径、不同于当前目录、非当前目录嵌套、非空/已占用、不与环境变量路径覆盖冲突；数据库存在。
+  - **复制/校验**：阶段化复制 SQLite（在线备份、WAL 安全）到目标、复制并校验 PDF 文件（逐文件进度回调）、复制本地采集配置/状态/期刊选择，写入目标 `paths.json`；校验表计数与文件数量/大小。
+  - **切换**：校验成功后原子安装目标目录，写入活动路径配置，更新运行服务的数据库/PDF/配置路径与环境变量，保留旧目录作为回滚备份；失败清理目标并不改动原数据。
+  - **进度**：进度快照包含 `active`、`stage`、`percent`（0–100 单调递增）、`message`、起止时间与结果/错误；通过 `GET /api/paths/migrate/status` 轮询。
+- 前端设置页路径编辑器：输入新目录、二次确认后启动迁移，自动滚动至进度条并轮询状态；成功后刷新路径、PDF 与采集状态并提示新目录；失败在原处显示安全错误并允许重试。
+- CLI 显式迁移 `dailypaper migrate` 与备份/恢复的操作细节见 [data-management.md](data-management.md)；路径解析规则见 [data.md](../architecture/data.md)。
+
+## 功能 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/setup/status` | 首次运行状态、数据目录、期刊与 AI 配置摘要 |
+| POST | `/api/setup/data-dir` | 空库情况下校验并切换数据目录 |
+| POST | `/api/setup/complete` | 保存引导完成/跳过状态 |
+| GET/POST | `/api/ai/settings` | 兼容单 Key 摘要/更新活动 provider |
+| GET/POST/PATCH/DELETE | `/api/ai/providers`、`/{id}/default`、`/{id}/test` | Provider 列表、创建、更新、删除、设默认与连接测试 |
+| GET/POST | `/api/collect/schedule` | 采集时间读取/保存（详见 collection.md） |
+| GET/POST | `/api/paths`（GET）与 `/api/paths/migrate`（POST）、`/api/paths/migrate/status`（GET） | 路径查询、启动迁移与轮询进度 |
+
+## 相关测试与验证
+
+- `tests/test_onboarding_parallel.py`：首次状态、空库数据目录切换、引导完成、期刊/引导状态。
+- `tests/test_bootstrap.py`：空数据首次启动与无假快照。
+- `tests/test_schedule_and_migration.py`：设置页时间/迁移 API 校验、非法目标拒绝、实时迁移进度、运行中阻止与成功切换。
+- `tests/test_ai_providers.py`：provider 管理、默认切换、掩码与测试连接。
+- 浏览器回归：引导居中/移动端、设置页紧凑展开、时间编辑、迁移进度条、无 Console 错误与横向溢出。

@@ -8,7 +8,7 @@
 - 每个任务包含 front matter、目标、当前基线、范围、验收标准、待确认项。
 - 状态值：`pending`（待开发）、`in_progress`（开发中）、`blocked`（被阻塞）、`done`（已完成）。
 - 认领任务时把 `status` 改为 `in_progress`，并补充 `owner`、`branch`、`claimed_at`；认领提交推送成功后立即创建指向 `main` 的 Draft PR 表示开发中，才算成功。开发过程中使用小步提交并频繁同步 `origin/main`；具体流程与防冲突规则见根目录 `AGENTS.md` 第 5 节。
-- 任务描述中的路径是当前仓库的相对路径；实现后同步更新 `README.md`、`docs/architecture.md` 和 `AGENTS.md`（如适用）。所有变更只能通过指向 `main` 的 PR 合并，禁止直接推送 `main`。
+- 任务描述中的路径是当前仓库的相对路径；实现后按 `docs/README.md` 的更新矩阵同步更新 `README.md`、对应 `docs/` 分层文档与 `AGENTS.md` 文件索引（如适用）。所有变更只能通过指向 `main` 的 PR 合并，禁止直接推送 `main`。
 - 不把 API Key、读者数据库、下载的 PDF、日志或临时文件写入本目录。
 
 ## 任务索引
@@ -28,3 +28,4 @@
 | [DP-011](DP-011-recommendation-redesign.md) | 推荐系统重构、多维解释、评分归档与自定义偏好 | P1 | done |
 | [DP-012](DP-012-ai-insights-supplement.md) | AI 生成方法与贡献解读、补充材料链接与 AI 状态同步修复 | P1 | done |
 | [DP-013](DP-013-multi-agent-conflict-prevention.md) | 多人协作防冲突与 PR 流程规范 | P1 | done |
+| [DP-014](DP-014-docs-layering-agents-index.md) | 文档分层整理与 AGENTS.md 文件索引化 | P1 | done |

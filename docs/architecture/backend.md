@@ -1,0 +1,56 @@
+# 后端架构
+
+后端位于 `src/dailypaper/`，使用 Python 3.12、FastAPI、SQLAlchemy 2 和 SQLite，仅提供 `/api/*` API。
+
+## 共同约束
+
+- **API-only**：`src/dailypaper/api.py` 只提供 `/api/*`；不得托管 HTML、静态资源或生成前端外壳，也不要把前端构建产物塞回后端绕过分离架构。
+- **开发代理与 CORS**：前端开发时通过 Vite 代理访问 `/api`；后端为本地 Vite 来源配置 CORS。
+- **依赖管理**：Python 依赖使用 `uv`；依赖变更需同步 `pyproject.toml` 与 `uv.lock`，并运行 `uv sync --locked`。
+- **数据访问**：所有数据库读写通过 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；禁止拼接 SQL 字符串。模型与存储细节见 [data.md](data.md)。
+- **请求/错误约定**：API 输入由 Pydantic 模型校验；错误返回安全的用户可读信息，不泄露 provider 原始异常、API Key、请求头或带凭据 URL。成功响应通常包含 `ok: true` 及所需状态字段。
+- **状态端点**：`GET /api/health` 返回服务和数据库摘要；`GET /api/data` 返回前端所需的完整应用状态（论文、读者状态、推荐、配置标记、本地 PDF 元数据等）。
+- **隐私**：API Key 只保存在本地 SQLite 的 provider/setting 表中；公开响应只返回掩码提示或 `configured` 布尔值。私有数据库、PDF、日志、备份不得作为测试夹具提交。
+
+## 模块职责
+
+| 模块 | 职责 |
+| --- | --- |
+| `config.py` | 项目路径、默认值、CORS 与应用常量 |
+| `paths.py` | 数据目录、数据库/PDF 路径解析和本地路径配置；所有模块共享的唯一路径入口 |
+| `db.py` | ORM 模型、引擎/session 生命周期、首次启动 schema 与默认元数据初始化 |
+| `store.py` | 应用状态、每日推荐快照/重建、评分归档、推荐偏好、评分、收藏与设置操作 |
+| `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |
+| `recommend.py` | 多信号可解释推荐、探索/多样性重排与采集提示词 |
+| `api.py` | FastAPI 路由注册、输入校验、异常处理、后台任务与采集器生命周期 |
+| `ai.py` | 按需摘要翻译、基于标题/摘要的方法/贡献解读、可选 AI 推荐偏好扩展；所有 AI 输出的安全错误分类 |
+| `aiproviders.py` | 本地 AI provider CRUD、默认 provider 选择、API Key 掩码与旧配置迁移 |
+| `pdf.py`, `pdfstore.py` | 开放获取 PDF 查找、下载校验、本地文件元数据与受控文件读取 |
+| `backup.py` | SQLite 在线快照、PDF 校验归档、备份检查与带回滚的恢复 |
+| `migration.py` | 显式数据库/PDF/数据目录迁移、校验、回滚与进度回调 |
+| `collector/config.py` | 公开采集默认配置、首次复制到本地数据目录、多时间点调度配置 |
+| `collector/normalize.py` | DOI/标题/日期归一化与稳定去重键 |
+| `collector/http.py` | 线程安全限速共享 HTTP 客户端、表单 POST 与瞬时错误重试 |
+| `collector/providers.py` | Europe PMC（长查询按 ISSN 分批）与 PubMed（POST 表单、GET 回退）适配器 |
+| `collector/state.py` | 本地采集运行状态、已选期刊与候选临时报告 |
+| `collector/service.py` | 并行采集编排、去重与事务写入论文/期刊/运行记录 |
+| `collector/progress.py` | 线程安全的整体/来源进度快照 |
+| `collector/scheduler.py` | 多时间点定时调度（Asia/Shanghai）、手动触发锁与状态/错误上报 |
+| `collector/models.py` | 采集层数据模型 |
+| `cli.py` | `serve`、`collect`、`migrate`、`backup`、`backup-check`、`restore`、`status`、`hints` 等命令入口 |
+
+## 功能与接口文档
+
+API 按功能记录在对应功能文档中：
+
+| 功能 | 文档 | 主要路由 |
+| --- | --- | --- |
+| 推荐、评分、归档、自定义偏好 | [recommendations.md](../features/recommendations.md) | `/api/data`、`/api/daily-recommendations/*`、`/api/recommendation/profile`、`/api/feedback/*` |
+| 论文卡片、翻译、AI 解读、收藏、PDF | [paper-reading.md](../features/paper-reading.md) | `/api/translate`、`/api/interpret`、`/api/favorites/*`、`/api/pdf/settings`、`/api/papers/*/pdf*` |
+| 采集、期刊与调度 | [collection.md](../features/collection.md) | `/api/collect/*` |
+| 首次引导、设置与在线迁移 | [onboarding-settings.md](../features/onboarding-settings.md) | `/api/setup/*`、`/api/ai*`、`/api/paths*` |
+| 备份与显式迁移（CLI） | [data-management.md](../features/data-management.md) | CLI |
+
+## 运行与验证
+
+启动、测试和浏览器验证要求见 [verification.md](../workflows/verification.md)。
