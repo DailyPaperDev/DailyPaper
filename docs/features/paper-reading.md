@@ -1,0 +1,97 @@
+# 论文卡片、AI 解读与阅读工具
+
+## 统一论文卡片
+
+`frontend/src/components/paper/PaperCard.vue` 对所有论文（含候选/`poolOnly`）使用同一卡片结构：
+
+1. 顶部：期刊、在线发表日期、标题（链接到 DOI）。
+2. 推荐解释：`entry-fit`（偏好匹配百分比与理由）+ `.fit-dimensions` 多维标签（仅未评分且有信号时显示；逻辑见 [recommendations.md](recommendations.md)）。
+3. 正文固定顺序：**摘要 → 方法 → 贡献**，缺失字段使用一致的占位文案，不计为不同卡片布局。
+4. 长文本支持“显示全部/收起”，展开/收起不改变列表顺序。
+5. 底部：资源链接、DOI 与“补充材料 ↗”、主题标签、1–5 档兴趣按钮与收藏按钮；收藏后显示 `FavoriteTools`。
+6. `favoriteTools` 为 true 且已收藏时显示收藏工具（文件夹/笔记/解读提示词/导出等）。
+
+保留的交互细节：
+
+- 摘要仅按需翻译：点击“中文”才触发，按钮状态显示“翻译中…”；已有缓存直接切换，不重复调用。
+- 方法与贡献仅在点击各自“AI 生成方法解读”/“AI 生成贡献解读”按钮时按需生成；已有内容直接展示为要点列表。
+- 点击评分/收藏/打开 PDF 等操作不导致卡片重新排序或跳动。
+- 1 档评分后卡片默认隐藏，偏好页可展开显示（隐藏数据仍保留）。
+
+## 按需摘要翻译
+
+- 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击“中文”时触发；未配置 AI（`content.data.aiConfigured` 为 false）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
+- 后端：`POST /api/translate` 接受 `paperId`、`field`（仅支持 `abstract`）：
+  - 已有 `abstractZh` 直接返回缓存（`cached: true`），不调用模型。
+  - 无摘要返回 400；未配置活动 provider/API Key 返回 400。
+  - 调用活动 provider 翻译英文摘要，成功后将译文、模型与时间写入 `Paper.abstractZh` / `translationModel` / `translatedAt`，返回 `cached: false` 与模型名。
+  - 错误分类为安全消息（key、rate、connection、model 等），不暴露 provider 原始错误细节或 API Key。
+- 翻译提示要求准确完整、保留专业术语英文原名、不总结不添加信息，只输出译文正文。
+
+## AI 方法与贡献解读
+
+### 后端
+
+- `POST /api/interpret` 接受 `paperId` 与 `field`（`method` 或 `contribution`）；其他字段返回 400。
+- 通过论文加字段的 `asyncio.Lock` 防止重复并发生成；`store.get_insight_source` 只提供标题、摘要与必要缓存元数据。
+- 若 `Paper.method` / `Paper.contribution` 已有正文，直接返回缓存（`cached: true`），不覆盖已有内容、不调用模型。
+- 若无摘要返回 400；未配置活动 provider/API Key 返回 400；未知论文返回 404。
+- 提示词（`INSIGHT_INSTRUCTIONS`）分别约束：
+  - **方法**：使用 3–6 个要点说明算法、模型/工具、数据集、实验设计或分析流程；不写结论与意义。
+  - **贡献**：使用 2–5 个要点说明主要结论、关键发现、支持证据与意义；不展开方法细节。
+  - 两者均要求仅依据标题和摘要、不推测摘要未说明的细节、专业术语保留英文原词（必要时括号简注中文）、不要硬译/猜测/自问自答/输出思考过程，每个要点单独一行以 `- ` 开头。
+- 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。
+- AI 生成的方法/贡献文本只作展示：`recommend.py` 对带生成时间戳的字段跳过特征提取与关键词匹配，生成过程不得改变推荐分数、特征数、提示或每日推荐快照顺序。
+- `GET /api/data` 暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）。
+
+### 前端
+
+- `stores/reading.ts` 维护 `generatingInsights`、`pendingInsight`：
+  - 没有摘要时提示无法生成。
+  - 未配置 AI 时提示并跳转设置页，保存 provider 后 `stores/settings.ts` 恢复 `pendingInsight` 并自动返回继续生成对应字段。
+  - 成功后直接更新 `content` 中对应论文的 `method` / `contribution`、生成时间戳与模型，原地显示，不重排卡片。
+  - 失败用现有 toast 显示安全错误。
+- `domain/insights.ts` 将 AI 输出的 `- `、编号或列表行整理为要点数组；`PaperCard.vue` 用 `<ul class="insight-points">` 渲染，保留长列表“显示全部/收起”，并显示“AI 生成 · 仅供参考”标记。
+- 旧标签页同步：`contentSignature` 必须包含 `aiConfigured`（以及推荐偏好/归档等状态），使已打开的页面在轮询或窗口聚焦时能感知其他标签页完成的 AI 配置并解除“未配置”状态。
+
+## 补充材料链接
+
+- DOI 下方显示「补充材料 ↗」入口（`.supplement-link`，新标签页、`noopener noreferrer`）。
+- 若论文有经核实的 `supplementaryUrl` 使用该直达地址；否则回落到 `https://doi.org/{doi}` 的出版商 DOI 页面，不拼接或伪造直达链接。
+- `PaperInsight.supplementary_url` 缓存已核实 URL，`GET /api/data` 序列化为 `supplementaryUrl`；新采集论文无缓存时自动使用 DOI 回落链接。
+- 链接打开不触发列表重排或卡片跳动。
+
+## 收藏夹、笔记与阅读工具
+
+- 收藏切换、文件夹/笔记保存与 Markdown 导出保持既有行为；收藏数据存于 `Favorite`（paperId、folder、note、时间戳）。
+- PDF 查找（`POST /api/favorites/pdf`）按 DOI 查找开放获取链接，结果缓存到 `Paper.pdfUrl`/`oaUrl`/`pdfCheckedAt`；已有缓存不重复外查。
+- 解读提示词复制保持既有模板与行为；收藏工具组件 `FavoriteTools.vue` 保持可复用职责。
+
+## 本地 PDF 查看器
+
+- PDF 查找/下载：`pdf.py` 负责开放获取查询与安全 URL 校验；`pdfstore.py` 负责本地 PDF 文件名安全校验、下载验证（PDF 文件头）、元数据与按需内容读取。
+- `POST /api/favorites/pdf` 查找开放获取 PDF，若 `AppSetting` 开启自动下载则尽力下载本地文件，下载失败不使查询本身失败。
+- `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF。
+- 查看器是 `App.vue` 中的覆盖层（由 `ui.pdfViewerId` 控制），不新增路由、不改变页签；关闭后回到原列表，不因下载或打开 PDF 而重排或跳动。无本地 PDF 时仍回退到开放获取链接。
+- `GET/POST /api/pdf/settings` 读写自动下载开关。
+
+## 功能 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| POST | `/api/translate` | 按需翻译摘要并缓存 |
+| POST | `/api/interpret` | 按需生成/缓存方法或贡献解读 |
+| POST | `/api/favorites` | 收藏/取消收藏 |
+| POST | `/api/favorites/note` | 保存收藏笔记 |
+| POST | `/api/favorites/pdf` | 查找开放获取 PDF 链接并可选自动下载 |
+| GET/POST | `/api/pdf/settings` | 读取/保存 PDF 自动下载设置 |
+| POST | `/api/papers/{id}/pdf/download` | 下载/重试本地 PDF |
+| GET/HEAD | `/api/papers/{id}/pdf` | 读取本地 PDF 文件 |
+
+## 相关测试与验证
+
+- `tests/test_unified_paper_card.py`：schema/初始化、翻译缓存与按需调用。
+- `tests/test_paper_insights.py`：AI 解读生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
+- `tests/test_pdf_download.py`：安全 URL/文件名/重定向、PDF 下载与本地状态。
+- `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码与连接测试。
+- 浏览器回归：统一卡片占位与展开、翻译/解读按钮与错误、补充材料链接位置、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。
