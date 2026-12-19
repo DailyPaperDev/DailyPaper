@@ -117,8 +117,12 @@ def _raw_features(paper: dict[str, Any]) -> Counter[str]:
     _add_text_features(raw, " ".join(str(tag) for tag in tags), 2.5)
     for tag in tags:
         raw[f"tag:{normalize(tag)}"] += 4.8
-    _add_text_features(raw, paper.get("method", ""), 1.65)
-    _add_text_features(raw, paper.get("contribution", ""), 1.2)
+    # AI-generated insights are display-only: skip them so on-demand generation
+    # never changes recommendation scores, feature counts or list order.
+    if not paper.get("methodGeneratedAt"):
+        _add_text_features(raw, paper.get("method", ""), 1.65)
+    if not paper.get("contributionGeneratedAt"):
+        _add_text_features(raw, paper.get("contribution", ""), 1.2)
     _add_text_features(raw, paper.get("abstract", ""), 0.95)
     raw[f"journal:{normalize(paper.get('journal', ''))}"] += 0.55
     return raw
@@ -245,8 +249,8 @@ class RecommendationModel:
                 str(paper.get("title") or ""),
                 " ".join(tags),
                 str(paper.get("abstract") or ""),
-                str(paper.get("method") or ""),
-                str(paper.get("contribution") or ""),
+                "" if paper.get("methodGeneratedAt") else str(paper.get("method") or ""),
+                "" if paper.get("contributionGeneratedAt") else str(paper.get("contribution") or ""),
                 str(paper.get("journal") or ""),
             ]))
         self.feature_count = len(df)

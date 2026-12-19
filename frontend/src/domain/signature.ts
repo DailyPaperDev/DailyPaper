@@ -14,6 +14,8 @@ export function contentSignature(data: AppData): string {
     (data.dailyRecommendations || []).map((record) => (
       `${record.date}:${record.recommendedIds === null ? "-" : record.recommendedIds.length}:${record.completed ? 1 : 0}`
     )).join(","),
+    // AI configuration can change in another tab. Without it in the signature, polling
+    // treats the fresh state as unchanged and an already-open tab stays "not configured".
     data.aiConfigured ? "ai:1" : "ai:0",
     data.favorites?.length || 0,
     (data.favorites || []).reduce((total, item) => total + (item.note || "").length, 0),

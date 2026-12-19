@@ -26,3 +26,4 @@
 | [DP-009](DP-009-onboarding-compact-settings-parallel-collect.md) | 首次启动引导、精简设置与并行采集进度 | P1 | done |
 | [DP-010](DP-010-collection-schedule-and-data-path-migration.md) | 采集时间配置与设置页数据目录迁移 | P1 | done |
 | [DP-011](DP-011-recommendation-redesign.md) | 推荐系统重构、多维解释、评分归档与自定义偏好 | P1 | done |
+| [DP-012](DP-012-ai-insights-supplement.md) | AI 生成方法与贡献解读、补充材料链接与 AI 状态同步修复 | P1 | done |

@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dailypaper import aiproviders, migration, onboarding, pdf, pdfstore, paths, store
-from dailypaper.ai import TranslationError, analyze_recommendation_profile, translate_abstract
+from dailypaper.ai import TranslationError, analyze_recommendation_profile, generate_insight, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
 from dailypaper.db import Paper, dispose_engine, init_db, open_session
 from dailypaper.recommend import RATING_LABELS
@@ -72,6 +72,11 @@ class PaperIdIn(BaseModel):
 class TranslateIn(BaseModel):
     paperId: str
     field: str = "abstract"
+
+
+class InterpretIn(BaseModel):
+    paperId: str
+    field: str = "method"
 
 
 class ApiSettingsIn(BaseModel):
@@ -159,6 +164,7 @@ def create_app(db_path: Path) -> FastAPI:
     app.state.db_path = db_path
     app.state.collector_manager = collector_manager
     translation_locks: dict[str, asyncio.Lock] = {}
+    insight_locks: dict[str, asyncio.Lock] = {}
     migration_lock = threading.Lock()
     migration_state: dict[str, Any] = {
         "running": False,
@@ -788,6 +794,40 @@ def create_app(db_path: Path) -> FastAPI:
             return {
                 "ok": True, "paperId": paper_id, "field": field, "text": translated,
                 "cached": False, "model": provider["model"],
+            }
+
+    @app.post("/api/interpret")
+    async def interpret(payload: InterpretIn) -> dict[str, Any]:
+        """Generate a cached Chinese methods/contribution insight from title and abstract."""
+        paper_id = _clean_paper_id(payload.paperId)
+        field = payload.field or "method"
+        if field not in ("method", "contribution"):
+            raise HTTPException(status_code=400, detail="field 只能是 method 或 contribution")
+        lock = insight_locks.setdefault(f"{paper_id}:{field}", asyncio.Lock())
+        async with lock:
+            paper = store.get_insight_source(paper_id, db_path)
+            if paper is None:
+                raise HTTPException(status_code=404, detail="论文不存在")
+            existing = (paper.get(field) or "").strip()
+            if existing:
+                return {
+                    "ok": True, "paperId": paper_id, "field": field, "text": existing,
+                    "cached": True, "model": paper.get("insightModel") or "",
+                }
+            if not (paper.get("abstract") or "").strip():
+                raise HTTPException(status_code=400, detail="这篇论文没有摘要，无法生成方法与贡献解读")
+            provider = aiproviders.get_active(db_path)
+            if provider is None or not provider.get("apiKey"):
+                raise HTTPException(status_code=400, detail="请先在“设置”中配置启用的 provider 与 API Key")
+            try:
+                generated = await generate_insight(paper, field, provider)
+            except TranslationError as exc:
+                status_code = 400 if exc.category in ("key", "input") else 502
+                raise HTTPException(status_code=status_code, detail=exc.message) from None
+            saved = store.set_generated_insight(paper_id, field, generated, provider["model"], db_path)
+            return {
+                "ok": True, "paperId": paper_id, "field": field, "text": saved["text"],
+                "cached": False, "model": saved["model"], "generatedAt": saved["generatedAt"],
             }
 
     # ---------- 论文自动采集：定时任务 + 手动触发 ----------
