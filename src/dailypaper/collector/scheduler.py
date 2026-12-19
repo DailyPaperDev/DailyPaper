@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from sqlalchemy import select
 
-from dailypaper.collector.config import CollectorConfig
+from dailypaper.collector.config import CollectorConfig, save_schedule_config, schedule_times_from_config
 from dailypaper.collector.models import RunReport
 from dailypaper.collector.progress import CollectionProgress
 from dailypaper.collector.service import collect
@@ -47,18 +47,42 @@ class CollectorManager:
         self._progress: CollectionProgress | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last_scheduled_day: str | None = None
+        self._last_scheduled_slot: tuple[str, int] | None = None
+
+    @property
+    def schedule_times(self) -> list[str]:
+        return schedule_times_from_config(self.config.schedule)
 
     @property
     def scheduled_hour(self) -> int:
-        try:
-            return int(self.config.schedule.get("hour", 6))
-        except (TypeError, ValueError):
-            return 6
+        return int(self.schedule_times[0].split(":")[0])
 
     @property
     def enabled(self) -> bool:
         return bool(self.config.schedule.get("enabled", True))
+
+    @staticmethod
+    def _slot_minutes(value: str) -> int:
+        hour, minute = value.split(":")
+        return int(hour) * 60 + int(minute)
+
+    def schedule_state(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "times": self.schedule_times,
+            "scheduledHour": self.scheduled_hour,
+            "nextRunAt": self._next_run_at(),
+        }
+
+    def update_schedule(self, times: list[str], enabled: bool | None = None) -> dict[str, Any]:
+        saved = save_schedule_config(times, enabled)
+        self.config.schedule = dict(self.config.schedule)
+        self.config.schedule.update({
+            "enabled": saved["enabled"],
+            "times": saved["times"],
+            "hour": saved["hour"],
+        })
+        return self.schedule_state()
 
     def status(self) -> dict[str, Any]:
         state = load_state()
@@ -75,6 +99,7 @@ class CollectorManager:
             "hasPapers": paper_count > 0,
             "paperCount": paper_count,
             "scheduledHour": self.scheduled_hour,
+            "schedule": self.schedule_state(),
             "lastRunAt": state.get("lastRunAt"),
             "nextRunAt": self._next_run_at(),
             "lastReport": self._last_report or previous_report,
@@ -84,26 +109,39 @@ class CollectorManager:
 
     def _next_run_at(self) -> str:
         now = _shanghai_now()
-        target = now.replace(hour=self.scheduled_hour, minute=0, second=0, microsecond=0)
-        if target <= now:
-            target += dt.timedelta(days=1)
-        return target.isoformat()
+        candidates: list[dt.datetime] = []
+        for value in self.schedule_times:
+            hour, minute = (int(part) for part in value.split(":"))
+            target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if target <= now:
+                target += dt.timedelta(days=1)
+            candidates.append(target)
+        return min(candidates).isoformat()
 
-    def _due(self) -> bool:
-        now = _shanghai_now()
-        if now.hour < self.scheduled_hour:
+    def _latest_due_slot(self, now: dt.datetime) -> int | None:
+        current = now.hour * 60 + now.minute
+        due = [self._slot_minutes(value) for value in self.schedule_times if self._slot_minutes(value) <= current]
+        return max(due) if due else None
+
+    def _due(self, now: dt.datetime | None = None) -> bool:
+        if not self.enabled:
             return False
-        today = now.date().isoformat()
-        if self._last_scheduled_day == today:
+        current_time = now or _shanghai_now()
+        latest_slot = self._latest_due_slot(current_time)
+        if latest_slot is None:
+            return False
+        today = current_time.date().isoformat()
+        marker = self._last_scheduled_slot
+        if marker is not None and marker[0] == today and marker[1] >= latest_slot:
             return False
         state = load_state()
         last = state.get("lastRunAt")
         if last:
             try:
-                last_day = dt.datetime.fromisoformat(last.replace("Z", "+00:00")).astimezone(
+                last_dt = dt.datetime.fromisoformat(str(last).replace("Z", "+00:00")).astimezone(
                     dt.timezone(dt.timedelta(hours=8))
-                ).date().isoformat()
-                if last_day == today:
+                )
+                if last_dt.date().isoformat() == today and last_dt.hour * 60 + last_dt.minute >= latest_slot:
                     return False
             except ValueError:
                 pass
@@ -133,7 +171,6 @@ class CollectorManager:
                     journals=selected_journals, progress=progress,
                 )
                 self._last_report = report.as_dict()
-                self._last_scheduled_day = _shanghai_now().date().isoformat()
                 if self.on_finish:
                     self.on_finish(report)
             except Exception as exc:  # noqa: BLE001 - isolate background failures
@@ -160,8 +197,13 @@ class CollectorManager:
 
         def loop() -> None:
             while not self._stop.wait(30):
-                if self.enabled and self._due():
-                    self.trigger(apply=True)
+                now = _shanghai_now()
+                if not self._due(now):
+                    continue
+                slot = self._latest_due_slot(now)
+                result = self.trigger(apply=True)
+                if result.get("ok") and slot is not None:
+                    self._last_scheduled_slot = (now.date().isoformat(), slot)
 
         self._thread = threading.Thread(target=loop, name="dailypaper-collector-timer", daemon=True)
         self._thread.start()

@@ -6,7 +6,7 @@ import {
   switchProviderDefaults,
   type ProviderType,
 } from "../domain/providers";
-import { getLocalPathsApi } from "../services/paths";
+import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "../services/paths";
 import { useAppStore } from "../stores/app";
 import { useCollectorStore } from "../stores/collector";
 import { useContentStore } from "../stores/content";
@@ -14,7 +14,8 @@ import { useOnboardingStore } from "../stores/onboarding";
 import { usePdfStore } from "../stores/pdf";
 import { useReadingStore } from "../stores/reading";
 import { useSettingsStore } from "../stores/settings";
-import type { AiProvider, PathsResponse } from "../types/api";
+import { useUiStore } from "../stores/ui";
+import type { AiProvider, DataMigrationResponse, MigrationProgress, PathsResponse } from "../types/api";
 
 const app = useAppStore();
 const content = useContentStore();
@@ -23,10 +24,21 @@ const collector = useCollectorStore();
 const pdf = usePdfStore();
 const onboarding = useOnboardingStore();
 const reading = useReadingStore();
+const ui = useUiStore();
 
 const showJournals = ref(false);
+const showSchedule = ref(false);
+const scheduleDraft = ref<string[]>([]);
+const scheduleEnabled = ref(true);
+const scheduleSaving = ref(false);
+const scheduleError = ref("");
 const showProviderForm = ref(false);
 const localPaths = ref<PathsResponse | null>(null);
+const showPathEditor = ref(false);
+const newDataDir = ref("");
+const migrating = ref(false);
+const migrationProgress = ref<MigrationProgress | null>(null);
+const pathError = ref("");
 const editing = ref<AiProvider | null>(null);
 const previousType = ref<ProviderType>("openai-compatible");
 const form = ref({
@@ -124,6 +136,113 @@ async function submitProvider(): Promise<void> {
 function failText(source: { source: string; error: string | null }): string {
   return `${source.source} 采集失败：${source.error || "未知错误"}`;
 }
+
+function toggleSchedule(): void {
+  scheduleError.value = "";
+  if (!showSchedule.value) {
+    const configured = collector.schedule.times || [];
+    scheduleDraft.value = configured.length ? [...configured] : ["06:00"];
+    scheduleEnabled.value = collector.schedule.enabled;
+  }
+  showSchedule.value = !showSchedule.value;
+}
+
+function addScheduleTime(): void {
+  const taken = new Set(scheduleDraft.value);
+  const preferred = ["06:00", "12:00", "18:00", "21:00"];
+  let next = preferred.find((item) => !taken.has(item));
+  if (!next) {
+    for (let hour = 0; hour < 24; hour += 1) {
+      const candidate = `${String(hour).padStart(2, "0")}:00`;
+      if (!taken.has(candidate)) {
+        next = candidate;
+        break;
+      }
+    }
+  }
+  scheduleDraft.value.push(next || "12:00");
+}
+
+function removeScheduleTime(index: number): void {
+  scheduleDraft.value.splice(index, 1);
+}
+
+async function saveSchedule(): Promise<void> {
+  scheduleError.value = "";
+  if (!scheduleDraft.value.length) {
+    scheduleError.value = "至少保留一个采集时间";
+    return;
+  }
+  if (scheduleDraft.value.some((item) => !item)) {
+    scheduleError.value = "请填写完整时间";
+    return;
+  }
+  scheduleSaving.value = true;
+  try {
+    const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value);
+    if (ok) showSchedule.value = false;
+    else scheduleError.value = "保存失败，请检查时间格式";
+  } finally {
+    scheduleSaving.value = false;
+  }
+}
+
+function togglePathEditor(): void {
+  pathError.value = "";
+  if (!showPathEditor.value) newDataDir.value = "";
+  showPathEditor.value = !showPathEditor.value;
+}
+
+async function migrateDataDir(): Promise<void> {
+  pathError.value = "";
+  const value = newDataDir.value.trim();
+  if (!value) {
+    pathError.value = "请输入新的数据目录";
+    return;
+  }
+  if (!window.confirm("将把数据库、PDF 与本地配置复制到新目录并校验后切换，旧目录会保留作为备份。继续？")) return;
+  migrating.value = true;
+  migrationProgress.value = {
+    active: true,
+    stage: "prepare",
+    percent: 2,
+    message: "正在开始迁移…",
+    startedAt: null,
+    updatedAt: null,
+  };
+  await nextTick();
+  document.getElementById("migration-progress")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  try {
+    await migrateDataDirApi(value);
+    let result: DataMigrationResponse | null = null;
+    const deadline = Date.now() + 10 * 60 * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 300));
+      const state = await getPathMigrationStatusApi();
+      migrationProgress.value = state.progress;
+      if (!state.running) {
+        if (state.error) throw new Error(state.error);
+        if (state.result) {
+          result = state.result;
+          break;
+        }
+        throw new Error("迁移未完成，请检查数据目录状态");
+      }
+    }
+    if (!result) throw new Error("迁移超时，请检查数据目录状态");
+    localPaths.value = result;
+    newDataDir.value = "";
+    showPathEditor.value = false;
+    await Promise.all([pdf.refresh(), collector.refresh(true)]);
+    ui.showToast(`数据已迁移到 ${result.dataDir}`);
+  } catch (error) {
+    pathError.value = error instanceof Error ? error.message : String(error);
+    ui.showToast(`迁移失败：${pathError.value}`, true);
+  } finally {
+    migrating.value = false;
+    migrationProgress.value = null;
+  }
+}
 </script>
 
 <template>
@@ -140,7 +259,38 @@ function failText(source: { source: string; error: string | null }): string {
           >{{ showJournals ? "收起期刊" : `期刊 ${selectedCount}/${collector.availableJournals.length}` }}</button>
         </div>
         <p class="settings-status" id="collector-status">{{ collector.statusText }}</p>
-        <p class="settings-status">每日 {{ collector.status?.scheduledHour ?? 6 }}:00 自动采集，也可手动触发。</p>
+        <p class="settings-status">
+          自动采集：{{ collector.scheduleSummary }}
+          <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? "收起" : "设置时间" }}</button>
+        </p>
+        <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
+          <label class="provider-check">
+            <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox">
+            启用自动采集
+            <span class="settings-status">北京时间</span>
+          </label>
+          <div v-if="scheduleDraft.length" class="schedule-times">
+            <div v-for="(time, index) in scheduleDraft" :key="index" class="schedule-row">
+              <input v-model="scheduleDraft[index]" type="time" :aria-label="`采集时间 ${index + 1}`">
+              <button type="button" class="text-btn" @click="removeScheduleTime(index)">移除</button>
+            </div>
+          </div>
+          <p v-else class="settings-status">尚未设置采集时间</p>
+          <button
+            v-if="scheduleDraft.length < 12"
+            type="button"
+            class="text-btn"
+            id="add-schedule-time-btn"
+            @click="addScheduleTime"
+          >+ 添加时间</button>
+          <p v-if="scheduleError" class="settings-status settings-error" role="alert">{{ scheduleError }}</p>
+          <div class="settings-actions">
+            <button type="button" class="primary-btn" id="save-schedule-btn" :disabled="scheduleSaving" @click="saveSchedule">
+              {{ scheduleSaving ? "保存中…" : "保存时间" }}
+            </button>
+            <button type="button" class="text-btn" @click="showSchedule = false">取消</button>
+          </div>
+        </div>
         <p
           v-for="source in collector.failedSources"
           :key="source.source"
@@ -152,16 +302,9 @@ function failText(source: { source: string; error: string | null }): string {
             type="button"
             class="primary-btn"
             id="collect-apply-btn"
-            :disabled="collector.running"
+            :disabled="collector.running || migrating"
             @click="collector.trigger(true)"
           >{{ collector.running ? "采集中…" : "立即采集" }}</button>
-          <button
-            type="button"
-            class="text-btn"
-            id="collect-preview-btn"
-            :disabled="collector.running"
-            @click="collector.trigger(false)"
-          >仅预览</button>
         </div>
         <div v-if="showJournals" class="collector-journals">
           <template v-if="coreJournals.length">
@@ -269,7 +412,16 @@ function failText(source: { source: string; error: string | null }): string {
       </div>
 
       <div class="settings-panel" id="pdf-settings">
-        <h2 class="section-title">本地数据</h2>
+        <div class="settings-head">
+          <h2 class="section-title">本地数据</h2>
+          <button
+            type="button"
+            class="text-btn"
+            id="toggle-path-editor-btn"
+            :disabled="migrating"
+            @click="togglePathEditor"
+          >{{ showPathEditor ? "收起" : "更改路径" }}</button>
+        </div>
         <label class="provider-check settings-inline">
           <input
             id="pdf-auto-download"
@@ -285,6 +437,52 @@ function failText(source: { source: string; error: string | null }): string {
           <code id="paths-data">{{ localPaths?.dataDir || "读取中…" }}</code>
         </div>
         <p class="settings-status">数据库、PDF 与本地配置仅保存在此目录，请定期备份。</p>
+        <div v-if="showPathEditor" id="path-migration-editor" class="schedule-editor">
+          <label class="settings-label" for="new-data-dir-input">新数据目录</label>
+          <input
+            id="new-data-dir-input"
+            v-model="newDataDir"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="输入新的绝对路径"
+            :disabled="migrating"
+          >
+          <p class="settings-status">将复制数据库、PDF 与本地配置并校验，旧目录保留作为备份。</p>
+          <p v-if="pathError" class="settings-status settings-error" role="alert">{{ pathError }}</p>
+          <div
+            v-if="migrating && migrationProgress"
+            id="migration-progress"
+            class="collection-progress migration-progress"
+            role="status"
+            aria-live="polite"
+          >
+            <div class="progress-meta">
+              <span>{{ migrationProgress.message || "正在迁移…" }}</span>
+              <strong>{{ migrationProgress.percent }}%</strong>
+            </div>
+            <div
+              class="progress-track"
+              role="progressbar"
+              aria-label="数据迁移进度"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="migrationProgress.percent"
+            >
+              <div class="progress-fill" :style="{ width: `${migrationProgress.percent}%` }"></div>
+            </div>
+          </div>
+          <div class="settings-actions">
+            <button
+              type="button"
+              class="primary-btn"
+              id="migrate-data-dir-btn"
+              :disabled="migrating || !newDataDir.trim()"
+              @click="migrateDataDir"
+            >{{ migrating ? "迁移中…" : "迁移并切换" }}</button>
+            <button type="button" class="text-btn" :disabled="migrating" @click="showPathEditor = false">取消</button>
+          </div>
+        </div>
         <details class="advanced-details">
           <summary>技术信息</summary>
           <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "-" }}</p>

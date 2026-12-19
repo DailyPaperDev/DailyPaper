@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,10 +23,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dailypaper import aiproviders, onboarding, pdf, pdfstore, paths, store
+from dailypaper import aiproviders, migration, onboarding, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, translate_abstract
 from dailypaper.config import AI_BASE_URL, AI_MODEL, CORS_ORIGINS
-from dailypaper.db import Paper, init_db, open_session
+from dailypaper.db import Paper, dispose_engine, init_db, open_session
 from dailypaper.recommend import RATING_LABELS
 
 
@@ -80,6 +81,11 @@ class AiProviderIn(BaseModel):
 class CollectIn(BaseModel):
     apply: bool = True
     source: str | None = None
+
+
+class ScheduleIn(BaseModel):
+    times: list[str]
+    enabled: bool | None = None
 
 
 class JournalsIn(BaseModel):
@@ -142,6 +148,29 @@ def create_app(db_path: Path) -> FastAPI:
     app.state.db_path = db_path
     app.state.collector_manager = collector_manager
     translation_locks: dict[str, asyncio.Lock] = {}
+    migration_lock = threading.Lock()
+    migration_state: dict[str, Any] = {
+        "running": False,
+        "progress": {
+            "active": False,
+            "stage": "idle",
+            "percent": 0,
+            "message": "",
+            "startedAt": None,
+            "updatedAt": None,
+        },
+        "result": None,
+        "error": None,
+    }
+
+    def migration_snapshot() -> dict[str, Any]:
+        with migration_lock:
+            return {
+                "running": migration_state["running"],
+                "progress": dict(migration_state["progress"]),
+                "result": migration_state["result"],
+                "error": migration_state["error"],
+            }
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(CORS_ORIGINS),
@@ -363,13 +392,129 @@ def create_app(db_path: Path) -> FastAPI:
             raise HTTPException(status_code=404, detail="本地 PDF 无法读取") from exc
         return path
 
+    def paths_hint() -> str:
+        return "数据目录、数据库、PDF 与本地配置可一起保存在数据目录；可在设置页迁移数据目录或运行 dailypaper migrate"
+
     @app.get("/api/paths")
     def local_paths() -> dict[str, Any]:
         return {
             "ok": True,
             **paths.describe(),
-            "hint": "数据库、PDF 和本地配置默认保存在数据目录；修改独立路径需运行 dailypaper migrate 并重启服务",
+            "hint": paths_hint(),
         }
+
+    @app.post("/api/paths/migrate")
+    def migrate_data_dir(payload: DataDirIn) -> dict[str, Any]:
+        nonlocal db_path, collector_config
+        if collector_manager.status().get("running"):
+            raise HTTPException(status_code=409, detail="采集任务正在运行，请稍后再迁移数据目录")
+        with migration_lock:
+            if migration_state["running"]:
+                raise HTTPException(status_code=409, detail="数据目录迁移正在进行中")
+        current_data_dir = paths.resolve_data_dir()
+        current_pdf_dir = paths.resolve_pdf_dir()
+        try:
+            migration.validate_data_dir_migration(
+                db_path,
+                current_pdf_dir,
+                current_data_dir,
+                payload.dataDir,
+            )
+        except migration.MigrationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        with migration_lock:
+            if migration_state["running"]:
+                raise HTTPException(status_code=409, detail="数据目录迁移正在进行中")
+            started_at = store.utc_now()
+            migration_state["running"] = True
+            migration_state["result"] = None
+            migration_state["error"] = None
+            migration_state["progress"] = {
+                "active": True,
+                "stage": "prepare",
+                "percent": 2,
+                "message": "正在开始迁移…",
+                "startedAt": started_at,
+                "updatedAt": started_at,
+            }
+
+        def progress_callback(stage: str, percent: int, message: str) -> None:
+            with migration_lock:
+                previous = migration_state["progress"]
+                migration_state["progress"] = {
+                    "active": True,
+                    "stage": stage,
+                    "percent": max(previous.get("percent", 0), min(100, int(percent))),
+                    "message": message,
+                    "startedAt": previous.get("startedAt") or store.utc_now(),
+                    "updatedAt": store.utc_now(),
+                }
+
+        def worker() -> None:
+            nonlocal db_path, collector_config
+            try:
+                report = migration.migrate_data_dir(
+                    db_path,
+                    current_pdf_dir,
+                    current_data_dir,
+                    payload.dataDir,
+                    progress=progress_callback,
+                )
+                new_db = Path(report["dbPath"])
+                dispose_engine(db_path)
+                db_path = new_db
+                app.state.db_path = new_db
+                collector_manager.db_path = new_db
+                os.environ[paths.ENV_DATA_DIR] = report["dataDir"]
+                collector_config = load_config()
+                collector_manager.config = collector_config
+                result = {
+                    "ok": True,
+                    "changed": True,
+                    "report": report,
+                    **paths.describe(),
+                    "hint": paths_hint(),
+                }
+                with migration_lock:
+                    current = migration_state["progress"]
+                    migration_state["running"] = False
+                    migration_state["result"] = result
+                    migration_state["error"] = None
+                    migration_state["progress"] = {
+                        "active": False,
+                        "stage": "done",
+                        "percent": 100,
+                        "message": "迁移完成",
+                        "startedAt": current.get("startedAt") or store.utc_now(),
+                        "updatedAt": store.utc_now(),
+                    }
+            except Exception as exc:  # noqa: BLE001 - surface safe migration error to UI
+                message = str(exc) if isinstance(exc, migration.MigrationError) else f"数据目录迁移失败：{exc}"
+                with migration_lock:
+                    current = migration_state["progress"]
+                    migration_state["running"] = False
+                    migration_state["result"] = None
+                    migration_state["error"] = message
+                    migration_state["progress"] = {
+                        "active": False,
+                        "stage": "failed",
+                        "percent": current.get("percent", 0),
+                        "message": "迁移失败",
+                        "startedAt": current.get("startedAt") or store.utc_now(),
+                        "updatedAt": store.utc_now(),
+                    }
+
+        threading.Thread(target=worker, name="dailypaper-data-migration", daemon=True).start()
+        with migration_lock:
+            return {
+                "ok": True,
+                "running": migration_state["running"],
+                "progress": dict(migration_state["progress"]),
+            }
+
+    @app.get("/api/paths/migrate/status")
+    def migration_status() -> dict[str, Any]:
+        return {"ok": True, **migration_snapshot()}
 
     @app.get("/api/pdf/settings")
     def pdf_settings() -> dict[str, Any]:
@@ -544,8 +689,22 @@ def create_app(db_path: Path) -> FastAPI:
     def collect_status() -> dict[str, Any]:
         return collector_manager.status()
 
+    @app.get("/api/collect/schedule")
+    def collect_schedule_get() -> dict[str, Any]:
+        return {"ok": True, **collector_manager.schedule_state()}
+
+    @app.post("/api/collect/schedule")
+    def collect_schedule_save(payload: ScheduleIn) -> dict[str, Any]:
+        try:
+            state = collector_manager.update_schedule(payload.times, payload.enabled)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **state}
+
     @app.post("/api/collect/run")
     def collect_run(payload: CollectIn | None = None) -> dict[str, Any]:
+        if migration_snapshot()["running"]:
+            raise HTTPException(status_code=409, detail="数据目录迁移中，请稍后再采集")
         source = payload.source if payload else None
         apply = payload.apply if payload else True
         if source is not None and source not in ("pubmed", "europepmc"):
