@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 import tempfile
 import unittest
@@ -43,7 +44,10 @@ class EmptyInstallTests(unittest.TestCase):
                 self.assertEqual(len(providers.json()["providers"]), 1)
                 self.assertTrue(providers.json()["providers"][0]["isDefault"])
                 self.assertEqual(empty_recommendation.status_code, 400)
-                self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
+                if os.name == "posix":
+                    # db.py only applies the POSIX 0600 mode; Windows protects
+                    # local data through inherited ACLs instead.
+                    self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
             finally:
                 dispose_engine(database)
 

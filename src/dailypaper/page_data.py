@@ -814,13 +814,8 @@ def favorites_markdown(db_path: str | Path | None = None) -> str:
         favorites = load_favorites(session)
     papers_by_id = {paper["id"]: paper for paper in papers}
     labels = _labels()
-    now = datetime.now().strftime("%Y/%-m/%-d %H:%M:%S") if hasattr(datetime, "strftime") else ""
-    # Use a human-readable local timestamp similar to toLocaleString("zh-CN").
-    try:
-        from datetime import datetime as _dt
-        now = _dt.now().strftime("%Y/%m/%d %H:%M:%S")
-    except Exception:
-        pass
+    # Portable zero-padded local timestamp (Unix "%-m"/"%-d" flags fail on Windows).
+    now = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
     lines = ["# 论文收藏夹 · 待精读", "", f"导出时间：{now}", ""]
     for index, favorite in enumerate(favorites, 1):
         paper = papers_by_id.get(favorite["paperId"])
