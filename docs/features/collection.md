@@ -61,7 +61,7 @@
 
 ## 相关测试与验证
 
-- `tests/test_collector.py`：来源适配、Europe PMC 分批、PubMed POST/GET 回退、重试、去重、进度与并行。
+- `tests/test_collector.py`：来源适配、Europe PMC 分批、PubMed POST/GET 回退、重试、去重、进度与并行、摘要 HTML/JATS 清洗与启动修复。
 - `tests/test_schedule_and_migration.py`：时间格式规范化、旧 `hour` 兼容、多槽触发去重、下次运行时间与配置持久化。
 - `tests/test_onboarding_parallel.py`：并行进度快照与来源失败隔离。
 - 真实网络可靠性检查：Europe PMC/PubMed 在长查询/瞬时错误下仍可返回候选；测试默认离线使用合成响应，不访问网络。
