@@ -31,6 +31,7 @@
 | --- | --- |
 | `api.py` | FastAPI 路由、输入模型、异常处理、后台任务与采集器生命周期 |
 | `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作 |
+| `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（归档/推荐/收藏/偏好/导出） |
 | `db.py` | SQLAlchemy ORM 模型、引擎/session 与 schema 初始化 |
 | `recommend.py` | 多信号可解释推荐、多样性重排与采集提示 |
 | `onboarding.py` | 首次启动状态、空库数据目录切换与完成标记 |
@@ -107,6 +108,7 @@
 | `tests/test_daily_recommendations.py` | 每日推荐快照与完成态 |
 | `tests/test_onboarding_parallel.py` | 首次引导、并行采集与进度 |
 | `tests/test_paper_insights.py` | AI 方法/贡献解读与补充材料 |
+| `tests/test_page_data.py` | 页面级 API 裁剪、轻量 bootstrap、分页/筛选/排序与瘦身变更响应 |
 | `tests/test_paths_migration.py` | 路径解析与显式迁移 |
 | `tests/test_pdf_download.py` | PDF 查找、下载与安全 |
 | `tests/test_recommendation_v2.py` | 推荐 v2、偏好与评分归档 |

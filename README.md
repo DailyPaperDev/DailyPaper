@@ -14,6 +14,8 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 ## Features
 
 - Daily recommendation snapshots and date-based archives.
+- Page-scoped API payloads: `/api/data` is a lightweight bootstrap (metadata, summary counts and a state signature); recommendation, archive, favorites and preferences views load only their current page/filtered data, and mutation endpoints return only the affected records.
+- Paginated paper lists on 每日推荐, 日报归档 and 收藏夹, with a top-of-list 每页篇数 selector (10/20/50, persisted locally) and previous/next page controls.
 - Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
 - Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
 - Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
@@ -126,6 +128,7 @@ src/dailypaper/
   paths.py              Shared data-directory and resource-path resolution
   migration.py          Explicit database/PDF migration
   store.py              State, recommendation snapshots and reader operations
+  page_data.py          Page-scoped API payloads: bootstrap, archive/recommendations/favorites pages and compact preferences
   collector/            Public-source providers, normalization, progress and DB ingestion
   cli.py                Command-line entry point
 frontend/src/
@@ -134,7 +137,7 @@ frontend/src/
   stores/               Pinia application and feature state
   services/             API clients
   domain/               Typed pure logic (ranking, formatting, provider presets)
-tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile)
+tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)
 scripts/                Windows start/stop scripts

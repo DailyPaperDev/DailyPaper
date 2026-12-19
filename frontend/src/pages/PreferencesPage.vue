@@ -1,25 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { hiddenCountIn } from "../domain";
-import { useAppStore } from "../stores/app";
 import { useContentStore } from "../stores/content";
 import { usePreferencesStore } from "../stores/preferences";
 import { useUiStore } from "../stores/ui";
 
 const router = useRouter();
-const app = useAppStore();
 const content = useContentStore();
 const preferences = usePreferencesStore();
 const ui = useUiStore();
 
-const stats = computed(() => content.recommendation?.stats || { rated: 0, positive: 0, negative: 0, neutral: 0 });
-const positiveTags = computed(() => content.recommendation?.positiveTags || []);
-const negativeTags = computed(() => content.recommendation?.negativeTags || []);
-const hiddenCount = computed(() => hiddenCountIn(content.papers, content.feedback?.ratings || {}));
+const stats = computed(() => content.recommendation.stats || { rated: 0, positive: 0, negative: 0, neutral: 0 });
+const positiveTags = computed(() => content.recommendation.positiveTags || []);
+const negativeTags = computed(() => content.recommendation.negativeTags || []);
+const hiddenCount = computed(() => preferences.hiddenCount);
 const profile = computed(() => content.recommendationProfile);
-const archives = computed(() => content.feedback?.archives || []);
-const aiAvailable = computed(() => Boolean(content.data?.aiConfigured));
+const archives = computed(() => content.archives);
+const aiAvailable = computed(() => Boolean(content.aiConfigured));
 
 const keywordDraft = ref("");
 const descriptionDraft = ref("");
@@ -35,8 +32,7 @@ function syncProfileDraft(): void {
 watch(() => profile.value?.updatedAt, syncProfileDraft, { immediate: true });
 
 onMounted(() => {
-  // Pick up AI provider changes made in settings without waiting for the poll timer.
-  void app.checkForUpdates(false, true);
+  void preferences.refresh();
 });
 
 const modeText = computed<string>(() => {

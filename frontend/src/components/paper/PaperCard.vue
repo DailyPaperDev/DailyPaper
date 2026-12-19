@@ -30,9 +30,9 @@ const pdf = usePdfStore();
 const preferences = usePreferencesStore();
 const reading = useReadingStore();
 
-const currentRating = computed<number | null>(() => content.feedback?.ratings[props.paper.id] || null);
+const currentRating = computed<number | null>(() => content.ratingOf(props.paper.id));
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
-const labels = computed(() => content.feedback?.ratingsLabels || {});
+const labels = computed(() => content.ratingsLabels || {});
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
 const supplementUrl = computed(() => props.paper.supplementaryUrl || doiUrl.value);
 const tags = computed(() => (props.paper.tags || []).slice(0, 4));
@@ -40,11 +40,11 @@ const links = computed(() => props.paper.links || []);
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
 const remotePdfUrl = computed(() => props.paper.pdfUrl || props.paper.oaUrl || "");
 const fit = computed(() => {
-  if (!content.data) return null;
+  if (!content.ready) return null;
   return computeFit(props.paper, currentRating.value, {
-    recommendation: content.data.recommendation,
-    papers: content.data.papers,
-    ratingsLabels: content.data.feedback.ratingsLabels,
+    recommendation: content.recommendation,
+    papers: Object.values(content.papersById),
+    ratingsLabels: content.ratingsLabels,
   });
 });
 

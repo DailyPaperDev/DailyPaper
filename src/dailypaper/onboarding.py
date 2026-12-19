@@ -52,11 +52,12 @@ def _has_user_data(db_path: Path) -> bool:
 
 def status(db_path: Path, config: CollectorConfig) -> dict[str, Any]:
     """Describe whether the app needs first-run onboarding and current choices."""
-    state = store.get_state(db_path)
-    meta = state["meta"]
+    with open_session(db_path) as session:
+        meta = {row.key: row.value for row in session.scalars(select(Meta)).all()}
+        paper_count = int(session.scalar(select(func.count()).select_from(Paper)) or 0)
     info = paths.describe()
     providers = aiproviders.list_providers(db_path)
-    has_papers = bool(state["papers"])
+    has_papers = paper_count > 0
     completed = meta.get(ONBOARDING_KEY) == "1"
     selection = load_journal_selection()
     selected = selection if selection is not None else list(config.all_journals)
@@ -66,7 +67,7 @@ def status(db_path: Path, config: CollectorConfig) -> dict[str, Any]:
         "onboardingCompleted": completed,
         "onboardingSkipped": meta.get(ONBOARDING_SKIPPED_KEY) == "1",
         "hasPapers": has_papers,
-        "paperCount": len(state["papers"]),
+        "paperCount": paper_count,
         "dataDir": info["dataDir"],
         "defaultDataDir": str(paths.RUNTIME_DIR.resolve()),
         "dbPath": info["dbPath"],

@@ -3,12 +3,12 @@ import { onMounted } from "vue";
 import { useRouter } from "vue-router";
 import PaperCard from "../components/paper/PaperCard.vue";
 import { useCollectorStore } from "../stores/collector";
-import { useContentStore } from "../stores/content";
 import { usePreferencesStore } from "../stores/preferences";
 import { useRecommendationStore } from "../stores/recommendation";
+import { PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 
 const router = useRouter();
-const content = useContentStore();
+const ui = useUiStore();
 const collector = useCollectorStore();
 const recommendation = useRecommendationStore();
 const preferences = usePreferencesStore();
@@ -16,11 +16,14 @@ const preferences = usePreferencesStore();
 onMounted(async () => {
   await collector.refresh(true);
   await recommendation.ensureDailyRecommendation();
-  recommendation.rebuildOrder();
 });
 
 async function onDateChange(event: Event): Promise<void> {
   await recommendation.setDailyDate((event.target as HTMLSelectElement).value);
+}
+
+function onPageSizeChange(event: Event): void {
+  recommendation.setPageSize(Number((event.target as HTMLSelectElement).value));
 }
 </script>
 
@@ -44,34 +47,54 @@ async function onDateChange(event: Event): Promise<void> {
               {{ item.date }} · {{ item.poolCount }} 篇
             </option>
           </select>
+          <label class="sr-only" for="recommend-page-size">每页显示篇数</label>
+          <select
+            id="recommend-page-size"
+            class="control-select"
+            aria-label="每页显示篇数"
+            :value="ui.pageSize"
+            @change="onPageSizeChange"
+          >
+            <option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :value="size">每页 {{ size }} 篇</option>
+          </select>
         </div>
       </div>
     </div>
 
+    <div v-if="recommendation.total > 0" class="pagination-bar" id="recommend-pagination" aria-label="每日推荐分页">
+      <span class="pagination-info">第 {{ recommendation.page }} / {{ recommendation.totalPages }} 页 · 共 {{ recommendation.total }} 篇</span>
+      <button
+        type="button"
+        class="text-btn"
+        data-action="prev-page"
+        :disabled="!recommendation.hasPrev"
+        @click="recommendation.setPage(recommendation.page - 1)"
+      >上一页</button>
+      <button
+        type="button"
+        class="text-btn"
+        data-action="next-page"
+        :disabled="!recommendation.hasNext"
+        @click="recommendation.setPage(recommendation.page + 1)"
+      >下一页</button>
+    </div>
+
     <div class="recommend-groups" id="recommend-list" aria-live="polite" :hidden="!recommendation.hasGroups">
-      <template v-if="recommendation.record && Array.isArray(recommendation.record.recommendedIds) && !recommendation.complete">
-        <section v-if="recommendation.incompleteShown.length" class="paper-list">
-          <PaperCard v-for="paper in recommendation.incompleteShown" :key="paper.id" :paper="paper" />
+      <template v-for="section in recommendation.sections" :key="section.key">
+        <section v-if="section.items.length && section.key === 'incomplete'" class="paper-list">
+          <PaperCard v-for="paper in section.items" :key="paper.id" :paper="paper" />
         </section>
-      </template>
-      <template v-else-if="recommendation.record && Array.isArray(recommendation.record.recommendedIds) && recommendation.complete">
-        <section v-if="recommendation.recommendedShown.length" class="recommend-group">
-          <h3 class="rec-group-title">今日推荐</h3>
+        <section v-else-if="section.items.length" class="recommend-group">
+          <h3 class="rec-group-title">{{ section.title }}</h3>
           <section class="paper-list">
-            <PaperCard v-for="paper in recommendation.recommendedShown" :key="paper.id" :paper="paper" />
-          </section>
-        </section>
-        <section v-if="recommendation.others.length" class="recommend-group">
-          <h3 class="rec-group-title">其他论文 · 按感兴趣程度</h3>
-          <section class="paper-list">
-            <PaperCard v-for="paper in recommendation.others" :key="paper.id" :paper="paper" />
+            <PaperCard v-for="paper in section.items" :key="paper.id" :paper="paper" />
           </section>
         </section>
       </template>
     </div>
 
     <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty">
-      <template v-if="content.papers.length === 0">
+      <template v-if="recommendation.emptyKind === 'no-papers'">
         <p class="empty-title">还没有论文</p>
         <p>从 Europe PMC 与 PubMed 采集首批公开论文，无需配置 AI。</p>
         <div class="settings-actions">
@@ -119,13 +142,13 @@ async function onDateChange(event: Event): Promise<void> {
           最近一次采集没有新增论文，可调整期刊后重试。
         </p>
       </template>
-      <template v-else-if="!recommendation.record">
+      <template v-else-if="recommendation.emptyKind === 'no-record' || !recommendation.record">
         <p class="empty-title">{{ recommendation.recommendMessage || "暂时没有可推荐的论文。" }}</p>
       </template>
-      <template v-else-if="!Array.isArray(recommendation.record.recommendedIds)">
+      <template v-else-if="recommendation.emptyKind === 'pending' || !recommendation.hasRecommended">
         <p class="empty-title">{{ recommendation.recommendMessage || "正在准备这一天的每日推荐…" }}</p>
       </template>
-      <template v-else-if="!recommendation.complete">
+      <template v-else-if="recommendation.emptyKind === 'incomplete-hidden'">
         <p class="empty-title">今日推荐的论文当前都已隐藏。</p>
         <button
           v-if="recommendation.hiddenRecommended"

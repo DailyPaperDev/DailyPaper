@@ -41,12 +41,12 @@ class InsightApiTests(unittest.TestCase):
     def test_interpret_generates_and_caches_without_reordering(self) -> None:
         paper_id = self._candidate_id()
         with TestClient(create_app(self.db)) as client:
-            before = client.get("/api/data").json()
+            before = store.get_state(self.db)
             daily = client.post(
                 "/api/daily-recommendations/ensure", json={"date": "2026-12-18"}
             ).json()
             ids_before = [paper["id"] for paper in before["papers"]]
-            snapshot_before = daily["dailyRecommendations"][0]["recommendedIds"]
+            snapshot_before = daily["recommendedIds"]
             recommendation_before = before["recommendation"]
             hints_before = before["hints"]
             target_before = next(paper for paper in before["papers"] if paper["id"] == paper_id)
@@ -74,7 +74,7 @@ class InsightApiTests(unittest.TestCase):
             self.assertTrue(args[0]["title"])
             self.assertTrue(args[0]["abstract"])
 
-            after = client.get("/api/data").json()
+            after = store.get_state(self.db)
             target = next(paper for paper in after["papers"] if paper["id"] == paper_id)
             self.assertEqual(target["method"], "方法解读：基于摘要中的算法与实验设计。")
             self.assertEqual(target["contribution"], "")
@@ -82,10 +82,9 @@ class InsightApiTests(unittest.TestCase):
             self.assertEqual(target["insightModel"], "deepseek-v4.1-flash")
             self.assertNotIn("contributionGeneratedAt", target)
             self.assertEqual([paper["id"] for paper in after["papers"]], ids_before)
-            self.assertEqual(
-                after["dailyRecommendations"][0]["recommendedIds"], snapshot_before
-            )
-            self.assertEqual(after["dailyRecommendations"], daily["dailyRecommendations"])
+            daily_after = client.get("/api/recommendations").json()
+            self.assertEqual(daily_after["record"]["recommendedIds"], snapshot_before)
+            self.assertEqual(after["dailyRecommendations"][0]["recommendedIds"], snapshot_before)
             self.assertEqual(after["recommendation"], recommendation_before)
             self.assertEqual(after["hints"], hints_before)
 
@@ -111,7 +110,7 @@ class InsightApiTests(unittest.TestCase):
                 )
             self.assertEqual(contribution.status_code, 200, contribution.text)
             self.assertEqual(contribution_mock.await_args.args[1], "contribution")
-            after_both = client.get("/api/data").json()
+            after_both = store.get_state(self.db)
             target = next(paper for paper in after_both["papers"] if paper["id"] == paper_id)
             self.assertEqual(target["contribution"], "贡献解读：主要结论与关键发现。")
             self.assertTrue(target["contributionGeneratedAt"])
@@ -152,7 +151,7 @@ class InsightApiTests(unittest.TestCase):
             self.assertEqual(connection_error.status_code, 502)
             self.assertEqual(connection_error.json()["error"], "连接失败，请检查网络与 Base URL")
 
-            state = client.get("/api/data").json()
+            state = store.get_state(self.db)
             target = next(paper for paper in state["papers"] if paper["id"] == paper_id)
             self.assertEqual(target["method"], "")
             self.assertEqual(target["contribution"], "")

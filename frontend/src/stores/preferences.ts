@@ -7,11 +7,16 @@ import {
   restoreFeedbackArchiveApi,
   saveFeedbackApi,
 } from "../services/feedback";
+import { getPreferencesApi } from "../services/preferences";
+import {
+  fetchRecommendationPageApi,
+  saveRecommendationProfileApi,
+} from "../services/recommendation";
 import { rebuildDailyRecommendationApi } from "../services/daily";
-import { saveRecommendationProfileApi } from "../services/recommendation";
 import type { RatingArchive } from "../types/api";
 import { useArchiveStore } from "./archive";
 import { useContentStore } from "./content";
+import { useFavoritesStore } from "./favorites";
 import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
 
@@ -20,12 +25,16 @@ export const usePreferencesStore = defineStore("preferences", () => {
   const ui = useUiStore();
   const recommendation = useRecommendationStore();
   const archive = useArchiveStore();
+  const favorites = useFavoritesStore();
 
   const saving = ref(false);
   const archiveArmed = ref(false);
   const deleteArmedId = ref<string | null>(null);
   const profileSaving = ref(false);
   const profileError = ref("");
+  const hiddenCount = ref(0);
+  const loading = ref(false);
+  const loaded = ref(false);
   let archiveTimer: number | undefined;
   let deleteTimer: number | undefined;
 
@@ -45,28 +54,53 @@ export const usePreferencesStore = defineStore("preferences", () => {
     }
   }
 
+  async function refresh(): Promise<void> {
+    loading.value = true;
+    try {
+      const response = await getPreferencesApi();
+      content.applyPreferences(response);
+      hiddenCount.value = response.hiddenCount;
+      loaded.value = true;
+    } catch (error) {
+      ui.showToast(`读取偏好失败：${error instanceof Error ? error.message : String(error)}`, true);
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  function isRecordComplete(ids: string[] | null | undefined): boolean {
+    if (!Array.isArray(ids)) return false;
+    return ids.every((id) => content.ratingOf(id) !== null);
+  }
+
   async function submitRating(paperId: string, clickedRating: number): Promise<void> {
-    if (saving.value || !content.data) return;
+    if (saving.value || !content.ready) return;
     saving.value = true;
-    const current = content.data.feedback.ratings[paperId] || null;
+    const current = content.ratingOf(paperId);
     const nextRating = current === clickedRating ? null : clickedRating;
-    const beforeRecord = ui.currentPage === "recommend" ? recommendation.record : null;
-    const wasComplete = ui.currentPage === "recommend" && content.isDailyComplete(beforeRecord);
+    const beforeIds = recommendation.loaded && recommendation.record
+      ? recommendation.record.recommendedIds
+      : null;
+    const wasComplete = Boolean(beforeIds && isRecordComplete(beforeIds));
     const anchorTop = paperAnchorTop(paperId);
     try {
-      const updated = await saveFeedbackApi(paperId, nextRating);
-      content.applyData(updated);
+      const result = await saveFeedbackApi(paperId, nextRating);
+      content.setRating(paperId, result.rating ?? null);
       if (nextRating === 1) ui.showHidden = false;
-      if (ui.currentPage === "recommend") {
-        const nowComplete = content.isDailyComplete(recommendation.record);
-        if (!(wasComplete && nowComplete)) {
-          recommendation.rebuildOrder();
+      if (nextRating === 1 || current === 1) void refresh();
+      if (nextRating === 1 && !ui.showHidden) {
+        if (ui.currentPage === "daily" && archive.loaded) archive.markHiddenLocally();
+        if (ui.currentPage === "favorites" && favorites.loaded) favorites.markHiddenLocally();
+      }
+      if (ui.currentPage === "recommend" && recommendation.loaded) {
+        const nowIds = recommendation.record?.recommendedIds;
+        const nowComplete = Boolean(nowIds && isRecordComplete(nowIds));
+        if (wasComplete !== nowComplete || nextRating === 1) {
+          await recommendation.reload();
           await nextTick();
           restorePaperAnchor(paperId, anchorTop);
         }
-      } else if (ui.currentPage === "daily") {
-        // The archive order stays frozen while the reader is on that page.
-      } else {
+      } else if (ui.currentPage !== "daily") {
         await nextTick();
         restorePaperAnchor(paperId, anchorTop);
       }
@@ -93,13 +127,11 @@ export const usePreferencesStore = defineStore("preferences", () => {
     disarmArchive();
     saving.value = true;
     try {
-      const updated = await archiveFeedbackApi();
-      content.applyData(updated);
+      const result = await archiveFeedbackApi();
+      content.clearRatings();
       ui.showHidden = false;
-      recommendation.rebuildOrder();
-      archive.rebuild();
-      const count = updated.archive?.count ?? 0;
-      ui.showToast(`已归档 ${count} 条评分，可在下方重新启用`);
+      await Promise.all([recommendation.reload(), archive.reload(), refresh()]);
+      ui.showToast(`已归档 ${result.archive?.count ?? 0} 条评分，可在下方重新启用`);
     } catch (error) {
       ui.showToast(`归档失败：${error instanceof Error ? error.message : String(error)}`, true);
     } finally {
@@ -112,13 +144,17 @@ export const usePreferencesStore = defineStore("preferences", () => {
     disarmDelete();
     saving.value = true;
     try {
-      const updated = await restoreFeedbackArchiveApi(archiveItem.id);
-      content.applyData(updated);
+      const result = await restoreFeedbackArchiveApi(archiveItem.id);
+      content.replaceRatings(result.restoredArchive?.ratings || {});
       ui.showHidden = false;
-      recommendation.rebuildOrder();
-      archive.rebuild();
+      await Promise.all([
+        recommendation.reload(),
+        archive.reload(),
+        favorites.reload(),
+        refresh(),
+      ]);
       ui.showToast(
-        updated.archivedCurrent
+        result.archivedCurrent
           ? "已重新启用档案评分，原评分已自动归档"
           : "已重新启用档案评分",
       );
@@ -143,10 +179,8 @@ export const usePreferencesStore = defineStore("preferences", () => {
     disarmDelete();
     saving.value = true;
     try {
-      const updated = await deleteFeedbackArchiveApi(archiveItem.id);
-      content.applyData(updated);
-      recommendation.rebuildOrder();
-      archive.rebuild();
+      await deleteFeedbackArchiveApi(archiveItem.id);
+      await refresh();
       ui.showToast("已删除评分档案");
     } catch (error) {
       ui.showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, true);
@@ -161,21 +195,47 @@ export const usePreferencesStore = defineStore("preferences", () => {
     profileSaving.value = true;
     try {
       const saved = await saveRecommendationProfileApi({ keywords, description, aiEnabled });
-      content.applyData(saved);
+      content.setProfile(saved.profile);
+
       let rebuilt = false;
       let completed = false;
-      const target = recommendation.record;
-      if (target && Array.isArray(target.recommendedIds)) {
-        if (!content.isDailyComplete(target)) {
-          const refreshed = await rebuildDailyRecommendationApi(target.date);
-          content.applyData(refreshed);
-          rebuilt = Boolean(refreshed.rebuilt);
-        } else {
-          completed = true;
+      let targetDate: string | null = null;
+      let targetIds: string[] | null | undefined;
+      if (recommendation.loaded && recommendation.record) {
+        targetDate = recommendation.record.date;
+        targetIds = recommendation.record.recommendedIds;
+        if (Array.isArray(targetIds)) {
+          if (!isRecordComplete(targetIds)) {
+            const refreshed = await rebuildDailyRecommendationApi(targetDate);
+            rebuilt = Boolean(refreshed.rebuilt);
+          } else {
+            completed = true;
+          }
+        }
+      } else {
+        const status = await fetchRecommendationPageApi({
+          date: null,
+          page: 1,
+          pageSize: 1,
+          showHidden: ui.showHidden,
+        });
+        if (status.record && Array.isArray(status.record.recommendedIds)) {
+          targetDate = status.record.date;
+          targetIds = status.record.recommendedIds;
+          if (!status.complete) {
+            const refreshed = await rebuildDailyRecommendationApi(targetDate);
+            rebuilt = Boolean(refreshed.rebuilt);
+          } else {
+            completed = true;
+          }
         }
       }
-      recommendation.rebuildOrder();
-      archive.rebuild();
+
+      await Promise.all([
+        recommendation.reload(),
+        archive.reload(),
+        refresh(),
+      ]);
       if (saved.aiStatus?.fallback) {
         ui.showToast("偏好已保存；AI 解析失败，当前使用关键词匹配", true);
       } else {
@@ -194,8 +254,9 @@ export const usePreferencesStore = defineStore("preferences", () => {
 
   function toggleHidden(): void {
     ui.showHidden = !ui.showHidden;
-    recommendation.rebuildOrder();
-    archive.rebuild();
+    void recommendation.reload();
+    void archive.reload();
+    void favorites.reload();
   }
 
   return {
@@ -204,6 +265,10 @@ export const usePreferencesStore = defineStore("preferences", () => {
     deleteArmedId,
     profileSaving,
     profileError,
+    hiddenCount,
+    loading,
+    loaded,
+    refresh,
     disarmArchive,
     disarmDelete,
     submitRating,

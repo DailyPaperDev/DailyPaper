@@ -18,7 +18,7 @@ export const usePdfStore = defineStore("pdf", () => {
   ));
 
   function localPdf(paperId: string): LocalPdf | null {
-    return content.data?.localPdfs?.[paperId] || null;
+    return content.localPdf(paperId);
   }
 
   function open(paperId: string): void {
@@ -51,12 +51,12 @@ export const usePdfStore = defineStore("pdf", () => {
     downloadingIds.add(paperId);
     const anchorTop = paperAnchorTop(paperId);
     try {
-      const state = await downloadPaperPdfApi(paperId);
-      content.applyData(state);
+      const result = await downloadPaperPdfApi(paperId);
+      if (result.localPdf) content.setLocalPdf(paperId, result.localPdf);
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast(state.cached ? "本地 PDF 已存在" : "PDF 已下载到本地");
-      if (state.localPdf) ui.openPdfViewer(paperId);
+      ui.showToast(result.cached ? "本地 PDF 已存在" : "PDF 已下载到本地");
+      if (result.localPdf) ui.openPdfViewer(paperId);
     } catch (error) {
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);

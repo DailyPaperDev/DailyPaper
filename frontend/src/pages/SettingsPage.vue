@@ -500,7 +500,7 @@ async function migrateDataDir(): Promise<void> {
           type="button"
           class="text-btn"
           id="ai-clear-key"
-          :hidden="!content.data?.aiConfigured"
+          :hidden="!content.aiConfigured"
           @click="settings.clear"
         >清除 Key</button>
       </div>

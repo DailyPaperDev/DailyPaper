@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { hiddenCountIn, sortByInterest } from "../domain";
+import { fetchRecommendationPageApi } from "../services/recommendation";
 import { ensureDailyRecommendationApi } from "../services/daily";
-import type { DailyRecommendation, Paper, RecommendationOrder } from "../types/api";
+import type { DailyRecommendation, Paper, RecommendationRecordSummary, RecommendationSection } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
 
@@ -13,133 +13,178 @@ export const useRecommendationStore = defineStore("recommendation", () => {
   const dailyDate = ref<string | null>(null);
   const recommendMessage = ref("");
   const dailyLoading = ref(false);
-  const recommendOrder = ref<RecommendationOrder | null>(null);
+  const loading = ref(false);
+  const loaded = ref(false);
+  const page = ref(1);
+  const pageSize = computed<number>(() => ui.pageSize);
+  const total = ref(0);
+  const totalPages = ref(1);
+  const records = ref<RecommendationRecordSummary[]>([]);
+  const record = ref<DailyRecommendation | null>(null);
+  const complete = ref(false);
+  const hasRecommended = ref(false);
+  const hasGroups = ref(false);
+  const showEmpty = ref(true);
+  const emptyKind = ref("no-papers");
+  const meta = ref("论文池 0 篇");
+  const paperCount = ref(0);
+  const hiddenRecommended = ref(0);
+  const hiddenAll = ref(0);
+  const todayVisible = ref(0);
+  const othersVisible = ref(0);
+  const recommendedVisible = ref(0);
+  const pageSections = ref<RecommendationSection[]>([]);
+  const pagePaperIds = ref<string[]>([]);
+  let requestSeq = 0;
+  let ensureInFlight = false;
 
-  const records = computed<DailyRecommendation[]>(() => content.dailyRecommendations);
-  const record = computed<DailyRecommendation | null>(() => content.selectedDailyRecord(dailyDate.value));
-  const complete = computed<boolean>(() => content.isDailyComplete(record.value));
-  const recommended = computed<Paper[]>(() => {
-    if (!record.value || !Array.isArray(record.value.recommendedIds)) return [];
-    return record.value.recommendedIds
-      .map((paperId) => content.paperById(paperId))
-      .filter((paper): paper is Paper => Boolean(paper));
-  });
-  const incompleteShown = computed<Paper[]>(() => {
-    const ratings = content.feedback?.ratings || {};
-    return ui.showHidden ? recommended.value : recommended.value.filter((paper) => ratings[paper.id] !== 1);
-  });
-  const order = computed<RecommendationOrder | null>(() => {
-    if (!record.value || !complete.value) return null;
-    if (recommendOrder.value?.date === record.value.date) return recommendOrder.value;
-    return buildOrder(record.value);
-  });
-  const recommendedShown = computed<Paper[]>(() => {
-    if (!complete.value || !order.value) return [];
-    const ratings = content.feedback?.ratings || {};
-    return order.value.todayIds
-      .map((paperId) => content.paperById(paperId))
-      .filter((paper): paper is Paper => Boolean(paper))
-      .filter((paper) => ui.showHidden || ratings[paper.id] !== 1);
-  });
-  const others = computed<Paper[]>(() => {
-    if (!complete.value || !order.value) return [];
-    const ratings = content.feedback?.ratings || {};
-    return order.value.otherIds
-      .map((paperId) => content.paperById(paperId))
-      .filter((paper): paper is Paper => Boolean(paper))
-      .filter((paper) => ui.showHidden || ratings[paper.id] !== 1);
-  });
-  const title = computed<string>(() => record.value ? `每日推荐 · ${record.value.date}` : "每日推荐");
-  const meta = computed<string>(() => {
-    if (!record.value) return `论文池 ${content.papers.length} 篇`;
-    if (!Array.isArray(record.value.recommendedIds)) return `当日收集 ${record.value.poolCount} 篇`;
-    if (!complete.value) return `今日推荐 ${incompleteShown.value.length} 篇 · 当日收集 ${record.value.poolCount} 篇`;
-    return `当日收集 ${record.value.poolCount} 篇 · 今日推荐 ${recommendedShown.value.length} 篇 · 其他 ${others.value.length} 篇`;
-  });
-  const hasGroups = computed<boolean>(() => {
-    if (!record.value || !Array.isArray(record.value.recommendedIds)) return false;
-    return complete.value ? (recommendedShown.value.length > 0 || others.value.length > 0) : incompleteShown.value.length > 0;
-  });
-  const showEmpty = computed<boolean>(() => !hasGroups.value);
-  const hiddenRecommended = computed<number>(() => hiddenCountIn(recommended.value, content.feedback?.ratings || {}));
-  const hiddenAll = computed<number>(() => hiddenCountIn(content.papers, content.feedback?.ratings || {}));
+  const sections = computed<RecommendationSection[]>(() => (
+    pageSections.value.map((section) => ({
+      ...section,
+      items: section.items
+        .map((paper) => content.paperById(paper.id) || content.rememberPaper(paper))
+        .filter((paper): paper is Paper => Boolean(paper)),
+    }))
+  ));
+  const title = computed<string>(() => (record.value ? `每日推荐 · ${record.value.date}` : "每日推荐"));
+  const hasPrev = computed<boolean>(() => page.value > 1);
+  const hasNext = computed<boolean>(() => page.value < totalPages.value);
 
-  function buildOrder(source: DailyRecommendation): RecommendationOrder {
-    const context = content.rankingContext;
-    if (!context || !source.recommendedIds) return { date: source.date, todayIds: [], otherIds: [] };
-    const ratings = context.ratings;
-    const recommendedPapers = source.recommendedIds
-      .map((paperId) => content.paperById(paperId))
-      .filter((paper): paper is Paper => Boolean(paper));
-    const recommendedShownPapers = sortByInterest(
-      ui.showHidden ? recommendedPapers : recommendedPapers.filter((paper) => ratings[paper.id] !== 1),
-      context,
-    );
-    const recommendedSet = new Set(source.recommendedIds);
-    const otherPapers = sortByInterest(
-      content.papers.filter((paper) => (
-        !recommendedSet.has(paper.id) && (ui.showHidden || ratings[paper.id] !== 1)
-      )),
-      context,
-    );
-    return {
-      date: source.date,
-      todayIds: recommendedShownPapers.map((paper) => paper.id),
-      otherIds: otherPapers.map((paper) => paper.id),
-    };
-  }
-
-  function rebuildOrder(): void {
-    if (!record.value || !complete.value) {
-      recommendOrder.value = null;
-      return;
+  async function fetchPage(): Promise<boolean> {
+    const seq = ++requestSeq;
+    loading.value = true;
+    try {
+      const response = await fetchRecommendationPageApi({
+        date: dailyDate.value,
+        page: page.value,
+        pageSize: ui.pageSize,
+        showHidden: ui.showHidden,
+      });
+      if (seq !== requestSeq) return false;
+      if (response.total > 0 && response.page > response.totalPages) {
+        page.value = response.totalPages;
+        return await fetchPage();
+      }
+      content.applyPage(response);
+      dailyDate.value = response.date;
+      records.value = response.records;
+      record.value = response.record;
+      complete.value = response.complete;
+      hasRecommended.value = response.hasRecommended;
+      hasGroups.value = response.hasGroups;
+      showEmpty.value = response.showEmpty;
+      emptyKind.value = response.emptyKind;
+      meta.value = response.meta;
+      paperCount.value = response.paperCount;
+      hiddenRecommended.value = response.hiddenRecommended;
+      hiddenAll.value = response.hiddenAll;
+      todayVisible.value = response.todayVisible;
+      othersVisible.value = response.othersVisible;
+      recommendedVisible.value = response.recommendedVisible;
+      total.value = response.total;
+      totalPages.value = response.totalPages;
+      page.value = response.page;
+      pageSections.value = response.sections;
+      pagePaperIds.value = response.sections.flatMap((section) => section.items.map((paper) => paper.id));
+      loaded.value = true;
+      return true;
+    } catch (cause) {
+      if (seq !== requestSeq) return false;
+      recommendMessage.value = `读取每日推荐失败：${cause instanceof Error ? cause.message : String(cause)}`;
+      return false;
+    } finally {
+      if (seq === requestSeq) loading.value = false;
     }
-    recommendOrder.value = buildOrder(record.value);
   }
 
   async function ensureDailyRecommendation(): Promise<boolean> {
-    if (!record.value || Array.isArray(record.value.recommendedIds) || dailyLoading.value) return false;
+    if (dailyLoading.value || ensureInFlight) return false;
+    const fetched = await fetchPage();
+    if (!fetched) return false;
+    if (record.value && Array.isArray(record.value.recommendedIds)) return false;
+    if (!record.value || !record.value.date) return false;
+    ensureInFlight = true;
     dailyLoading.value = true;
     try {
       const result = await ensureDailyRecommendationApi(record.value.date);
-      content.applyData(result);
       recommendMessage.value = "";
-      return true;
+      await fetchPage();
+      return Boolean(result.recommendedIds);
     } catch (error) {
       recommendMessage.value = `生成每日推荐失败：${error instanceof Error ? error.message : String(error)}`;
       return false;
     } finally {
+      ensureInFlight = false;
       dailyLoading.value = false;
     }
   }
 
+  async function reload(): Promise<void> {
+    if (!loaded.value) return;
+    await fetchPage();
+  }
+
   async function setDailyDate(value: string): Promise<void> {
     dailyDate.value = value;
-    await ensureDailyRecommendation();
-    rebuildOrder();
+    page.value = 1;
+    await fetchPage();
+    if (record.value && record.value.recommendedIds === null) {
+      await ensureDailyRecommendation();
+    }
     window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function setPage(value: number): void {
+    const next = Math.max(1, Math.min(totalPages.value, value));
+    if (next === page.value) return;
+    page.value = next;
+    void fetchPage();
+  }
+
+  function setPageSize(value: number): void {
+    if (value === ui.pageSize) return;
+    ui.setPageSize(value);
+    page.value = 1;
+    void fetchPage();
+  }
+
+  function rebuildOrder(): void {
+    // Server computes and freezes groups/order; reload only when needed by callers.
   }
 
   return {
     dailyDate,
     recommendMessage,
     dailyLoading,
-    recommendOrder,
+    loading,
+    loaded,
+    page,
+    pageSize,
+    total,
+    totalPages,
     records,
     record,
     complete,
-    recommended,
-    incompleteShown,
-    recommendedShown,
-    others,
-    title,
-    meta,
+    hasRecommended,
     hasGroups,
     showEmpty,
+    emptyKind,
+    meta,
+    paperCount,
     hiddenRecommended,
     hiddenAll,
-    rebuildOrder,
+    todayVisible,
+    othersVisible,
+    recommendedVisible,
+    sections,
+    title,
+    hasPrev,
+    hasNext,
     ensureDailyRecommendation,
     setDailyDate,
+    setPage,
+    setPageSize,
+    reload,
+    rebuildOrder,
   };
 });
