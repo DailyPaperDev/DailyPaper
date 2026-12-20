@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
+import { parseSettingsRouteState } from "../domain/urlState";
 import {
   PROVIDER_OPTIONS,
   providerOption,
@@ -17,6 +20,8 @@ import { useSettingsStore } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
 import type { AiFeatureKey, AiProvider, DataMigrationResponse, MigrationProgress, PathsResponse } from "../types/api";
 
+const route = useRoute();
+const writer = useRouteWriter();
 const app = useAppStore();
 const content = useContentStore();
 const settings = useSettingsStore();
@@ -28,6 +33,8 @@ const ui = useUiStore();
 
 const showJournals = ref(false);
 const showSchedule = ref(false);
+const providerAdvancedOpen = ref(false);
+const techOpen = ref(false);
 const scheduleDraft = ref<string[]>([]);
 const scheduleEnabled = ref(true);
 const scheduleSaving = ref(false);
@@ -55,10 +62,99 @@ const modelHint = computed(() => providerOption(form.value.providerType).modelHi
 const coreJournals = computed(() => collector.journalGroups.core);
 const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
+let urlHydrated = false;
+
+function writeUrlState(): void {
+  void writer.write((current) => {
+    if (current.name !== "settings") return null;
+    const query = applyQueryPatch(current.query, {
+      journals: showJournals.value ? "1" : null,
+      schedule: showSchedule.value ? "1" : null,
+      paths: showPathEditor.value ? "1" : null,
+      provider: showProviderForm.value ? (editing.value?.id ?? "new") : null,
+      advanced: showProviderForm.value && providerAdvancedOpen.value ? "1" : null,
+      tech: techOpen.value ? "1" : null,
+    });
+    return currentRouteTarget(current, query);
+  });
+}
+
+function initScheduleDraft(): void {
+  scheduleError.value = "";
+  const configured = collector.schedule.times || [];
+  scheduleDraft.value = configured.length ? [...configured] : ["06:00"];
+  scheduleEnabled.value = collector.schedule.enabled;
+}
+
+function applyUrlState(): void {
+  const state = parseSettingsRouteState(route.query);
+  if (showJournals.value !== state.journals) showJournals.value = state.journals;
+
+  if (state.paths) {
+    if (!showPathEditor.value) {
+      pathError.value = "";
+      newDataDir.value = "";
+      showPathEditor.value = true;
+    }
+  } else if (showPathEditor.value) {
+    showPathEditor.value = false;
+  }
+
+  if (state.schedule) {
+    if (!showSchedule.value) {
+      initScheduleDraft();
+      showSchedule.value = true;
+    }
+  } else if (showSchedule.value) {
+    showSchedule.value = false;
+  }
+
+  if (techOpen.value !== state.tech) techOpen.value = state.tech;
+
+  if (state.provider === null) {
+    if (showProviderForm.value) cancelForm();
+    else if (providerAdvancedOpen.value) providerAdvancedOpen.value = false;
+  } else if (state.provider === "new") {
+    if (!showProviderForm.value || editing.value !== null) resetForm(null);
+    providerAdvancedOpen.value = state.advanced;
+  } else {
+    const found = settings.providers.find((item) => item.id === state.provider);
+    if (found) {
+      if (!showProviderForm.value || editing.value?.id !== found.id) resetForm(found);
+      providerAdvancedOpen.value = state.advanced;
+    } else {
+      if (showProviderForm.value) cancelForm();
+      else providerAdvancedOpen.value = false;
+    }
+  }
+}
+
+watch(
+  () => [
+    showJournals.value,
+    showSchedule.value,
+    showPathEditor.value,
+    showProviderForm.value,
+    editing.value?.id ?? null,
+    providerAdvancedOpen.value,
+    techOpen.value,
+  ],
+  () => {
+    if (urlHydrated) writeUrlState();
+  },
+);
+
+watch(() => route.fullPath, () => {
+  if (!urlHydrated || writer.isWriting()) return;
+  applyUrlState();
+});
 
 onMounted(async () => {
   await Promise.all([settings.refresh(), collector.refresh(true), collector.refreshJournals(), pdf.refresh()]);
-  if (!settings.activeProvider?.configured) startCreate();
+  applyUrlState();
+  if (!settings.activeProvider?.configured && !showProviderForm.value) startCreate();
+  urlHydrated = true;
+  writeUrlState();
   void getLocalPathsApi().then((info) => { localPaths.value = info; });
   if (reading.pendingTranslationPaperId) {
     await nextTick();
@@ -79,6 +175,7 @@ async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
 }
 
 function resetForm(provider: AiProvider | null): void {
+  providerAdvancedOpen.value = false;
   if (provider) {
     editing.value = provider;
     previousType.value = provider.providerType;
@@ -119,6 +216,21 @@ function cancelForm(): void {
   showProviderForm.value = false;
   editing.value = null;
   form.value.apiKey = "";
+  providerAdvancedOpen.value = false;
+}
+
+function onProviderDetailsToggle(event: Event): void {
+  const target = event.target;
+  if (target instanceof HTMLDetailsElement && target.open !== providerAdvancedOpen.value) {
+    providerAdvancedOpen.value = target.open;
+  }
+}
+
+function onTechDetailsToggle(event: Event): void {
+  const target = event.target;
+  if (target instanceof HTMLDetailsElement && target.open !== techOpen.value) {
+    techOpen.value = target.open;
+  }
 }
 
 function onProviderTypeChange(): void {
@@ -137,6 +249,7 @@ async function submitProvider(): Promise<void> {
     showProviderForm.value = false;
     editing.value = null;
     form.value.apiKey = "";
+    providerAdvancedOpen.value = false;
   }
 }
 
@@ -144,14 +257,21 @@ function failText(source: { source: string; error: string | null }): string {
   return `${source.source} 采集失败：${source.error || "未知错误"}`;
 }
 
-function toggleSchedule(): void {
-  scheduleError.value = "";
+function openSchedule(): void {
   if (!showSchedule.value) {
-    const configured = collector.schedule.times || [];
-    scheduleDraft.value = configured.length ? [...configured] : ["06:00"];
-    scheduleEnabled.value = collector.schedule.enabled;
+    initScheduleDraft();
+    showSchedule.value = true;
   }
-  showSchedule.value = !showSchedule.value;
+}
+
+function closeSchedule(): void {
+  scheduleError.value = "";
+  showSchedule.value = false;
+}
+
+function toggleSchedule(): void {
+  if (showSchedule.value) closeSchedule();
+  else openSchedule();
 }
 
 function addScheduleTime(): void {
@@ -192,6 +312,11 @@ async function saveSchedule(): Promise<void> {
   } finally {
     scheduleSaving.value = false;
   }
+}
+
+function closePathEditor(): void {
+  pathError.value = "";
+  showPathEditor.value = false;
 }
 
 function togglePathEditor(): void {
@@ -295,7 +420,7 @@ async function migrateDataDir(): Promise<void> {
             <button type="button" class="primary-btn" id="save-schedule-btn" :disabled="scheduleSaving" @click="saveSchedule">
               {{ scheduleSaving ? "保存中…" : "保存时间" }}
             </button>
-            <button type="button" class="text-btn" @click="showSchedule = false">取消</button>
+            <button type="button" class="text-btn" @click="closeSchedule">取消</button>
           </div>
         </div>
         <p
@@ -433,7 +558,7 @@ async function migrateDataDir(): Promise<void> {
               <input v-model="form.name" type="text" placeholder="例如 DeepSeek / OpenAI">
             </label>
           </div>
-          <details class="advanced-details">
+          <details class="advanced-details" :open="providerAdvancedOpen" @toggle="onProviderDetailsToggle">
             <summary>高级设置</summary>
             <label>
               Base URL
@@ -522,10 +647,10 @@ async function migrateDataDir(): Promise<void> {
               :disabled="migrating || !newDataDir.trim()"
               @click="migrateDataDir"
             >{{ migrating ? "迁移中…" : "迁移并切换" }}</button>
-            <button type="button" class="text-btn" :disabled="migrating" @click="showPathEditor = false">取消</button>
+            <button type="button" class="text-btn" :disabled="migrating" @click="closePathEditor">取消</button>
           </div>
         </div>
-        <details class="advanced-details">
+        <details class="advanced-details" :open="techOpen" @toggle="onTechDetailsToggle">
           <summary>技术信息</summary>
           <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "-" }}</p>
           <p class="settings-status" id="paths-pdf">PDF 目录：{{ localPaths?.pdfDir || "-" }}</p>

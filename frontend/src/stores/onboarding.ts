@@ -11,6 +11,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
   const active = ref(false);
   const status = ref<SetupStatusResponse | null>(null);
   const step = ref(1);
+  const collectionStarted = ref(false);
   const saving = ref(false);
   const replay = ref(false);
   const lastError = ref("");
@@ -73,6 +74,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       active.value = false;
       replay.value = false;
       step.value = 1;
+      collectionStarted.value = false;
     } catch (error) {
       lastError.value = `保存引导状态失败：${error instanceof Error ? error.message : String(error)}`;
       ui.showToast(lastError.value, true);
@@ -81,9 +83,10 @@ export const useOnboardingStore = defineStore("onboarding", () => {
     }
   }
 
-  function open(): void {
+  function open(startStep = 1, started = false): void {
     replay.value = true;
-    step.value = 1;
+    step.value = Math.max(1, Math.min(totalSteps, startStep));
+    collectionStarted.value = started;
     active.value = true;
     void refresh();
   }
@@ -92,8 +95,20 @@ export const useOnboardingStore = defineStore("onboarding", () => {
     step.value = Math.max(1, Math.min(totalSteps, nextStep));
   }
 
+  function closeReplay(): void {
+    if (!replay.value) return;
+    replay.value = false;
+    active.value = false;
+    step.value = 1;
+    collectionStarted.value = false;
+  }
+
+  function setCollectionStarted(value = true): void {
+    collectionStarted.value = value;
+  }
+
   return {
-    loaded, active, status, step, saving, lastError,
-    load, refresh, saveDataDir, complete, open, go,
+    loaded, active, status, step, collectionStarted, saving, lastError,
+    load, refresh, saveDataDir, complete, open, closeReplay, go, setCollectionStarted,
   };
 });

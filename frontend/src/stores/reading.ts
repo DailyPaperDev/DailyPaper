@@ -48,6 +48,20 @@ export const useReadingStore = defineStore("reading", () => {
     return content.aiFeatures.translation && chineseFields.has(fieldKey(paperId, "abstract"));
   }
 
+  function setExpandedKeys(keys: string[]): void {
+    const next = new Set(keys);
+    if (next.size === expandedFields.size && [...next].every((key) => expandedFields.has(key))) return;
+    expandedFields.clear();
+    for (const key of next) expandedFields.add(key);
+  }
+
+  function setChineseKeys(keys: string[]): void {
+    const next = new Set(keys);
+    if (next.size === chineseFields.size && [...next].every((key) => chineseFields.has(key))) return;
+    chineseFields.clear();
+    for (const key of next) chineseFields.add(key);
+  }
+
   async function translateAbstract(paperId: string): Promise<void> {
     if (!content.aiFeatures.translation) return;
     const paper = content.paperById(paperId);
@@ -137,6 +151,8 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   return {
+    expandedFields,
+    chineseFields,
     translatingIds,
     pendingTranslationPaperId,
     pendingInsight,
@@ -145,6 +161,8 @@ export const useReadingStore = defineStore("reading", () => {
     toggleAbstract,
     isLong,
     showChinese,
+    setExpandedKeys,
+    setChineseKeys,
     translateAbstract,
     isGeneratingInsight,
     generateInsight,

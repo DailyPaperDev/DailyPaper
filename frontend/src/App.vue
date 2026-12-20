@@ -6,6 +6,7 @@ import ToastHost from "./components/layout/ToastHost.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
+import { useUrlStateSync } from "./composables/useUrlStateSync";
 import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
 import { useCollectorStore } from "./stores/collector";
@@ -20,6 +21,7 @@ const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 useDocumentTitle();
 useThemeStore();
+useUrlStateSync();
 
 const showBackToTop = ref(false);
 let backToTopTicking = false;
