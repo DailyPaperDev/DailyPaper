@@ -70,8 +70,8 @@
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页 |
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签与全局 toast |
-| `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、字段、AI 生成按钮、补充材料、评分/收藏） |
-| `src/components/paper/FavoriteTools.vue` | 收藏夹工具（笔记、提示词、导出等） |
+| `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、图标化资源/操作、评分折叠展开、收藏） |
+| `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
 | `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器 |
 | `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选控件 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
@@ -87,7 +87,7 @@
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
 | `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf`、`paths`、`settings`、`setup`） |
-| `src/domain/*.ts` | 纯逻辑（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`index`） |
+| `src/domain/*.ts` | 纯逻辑（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`icons`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型 |
 | `src/router/index.ts` | 路由表与旧日期链接重定向 |
 | `src/composables/useDocumentTitle.ts` | 页面标题同步 |
