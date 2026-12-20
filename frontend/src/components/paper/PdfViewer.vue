@@ -35,11 +35,11 @@ import { iconSvg } from "../../domain";
 import { pdfFileUrl } from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
+import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
 import type { PdfAnnotation, PdfAnnotationKind } from "../../types/api";
 
 type MarkAction = PdfAnnotationKind | "note";
-type PdfTheme = "light" | "dark";
 
 interface SelectionPayload {
   pageIndex: number;
@@ -47,21 +47,10 @@ interface SelectionPayload {
   quote: string;
 }
 
-const THEME_KEY = "dailypaper.pdfTheme";
 const MARK_COLOR_KEY = "dailypaper.pdfMarkColor";
 
 function isNarrowScreen(): boolean {
   return window.matchMedia("(max-width: 900px)").matches;
-}
-
-function loadTheme(): PdfTheme {
-  try {
-    const stored = window.localStorage.getItem(THEME_KEY);
-    if (stored === "light" || stored === "dark") return stored;
-  } catch {
-    // storage can be unavailable in private contexts
-  }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function loadMarkColor(): string {
@@ -83,6 +72,7 @@ function errorText(error: unknown): string {
 const ui = useUiStore();
 const content = useContentStore();
 const pdf = usePdfStore();
+const theme = useThemeStore();
 
 const paperId = computed(() => ui.pdfViewerId);
 const activePaperId = ref<string | null>(null);
@@ -92,7 +82,6 @@ const title = computed(() => paper.value?.shortTitle || paper.value?.title || "�
 const url = computed(() => (paperId.value ? pdfFileUrl(paperId.value) : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
-const theme = ref<PdfTheme>(loadTheme());
 const markColor = ref<string>(loadMarkColor());
 const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
@@ -293,15 +282,6 @@ function selectMarkColor(color: string): void {
   markColor.value = color;
   try {
     window.localStorage.setItem(MARK_COLOR_KEY, color);
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function toggleTheme(): void {
-  theme.value = theme.value === "dark" ? "light" : "dark";
-  try {
-    window.localStorage.setItem(THEME_KEY, theme.value);
   } catch {
     // ignore storage failures
   }
@@ -559,7 +539,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pdf-overlay" id="pdf-viewer" :data-theme="theme" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`">
+  <div class="pdf-overlay" id="pdf-viewer" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`">
     <div class="pdf-overlay-bar">
       <div class="pdf-overlay-heading">
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-close-btn" data-tooltip="返回" aria-label="返回" @click="close">
@@ -587,8 +567,8 @@ onBeforeUnmount(() => {
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-fit-width" :class="{ 'is-active': toolbar.zoomMode === 'fit-width' }" :disabled="!toolbar.ready" data-tooltip="适应宽度" aria-label="适应宽度" @click="fitWidth">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('move-horizontal')"></span>
         </button>
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-theme-toggle" :data-tooltip="theme === 'dark' ? '浅色模式' : '深色模式'" :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'" @click="toggleTheme">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme === 'dark' ? 'sun' : 'moon')"></span>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-theme-toggle" :data-tooltip="theme.resolved === 'dark' ? '浅色模式' : '深色模式'" :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'" @click="theme.toggle()">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
         </button>
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-notes-toggle" :class="{ 'is-active': notesOpen }" aria-controls="pdf-notes-panel" :aria-expanded="notesOpen" data-tooltip="标注与备注" aria-label="标注与备注" @click="toggleNotes">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>

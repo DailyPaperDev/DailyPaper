@@ -3,9 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f4f3ee">
   <meta name="description" content="DailyPaper 本地每日论文推荐与阅读跟踪">
+  <script>
+    // Apply the stored/system theme before the app mounts to avoid a light flash.
+    (function () {
+      try {
+        var stored = localStorage.getItem("dailypaper.theme");
+        if (stored !== "system" && stored !== "light" && stored !== "dark") {
+          var legacy = localStorage.getItem("dailypaper.pdfTheme");
+          stored = legacy === "light" || legacy === "dark" ? legacy : "system";
+        }
+        var dark = stored === "dark"
+          || (stored === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch (error) {
+        // Fall back to the light stylesheet default when storage is unavailable.
+      }
+    })();
+  </script>
   <title>DailyPaper · 论文日报</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 </head>
