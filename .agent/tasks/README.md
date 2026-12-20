@@ -41,3 +41,4 @@
 | [DP-024](DP-024-pdf-reader-annotations.md) | 高保真 PDF 阅读器、划线与备注 | P1 | done |
 | [DP-025](DP-025-global-light-dark-theme.md) | 全局 light/dark 主题适配 | P1 | done |
 | [DP-026](DP-026-url-state-sync.md) | 页面与操作 URL 状态同步 | P1 | done |
+| [DP-027](DP-027-pdf-annotation-fixes.md) | PDF 标记显示修复、预览与滚动条问题排查与跨页标记 | P1 | in_progress |
