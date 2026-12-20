@@ -24,8 +24,10 @@ from dailypaper.db import (
     DailyRecommendation,
     Favorite,
     Feedback,
+    Keyword,
     Meta,
     Paper,
+    PaperKeyword,
     RatingArchive,
     RecommendationProfile,
     Run,
@@ -35,6 +37,7 @@ from dailypaper.db import (
     load_papers,
     load_ratings,
     load_runs,
+    normalize_keyword,
     open_session,
 )
 from dailypaper.recommend import RATING_LABELS, RecommendationModel
@@ -325,6 +328,7 @@ def get_pool_page(
     *,
     date: str | None = None,
     query: str = "",
+    keyword: str = "",
     journal: str = "all",
     sort: str = paper_pool.DEFAULT_POOL_SORT,
     page: Any = 1,
@@ -339,6 +343,8 @@ def get_pool_page(
     sort_value = sort if sort in paper_pool.POOL_SORTS else paper_pool.DEFAULT_POOL_SORT
     date_value = _clean_date(date)
     query_value = _clean_optional_str(query, "query", 500)
+    keyword_text = _clean_optional_str(keyword, "keyword", 200)
+    keyword_norm = normalize_keyword(keyword_text)
     journal_value = _clean_optional_str(journal, "journal", 200) or "all"
     tokens = parse_query(query_value)
 
@@ -350,6 +356,24 @@ def get_pool_page(
         journals = load_journals(session)
         favorites = load_favorites(session)
         recommendation_full = _recommendation_for(papers, ratings_all, profile)
+        keyword_value = ""
+        keyword_paper_ids: set[str] | None = None
+        if keyword_norm:
+            keyword_row = session.scalar(
+                select(Keyword).where(Keyword.normalized == keyword_norm)
+            )
+            if keyword_row is not None:
+                keyword_value = keyword_row.name
+                keyword_paper_ids = set(
+                    session.scalars(
+                        select(PaperKeyword.paper_id).where(
+                            PaperKeyword.keyword_id == keyword_row.id
+                        )
+                    ).all()
+                )
+            else:
+                keyword_value = " ".join(keyword_text.split())
+                keyword_paper_ids = set()
 
     papers_by_id = {paper["id"]: paper for paper in papers}
     all_dates = paper_pool.list_days(papers)
@@ -395,6 +419,8 @@ def get_pool_page(
 
     filtered: list[tuple[int, dict[str, Any]]] = []
     for index, paper in base_pairs:
+        if keyword_paper_ids is not None and paper["id"] not in keyword_paper_ids:
+            continue
         if journal_value != "all" and paper.get("journal") != journal_value:
             continue
         if not _matches_tokens(tokens, _paper_text(paper)):
@@ -443,6 +469,7 @@ def get_pool_page(
         "date": selected_date,
         "query": query_value,
         "tokens": tokens,
+        "keyword": keyword_value,
         "journal": journal_value,
         "sort": sort_value,
         "baseTotal": base_total,
@@ -452,6 +479,25 @@ def get_pool_page(
         "runLine": run_line,
         **payload,
     }
+
+def get_keywords(db_path: str | Path | None = None) -> dict[str, Any]:
+    """Return aggregated topic keywords with paper counts for keyword browsing."""
+    with open_session(db_path) as session:
+        count = func.count(PaperKeyword.paper_id)
+        rows = session.execute(
+            select(Keyword.name, Keyword.normalized, count)
+            .join(PaperKeyword, PaperKeyword.keyword_id == Keyword.id)
+            .group_by(Keyword.id, Keyword.name, Keyword.normalized)
+            .order_by(count.desc(), Keyword.name.asc())
+        ).all()
+    return {
+        "ok": True,
+        "keywords": [
+            {"name": name, "normalized": normalized, "count": int(total)}
+            for name, normalized, total in rows
+        ],
+    }
+
 
 def get_recommendations_page(
     *,

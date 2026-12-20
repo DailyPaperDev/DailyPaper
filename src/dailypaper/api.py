@@ -258,6 +258,7 @@ def create_app(db_path: Path) -> FastAPI:
     def pool_page(
         date: str | None = None,
         q: str = "",
+        keyword: str = "",
         journal: str = "all",
         sort: str = paper_pool.DEFAULT_POOL_SORT,
         page: int = 1,
@@ -267,6 +268,7 @@ def create_app(db_path: Path) -> FastAPI:
             return page_data.get_pool_page(
                 date=date,
                 query=q,
+                keyword=keyword,
                 journal=journal,
                 sort=sort,
                 page=page,
@@ -275,6 +277,10 @@ def create_app(db_path: Path) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/keywords")
+    def keywords() -> dict[str, Any]:
+        return page_data.get_keywords(db_path)
 
     @app.get("/api/recommendations")
     def recommendations_page(

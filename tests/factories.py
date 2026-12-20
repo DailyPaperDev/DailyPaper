@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from dailypaper.db import Journal, Meta, Paper, Run, init_db, open_session
+from dailypaper.db import Journal, Meta, Paper, Run, init_db, open_session, sync_paper_keywords
 
 
 def seed_test_database(db_path: str | Path, *, count: int = 100) -> list[str]:
@@ -36,6 +36,7 @@ def seed_test_database(db_path: str | Path, *, count: int = 100) -> list[str]:
 
         day_counts = {dates[0]: 6, dates[1]: 81, dates[2]: 13}
         ids: list[str] = []
+        seeded_keywords: list[tuple[str, list[str]]] = []
         for index in range(count):
             date = next(day for day, available in day_counts.items() if available)
             day_counts[date] -= 1
@@ -62,4 +63,9 @@ def seed_test_database(db_path: str | Path, *, count: int = 100) -> list[str]:
                 pool_only=is_pool,
                 pool_added_at=f"{date}T00:00:00Z" if is_pool else None,
             ))
+            seeded_keywords.append((paper_id, ["genomics", f"topic-{index % 5}"]))
+        session.flush()
+        keyword_cache = {}
+        for paper_id, tags in seeded_keywords:
+            sync_paper_keywords(session, paper_id, tags, cache=keyword_cache)
     return ids
