@@ -42,7 +42,11 @@ function showTooltip(target: HTMLElement): void {
   const gap = 7;
   let left = rect.left + rect.width / 2 - tipRect.width / 2;
   left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
-  const top = Math.max(margin, rect.top - tipRect.height - gap);
+  const above = rect.top - tipRect.height - gap;
+  const below = rect.bottom + gap;
+  const top = above >= margin
+    ? above
+    : Math.min(below, Math.max(margin, window.innerHeight - tipRect.height - margin));
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(top)}px`;
 }
