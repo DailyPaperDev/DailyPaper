@@ -23,14 +23,14 @@
 | `docs/features/collection.md` | 公开来源采集、并发重试、来源隔离、进度与定时调度 |
 | `docs/features/onboarding-settings.md` | 首次启动引导、精简设置、AI provider、采集时间编辑与在线数据目录迁移 |
 | `docs/features/data-management.md` | 本地备份/恢复、显式迁移与环境变量 |
-| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-021` 等任务文件记录范围、状态与验证结果） |
+| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-027` 等任务文件记录范围、状态与验证结果） |
 
 ## 后端文件索引（`src/dailypaper/`）
 
 | 路径 | 职责 |
 | --- | --- |
 | `api.py` | FastAPI 路由、输入模型、异常处理、后台任务与采集器生命周期 |
-| `annotations.py` | 本地 PDF 标注与备注 CRUD、page-space quads/颜色/长度校验与论文归属检查（独立 SQLite，不修改原 PDF） |
+| `annotations.py` | 本地 PDF 标注与备注 CRUD、单页/跨页 page-space quads 版本化存储与校验、颜色/长度/页数上限与论文归属检查（独立 SQLite，不修改原 PDF，兼容旧单页格式） |
 | `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作（变更函数只返回瘦身结果） |
 | `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（论文池/推荐/收藏/偏好/导出） |
 | `paper_pool.py` | 论文池按采集日口径、日期分组与排序规则（论文池、每日推荐候选与状态共用） |
@@ -63,7 +63,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与回到顶部按钮 |
+| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组（日期/分页同步 URL） |
 | `src/pages/FavoritesPage.vue` | 收藏夹页（分页同步 URL） |
@@ -73,7 +73,7 @@
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签、全局 light/dark 图标切换与 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
-| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）、备注侧栏与自动保存、缩放瓦片与滚动条、跟随全局 light/dark 主题、iframe 降级、页码/缩放/侧栏/标注选中同步与恢复 URL |
+| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与当前标记色选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL |
 | `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选（写回 store，由页面同步 URL）与关键词聚合条 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
 | `src/stores/pool.ts` | 论文池日期/关键词/搜索/期刊/排序与分页状态（复用 `usePagedRequest`，路由同步） |
@@ -122,7 +122,7 @@
 | `tests/test_keyword_aggregation.py` | 关键词规范化回填、聚合计数、大小写/NFKC 筛选、组合筛选与幂等性 |
 | `tests/test_paths_migration.py` | 路径解析与显式迁移 |
 | `tests/test_pdf_download.py` | PDF 查找、下载与安全 |
-| `tests/test_pdf_annotations.py` | PDF 标注创建/列表/更新备注/删除、输入校验、本地 PDF 要求、跨论文隔离与原 PDF 不变 |
+| `tests/test_pdf_annotations.py` | PDF 标注创建/列表/更新备注/删除、单页旧格式与跨页 `pages` 往返/校验/上限、输入校验、本地 PDF 要求、跨论文隔离与原 PDF 不变 |
 | `tests/test_recommendation_v2.py` | 推荐 v2、偏好与评分归档 |
 | `tests/test_schedule_and_migration.py` | 调度时间与在线数据目录迁移 |
 | `tests/test_unified_paper_card.py` | 统一卡片、DB 初始化与翻译 |
