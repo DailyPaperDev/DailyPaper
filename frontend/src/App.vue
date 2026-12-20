@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
-import PdfViewer from "./components/paper/PdfViewer.vue";
+const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import OnboardingPage from "./pages/OnboardingPage.vue";
@@ -113,7 +113,14 @@ function reload(): void {
       <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
     </button>
     <ToastHost />
-    <PdfViewer v-if="ui.pdfViewerId" />
+    <Suspense>
+      <PdfViewer v-if="ui.pdfViewerId" />
+      <template #fallback>
+        <div v-if="ui.pdfViewerId" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
+          <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
+        </div>
+      </template>
+    </Suspense>
   </template>
   <div v-else class="page-width app-loading">正在连接本地论文日报服务…</div>
 </template>
