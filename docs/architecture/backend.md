@@ -9,7 +9,7 @@
 - **依赖管理**：Python 依赖使用 `uv`；依赖变更需同步 `pyproject.toml` 与 `uv.lock`，并运行 `uv sync --locked`。
 - **数据访问**：所有数据库读写通过 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；禁止拼接 SQL 字符串。模型与存储细节见 [data.md](data.md)。
 - **请求/错误约定**：API 输入由 Pydantic 模型校验；错误返回安全的用户可读信息，不泄露 provider 原始异常、API Key、请求头或带凭据 URL。成功响应通常包含 `ok: true` 及所需状态字段。
-- **状态端点与页面级数据**：`GET /api/health` 只做数据库计数摘要；`GET /api/data` 只返回轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`aiFeatures`、`db`、`signature`），不包含 `papers`、完整 `recommendation.scores`、`dailyRecommendations` 或全部 `favorites`。页面数据由 `page_data.py` 按当前视图提供：`GET /api/pool`（完整论文池：日期/搜索/期刊/排序/分页；不排除 `poolOnly` 或 1 档论文，默认按发表时间新→旧）、`GET /api/recommendations`（日期列表、快照与分组、当前页）、`GET /api/favorites/page`、`GET /api/preferences`（仅统计/标签/偏好/档案/隐藏数量/`aiConfigured`）。旧 `/api/archive` 兼容路由已移除；论文池按天口径与排序规则由 `paper_pool.py` 统一提供，供 `page_data.py`、`store.py` 每日推荐候选与状态共用。
+- **状态端点与页面级数据**：`GET /api/health` 只做数据库计数摘要；`GET /api/data` 只返回轻量 bootstrap（`meta`、`journals`、`runs`、`summary`、`aiConfigured`、`aiFeatures`、`db`、`signature`），不包含 `papers`、完整 `recommendation.scores`、`dailyRecommendations` 或全部 `favorites`。页面数据由 `page_data.py` 按当前视图提供：`GET /api/pool`（完整论文池：日期/搜索/关键词聚合/期刊/排序/分页；不排除 `poolOnly` 或 1 档论文，默认按发表时间新→旧）、`GET /api/keywords`（规范化关键词聚合计数）、`GET /api/recommendations`（日期列表、快照与分组、当前页）、`GET /api/favorites/page`、`GET /api/preferences`（仅统计/标签/偏好/档案/隐藏数量/`aiConfigured`）。旧 `/api/archive` 兼容路由已移除；论文池按天口径与排序规则由 `paper_pool.py` 统一提供，供 `page_data.py`、`store.py` 每日推荐候选与状态共用。
 - **分页与裁剪约定**：页面接口查询参数 `page` 从 1 开始，`pageSize` 为 1–100 的整数；非法值返回 400 安全错误。响应只加载当前页论文及对应当前页的 `ratings`、`recommendation.scores`、`favorites`、`localPdfs`（以及 `ratingsLabels`），推荐页分组内容只在 `sections` 返回一次，不重复返回 `items`。`store.py` 的评分、收藏、笔记、PDF 缓存、摘要翻译、每日推荐 ensure/rebuild、归档/恢复/删除等变更函数只返回瘦身结果（不再提供 `full_state` 完整状态分支），API 与 CLI 按需读取；完整状态仅由内部 `get_state` 供 CLI 状态与测试使用。旧 `/api/preferences/export`、`/api/feedback/clear` 重复/废弃入口已移除，评分重置统一使用 `/api/feedback/reset`。`/api/collection-hints` 只读取论文/评分/偏好计算提示；`/api/translate` 只读取目标论文摘要字段。
 - **AI 功能开关**：`AppSetting` 键 `ai_features` 持久化 JSON `{translation, insights, recommendation}`（缺省全为 `true`，非法/损坏值回落默认）。`GET/POST /api/ai/features` 读取与部分更新开关（拒绝未知字段/非布尔值）；开关加入 bootstrap、`/api/preferences` 与状态签名。关闭时 `/api/translate`、`/api/interpret` 与启用 AI 的 `/api/recommendation/profile` 返回安全 400 且不调用模型/全文获取；推荐计算通过 `effective_profile` 忽略 AI 扩展词，保留用户关键词与描述走本地匹配。
 - **隐私**：API Key 只保存在本地 SQLite 的 provider/setting 表中；公开响应只返回掩码提示或 `configured` 布尔值。私有数据库、PDF、日志、备份不得作为测试夹具提交。
@@ -20,10 +20,10 @@
 | --- | --- |
 | `config.py` | 项目路径、默认值、CORS 与应用常量 |
 | `paths.py` | 数据目录、数据库/PDF 路径解析和本地路径配置；所有模块共享的唯一路径入口 |
-| `db.py` | ORM 模型、引擎/session 生命周期、首次启动 schema 与默认元数据初始化 |
+| `db.py` | ORM 模型、引擎/session 生命周期、首次启动 schema/默认元数据初始化与规范化关键词回填/同步 |
 | `store.py` | 应用状态、每日推荐快照/重建、评分归档、推荐偏好、AI 功能开关、评分、收藏与设置操作；变更函数只返回瘦身结果，读取 session 状态辅助函数供页面数据复用 |
 | `paper_pool.py` | 论文池领域规则：按 `collectedDate`（回落 `runDate`）的统一按天口径、日期列表/分组与全部排序键（发表时间/采集时间/兴趣/收录顺序/期刊） |
-| `page_data.py` | 轻量 bootstrap、健康摘要、服务端筛选/排序/分页的完整论文池与每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
+| `page_data.py` | 轻量 bootstrap、健康摘要、服务端筛选/关键词聚合/排序/分页的完整论文池、`/api/keywords` 聚合计数与每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
 | `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |
 | `recommend.py` | 多信号可解释推荐、探索/多样性重排与采集提示词 |
 | `api.py` | FastAPI 路由注册、输入校验、异常处理、后台任务与采集器生命周期 |
@@ -51,7 +51,7 @@ API 按功能记录在对应功能文档中：
 
 | 功能 | 文档 | 主要路由 |
 | --- | --- | --- |
-| 状态引导与页面数据 | [frontend.md](frontend.md)、[verification.md](../workflows/verification.md) | `/api/health`、`/api/data`、`/api/pool`、`/api/recommendations`、`/api/preferences` |
+| 状态引导与页面数据 | [frontend.md](frontend.md)、[verification.md](../workflows/verification.md) | `/api/health`、`/api/data`、`/api/pool`（含 `keyword`）、`/api/keywords`、`/api/recommendations`、`/api/preferences` |
 | 推荐、评分、归档、自定义偏好 | [recommendations.md](../features/recommendations.md) | `/api/recommendations`、`/api/preferences`、`/api/daily-recommendations/*`、`/api/recommendation/profile`、`/api/feedback/*`、`/api/collection-hints` |
 | 论文卡片、论文池、翻译、AI 解读、收藏、PDF | [paper-reading.md](../features/paper-reading.md) | `/api/pool`、`/api/translate`、`/api/interpret`、`/api/favorites/*`（含 `/page`、`/export`）、`/api/pdf/settings`、`/api/papers/*/pdf*` |
 | 采集、期刊与调度 | [collection.md](../features/collection.md) | `/api/collect/*` |
