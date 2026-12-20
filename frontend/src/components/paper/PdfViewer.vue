@@ -108,10 +108,15 @@ const url = computed(() => (paperId.value ? pdfFileUrl(paperId.value) : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
 const markColor = ref<string>(loadMarkColor());
+const activeMarkColor = computed(() => PDF_MARK_COLORS.find((item) => item.value === markColor.value) ?? PDF_MARK_COLORS[0]);
 const selectionPreviewColor = computed(() => withAlpha(markColor.value, 0.32));
 const overlayStyle = computed<Record<string, string>>(() => ({
   "--epdf-text-selection": selectionPreviewColor.value,
 }));
+const colorPaletteOpen = ref(false);
+const colorPaletteBelow = ref(false);
+const colorPickerRef = ref<HTMLElement | null>(null);
+const colorTriggerRef = ref<HTMLButtonElement | null>(null);
 const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
 const creating = ref(false);
@@ -344,6 +349,70 @@ function selectMarkColor(color: string): void {
   }
 }
 
+function positionColorPalette(): void {
+  const rect = colorTriggerRef.value?.getBoundingClientRect();
+  colorPaletteBelow.value = Boolean(rect && rect.top < 64);
+}
+
+function openColorPalette(): void {
+  positionColorPalette();
+  colorPaletteOpen.value = true;
+}
+
+function closeColorPalette(restoreFocus = false): void {
+  if (!colorPaletteOpen.value) return;
+  colorPaletteOpen.value = false;
+  if (restoreFocus) void nextTick(() => colorTriggerRef.value?.focus());
+}
+
+function onColorTriggerClick(event: MouseEvent): void {
+  if (event.detail === 0) {
+    if (colorPaletteOpen.value) colorPaletteOpen.value = false;
+    else openColorPalette();
+    return;
+  }
+  if (window.matchMedia("(hover: hover)").matches) {
+    openColorPalette();
+  } else if (colorPaletteOpen.value) {
+    colorPaletteOpen.value = false;
+  } else {
+    openColorPalette();
+  }
+}
+
+function onColorPickerPointerEnter(event: PointerEvent): void {
+  if (event.pointerType === "mouse") openColorPalette();
+}
+
+function onColorPickerPointerLeave(event: PointerEvent): void {
+  if (event.pointerType === "mouse") colorPaletteOpen.value = false;
+}
+
+function onColorPickerFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget;
+  if (next instanceof Node && colorPickerRef.value?.contains(next)) return;
+  colorPaletteOpen.value = false;
+}
+
+function onColorPickerKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !colorPaletteOpen.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeColorPalette(true);
+}
+
+function chooseMarkColor(color: string): void {
+  selectMarkColor(color);
+  closeColorPalette(true);
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!colorPaletteOpen.value) return;
+  const target = event.target;
+  if (target instanceof Node && colorPickerRef.value?.contains(target)) return;
+  colorPaletteOpen.value = false;
+}
+
 function toggleNotes(): void {
   notesOpen.value = !notesOpen.value;
 }
@@ -507,6 +576,7 @@ function stashSelection(): void {
 
 async function markSelection(action: MarkAction): Promise<void> {
   if (creating.value) return;
+  colorPaletteOpen.value = false;
   creating.value = true;
   const pending = selectionStash;
   selectionStash = null;
@@ -585,6 +655,7 @@ function noteBadgeTransform(quads: number[][], pageContext: PageContextValue): s
 }
 
 watch(paperId, (id) => {
+  colorPaletteOpen.value = false;
   teardownViewerBinding();
   clearNoteState();
   selectedId.value = null;
@@ -683,12 +754,22 @@ watch(
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key === "Escape") close();
+  if (event.key !== "Escape") return;
+  if (colorPaletteOpen.value) {
+    event.preventDefault();
+    closeColorPalette(true);
+    return;
+  }
+  close();
 }
 
-onMounted(() => document.addEventListener("keydown", onKey));
+onMounted(() => {
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+});
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -861,20 +942,45 @@ onBeforeUnmount(() => {
                       aria-label="标记所选文本"
                       @pointerdown="stashSelection"
                     >
-                      <div class="pdf-color-swatches" role="group" aria-label="标记颜色">
+                      <div
+                        ref="colorPickerRef"
+                        class="pdf-color-picker"
+                        @pointerenter="onColorPickerPointerEnter"
+                        @pointerleave="onColorPickerPointerLeave"
+                        @focusout="onColorPickerFocusOut"
+                        @keydown="onColorPickerKeydown"
+                      >
                         <button
-                          v-for="color in PDF_MARK_COLORS"
-                          :key="color.value"
+                          ref="colorTriggerRef"
                           type="button"
-                          class="pdf-color-swatch"
-                          :class="{ 'is-active': markColor === color.value }"
-                          :style="{ background: color.value }"
-                          :data-tooltip="`标记颜色：${color.name}`"
-                          :aria-label="`标记颜色：${color.name}`"
-                          :aria-pressed="markColor === color.value"
-                          :data-mark-color="color.value"
-                          @click="selectMarkColor(color.value)"
-                        ></button>
+                          class="pdf-color-trigger"
+                          id="pdf-mark-color-trigger"
+                          aria-haspopup="true"
+                          aria-controls="pdf-color-palette"
+                          :aria-expanded="colorPaletteOpen"
+                          :aria-label="`画笔颜色：${activeMarkColor.name}`"
+                          :data-active-color="markColor"
+                          @click.stop="onColorTriggerClick"
+                        >
+                          <span class="pdf-color-dot" :style="{ background: markColor }" aria-hidden="true"></span>
+                        </button>
+                        <div v-if="colorPaletteOpen" class="pdf-color-popover" :class="{ 'is-below': colorPaletteBelow }">
+                          <div class="pdf-color-swatches" id="pdf-color-palette" role="group" aria-label="画笔颜色">
+                            <button
+                              v-for="color in PDF_MARK_COLORS"
+                              :key="color.value"
+                              type="button"
+                              class="pdf-color-swatch"
+                              :class="{ 'is-active': markColor === color.value }"
+                              :style="{ background: color.value }"
+                              :data-tooltip="`画笔颜色：${color.name}`"
+                              :aria-label="`画笔颜色：${color.name}`"
+                              :aria-pressed="markColor === color.value"
+                              :data-mark-color="color.value"
+                              @click.stop="chooseMarkColor(color.value)"
+                            ></button>
+                          </div>
+                        </div>
                       </div>
                       <span class="pdf-selection-divider" aria-hidden="true"></span>
                       <button type="button" class="pdf-selection-btn" data-mark-action="highlight" data-tooltip="高亮" aria-label="高亮" :disabled="creating" @click="markSelection('highlight')">
