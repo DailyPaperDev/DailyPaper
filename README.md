@@ -6,7 +6,7 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. The backend exposes `/api/*` only.
 - **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`.
-- **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction. No bundled paper corpus or `content/` directory is required.
+- **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
 
 The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backend never serves HTML or frontend build output.
@@ -15,8 +15,10 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 
 - Complete paper pool (论文池) showing every collected paper, including `poolOnly` and 1-star/not-interested entries; filter by collection day or journal, sort by publication time (newest/oldest) or other keys, and paginate. Daily recommendations are selected from the same pool candidates.
 - Page-scoped API payloads: `/api/data` is a lightweight bootstrap (metadata, summary counts and a state signature); recommendation, paper-pool, favorites and preferences views load only their current page/filtered data, and mutation endpoints return only the affected records.
-- Streamlined paper cards: abstracts/methods/contributions remain multi-line and expandable; the title is the sole DOI link, resource/action entries use inline Lucide/Simple Icons with single-character badges when no icon fits (`附`, `数`, `链`), and the chosen rating collapses with animated hover/focus expansion for reselection.
-- Compact resource icons distinguish brands and data sources (GitHub, GitLab, Gitee, Hugging Face, Kaggle, Zenodo, Figshare, OSF, Mendeley, ORCID, arXiv, PubMed, etc.) without runtime icon/CDN requests.
+- Streamlined paper cards: abstracts/methods/contributions remain multi-line and expandable; the title is the sole DOI link, resource/action entries use inline icons with single-character badges when no icon fits (`附`, `数`, `链`), and the chosen rating collapses with animated hover/focus expansion for reselection.
+- Clickable card keywords aggregate related papers in the pool: normalized `keywords` / `paper_keywords` tables mirror paper tags idempotently, `GET /api/keywords` returns counts, `GET /api/pool?keyword=...` filters the complete pool, and `/daily?keyword=...` keeps the active keyword visibly clearable alongside date/journal/search filters.
+- Compact resource icons distinguish brands and data sources (GitHub, GitLab, Gitee, Hugging Face, Kaggle, Zenodo, Figshare, OSF, Mendeley, ORCID, arXiv, PubMed, etc.) without runtime icon/CDN requests. Hover/focus shows a full-title tooltip above the icon (never covered by the pointer) and highlights the icon itself in its type color; PDF uses a dedicated PDF icon with red highlight; Zenodo and Kaggle use clear symbol marks; repeated links of the same kind collapse into one icon with a count badge and a clickable link panel above it.
+- A circular back-to-top button with an upward arrow appears at the bottom-right when scrolled to the bottom of a long page and smoothly returns to the top.
 - Paginated paper lists on 每日推荐, 论文池 and 收藏夹, with a top-of-list 每页篇数 selector (10/20/50, persisted locally) and previous/next page controls.
 - Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
 - Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
@@ -141,7 +143,7 @@ frontend/src/
   components/           Shared paper, layout and paper-pool controls
   stores/               Pinia application and feature state
   services/             API clients
-  domain/               Typed pure logic (fit explanation, formatting, provider presets, inline icons and resource recognition)
+  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips)
   composables/          Document title and shared server-pagination helpers
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs)
 docs/                   Layered workflows, architecture and feature documentation

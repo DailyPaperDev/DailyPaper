@@ -10,7 +10,7 @@
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
 | `src/services/` | `fetch` 与后端 API 操作函数 |
-| `src/domain/` | 类型化纯逻辑：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、内联图标与资源识别（`icons.ts`：Lucide 通用图标 ISC + Simple Icons 品牌图标 CC0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标）（列表顺序/筛选由服务端页面接口权威计算） |
+| `src/domain/` | 类型化纯逻辑与 DOM 辅助：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
 | `src/composables/` | 可复用组合式函数：文档标题同步与 `usePagedRequest` 服务端分页共享逻辑 |
@@ -38,9 +38,10 @@
 
 - `stores/app.ts` 启动与轮询只请求轻量 `/api/data` bootstrap（`content.applyBootstrap`），通过 `summary`/`runs`/`signature` 判断更新；**不要**在页面进入、轮询或变更后重新拉取完整应用状态。
 - `stores/content.ts` 是页面级缓存：`applyPage` 合并当前页的 `papers`、`ratings`、`recommendation.scores`、`favorites`、`localPdfs` 与 `ratingsLabels`，并保留 `paperById`、`favoriteRecord`、`localPdf`、`ratingOf` 等按需查询；`applyPreferences` 只更新紧凑的推荐统计/标签/偏好/档案/`aiConfigured`/`aiFeatures`。`aiFeatures` 是由轻量 bootstrap 派生的响应式 AI 功能开关（缺省全开），`setAiFeatures` 在设置保存后立即更新所有已挂载页面。store 只导出页面实际使用的最小接口。
+- 回到顶部由 `App.vue` 直接渲染 `.back-to-top`（不新增组件）：仅在页面滚动超过 120px 且距底部 160px 内显示；固定右下角圆形向上箭头，点击平滑回到顶部（`prefers-reduced-motion` 时直接跳转）并隐藏；PDF 覆盖层打开或打印时隐藏，随滚动/尺寸/路由变化通过 `requestAnimationFrame` 节流更新。
 - AI 功能开关的前端裁剪只由 `content.aiFeatures` 控制：`PaperCard` 在 `translation` 关闭时隐藏语言切换按钮且不展示缓存译文；`insights` 关闭时不渲染方法/贡献解读区、AI 生成标记与 `FavoriteTools` 的复制提示词按钮；`recommendation` 关闭时偏好页隐藏 AI 开关与 AI 解析结果，保存按本地关键词/描述模式提交。设置页 `stores/settings.ts` 的 `setFeature` 调用 `/api/ai/features`，修改推荐开关时刷新已加载的推荐/归档/收藏/偏好页。
 - 每个页面 store 只通过 `services/pool.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、论文池页 `stores/pool.ts`（页面 `PaperPoolPage.vue`）、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整应用状态。
-- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`journal`、`sort` 由服务端执行并以响应回写归一化状态，响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。
+- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`keyword`、`journal`、`sort` 由服务端执行并以响应回写归一化状态（`keyword` 返回服务端规范展示名），响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。`stores/pool.ts` 持有 `keyword` 状态与 `setRouteFilters`/`setKeyword`，`PaperPoolPage.vue` 将 `route.query.keyword` 与日期路由参数一起同步，`PoolControls.vue` 显示 `#keyword-filter` 聚合条并清除关键词（保留日期），日期切换保留当前关键词查询。
 - `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
 
@@ -66,7 +67,7 @@
 - 保持浅色、内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言。
 - 不要引入新的设计系统、Tailwind、组件库或全局样式框架。
 - `frontend/src/styles.css` 是样式的唯一来源；不要重写颜色、字体、间距、边框、圆角、阴影、响应式断点或布局结构。
-- 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`；工具型按钮可使用图标 + `title`/`aria-label` 呈现（见 DP-022）。自动化检查和其他页面可能依赖它们。
+- 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`；工具型图标按钮使用 `data-tooltip` + `aria-label`（由共享 tooltip 层在图标上方显示完整标题，不依赖原生 `title`），并按类型设置图标本身 hover/focus 高亮色；卡片关键词使用 `.entry-tag-btn` 并携带 `data-keyword`/`data-action="aggregate-keyword"`；同类型重复资源使用 `.resource-group`/`.resource-count-badge`/`.resource-panel`（见 DP-023）。自动化检查和其他页面可能依赖它们。
 - 改 UI 相关代码后，必须用真实浏览器核对桌面宽度（约 1280px）与约 390px 移动宽度，确认视觉和交互没有回归；不能只凭 `vite build` 判断 UI 正常。
 
 ## 功能行为与不变量

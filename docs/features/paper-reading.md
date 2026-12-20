@@ -4,23 +4,25 @@
 
 `frontend/src/components/paper/PaperCard.vue` 对所有论文（含候选/`poolOnly`）使用同一卡片结构：
 
-1. 顶部元信息：期刊、在线发表日期；主题标签 `tags`（最多 4 个）位于同一元信息行右侧（移动端换行），去掉“主题：”前缀并以低对比度展示。
+1. 顶部元信息：期刊、在线发表日期；主题关键词 `tags`（最多 4 个）位于同一元信息行右侧（移动端换行），去掉“主题：”前缀并以低对比度展示；每个关键词是 `.entry-tag-btn` 可点击控件（`data-action="aggregate-keyword"`、`data-keyword`），点击跳转到论文池关键词聚合视图 `/daily?keyword=<词>`，悬停/聚焦显示“聚合关键词…的相关论文”上方 tooltip。
 2. 标题：唯一的 DOI 入口（新窗口打开），悬停/键盘聚焦时显示轻微外链图标；不再显示独立 DOI 文本行、`.doi-link` 或 `.doi-stack`。
 3. 推荐解释：`entry-fit`（偏好匹配百分比与理由）+ `.fit-dimensions` 多维标签（仅未评分且有信号时显示；逻辑见 [recommendations.md](recommendations.md)）。
 4. 正文固定顺序：**摘要 → 方法 → 贡献**，缺失字段使用一致的占位文案，不计为不同卡片布局；摘要、方法要点与贡献要点保持现有完整多行展示、行数限制与“显示全部/收起”，不压缩为单行。
-5. 字段操作：展开/收起、摘要翻译、AI 生成使用 `28px` 图标按钮（`title` + `aria-label`），翻译/生成中显示旋转加载图标；图标不挤压正文宽度。
+5. 字段操作：展开/收起、摘要翻译、AI 生成使用 `28px` 图标按钮（`data-tooltip` + `aria-label`，共享 tooltip 层在图标上方显示完整标题；不再使用原生 `title`），翻译/生成中显示旋转加载图标；图标不挤压正文宽度，并在 hover/focus 时按类型高亮图标本身（展开/收起为强调绿，翻译为青色，AI 生成为紫色）。
 6. 底部 `.entry-actions`：左侧评分，右侧 `.entry-tools` 图标工具（PDF、资源链接、直达补充材料、收藏；移动端自动换行）；`favoriteTools` 为 true 且已收藏时在底部显示 `FavoriteTools`（收藏夹页使用）。
 
 ### 卡片图标与资源识别
 
-- `frontend/src/domain/icons.ts` 提供本地内联 SVG（无运行时外链/CDN、无新图标依赖）：通用操作图标来自 Lucide（ISC），品牌资源图标来自 Simple Icons（CC0，品牌商标归各品牌所有）。
-- 资源链接优先按 URL 域名识别，其次按原 `label`/URL 关键词识别：
-  - 品牌图标：GitHub、GitLab、Gitee、Bitbucket、Hugging Face、Kaggle、Zenodo、Figshare、OSF、Mendeley、ORCID、arXiv、PubMed（GitHub 与 GitLab 使用不同图形）。
-  - 通用类型：代码仓库未匹配品牌用 `code`，数据集用 `database`，其他外链用 `external-link`。
-  - 无对应品牌/类型图标时使用单字徽标：附件/补充材料 `附`、Dryad 等无品牌图标的数据来源 `数`、无法识别链接 `链`；tooltip 与 `aria-label` 保留原始标签或来源说明。
-- PDF 仅显示状态图标：已有本地 PDF 为本地文件图标（点击打开本地查看器），只有远程开放获取 PDF 为远程文件图标（新窗口打开），两者都没有时普通卡片不显示 PDF 图标。
-- 补充材料仅在有经核实的直达 `supplementaryUrl` 时显示 `附` 图标；不再在没有直达链接时回落到 DOI 页面重复入口（标题已经是 DOI 入口）。
-- 所有资源/工具图标均有 `title`/`aria-label`、键盘焦点样式与可见 hover/focus 状态；收藏为星形图标，空心/实心及 `aria-pressed` 表示状态。
+- `frontend/src/domain/icons.ts` 提供本地内联 SVG（无运行时外链/CDN、无图标包依赖）：通用操作图标来自 Lucide（ISC）；品牌资源图标主体来自 Simple Icons（CC0，商标归各品牌所有）；Zenodo 使用 Academicons 方形 `ze` 标记（OFL-1.1，清晰可辨而非微小字标）、Kaggle 使用 Font Awesome Free 6 Brands 的 `k` 标记（CC BY 4.0）、PDF 使用 Material Design Icons 的 `file-pdf` 图标（Apache 2.0）；不同 viewBox 的图标按各自比例适配 `16px` 容器。
+- 资源链接按 URL 域名、DOI 前缀（`10.5281/zenodo`、`10.6084/m9.figshare`、`10.17605/osf.io`、`10.5061/dryad`）、NCBI 路径规则（PubMed/PMC、GEO/SRA/BioProject 等）与原 `label`/URL 关键词依次识别：
+  - 品牌图标：GitHub、GitLab、Gitee、Bitbucket、Hugging Face、Kaggle、Zenodo、Figshare、OSF、Mendeley、ORCID、arXiv、PubMed（GitHub 与 GitLab 使用不同图形；Zenodo `ze` 方形与 Kaggle `k` 在 `16px` 下仍清晰）。
+  - 通用类型：代码仓库/软件包用 `code`，数据集/NCBI 数据资源用 `database`，文档与网站/其他外链用 `external-link`。
+  - 无对应品牌/类型图标时使用单字徽标：附件/补充材料 `附`、Dryad 等无品牌图标的数据来源 `数`、无法识别链接 `链`。
+- **资源图标 hover/focus 与 tooltip**：所有图标按钮不再使用原生 `title`，统一以 `data-tooltip` + `aria-label` 提供完整标题；`domain/tooltip.ts` 的全局委托 tooltip 以 `position: fixed` 显示在图标**上方**、按视口水平夹紧且 `pointer-events: none`，因此不会被鼠标指针遮挡或溢出屏幕。资源 tooltip 由“类型说明 · 完整链接标题/紧凑 URL”组成（如 `GitHub 代码仓库 · GitHub 主程序`，裸品牌名/空白标签回落到 URL，类型与标签相同不重复拼接），不会只显示图标名。图标自身 hover/focus 高亮按其类型着色（PDF 红色、GitHub 深色、GitLab 橙红、Gitee 红、Bitbucket 蓝、Hugging Face 琥珀、Kaggle 蓝、Zenodo 蓝、Figshare 灰蓝、OSF 蓝、Mendeley 红、ORCID 绿、arXiv 红、PubMed 蓝、Dryad/数据绿、补充材料紫、代码/外链蓝灰等），背景使用对应的浅色。
+- **同类型重复链接分组**：共享同一图标/徽标的多个链接（例如多个 GitHub 链接、多个 Zenodo 链接）只显示一个图标，并在其右上角显示 `.resource-count-badge` 数量角标；单链接仍直接以链接图标打开。分组图标在鼠标悬停、键盘聚焦时在图标上方展示固定定位的 `.resource-panel` 面板，列出标题（类型 + 数量）、每个链接的名称与紧凑 URL（每条均为 `target="_blank" rel="noopener noreferrer"` 可点击链接）；鼠标可从图标移入面板不关闭，移出延迟关闭；点击分组图标可固定/收起面板（触屏与点击可用），点击外部、滚动、缩放、`Escape` 关闭（`Escape` 将焦点还给分组按钮）；键盘 `Tab` 从分组按钮进入面板链接，`aria-expanded`/`aria-controls` 标记状态。面板位置按按钮矩形计算并夹紧在视口内，不被卡片或屏幕边缘裁切。
+- **PDF 图标**：本地 PDF 与远程开放获取 PDF 统一使用可辨识的专用 `file-pdf`（PDF 标记）图标并红色高亮（`icon-color-pdf`）：已有本地 PDF 点击打开本地查看器，仅远程开放获取 PDF 新窗口打开，tooltip 分别显示“打开本地 PDF”/“打开开放获取 PDF（新窗口）”；两者都没有时不显示 PDF 图标。收藏工具的下载/查找加载状态同样使用 PDF 红色高亮。
+- 补充材料仅在有经核实的直达 `supplementaryUrl` 时显示 `附` 图标，`data-tooltip`/`aria-label` 为“打开补充材料（新窗口）”；不再在没有直达链接时回落到 DOI 页面重复入口（标题已经是 DOI 入口）。
+- 所有资源/工具图标均有 `data-tooltip`/`aria-label`、键盘焦点样式与可见 hover/focus 图标高亮；收藏为星形图标（默认暖色，hover 琥珀高亮，空心/实心及 `aria-pressed` 表示状态）。
 
 保留的交互细节：
 
@@ -102,11 +104,23 @@
 ## 论文池与列表展示
 
 - 页签、页面标题与文档标题统一为“论文池”，按业务命名：页面 `PaperPoolPage.vue`、筛选控件 `components/pool/PoolControls.vue`、状态 `stores/pool.ts`、API 客户端 `services/pool.ts`；路由保留 `/daily/:date?` 与别名 `/pool/:date?`，DOM ID 保留 `#daily-view`、`#archive-pagination`、`#archive-page-size`、`#run-select`、`#journal-select`、`#sort-select`。
-- `GET /api/pool` 是论文池唯一数据源，**完整展示全部论文**：不排除 `poolOnly` 论文、不隐藏 1 档（不感兴趣）论文，也不受全局 `showHidden` 影响。查询参数：`date`（按 `collectedDate` 采集日筛选，缺省为整个论文池）、`q`（引号短语 tokens）、`journal`、`sort`、`page`、`pageSize`；响应返回当前页论文及当前页 ratings/scores/favorites/localPdfs、`dateOptions`（全部日期与各采集日计数，含仅含 `poolOnly` 的日期）、`journalOptions`（当前日期范围内的期刊计数）、`baseTotal`（当前日期范围总数）、`poolTotal`（全池总数）、`runLine`、总数与总页数。旧 `/api/archive` 兼容路由与 `scope`/`eligibleTotal`/`hiddenScope`/`availability`/`runs`/`journals` 字段已移除。
+- `GET /api/pool` 是论文池唯一数据源，**完整展示全部论文**：不排除 `poolOnly` 论文、不隐藏 1 档（不感兴趣）论文，也不受全局 `showHidden` 影响。查询参数：`date`（按 `collectedDate` 采集日筛选，缺省为整个论文池）、`q`（引号短语 tokens）、`keyword`（规范化关键词聚合）、`journal`、`sort`、`page`、`pageSize`；响应返回当前页论文及当前页 ratings/scores/favorites/localPdfs、`dateOptions`（全部日期与各采集日计数，含仅含 `poolOnly` 的日期）、`journalOptions`（当前日期范围内的期刊计数）、`baseTotal`（当前日期范围总数）、`poolTotal`（全池总数）、`keyword`（规范展示名）、`runLine`、总数与总页数。旧 `/api/archive` 兼容路由与 `scope`/`eligibleTotal`/`hiddenScope`/`availability`/`runs`/`journals` 字段已移除。
 - 排序：`published`（发表时间新→旧，默认）、`published_asc`（发表时间旧→新，空日期置后）、`collected`（采集时间新→旧）、`interest`（兴趣程度）、`curated`（收录顺序）、`journal`（期刊名称）；未知排序回落默认。按天口径、日期分组与排序统一由 `paper_pool.py` 提供，论文池页面与每日推荐候选/状态共用同一规则。
 - 前端筛选项：`#run-select` 按天筛选（“全部日期（N）”与各采集日“YYYY-MM-DD（N）”选项，切换同步 `/daily/:date` 或 `/daily` 路由）、`#journal-select` 按期刊筛选（带计数）；`#sort-select` 默认“发表时间（新→旧）”并含旧→新与采集时间选项。列表顶部保留 `#archive-page-size`、`#archive-pagination`；切换筛选/排序/条数回到第 1 页，分页状态与竞态保护由共享 `usePagedRequest` 维护。
 - 评分后论文池当前页顺序保持冻结、卡片原地更新：1 档论文不隐藏、不重排、不扣减分页/总数，只提示“已标记不感兴趣”；收藏夹与推荐页既有的 1 档隐藏行为保持不变。空状态区分“该日期没有论文”（查看全部日期）、“论文池还没有论文”和“没有匹配的论文”（重置搜索与筛选）。
 - 旧 `/YYYY-MM-DD/` 链接仍重定向到 `/daily/YYYY-MM-DD`，日期切换同步路由与筛选状态。
+
+### 关键词聚合
+
+- 数据库以规范化 `Keyword`/`PaperKeyword` 表承载关键词聚合（见 [data.md](../architecture/data.md)）：`Paper.tags_json` 写入采集时及 `init_db` 启动回填时同步，规范化采用 NFKC + 小写 + 合并空白并去重，同时清理过期关联。
+- `GET /api/keywords` 返回按论文数降序的 `{name, normalized, count}` 聚合列表；`GET /api/pool?keyword=<词>` 通过关联表筛选当前论文池，保持完整池语义（不排除 `poolOnly`/1 档），可与 `date`、`q`、`journal`、`sort`、`page`、`pageSize` 组合；响应新增 `keyword` 字段返回服务端规范展示名（未知关键词返回裁剪后的输入且匹配 0 篇）。关键词过长（>200）返回 400。
+- 卡片关键词点击通过 `PaperCard.vue` 的 `openKeyword` 路由跳转到 `/daily?keyword=<词>`（清除日期参数以聚合全部日期）；`PaperPoolPage.vue` 监听 `route.fullPath` 将 `route.query.keyword` 与日期参数一起写入 `stores/pool.ts` 的 `setRouteFilters`，不会重复请求。
+- 论文池顶部 `PoolControls.vue` 在关键词激活时显示 `#keyword-filter`（“关键词聚合 #词 共 N 篇 清除”）；`data-action="clear-keyword"` 清除关键词并保留当前日期，结果行显示 `关键词聚合：#词`，搜索 token 以“搜索：”区分；切换日期/期刊/排序时保留关键词查询，日期同步写入 `/daily/:date?keyword=...`；重置筛选（空状态按钮）同时清除关键词并保留日期。触屏、键盘与 390px 布局均可用。
+
+## 回到顶部按钮
+
+- `App.vue` 在页面滚动超过 120px 且距页面底部 ≤160px 时，在视口右下角显示圆形 `.back-to-top` 按钮（40px 桌面，38px 移动端；`right: 24px` 桌面 / `16px` 移动端，`border-radius: 50%`，向上箭头 `arrow-up`），`data-action="back-to-top"`、`data-tooltip="回到顶部"`、`aria-label="回到顶部"`。
+- 页面中部不显示；点击平滑滚动到顶部并立即隐藏（`prefers-reduced-motion: reduce` 时无动画直接跳转），滚动/缩放/路由变化通过 `requestAnimationFrame` 节流更新；PDF 查看器打开时隐藏，打印时隐藏；不新增组件、不改变页签/路由。
 
 ## 本地 PDF 查看器
 
@@ -123,7 +137,8 @@
 | GET/POST | `/api/ai/features` | 读取/部分更新 AI 功能开关（`translation`/`insights`/`recommendation`），拒绝未知字段 |
 | POST | `/api/translate` | 按需翻译摘要并缓存；功能关闭时 400 且不调用模型 |
 | POST | `/api/interpret` | 按需生成/缓存方法或贡献解读；功能关闭时 400 且不获取全文/调用模型 |
-| GET | `/api/pool` | 服务端按天/期刊/搜索筛选、排序、分页获取完整论文池与当前页状态 |
+| GET | `/api/pool` | 服务端按天/期刊/搜索/关键词聚合筛选、排序、分页获取完整论文池与当前页状态 |
+| GET | `/api/keywords` | 返回规范化关键词及其关联论文数（按数量降序） |
 | POST | `/api/favorites` | 收藏/取消收藏，返回受影响记录 |
 | POST | `/api/favorites/note` | 保存收藏笔记，返回受影响记录 |
 | POST | `/api/favorites/pdf` | 查找开放获取 PDF 链接并可选自动下载，返回链接与本地 PDF 摘要 |
@@ -135,10 +150,11 @@
 
 ## 相关测试与验证
 
+- `tests/test_keyword_aggregation.py`：规范化关键词回填与幂等、标签变更/NFKC/大小写/重复清理、`/api/keywords` 聚合计数、`/api/pool?keyword=` 组合筛选与未知/超长关键词。
 - `tests/test_unified_paper_card.py`：schema/初始化、翻译缓存与按需调用。
 - `tests/test_paper_insights.py`：全文来源选择、guttersnipe Markdown/图片缓存及其命中与失效、解析失败不落缓存、JATS 文本提取、全文不可得时拒绝生成且不调用模型、生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
 - `tests/test_pdf_download.py`：安全 URL/文件名/重定向、超过原 30MB 的 PDF 下载、本地状态与瘦身 PDF 响应。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
 - `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
-- 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、品牌与单字图标识别/tooltip、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。
+- 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、全部图标（含 Zenodo `ze`、Kaggle `k`、PDF `file-pdf`）在 16px 下正常渲染、完整标题 tooltip 在图标上方且不被指针遮挡、按类型图标高亮色、同类型双/三链接合并为计数角标并在悬停/点击/聚焦时显示可点击链接面板（保持移入、外部/Escape 关闭、键盘 Tab 链接）、关键词点击聚合 `/daily?keyword=` 与清除/日期/期刊/搜索组合、回到顶部在底部出现并可平滑回顶、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。

@@ -17,7 +17,7 @@ from dailypaper.collector.normalize import dedup_keys
 from dailypaper.collector.progress import CollectionProgress
 from dailypaper.collector.providers import BaseProvider, build_providers
 from dailypaper.collector.state import load_state, merge_seen_keys, save_state, write_staging
-from dailypaper.db import Journal, Meta, Paper as PaperRow, Run, open_session
+from dailypaper.db import Journal, Keyword, Meta, Paper as PaperRow, Run, open_session, sync_paper_keywords
 
 
 def _shanghai_today() -> str:
@@ -266,6 +266,7 @@ def _apply_candidates_to_database(
             existing_journals = {
                 row.name: row for row in session.scalars(select(Journal)).all()
             }
+            keyword_cache = {row.normalized: row for row in session.scalars(select(Keyword)).all()}
             max_journal_position = session.scalar(select(func.max(Journal.position)))
             next_journal_position = (max_journal_position if max_journal_position is not None else -1) + 1
             max_paper_position = session.scalar(
@@ -305,6 +306,10 @@ def _apply_candidates_to_database(
                     pool_only=True,
                     pool_added_at=f"{report.collected_date}T00:00:00Z",
                 ))
+                session.flush()
+                sync_paper_keywords(
+                    session, paper.id, paper.tags, cache=keyword_cache,
+                )
                 next_paper_position += 1
 
             latest_run = session.get(Meta, "latestRun")

@@ -24,7 +24,7 @@ from dailypaper.collector.normalize import (
 from dailypaper.collector.providers import EuropePmcProvider, PubMedProvider
 from dailypaper.collector.service import collect, resolve_window
 from dailypaper.collector.state import load_state
-from dailypaper.db import Paper, dispose_engine, init_db, open_session
+from dailypaper.db import Keyword, Paper, PaperKeyword, dispose_engine, init_db, open_session
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -413,6 +413,15 @@ class ServiceTests(unittest.TestCase):
             count = session.query(Paper).count()
             self.assertEqual(count, first.applied)
             self.assertTrue(all(paper.pool_only for paper in session.query(Paper).all()))
+            self.assertGreater(session.query(Keyword).count(), 0)
+            self.assertGreater(session.query(PaperKeyword).count(), 0)
+            for paper in session.query(Paper).all():
+                tags = json.loads(paper.tags_json)
+                links = session.query(PaperKeyword).filter_by(paper_id=paper.id).all()
+                normalized = {
+                    session.get(Keyword, link.keyword_id).normalized for link in links
+                }
+                self.assertTrue({tag.strip().lower() for tag in tags}.issubset(normalized))
         from dailypaper.store import ensure_daily_recommendation, set_feedback
 
         recommendation = ensure_daily_recommendation(first.collected_date, db_path=self.db)

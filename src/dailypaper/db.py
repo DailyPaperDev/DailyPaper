@@ -10,11 +10,12 @@ import datetime as dt
 import json
 import os
 import stat
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, Text, create_engine, event, select
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, Text, create_engine, event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -86,6 +87,35 @@ class Paper(Base):
     __table_args__ = (
         CheckConstraint("journal_group IN ('core', 'extended')"),
         CheckConstraint("availability IN ('verified', 'partial', 'unverified')"),
+    )
+
+
+class Keyword(Base):
+    """Normalized topic keyword derived from Paper.tags_json for aggregation."""
+
+    __tablename__ = "keywords"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    __table_args__ = (CheckConstraint("length(normalized) > 0"),)
+
+
+class PaperKeyword(Base):
+    """Many-to-many association between papers and normalized keywords."""
+
+    __tablename__ = "paper_keywords"
+
+    paper_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
+    )
+    keyword_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("keywords.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    __table_args__ = (
+        CheckConstraint("position >= 0"),
+        Index("ix_paper_keywords_keyword_id", "keyword_id"),
     )
 
 
@@ -209,6 +239,104 @@ def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def normalize_keyword(value: Any) -> str:
+    """Case-fold and collapse whitespace/NFKC for stable keyword grouping."""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    return " ".join(text.split()).lower()
+
+
+def keyword_pairs(tags: Any) -> list[tuple[str, str]]:
+    """Return ordered unique (normalized, display) pairs from a tag list."""
+    if isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(tags, (list, tuple)):
+        return []
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in tags:
+        if not isinstance(raw, str):
+            continue
+        display = " ".join(raw.split())
+        normalized = normalize_keyword(display)
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        pairs.append((normalized, display))
+    return pairs
+
+
+def _paper_tags(paper: Paper) -> Any:
+    try:
+        return json.loads(paper.tags_json or "[]")
+    except (TypeError, ValueError):
+        return []
+
+
+def sync_paper_keywords(
+    session: Session,
+    paper_id: str,
+    tags: Any,
+    *,
+    cache: dict[str, Keyword] | None = None,
+    existing_links: list[PaperKeyword] | None = None,
+) -> list[str]:
+    """Mirror a paper's tags_json into normalized keyword rows (idempotent)."""
+    pairs = keyword_pairs(tags)
+    if cache is None:
+        cache = {row.normalized: row for row in session.scalars(select(Keyword)).all()}
+    keywords: list[Keyword] = []
+    for normalized, display in pairs:
+        keyword = cache.get(normalized)
+        if keyword is None:
+            keyword = Keyword(name=display, normalized=normalized)
+            session.add(keyword)
+            session.flush()
+            cache[normalized] = keyword
+        keywords.append(keyword)
+    if existing_links is None:
+        existing_links = list(
+            session.scalars(select(PaperKeyword).where(PaperKeyword.paper_id == paper_id)).all()
+        )
+    by_keyword = {link.keyword_id: link for link in existing_links}
+    wanted = {keyword.id for keyword in keywords}
+    for link in existing_links:
+        if link.keyword_id not in wanted:
+            session.delete(link)
+    for position, keyword in enumerate(keywords):
+        link = by_keyword.get(keyword.id)
+        if link is None:
+            session.add(PaperKeyword(paper_id=paper_id, keyword_id=keyword.id, position=position))
+        else:
+            link.position = position
+    return [keyword.name for keyword in keywords]
+
+
+def sync_all_paper_keywords(session: Session) -> int:
+    """Backfill/repair normalized keywords from all Paper.tags_json values."""
+    papers = session.scalars(select(Paper).order_by(Paper.position.asc(), Paper.id.asc())).all()
+    cache = {row.normalized: row for row in session.scalars(select(Keyword)).all()}
+    links_by_paper: dict[str, list[PaperKeyword]] = {}
+    for link in session.scalars(select(PaperKeyword)).all():
+        links_by_paper.setdefault(link.paper_id, []).append(link)
+    for paper in papers:
+        sync_paper_keywords(
+            session,
+            paper.id,
+            _paper_tags(paper),
+            cache=cache,
+            existing_links=links_by_paper.get(paper.id, []),
+        )
+    session.flush()
+    used_ids = set(session.scalars(select(PaperKeyword.keyword_id)).all())
+    for keyword in list(cache.values()):
+        if keyword.id not in used_ids:
+            session.delete(keyword)
+    return len(papers)
+
+
 def db_path_from(value: str | Path | None = None) -> Path:
     return Path(value).expanduser().resolve() if value else paths.resolve_db_path()
 
@@ -252,6 +380,7 @@ def init_db(value: str | Path | None = None) -> None:
         for key, value in defaults.items():
             if session.get(Meta, key) is None:
                 session.add(Meta(key=key, value=value))
+        sync_all_paper_keywords(session)
     if os.name == "posix":
         Path(engine.url.database).chmod(stat.S_IRUSR | stat.S_IWUSR)
 

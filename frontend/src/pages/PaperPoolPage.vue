@@ -11,14 +11,33 @@ const router = useRouter();
 const ui = useUiStore();
 const pool = usePoolStore();
 
+function routeKeyword(): string {
+  const raw = route.query.keyword;
+  if (typeof raw === "string") return raw.trim();
+  if (Array.isArray(raw)) return String(raw[0] || "").trim();
+  return "";
+}
+
 function syncFromRoute(): void {
   const value = typeof route.params.date === "string" && route.params.date ? route.params.date : null;
-  if (!pool.loaded || pool.date !== value) pool.setDate(value);
+  const keyword = routeKeyword();
+  if (!pool.loaded || pool.date !== value || pool.keyword !== keyword) {
+    pool.setRouteFilters(value, keyword);
+  }
 }
 
 function showAllDates(): void {
+  const query = pool.keyword ? { keyword: pool.keyword } : {};
   pool.setDate(null);
-  void router.replace({ name: "daily" });
+  void router.replace({ name: "daily", query });
+}
+
+function resetFilters(): void {
+  pool.resetFilters();
+  if (route.query.keyword !== undefined) {
+    const params = pool.date ? { date: pool.date } : {};
+    void router.replace({ name: "daily", params, query: {} });
+  }
 }
 
 function onPageSizeChange(event: Event): void {
@@ -26,7 +45,7 @@ function onPageSizeChange(event: Event): void {
 }
 
 onMounted(syncFromRoute);
-watch(() => route.params.date, syncFromRoute);
+watch(() => route.fullPath, syncFromRoute);
 </script>
 
 <template>
@@ -70,8 +89,9 @@ watch(() => route.params.date, syncFromRoute);
     <div class="summary-row">
       <p id="result-line" aria-live="polite">
         显示 <strong>{{ pool.total }}</strong> / {{ pool.baseTotal }} 篇
+        <template v-if="pool.keyword"> · 关键词聚合：<strong>#{{ pool.keyword }}</strong></template>
         <template v-if="pool.tokens.length">
-          · 关键词：<template v-for="(token, index) in pool.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
+          · 搜索：<template v-for="(token, index) in pool.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
         </template>
         <template v-if="pool.sort === 'published'"> · 按发表时间排序</template>
         <template v-else-if="pool.sort === 'published_asc'"> · 按发表时间升序</template>
@@ -99,7 +119,7 @@ watch(() => route.params.date, syncFromRoute);
       </div>
       <div v-else-if="!pool.loading" class="empty-state">
         <p class="empty-title">没有匹配的论文。</p>
-        <button type="button" class="text-btn" data-action="reset-filters" @click="pool.resetFilters">重置搜索与筛选</button>
+        <button type="button" class="text-btn" data-action="reset-filters" @click="resetFilters">重置搜索与筛选</button>
       </div>
     </section>
   </section>

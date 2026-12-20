@@ -37,11 +37,11 @@ watch(() => props.favorite.note, (note) => {
       <button
         v-if="loadingPdf || downloadingPdf"
         type="button"
-        class="icon-btn"
+        class="icon-btn icon-color-pdf"
         :data-action="downloadingPdf ? 'download-local-pdf' : 'lookup-pdf'"
         :data-paper-id="paper.id"
         disabled
-        :title="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
+        :data-tooltip="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
         :aria-label="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
       >
         <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
@@ -49,10 +49,10 @@ watch(() => props.favorite.note, (note) => {
       <button
         v-else-if="!localPdf && paper.pdfUrl"
         type="button"
-        class="icon-btn"
+        class="icon-btn icon-color-pdf"
         data-action="download-local-pdf"
         :data-paper-id="paper.id"
-        title="下载 PDF 到本地"
+        data-tooltip="下载 PDF 到本地"
         aria-label="下载 PDF 到本地"
         @click="pdf.download(paper.id)"
       >
@@ -61,10 +61,10 @@ watch(() => props.favorite.note, (note) => {
       <button
         v-else-if="showLookup"
         type="button"
-        class="icon-btn"
+        class="icon-btn icon-color-search"
         data-action="lookup-pdf"
         :data-paper-id="paper.id"
-        :title="lookupTitle"
+        :data-tooltip="lookupTitle"
         :aria-label="lookupTitle"
         @click="favorites.lookupFavoritePdf(paper.id)"
       >
@@ -73,10 +73,10 @@ watch(() => props.favorite.note, (note) => {
       <button
         v-if="content.aiFeatures.insights"
         type="button"
-        class="icon-btn"
+        class="icon-btn icon-color-copy"
         data-action="copy-ai-prompt"
         :data-paper-id="paper.id"
-        title="复制解读提示词"
+        data-tooltip="复制解读提示词"
         aria-label="复制解读提示词"
         @click="favorites.copyAiPrompt(paper.id)"
       >
@@ -95,10 +95,10 @@ watch(() => props.favorite.note, (note) => {
     <div class="favorite-note-actions">
       <button
         type="button"
-        class="icon-btn"
+        class="icon-btn icon-color-save"
         data-action="save-note"
         :data-paper-id="paper.id"
-        title="保存笔记"
+        data-tooltip="保存笔记"
         aria-label="保存笔记"
         @click="favorites.saveFavoriteNote(paper.id, noteDraft)"
       >

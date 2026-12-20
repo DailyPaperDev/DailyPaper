@@ -7,6 +7,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 - SQLite 连接启用外键与 WAL 日志模式。
 - `init_db` 在首次启动时创建全部当前 ORM 表并写入安全默认元数据；已有记录保持不变。
 - 新增表由 `Base.metadata.create_all` 自动创建；修改既有表结构需考虑已有本地数据的兼容与迁移。
+- `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
 - 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
 
 ## ORM 模型
@@ -17,6 +18,8 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 | `Journal` | 期刊名称、分组与排序 |
 | `Run` | 采集日期、来源时间窗、摘要与检查期刊 |
 | `Paper` | 采集论文元数据、摘要、标签、可用性、缓存链接与（AI 生成的）方法/贡献字段 |
+| `Keyword` | 由 `Paper.tags_json` 派生的规范化关键词字典：`name` 为展示名，`normalized` 唯一（NFKC + 小写 + 空白归一），用于聚合与筛选 |
+| `PaperKeyword` | 论文-关键词多对多关联（组合主键 `paper_id` + `keyword_id`，`position` 保留标签顺序，`keyword_id` 索引）；外键级联删除，不重复存储同一论文的同一关键词 |
 | `PaperInsight` | 1:1 缓存元数据：AI 生成方法/贡献的时间戳、模型与已核实补充材料 URL；生成正文保存在 `Paper.method` / `Paper.contribution` |
 | `Feedback` | 当前活动私有 1–5 档评分 |
 | `RatingArchive` | 可恢复的评分档案快照（标签、来源、数量、评分 JSON） |

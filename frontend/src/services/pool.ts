@@ -4,6 +4,7 @@ import { request } from "./http";
 export interface PoolQuery {
   date?: string | null;
   q?: string;
+  keyword?: string;
   journal?: string;
   sort?: PoolSort;
   page: number;
@@ -14,6 +15,7 @@ export function fetchPoolPageApi(query: PoolQuery): Promise<PoolPageResponse> {
   const params = new URLSearchParams();
   if (query.date) params.set("date", query.date);
   if (query.q) params.set("q", query.q);
+  if (query.keyword) params.set("keyword", query.keyword);
   if (query.journal && query.journal !== "all") params.set("journal", query.journal);
   if (query.sort) params.set("sort", query.sort);
   params.set("page", String(query.page));

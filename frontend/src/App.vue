@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
 import PdfViewer from "./components/paper/PdfViewer.vue";
+import { iconSvg } from "./domain";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
@@ -10,15 +12,55 @@ import { useCollectorStore } from "./stores/collector";
 import { useOnboardingStore } from "./stores/onboarding";
 import { useUiStore } from "./stores/ui";
 
+const route = useRoute();
 const app = useAppStore();
 const ui = useUiStore();
 const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 useDocumentTitle();
 
+const showBackToTop = ref(false);
+let backToTopTicking = false;
+
+function updateBackToTop(): void {
+  backToTopTicking = false;
+  if (ui.pdfViewerId) {
+    showBackToTop.value = false;
+    return;
+  }
+  const doc = document.documentElement;
+  const scrollTop = window.scrollY || doc.scrollTop || 0;
+  const remaining = doc.scrollHeight - (scrollTop + window.innerHeight);
+  showBackToTop.value = scrollTop > 120 && remaining <= 160;
+}
+
+function scheduleBackToTopUpdate(): void {
+  if (backToTopTicking) return;
+  backToTopTicking = true;
+  window.requestAnimationFrame(updateBackToTop);
+}
+
+function scrollToTop(): void {
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, left: 0, behavior: reduced ? "auto" : "smooth" });
+  showBackToTop.value = false;
+}
+
+watch(() => [route.fullPath, ui.pdfViewerId], async () => {
+  await nextTick();
+  scheduleBackToTopUpdate();
+});
+
 onMounted(async () => {
+  window.addEventListener("scroll", scheduleBackToTopUpdate, { passive: true });
+  window.addEventListener("resize", scheduleBackToTopUpdate);
   await app.init();
   if (app.ready) await onboarding.load();
+  scheduleBackToTopUpdate();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("scroll", scheduleBackToTopUpdate);
+  window.removeEventListener("resize", scheduleBackToTopUpdate);
 });
 
 function reload(): void {
@@ -59,6 +101,17 @@ function reload(): void {
         <router-view />
       </main>
     </template>
+    <button
+      v-if="showBackToTop && !ui.pdfViewerId"
+      type="button"
+      class="back-to-top"
+      data-action="back-to-top"
+      data-tooltip="回到顶部"
+      aria-label="回到顶部"
+      @click="scrollToTop"
+    >
+      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
+    </button>
     <ToastHost />
     <PdfViewer v-if="ui.pdfViewerId" />
   </template>
