@@ -200,6 +200,33 @@ class LocalPdf(Base):
     __table_args__ = (CheckConstraint("status IN ('ready', 'failed')"),)
 
 
+class PdfAnnotation(Base):
+    """Reader annotations stored independently from the original PDF file."""
+
+    __tablename__ = "pdf_annotations"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    paper_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("papers.id", ondelete="CASCADE"), nullable=False
+    )
+    page_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    color: Mapped[str] = mapped_column(Text, nullable=False)
+    quads_json: Mapped[str] = mapped_column(Text, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    prefix: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    suffix: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+    __table_args__ = (
+        CheckConstraint("page_index >= 0"),
+        CheckConstraint("kind IN ('highlight', 'underline', 'strikeout')"),
+        CheckConstraint("length(color) = 7"),
+        Index("ix_pdf_annotations_paper_id", "paper_id"),
+    )
+
+
 class AiProvider(Base):
     """A locally configured AI provider (API key stored only in this private DB)."""
 

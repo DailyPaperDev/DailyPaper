@@ -629,3 +629,47 @@ export interface ProfileSaveResponse {
   aiStatus: RecommendationAiStatus | null;
   profile: RecommendationProfile;
 }
+
+export type PdfAnnotationKind = "highlight" | "underline" | "strikeout";
+
+export interface PdfAnnotation {
+  id: string;
+  paperId: string;
+  pageIndex: number;
+  kind: PdfAnnotationKind;
+  color: string;
+  quads: number[][];
+  quote: string;
+  prefix: string;
+  suffix: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PdfAnnotationCreate {
+  pageIndex: number;
+  kind: PdfAnnotationKind;
+  color: string;
+  quads: number[][];
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  note?: string;
+}
+
+export interface PdfAnnotationsResponse {
+  ok: boolean;
+  paperId: string;
+  annotations: PdfAnnotation[];
+}
+
+export interface PdfAnnotationMutationResponse {
+  ok: boolean;
+  annotation: PdfAnnotation;
+}
+
+export interface PdfAnnotationDeleteResponse {
+  ok: boolean;
+  annotationId: string;
+}

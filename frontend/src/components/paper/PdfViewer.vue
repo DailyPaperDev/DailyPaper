@@ -1,70 +1,815 @@
+<script lang="ts">
+import { localEngine } from "@embedpdf/engine";
+import { interactionPlugin } from "@embedpdf/vue/interaction";
+import { renderPlugin } from "@embedpdf/vue/render";
+import { selectionPlugin } from "@embedpdf/vue/selection";
+import { stagePlugin } from "@embedpdf/vue/stage";
+
+// Shared across viewer opens; <Viewer> borrows the engine and its kernel is torn down on close.
+const engine = localEngine();
+const plugins = [
+  stagePlugin({ zoomAlign: { x: "start", y: "start" } }),
+  renderPlugin(),
+  interactionPlugin(),
+  selectionPlugin(),
+];
+</script>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
+import type { Kernel, OpenInput, PageContextValue } from "@embedpdf/vue/runtime";
+import { RenderLayer } from "@embedpdf/vue/render";
+import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
+import type { SelectionCapability } from "@embedpdf/vue/selection";
+import { Scrollbar, Stage, StageToken } from "@embedpdf/vue/stage";
+import type { StageCapability } from "@embedpdf/vue/stage";
+import {
+  PDF_KIND_LABELS,
+  PDF_MARK_COLORS,
+  annotationQuoteLabel,
+  quadCorners,
+  quadNumbers,
+} from "../../domain/pdfAnnotations";
+import { iconSvg } from "../../domain";
 import { pdfFileUrl } from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
 import { useUiStore } from "../../stores/ui";
+import type { PdfAnnotation, PdfAnnotationKind } from "../../types/api";
+
+type MarkAction = PdfAnnotationKind | "note";
+type PdfTheme = "light" | "dark";
+
+interface SelectionPayload {
+  pageIndex: number;
+  quads: number[][];
+  quote: string;
+}
+
+const THEME_KEY = "dailypaper.pdfTheme";
+const MARK_COLOR_KEY = "dailypaper.pdfMarkColor";
+
+function isNarrowScreen(): boolean {
+  return window.matchMedia("(max-width: 900px)").matches;
+}
+
+function loadTheme(): PdfTheme {
+  try {
+    const stored = window.localStorage.getItem(THEME_KEY);
+    if (stored === "light" || stored === "dark") return stored;
+  } catch {
+    // storage can be unavailable in private contexts
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function loadMarkColor(): string {
+  try {
+    const stored = window.localStorage.getItem(MARK_COLOR_KEY);
+    if (stored && PDF_MARK_COLORS.some((item) => item.value === stored)) return stored;
+  } catch {
+    // ignore storage failures
+  }
+  return PDF_MARK_COLORS[0].value;
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "未知错误";
+}
 
 const ui = useUiStore();
 const content = useContentStore();
 const pdf = usePdfStore();
 
 const paperId = computed(() => ui.pdfViewerId);
+const activePaperId = ref<string | null>(null);
+const documentId = computed(() => (activePaperId.value ? `dailypaper-${activePaperId.value}` : "dailypaper"));
 const paper = computed(() => paperId.value ? content.paperById(paperId.value) : null);
 const title = computed(() => paper.value?.shortTitle || paper.value?.title || "本地 PDF");
-const url = computed(() => paperId.value ? pdfFileUrl(paperId.value) : "");
+const url = computed(() => (paperId.value ? pdfFileUrl(paperId.value) : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
-const loading = ref(true);
-const error = ref("");
 
-async function check(): Promise<void> {
-  error.value = "";
-  loading.value = true;
-  if (!paperId.value) return;
+const theme = ref<PdfTheme>(loadTheme());
+const markColor = ref<string>(loadMarkColor());
+const notesOpen = ref(false);
+const selectedId = ref<string | null>(null);
+const creating = ref(false);
+const deletingIds = reactive(new Set<string>());
+const draftNotes = reactive<Record<string, string>>({});
+const noteDirty = reactive<Record<string, boolean>>({});
+const savedNotice = reactive<Record<string, string>>({});
+const noteTimers = new Map<string, number>();
+const notePending = new Set<string>();
+const noteSaving = reactive<Record<string, boolean>>({});
+
+const page = ref(0);
+const zoom = ref<number | undefined>(undefined);
+const toolbar = reactive({
+  ready: false,
+  pageCount: 0,
+  zoomLevel: 1,
+  zoomMode: "",
+});
+
+const kernelRef = ref<Kernel | null>(null);
+let unsubscribeKernel: (() => void) | null = null;
+const viewerSessionKey = ref(0);
+const nativeFallback = ref(false);
+const loadFailure = ref("");
+let selectionStash: Promise<SelectionPayload | null> | null = null;
+
+const zoomPercent = computed(() => Math.round((typeof zoom.value === "number" ? zoom.value : toolbar.zoomLevel) * 100));
+const canPrevPage = computed(() => toolbar.ready && page.value > 0);
+const canNextPage = computed(() => toolbar.ready && page.value + 1 < toolbar.pageCount);
+
+const initialDocuments = [{ source: loadPdfSource }];
+
+async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
+  loadFailure.value = "";
+  const id = activePaperId.value;
+  if (!id) throw new Error("没有可打开的论文");
   try {
-    const response = await fetch(url.value, { method: "HEAD", cache: "no-store" });
+    const response = await fetch(pdfFileUrl(id), { signal, cache: "no-store" });
     if (!response.ok) {
-      throw new Error(response.status === 404 ? "本地 PDF 不存在，可先下载开放获取 PDF" : `加载失败（HTTP ${response.status}）`);
+      if (response.status === 404) throw new Error("本地 PDF 不存在，可先下载开放获取 PDF");
+      throw new Error(`加载 PDF 失败（HTTP ${response.status}）`);
     }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "本地 PDF 加载失败";
-  } finally {
-    loading.value = false;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength < 5 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") {
+      throw new Error("本地文件不是有效 PDF");
+    }
+    return { kind: "bytes", id: documentId.value, bytes };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    loadFailure.value = errorText(error);
+    throw error;
   }
 }
 
+function teardownViewerBinding(): void {
+  if (unsubscribeKernel) {
+    unsubscribeKernel();
+    unsubscribeKernel = null;
+  }
+  kernelRef.value = null;
+}
+
+function syncDrafts(): void {
+  for (const item of pdf.annotations) {
+    if (!(item.id in draftNotes)) draftNotes[item.id] = item.note;
+  }
+}
+
+function clearNoteState(): void {
+  for (const timer of noteTimers.values()) window.clearTimeout(timer);
+  noteTimers.clear();
+  notePending.clear();
+  for (const key of Object.keys(draftNotes)) delete draftNotes[key];
+  for (const key of Object.keys(noteDirty)) delete noteDirty[key];
+  for (const key of Object.keys(savedNotice)) delete savedNotice[key];
+  for (const key of Object.keys(noteSaving)) delete noteSaving[key];
+}
+
+function clearNoteTimer(annotationId: string): void {
+  const timer = noteTimers.get(annotationId);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    noteTimers.delete(annotationId);
+  }
+}
+
+function scheduleNoteSave(annotationId: string): void {
+  clearNoteTimer(annotationId);
+  noteTimers.set(annotationId, window.setTimeout(() => {
+    noteTimers.delete(annotationId);
+    void persistNote(annotationId);
+  }, 650));
+}
+
+async function persistNote(annotationId: string): Promise<void> {
+  const target = activePaperId.value;
+  if (!target) return;
+  if (noteSaving[annotationId]) {
+    notePending.add(annotationId);
+    return;
+  }
+  const annotation = pdf.annotations.find((item) => item.id === annotationId);
+  if (!annotation) return;
+  const draft = draftNotes[annotationId] ?? annotation.note;
+  if (draft.trim() === annotation.note) {
+    noteDirty[annotationId] = false;
+    if (savedNotice[annotationId] === "保存中…") savedNotice[annotationId] = "已保存";
+    return;
+  }
+  noteSaving[annotationId] = true;
+  savedNotice[annotationId] = "保存中…";
+  try {
+    const updated = await pdf.updateAnnotation(target, annotationId, { note: draft });
+    if (!(annotationId in draftNotes)) return;
+    if ((draftNotes[annotationId] ?? "").trim() === updated.note) {
+      noteDirty[annotationId] = false;
+      savedNotice[annotationId] = "已保存";
+    } else {
+      noteDirty[annotationId] = true;
+      savedNotice[annotationId] = "未保存";
+      scheduleNoteSave(annotationId);
+    }
+  } catch (error) {
+    savedNotice[annotationId] = "保存失败";
+    ui.showToast(`保存备注失败：${errorText(error)}`, true);
+  } finally {
+    noteSaving[annotationId] = false;
+    if (notePending.has(annotationId)) {
+      notePending.delete(annotationId);
+      if (noteDirty[annotationId]) void persistNote(annotationId);
+    }
+  }
+}
+
+function flushNote(annotation: PdfAnnotation): void {
+  clearNoteTimer(annotation.id);
+  void persistNote(annotation.id);
+}
+
+function onNoteInput(annotation: PdfAnnotation, event: Event): void {
+  const value = (event.target as HTMLTextAreaElement).value;
+  draftNotes[annotation.id] = value;
+  noteDirty[annotation.id] = true;
+  savedNotice[annotation.id] = "";
+  scheduleNoteSave(annotation.id);
+}
+
+function flushAllNotes(): void {
+  for (const id of [...noteTimers.keys()]) {
+    clearNoteTimer(id);
+    void persistNote(id);
+  }
+}
+
+function focusNoteEditor(annotationId: string): void {
+  const editor = document.getElementById(`pdf-note-${annotationId}`) as HTMLTextAreaElement | null;
+  editor?.focus();
+  editor?.scrollIntoView({ block: "nearest" });
+  const card = editor?.closest(".pdf-note-card") as HTMLElement | null;
+  card?.scrollIntoView({ block: "nearest" });
+}
+
+function focusAnnotation(annotation: PdfAnnotation, editNote = false): void {
+  selectedId.value = annotation.id;
+  if (isNarrowScreen()) notesOpen.value = true;
+  const stage = getStage();
+  stage?.goToPage(annotation.pageIndex);
+  if (editNote) {
+    notesOpen.value = true;
+    void nextTick(() => focusNoteEditor(annotation.id));
+  }
+}
+
+async function deleteAnnotation(annotation: PdfAnnotation): Promise<void> {
+  const target = activePaperId.value;
+  if (!target || deletingIds.has(annotation.id)) return;
+  clearNoteTimer(annotation.id);
+  notePending.delete(annotation.id);
+  deletingIds.add(annotation.id);
+  try {
+    await pdf.deleteAnnotation(target, annotation.id);
+    delete draftNotes[annotation.id];
+    delete noteDirty[annotation.id];
+    delete savedNotice[annotation.id];
+    if (selectedId.value === annotation.id) selectedId.value = null;
+    ui.showToast("已删除标注");
+  } catch (error) {
+    ui.showToast(`删除标注失败：${errorText(error)}`, true);
+  } finally {
+    deletingIds.delete(annotation.id);
+  }
+}
+
+function selectMarkColor(color: string): void {
+  if (!PDF_MARK_COLORS.some((item) => item.value === color)) return;
+  markColor.value = color;
+  try {
+    window.localStorage.setItem(MARK_COLOR_KEY, color);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function toggleTheme(): void {
+  theme.value = theme.value === "dark" ? "light" : "dark";
+  try {
+    window.localStorage.setItem(THEME_KEY, theme.value);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function toggleNotes(): void {
+  notesOpen.value = !notesOpen.value;
+}
+
+function getStage(): StageCapability | null {
+  const kernel = kernelRef.value;
+  const docId = documentId.value;
+  if (!kernel || !activePaperId.value) return null;
+  return kernel.tryCapability(StageToken, docId);
+}
+
+function getSelection(): SelectionCapability | null {
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return null;
+  return kernel.tryCapability(SelectionToken, documentId.value);
+}
+
+function refreshDocState(): void {
+  const kernel = kernelRef.value;
+  if (!kernel) return;
+  const doc = kernel.documents.getActive();
+  if (!doc || doc.id !== documentId.value || doc.status !== "ready") {
+    toolbar.ready = false;
+    toolbar.pageCount = 0;
+    return;
+  }
+  const stage = kernel.tryCapability(StageToken, documentId.value);
+  toolbar.ready = true;
+  toolbar.pageCount = doc.pageCount || (stage ? stage.getPageCount() : 0);
+  if (stage) {
+    toolbar.zoomLevel = stage.getZoomLevel();
+    toolbar.zoomMode = stage.getZoomMode();
+    const currentZoom = stage.getZoomLevel();
+    if (typeof zoom.value === "number" && zoom.value !== currentZoom) zoom.value = currentZoom;
+    const currentPage = stage.getCurrentPageIndex();
+    if (page.value !== currentPage) page.value = currentPage;
+  }
+}
+
+function onViewerReady(kernel: Kernel): void {
+  teardownViewerBinding();
+  kernelRef.value = kernel;
+  unsubscribeKernel = kernel.subscribe(refreshDocState);
+  refreshDocState();
+}
+
+function goToPage(index: number): void {
+  const stage = getStage();
+  if (!stage) return;
+  const clamped = Math.max(0, Math.min(Math.max(0, toolbar.pageCount - 1), index));
+  stage.goToPage(clamped);
+  window.requestAnimationFrame(refreshDocState);
+}
+
+function zoomIn(): void {
+  const stage = getStage();
+  if (!stage) return;
+  stage.zoomIn();
+  window.requestAnimationFrame(refreshDocState);
+}
+
+function zoomOut(): void {
+  const stage = getStage();
+  if (!stage) return;
+  stage.zoomOut();
+  window.requestAnimationFrame(refreshDocState);
+}
+
+function fitWidth(): void {
+  const stage = getStage();
+  if (!stage) return;
+  stage.fitWidth();
+  window.requestAnimationFrame(refreshDocState);
+}
+
+function retryViewer(): void {
+  flushAllNotes();
+  teardownViewerBinding();
+  nativeFallback.value = false;
+  loadFailure.value = "";
+  toolbar.ready = false;
+  toolbar.pageCount = 0;
+  selectedId.value = null;
+  viewerSessionKey.value += 1;
+  if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
+}
+
+function reloadAnnotations(): void {
+  if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
+}
+
 function close(): void {
+  flushAllNotes();
   ui.closePdfViewer();
 }
+
+async function captureSelectionPayload(): Promise<SelectionPayload | null> {
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return null;
+  const selection = getSelection();
+  if (!selection || !selection.hasSelection()) return null;
+  const snapshot = selection.getSnapshot();
+  const pages = snapshot.pages.filter((entry) => entry.segments.length > 0);
+  if (!pages.length) return null;
+  if (pages.length > 1) {
+    ui.showToast("请先在同一页内选择文本", true);
+    return null;
+  }
+  const entry = pages[0];
+  const pageIndex = kernel.documents.getPageIndex(entry.page, documentId.value);
+  if (pageIndex < 0) return null;
+  const quads = entry.segments.map((segment) => quadNumbers(segment.quad));
+  let quote = "";
+  try {
+    quote = (await selection.readText()).trim();
+  } catch {
+    quote = "";
+  }
+  return { pageIndex, quads, quote };
+}
+
+function stashSelection(): void {
+  if (creating.value) return;
+  const selection = getSelection();
+  if (!selection || !selection.hasSelection()) return;
+  selectionStash = captureSelectionPayload();
+}
+
+async function markSelection(action: MarkAction): Promise<void> {
+  if (creating.value) return;
+  const pending = selectionStash;
+  selectionStash = null;
+  const payload = await (pending ?? captureSelectionPayload());
+  if (!payload) return;
+  const target = activePaperId.value;
+  if (!target) return;
+  const kind: PdfAnnotationKind = action === "note" ? "highlight" : action;
+  creating.value = true;
+  try {
+    const created = await pdf.createAnnotation(target, {
+      pageIndex: payload.pageIndex,
+      kind,
+      color: markColor.value,
+      quads: payload.quads,
+      quote: payload.quote,
+      note: "",
+    });
+    getSelection()?.clear();
+    selectedId.value = created.id;
+    draftNotes[created.id] = created.note;
+    noteDirty[created.id] = false;
+    savedNotice[created.id] = "";
+    if (action === "note") notesOpen.value = true;
+    await nextTick();
+    if (action === "note") {
+      focusNoteEditor(created.id);
+    } else {
+      ui.showToast(`已添加${PDF_KIND_LABELS[created.kind]}`);
+    }
+  } catch (error) {
+    ui.showToast(`添加标注失败：${errorText(error)}`, true);
+  } finally {
+    creating.value = false;
+  }
+}
+
+function pageAnnotations(pageIndex: number): PdfAnnotation[] {
+  return pdf.annotations.filter((item) => item.pageIndex === pageIndex);
+}
+
+function quadPolygon(quad: number[], pageContext: PageContextValue): string {
+  return quadCorners(quad).map(([x, y]) => {
+    const point = pageContext.transform.toPixels({ x, y });
+    return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+  }).join(" ");
+}
+
+interface MarkLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function markLines(annotation: PdfAnnotation, pageContext: PageContextValue): MarkLine[] {
+  const lines: MarkLine[] = [];
+  for (const quad of annotation.quads) {
+    const corners = quadCorners(quad);
+    if (corners.length !== 4) continue;
+    const [upperLeft, upperRight, lowerRight, lowerLeft] = corners;
+    const start = annotation.kind === "strikeout"
+      ? [(upperLeft[0] + lowerLeft[0]) / 2, (upperLeft[1] + lowerLeft[1]) / 2]
+      : lowerLeft;
+    const end = annotation.kind === "strikeout"
+      ? [(upperRight[0] + lowerRight[0]) / 2, (upperRight[1] + lowerRight[1]) / 2]
+      : lowerRight;
+    const p1 = pageContext.transform.toPixels({ x: start[0], y: start[1] });
+    const p2 = pageContext.transform.toPixels({ x: end[0], y: end[1] });
+    lines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+  }
+  return lines;
+}
+
+function noteBadgeTransform(annotation: PdfAnnotation, pageContext: PageContextValue): string {
+  const quad = annotation.quads[annotation.quads.length - 1] || [];
+  const corners = quadCorners(quad);
+  if (corners.length !== 4) return "translate(0 0)";
+  const upperRight = corners[1];
+  const point = pageContext.transform.toPixels({ x: upperRight[0], y: upperRight[1] });
+  return `translate(${(point.x + 5).toFixed(2)} ${(point.y - 2).toFixed(2)})`;
+}
+
+watch(paperId, (id) => {
+  teardownViewerBinding();
+  clearNoteState();
+  selectedId.value = null;
+  nativeFallback.value = false;
+  loadFailure.value = "";
+  toolbar.ready = false;
+  toolbar.pageCount = 0;
+  toolbar.zoomLevel = 1;
+  toolbar.zoomMode = "";
+  page.value = 0;
+  zoom.value = undefined;
+  activePaperId.value = id;
+  viewerSessionKey.value += 1;
+  if (id) {
+    notesOpen.value = !isNarrowScreen();
+    void pdf.loadAnnotations(id);
+  } else {
+    notesOpen.value = false;
+    pdf.clearAnnotations();
+  }
+}, { immediate: true });
+
+watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
 function onKey(event: KeyboardEvent): void {
   if (event.key === "Escape") close();
 }
 
-watch(paperId, () => { void check(); }, { immediate: true });
 onMounted(() => document.addEventListener("keydown", onKey));
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKey);
+  flushAllNotes();
+  teardownViewerBinding();
+  clearNoteState();
+  if (activePaperId.value) pdf.clearAnnotations(activePaperId.value);
+});
 </script>
 
 <template>
-  <div class="pdf-overlay" id="pdf-viewer" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`">
+  <div class="pdf-overlay" id="pdf-viewer" :data-theme="theme" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`">
     <div class="pdf-overlay-bar">
       <div class="pdf-overlay-heading">
-        <button type="button" class="text-btn" id="pdf-close-btn" @click="close">← 返回</button>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-close-btn" data-tooltip="返回" aria-label="返回" @click="close">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-left')"></span>
+        </button>
         <span class="pdf-overlay-name">{{ title }}</span>
+        <span class="pdf-page-status" id="pdf-page-status">{{ toolbar.ready ? `${page + 1} / ${toolbar.pageCount}` : "…" }}</span>
       </div>
-      <div class="pdf-overlay-actions">
-        <a :href="url" target="_blank" rel="noopener noreferrer" class="text-btn" id="pdf-new-window">新窗口打开 ↗</a>
-        <a :href="url" :download="fileName" class="text-btn" id="pdf-download-link">下载</a>
+      <div class="pdf-overlay-tools" role="toolbar" aria-label="PDF 阅读工具栏">
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-prev-page" :disabled="!canPrevPage" data-tooltip="上一页" aria-label="上一页" @click="goToPage(page - 1)">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('chevron-left')"></span>
+        </button>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-next-page" :disabled="!canNextPage" data-tooltip="下一页" aria-label="下一页" @click="goToPage(page + 1)">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('chevron-right')"></span>
+        </button>
+        <span class="pdf-zoom-group">
+          <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-zoom-out" :disabled="!toolbar.ready" data-tooltip="缩小" aria-label="缩小" @click="zoomOut">
+            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
+          </button>
+          <span class="pdf-zoom-level" id="pdf-zoom-level" aria-live="polite">{{ zoomPercent }}%</span>
+          <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-zoom-in" :disabled="!toolbar.ready" data-tooltip="放大" aria-label="放大" @click="zoomIn">
+            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('plus')"></span>
+          </button>
+        </span>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-fit-width" :class="{ 'is-active': toolbar.zoomMode === 'fit-width' }" :disabled="!toolbar.ready" data-tooltip="适应宽度" aria-label="适应宽度" @click="fitWidth">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('move-horizontal')"></span>
+        </button>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-theme-toggle" :data-tooltip="theme === 'dark' ? '浅色模式' : '深色模式'" :aria-label="theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'" @click="toggleTheme">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme === 'dark' ? 'sun' : 'moon')"></span>
+        </button>
+        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-notes-toggle" :class="{ 'is-active': notesOpen }" aria-controls="pdf-notes-panel" :aria-expanded="notesOpen" data-tooltip="标注与备注" aria-label="标注与备注" @click="toggleNotes">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
+          <span v-if="pdf.annotations.length" class="pdf-tool-badge">{{ pdf.annotations.length }}</span>
+        </button>
+        <a :href="url" target="_blank" rel="noopener noreferrer" class="pdf-tool-link pdf-icon-btn" id="pdf-new-window" data-tooltip="新窗口打开" aria-label="新窗口打开">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
+        </a>
+        <a :href="url" :download="fileName" class="pdf-tool-link pdf-icon-btn" id="pdf-download-link" data-tooltip="下载 PDF" aria-label="下载 PDF">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
+        </a>
       </div>
     </div>
     <div class="pdf-overlay-body">
-      <div v-if="loading" class="pdf-overlay-hint" id="pdf-loading">正在检查本地 PDF…</div>
-      <div v-else-if="error" class="pdf-overlay-hint is-error" id="pdf-error" role="alert">
-        {{ error }}
-        <button type="button" class="text-btn" @click="check">重试</button>
+      <div class="pdf-reader-shell">
+        <div class="pdf-reader-stage" id="pdf-reader-stage">
+          <Viewer
+            :key="viewerSessionKey"
+            :engine="engine"
+            :plugins="plugins"
+            :initial-documents="initialDocuments"
+            @ready="onViewerReady"
+          >
+            <template #fallback>
+              <div class="pdf-overlay-hint" id="pdf-engine-loading">正在加载 PDF 引擎…</div>
+            </template>
+            <template #error="{ error }">
+              <div class="pdf-native-fallback" id="pdf-engine-error">
+                <div class="pdf-overlay-hint is-error" role="alert">
+                  PDFium 渲染引擎启动失败，已切换为浏览器内置查看器：{{ errorText(error) }}
+                  <button type="button" class="text-btn" @click="retryViewer">重试引擎</button>
+                </div>
+                <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+              </div>
+            </template>
+            <DocumentGate>
+              <template #fallback>
+                <div class="pdf-overlay-hint" id="pdf-loading">正在加载 PDF…</div>
+              </template>
+              <template #locked>
+                <div class="pdf-overlay-hint is-error" id="pdf-locked" role="alert">
+                  PDF 已加密，需要密码才能预览。
+                  <button type="button" class="text-btn" id="pdf-native-fallback" @click="nativeFallback = true">使用兼容模式</button>
+                </div>
+              </template>
+              <template #error="{ document: failedDoc }">
+                <div v-if="nativeFallback" class="pdf-native-fallback">
+                  <div class="pdf-overlay-hint is-error" role="alert">
+                    PDFium 打开失败，当前为浏览器内置查看器：{{ loadFailure || failedDoc.error?.message || "未知错误" }}
+                    <button type="button" class="text-btn" @click="retryViewer">重试</button>
+                  </div>
+                  <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+                </div>
+                <div v-else class="pdf-overlay-hint is-error" id="pdf-error" role="alert">
+                  {{ loadFailure || failedDoc.error?.message || "本地 PDF 加载失败" }}
+                  <span class="pdf-error-actions">
+                    <button type="button" class="text-btn" id="pdf-retry-btn" @click="retryViewer">重试</button>
+                    <button type="button" class="text-btn" id="pdf-native-fallback" @click="nativeFallback = true">兼容模式</button>
+                  </span>
+                </div>
+              </template>
+              <Stage v-model:page="page" v-model:zoom="zoom" class="pdf-stage">
+                <template #page="{ page: pageContext }">
+                  <RenderLayer />
+                  <SelectionLayer />
+                  <svg
+                    class="pdf-mark-layer"
+                    :viewBox="`0 0 ${pageContext.transform.contentWidth} ${pageContext.transform.contentHeight}`"
+                    preserveAspectRatio="none"
+                    role="group"
+                    aria-label="PDF 标注"
+                  >
+                    <g
+                      v-for="annotation in pageAnnotations(pageContext.pageIndex)"
+                      :key="annotation.id"
+                      class="pdf-mark"
+                      :class="{ 'is-selected': selectedId === annotation.id }"
+                      :data-annotation-id="annotation.id"
+                    >
+                      <template v-if="annotation.kind === 'highlight'">
+                        <polygon
+                          v-for="(quad, quadIndex) in annotation.quads"
+                          :key="quadIndex"
+                          class="pdf-mark-highlight"
+                          :points="quadPolygon(quad, pageContext)"
+                          :fill="annotation.color"
+                        />
+                      </template>
+                      <template v-else>
+                        <line
+                          v-for="(line, lineIndex) in markLines(annotation, pageContext)"
+                          :key="lineIndex"
+                          class="pdf-mark-line"
+                          :x1="line.x1"
+                          :y1="line.y1"
+                          :x2="line.x2"
+                          :y2="line.y2"
+                          :stroke="annotation.color"
+                        />
+                      </template>
+                      <g
+                        v-if="annotation.note.trim()"
+                        class="pdf-mark-note-badge"
+                        :transform="noteBadgeTransform(annotation, pageContext)"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="`查看第 ${annotation.pageIndex + 1} 页标注备注`"
+                        @pointerdown.stop
+                        @click.stop="focusAnnotation(annotation, true)"
+                        @keydown.enter.prevent="focusAnnotation(annotation, true)"
+                      >
+                        <title>查看备注</title>
+                        <circle r="7.5" />
+                        <text text-anchor="middle" dominant-baseline="central" y="0.5">注</text>
+                      </g>
+                    </g>
+                  </svg>
+                </template>
+                <template #overlay>
+                  <SelectionMenu :gap="8">
+                    <div
+                      class="pdf-selection-menu"
+                      id="pdf-selection-menu"
+                      role="toolbar"
+                      aria-label="标记所选文本"
+                      @pointerdown="stashSelection"
+                    >
+                      <div class="pdf-color-swatches" role="group" aria-label="标记颜色">
+                        <button
+                          v-for="color in PDF_MARK_COLORS"
+                          :key="color.value"
+                          type="button"
+                          class="pdf-color-swatch"
+                          :class="{ 'is-active': markColor === color.value }"
+                          :style="{ background: color.value }"
+                          :aria-label="`标记颜色：${color.name}`"
+                          :aria-pressed="markColor === color.value"
+                          :data-mark-color="color.value"
+                          @click="selectMarkColor(color.value)"
+                        ></button>
+                      </div>
+                      <span class="pdf-selection-divider" aria-hidden="true"></span>
+                      <button type="button" class="pdf-selection-btn" data-mark-action="highlight" data-tooltip="高亮" aria-label="高亮" :disabled="creating" @click="markSelection('highlight')">
+                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('highlighter')"></span>
+                      </button>
+                      <button type="button" class="pdf-selection-btn" data-mark-action="underline" data-tooltip="下划线" aria-label="下划线" :disabled="creating" @click="markSelection('underline')">
+                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('underline')"></span>
+                      </button>
+                      <button type="button" class="pdf-selection-btn" data-mark-action="strikeout" data-tooltip="删除线" aria-label="删除线" :disabled="creating" @click="markSelection('strikeout')">
+                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('strikethrough')"></span>
+                      </button>
+                      <button type="button" class="pdf-selection-btn is-note" data-mark-action="note" data-tooltip="添加备注" aria-label="添加备注" :disabled="creating" @click="markSelection('note')">
+                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('message-square')"></span>
+                      </button>
+                    </div>
+                  </SelectionMenu>
+                  <SelectionHandles />
+                  <Scrollbar axis="y" :auto-hide="false" />
+                  <Scrollbar axis="x" :auto-hide="false" />
+                </template>
+              </Stage>
+            </DocumentGate>
+          </Viewer>
+        </div>
+        <aside class="pdf-notes-panel" :class="{ 'is-open': notesOpen }" id="pdf-notes-panel" aria-label="标注与备注">
+          <div class="pdf-notes-head">
+            <strong>标注 <span class="pdf-notes-count">{{ pdf.annotations.length }}</span></strong>
+            <button type="button" class="pdf-icon-btn pdf-notes-close" id="pdf-notes-close" data-tooltip="收起" aria-label="收起标注" @click="notesOpen = false">
+              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+            </button>
+          </div>
+          <div class="pdf-notes-body">
+            <div v-if="pdf.annotationsLoading" class="pdf-overlay-hint" id="pdf-notes-loading">正在读取标注…</div>
+            <div v-else-if="pdf.annotationsError" class="pdf-overlay-hint is-error" id="pdf-notes-error" role="alert">
+              {{ pdf.annotationsError }}
+              <button type="button" class="text-btn" @click="reloadAnnotations">重试</button>
+            </div>
+            <div v-else-if="!pdf.annotations.length" class="pdf-notes-empty" id="pdf-notes-empty">
+              暂无标注
+            </div>
+            <ul v-else class="pdf-notes-list">
+              <li
+                v-for="annotation in pdf.annotations"
+                :key="annotation.id"
+                class="pdf-note-card"
+                :class="{ 'is-selected': selectedId === annotation.id }"
+                :data-annotation-id="annotation.id"
+              >
+                <button type="button" class="pdf-note-card-head" @click="focusAnnotation(annotation)">
+                  <span class="pdf-note-page">第 {{ annotation.pageIndex + 1 }} 页</span>
+                  <span class="pdf-note-kind" :style="{ '--kind-color': annotation.color }">{{ PDF_KIND_LABELS[annotation.kind] }}</span>
+                </button>
+                <p class="pdf-note-quote">{{ annotationQuoteLabel(annotation) }}</p>
+                <textarea
+                  :id="`pdf-note-${annotation.id}`"
+                  class="pdf-note-input"
+                  :value="draftNotes[annotation.id] ?? annotation.note"
+                  placeholder="备注…"
+                  rows="3"
+                  :aria-label="`第 ${annotation.pageIndex + 1} 页标注备注`"
+                  @input="onNoteInput(annotation, $event)"
+                  @blur="flushNote(annotation)"
+                ></textarea>
+                <div class="pdf-note-foot">
+                  <span class="pdf-note-status" :class="{ 'is-error': savedNotice[annotation.id] === '保存失败' }">{{ savedNotice[annotation.id] || "" }}</span>
+                  <button
+                    type="button"
+                    class="pdf-note-delete pdf-icon-btn"
+                    data-tooltip="删除标注"
+                    aria-label="删除标注"
+                    :disabled="deletingIds.has(annotation.id)"
+                    @click="deleteAnnotation(annotation)"
+                  >
+                    <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </aside>
       </div>
-      <iframe v-else :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
     </div>
   </div>
 </template>

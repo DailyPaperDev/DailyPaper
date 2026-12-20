@@ -6,7 +6,7 @@
 
 `dailypaper backup --output PATH`：
 
-- 创建包含 SQLite 在线备份快照（包含已提交 WAL 数据）和本地 PDF 文件的 ZIP。
+- 创建包含 SQLite 在线备份快照（包含已提交 WAL 数据，含读者评分、收藏、笔记与 PDF 标注/备注）和本地 PDF 文件的 ZIP。
 - 清单 `manifest.json` 记录备份/ schema 格式版本、源数据库路径、PDF 数量、每个文件的相对路径、大小与 SHA-256。
 - 归档创建采用临时目录与 fsync（用可写句柄，兼容 Windows），目标已存在时拒绝覆盖；输出私密文件权限（POSIX）。
 
