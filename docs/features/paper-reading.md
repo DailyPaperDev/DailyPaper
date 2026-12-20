@@ -160,9 +160,9 @@
 - 输入校验（失败返回 400 安全文案；Pydantic 未知字段/类型错误返回 422；不泄露 traceback）：`pageIndex` 非负整数（拒绝 bool、>100000）；`kind` ∈ `highlight`/`underline`/`strikeout`；`color` 匹配 `^#[0-9a-fA-F]{6}$` 并转小写；`quads` 非空数组、最多 200 个、每个 8 个有限数字、范围 `0..1000000` 并保留四位小数；`quote` 去首尾空白且 ≤4000 字符；`prefix`/`suffix` ≤256 字符（不裁剪内部/边缘空白）；`note` 去首尾空白且 ≤10000 字符；未知字段拒绝。论文/标注不存在或标注属于其他论文返回 404；`PATCH/DELETE` 可对无本地 PDF 的旧标注清理，`GET` 仅要求论文存在。
 - 标注响应字段：`id`、`paperId`、`pageIndex`、`kind`、`color`、`quads`（`number[][]`，page-space 四角，顺序 upperLeft → upperRight → lowerRight → lowerLeft）、`quote`、`prefix`、`suffix`、`note`、`createdAt`、`updatedAt`。
 
-### Light/dark 主题、错误与降级
+### 全局 light/dark 主题、错误与降级
 
-- 主题存在 `localStorage` 的 `dailypaper.pdfTheme`（`light`/`dark`），无存储时跟随系统 `prefers-color-scheme`；点击 `#pdf-theme-toggle` 在太阳/月亮图标间切换并持久化。`PdfViewer` 根节点设置 `data-theme`，`styles.css` 通过 CSS 变量（`--pdf-*` 与 EmbedPDF 的 `--epdf-accent`、`--epdf-page-background`、`--epdf-page-shadow`、`--epdf-text-selection`、`--epdf-scrollbar-thumb` 等）驱动工具栏、侧栏、卡片、输入、选区、滚动条和阴影；**PDF 纸面在两种主题下都保持白底原色**，不做默认反色/滤镜，保证论文图表颜色和高精度阅读保真。
+- 阅读器跟随全局 `stores/theme.ts`（主题偏好 `system`/`light`/`dark` 存 `localStorage.dailypaper.theme`，初始跟随 `prefers-color-scheme`，旧的 `dailypaper.pdfTheme` 自动迁移；根元素设置 `data-theme`）；`PdfViewer` 不再维护独立主题状态，点击 `#pdf-theme-toggle` 调用全局 `toggle()`，与顶部 `#theme-toggle` 同步并持久化。`styles.css` 通过 CSS 变量（`--pdf-*` 与 EmbedPDF 的 `--epdf-accent`、`--epdf-page-background`、`--epdf-page-shadow`、`--epdf-text-selection`、`--epdf-scrollbar-thumb` 等）驱动工具栏、侧栏、卡片、输入、选区、滚动条和阴影，深色值由 `:root[data-theme="dark"] .pdf-overlay` 覆盖；**PDF 纸面在两种主题下都保持白底原色**，不做默认反色/滤镜，保证论文图表颜色和高精度阅读保真。
 - 加载/错误状态：`#pdf-engine-loading`、`#pdf-loading`；引擎启动失败（`Viewer #error`）自动显示浏览器原生 `iframe` 兼容查看器并报错/重试；PDF 读取失败（`DocumentGate #error`，如 404/非 PDF）显示 `#pdf-error`、重试与“兼容模式”按钮；加密 PDF（`#locked`）提示后可用兼容模式；重试会重建 Viewer（保留共享引擎）。`App.vue` 只在 `ui.pdfViewerId` 存在时渲染异步查看器与加载占位，关闭后释放内核。
 
 ## 功能 API
@@ -196,4 +196,4 @@
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
 - `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
 - 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、全部图标（含 Zenodo `ze`、Kaggle `k`、PDF `file-pdf`）在 16px 下正常渲染、完整标题 tooltip 在图标上方且不被指针遮挡、按类型图标高亮色、同类型双/三链接合并为计数角标并在悬停/点击/聚焦时显示可点击链接面板（保持移入、外部/Escape 关闭、键盘 Tab 链接）、关键词点击聚合 `/daily?keyword=` 与清除/日期/期刊/搜索组合、回到顶部在底部出现并可平滑回顶、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。
-- PDF 阅读器浏览器回归：打开本地 PDF 不出现 iframe（主路径为 PDFium 瓦片图像），加载网络仅本机资源；文本拖选显示图标工具条，高亮/下划线/删除线以选区颜色保存并渲染在正确坐标；备注输入（含停顿后的尾随空格续写）自动保存、刷新/重开后仍存在、点击“注”徽标聚焦备注、删除同步 API/侧栏/页码徽标；“备注”动作创建高亮并聚焦侧栏；跨页选区安全提示；适应宽度/150% 缩放保留页首与左边缘、瓦片以 1:1 设备像素显示、横向/纵向滚动条可拖动；深色主题下界面变量切换而纸面保持 `rgb(255,255,255)`，再切回浅色；Escape 关闭后重开标注仍在；390px 布局两行图标工具栏、无横向溢出、触摸长按选词出现浮动工具条、点高亮新增标注且不强行弹出抽屉、抽屉可开合；Console 无错误。
+- PDF 阅读器浏览器回归：打开本地 PDF 不出现 iframe（主路径为 PDFium 瓦片图像），加载网络仅本机资源；文本拖选显示图标工具条，高亮/下划线/删除线以选区颜色保存并渲染在正确坐标；备注输入（含停顿后的尾随空格续写）自动保存、刷新/重开后仍存在、点击“注”徽标聚焦备注、删除同步 API/侧栏/页码徽标；“备注”动作创建高亮并聚焦侧栏；跨页选区安全提示；适应宽度/150% 缩放保留页首与左边缘、瓦片以 1:1 设备像素显示、横向/纵向滚动条可拖动；主题切换（`#pdf-theme-toggle` 或顶部 `#theme-toggle`）时界面 token 更新且两者同步持久化、纸面保持 `rgb(255,255,255)`，再切回浅色；Escape 关闭后重开标注仍在；390px 布局两行图标工具栏、无横向溢出、触摸长按选词出现浮动工具条、点高亮新增标注且不强行弹出抽屉、抽屉可开合；Console 无错误。

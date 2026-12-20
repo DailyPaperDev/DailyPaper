@@ -44,6 +44,7 @@
 - 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`keyword`、`journal`、`sort` 由服务端执行并以响应回写归一化状态（`keyword` 返回服务端规范展示名），响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。`stores/pool.ts` 持有 `keyword` 状态与 `setRouteFilters`/`setKeyword`，`PaperPoolPage.vue` 将 `route.query.keyword` 与日期路由参数一起同步，`PoolControls.vue` 显示 `#keyword-filter` 聚合条并清除关键词（保留日期），日期切换保留当前关键词查询。
 - `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
+- `stores/theme.ts` 维护全局主题：`preference`（`system`/`light`/`dark`，存 `localStorage.dailypaper.theme`，旧 `dailypaper.pdfTheme` 自动迁移并移除；无存储时为 `system`）监听 `prefers-color-scheme` 并解析 `resolved`（`light`/`dark`），`watch` 把结果写入 `document.documentElement.dataset.theme` 并更新 `meta[name="theme-color"]`。`App.vue` 启动时初始化（首次引导页同样生效）；`AppTabs.vue` 右侧 `#theme-toggle` 与 `PdfViewer` 的 `#pdf-theme-toggle` 共用 `toggle()`（太阳/月亮图标，只提供 `data-tooltip` 与 `aria-label`）；`index.html` 在挂载前同步应用已存/系统主题避免浅色闪烁，`html` 与 `:root[data-theme="dark"]` 同步 `color-scheme`。
 
 ## PDF 阅读器
 
@@ -52,7 +53,7 @@
 - `Viewer` 通过 `@ready` 返回 `Kernel`；`PdfViewer` 用 `kernel.tryCapability(StageToken/SelectionToken, docId)` 调用缩放、翻页、选区读取与清理，通过 `v-model:page`/`v-model:zoom` 和 kernel 订阅同步工具栏页码/缩放状态。PDF 以 `/api/papers/{id}/pdf` 字节交给引擎（不写回原文件），加载失败/引擎失败显示安全错误与重试，必要时切回原生 `iframe` 兼容模式。
 - 标注 UI 以自建 SVG 层绘在 PDF 页面上：`PdfAnnotation` 来自 `stores/pdf.ts` 的 `annotations`；选中文本后浮动工具条只显示颜色圆点与高亮/下划线/删除线/备注图标（`data-mark-action`），点击后调用 `stores/pdf.ts` 的 `createAnnotation` 持久化 page-space quads、quote、color 与 kind；跨页选区提示需在同一页内选择。标记形状 `pointer-events: none`，带备注的标记显示可点击“注”徽标以聚焦对应备注。
 - 右侧 `标注` 面板列出当前 PDF 的标注（页码、类型色点、引用摘要、备注 textarea 与删除图标）：点击卡片跳转并选中该标注；备注输入经 650ms 防抖与失焦保存（`PATCH`），保留用户输入中的尾随空白，保存状态以“保存中…/已保存/保存失败”轻量提示；删除经 `DELETE` 并更新列表。面板在桌面可收起，在窄屏（≤900px）作为右侧抽屉；标注加载/错误有独立状态。
-- 主题与偏好：`theme` 存在 `localStorage` 的 `dailypaper.pdfTheme`（初值跟随 `prefers-color-scheme`），作用于 `.pdf-overlay[data-theme]` 的 CSS 变量（工具栏、面板、卡片、输入、选区、滚动条、阴影），**PDF 纸面始终保持白底原色**；标记颜色偏好存 `dailypaper.pdfMarkColor`。阅读器颜色/尺寸全部来自 `styles.css` 的 `.pdf-*` 规则与变量，不引入新样式框架。
+- 主题与偏好：PDF 阅读器跟随全局 `stores/theme.ts`（`#pdf-theme-toggle` 调用全局 `toggle()`，与顶部 `#theme-toggle` 同步，不再维护独立 `data-theme` 或 `dailypaper.pdfTheme`）；`styles.css` 在 `.pdf-overlay` 中提供 `--pdf-*` 与 EmbedPDF 变量，`:root[data-theme="dark"] .pdf-overlay` 覆盖深色值（工具栏、面板、卡片、输入、选区、滚动条、阴影），**PDF 纸面始终保持白底原色**；标记颜色偏好存 `dailypaper.pdfMarkColor`。阅读器颜色/尺寸全部来自 `styles.css` 的 `.pdf-*` 规则与变量，不引入新样式框架。
 - UI 基线补充：PDF 工具栏与选区工具条只使用图标按钮（`data-tooltip` + `aria-label`），不显示重复的操作文字或大段解释；空标注状态只显示“暂无标注”，备注占位为“备注…”。关键钩子保留 `#pdf-viewer`、`#pdf-close-btn`、`#pdf-page-status`、`#pdf-prev-page`/`#pdf-next-page`、`#pdf-zoom-in`/`#pdf-zoom-out`/`#pdf-zoom-level`、`#pdf-fit-width`、`#pdf-theme-toggle`、`#pdf-notes-toggle`/`#pdf-notes-panel`/`#pdf-notes-close`、`#pdf-new-window`/`#pdf-download-link`、`#pdf-selection-menu`、`.pdf-mark*`、`.pdf-note-*` 与 `#pdf-error`/`#pdf-loading`。
 
 ## 路由与页签
@@ -74,11 +75,12 @@
 
 当前 UI 是已确认的基线，**除非用户明确要求视觉改版，否则不要改变外观**：
 
-- 保持浅色、内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言。
+- 保持内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言；浅色为既有视觉基线，深色通过同一套语义颜色变量适配。
 - 界面避免冗余文字解释：常见操作使用清晰图标/布局与 `data-tooltip`/`aria-label` 提示，状态文案保持短句，不堆叠说明性段落。
 - 不要引入新的设计系统、Tailwind、组件库或全局样式框架。
-- `frontend/src/styles.css` 是样式的唯一来源；不要重写颜色、字体、间距、边框、圆角、阴影、响应式断点或布局结构。
-- 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`；工具型图标按钮使用 `data-tooltip` + `aria-label`（由共享 tooltip 层在图标上方显示完整标题，不依赖原生 `title`），并按类型设置图标本身 hover/focus 高亮色；卡片关键词使用 `.entry-tag-btn` 并携带 `data-keyword`/`data-action="aggregate-keyword"`；同类型重复资源使用 `.resource-group`/`.resource-count-badge`/`.resource-panel`（见 DP-023）。自动化检查和其他页面可能依赖它们。
+- `frontend/src/styles.css` 是样式的唯一来源；不要重写字体、间距、边框、圆角、响应式断点或布局结构。
+- 颜色只使用 `styles.css` 的语义 CSS 变量：`:root` 定义浅色值（`--bg`/`--paper`/`--ink`/`--body`/`--muted`/`--faint`/`--line*`/`--accent*`/`--blue`/`--red*`/`--amber*`/`--mark`/`--input-*`/`--placeholder`/`--surface-*`/`--text-*`/`--shadow-*` 等），`:root[data-theme="dark"]` 覆盖深色值；`.icon-color-*` 的悬停色在深色下单独覆写；不要在新规则中重新硬编码颜色（PDF 纸面、标注徽标与打印样式除外）。
+- 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`、`theme-toggle`；工具型图标按钮使用 `data-tooltip` + `aria-label`（由共享 tooltip 层在图标上方显示完整标题，不依赖原生 `title`），并按类型设置图标本身 hover/focus 高亮色；卡片关键词使用 `.entry-tag-btn` 并携带 `data-keyword`/`data-action="aggregate-keyword"`；同类型重复资源使用 `.resource-group`/`.resource-count-badge`/`.resource-panel`（见 DP-023）。自动化检查和其他页面可能依赖它们。
 - 改 UI 相关代码后，必须用真实浏览器核对桌面宽度（约 1280px）与约 390px 移动宽度，确认视觉和交互没有回归；不能只凭 `vite build` 判断 UI 正常。
 
 ## 功能行为与不变量
