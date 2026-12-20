@@ -10,6 +10,7 @@ import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
 import { useCollectorStore } from "./stores/collector";
 import { useOnboardingStore } from "./stores/onboarding";
+import { useThemeStore } from "./stores/theme";
 import { useUiStore } from "./stores/ui";
 
 const route = useRoute();
@@ -18,6 +19,7 @@ const ui = useUiStore();
 const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 useDocumentTitle();
+useThemeStore();
 
 const showBackToTop = ref(false);
 let backToTopTicking = false;
