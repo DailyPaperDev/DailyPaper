@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from dailypaper import aiproviders, fulltext, migration, onboarding, page_data, paper_pool, pdf, pdfstore, paths, store
+from dailypaper import aiproviders, annotations, fulltext, migration, onboarding, page_data, paper_pool, pdf, pdfstore, paths, store
 from dailypaper.ai import TranslationError, analyze_recommendation_profile, generate_insight, translate_abstract
 from dailypaper.config import AI_MODEL, CORS_ORIGINS
 from dailypaper.db import Paper, dispose_engine, init_db, open_session
@@ -119,6 +119,26 @@ class PdfSettingsIn(BaseModel):
 
 class PdfDownloadIn(BaseModel):
     url: str | None = None
+
+
+class AnnotationCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pageIndex: int
+    kind: str
+    color: str
+    quads: list[list[float]]
+    quote: str = ""
+    prefix: str = ""
+    suffix: str = ""
+    note: str = ""
+
+
+class AnnotationUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = None
+    color: str | None = None
 
 
 class DataDirIn(BaseModel):
@@ -746,6 +766,62 @@ def create_app(db_path: Path) -> FastAPI:
             "paperId": paper_id,
             "localPdf": result.get("localPdf"),
         }
+
+    # ---------- 本地 PDF 标注与备注 ----------
+    def _annotation_call(fn: Any, *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except annotations.AnnotationNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        except annotations.AnnotationValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    @app.get("/api/papers/{paper_id}/annotations")
+    def paper_annotations(paper_id: str) -> dict[str, Any]:
+        paper_id = _clean_paper_id(paper_id)
+        items = _annotation_call(annotations.list_annotations, paper_id, db_path)
+        return {"ok": True, "paperId": paper_id, "annotations": items}
+
+    @app.post("/api/papers/{paper_id}/annotations")
+    def paper_annotation_create(paper_id: str, payload: AnnotationCreateIn) -> dict[str, Any]:
+        paper_id = _clean_paper_id(paper_id)
+        _pdf_file_or_error(paper_id)
+        item = _annotation_call(
+            annotations.create_annotation,
+            paper_id,
+            payload.model_dump(),
+            db_path,
+        )
+        return {"ok": True, "annotation": item}
+
+    @app.patch("/api/papers/{paper_id}/annotations/{annotation_id}")
+    def paper_annotation_update(
+        paper_id: str, annotation_id: str, payload: AnnotationUpdateIn
+    ) -> dict[str, Any]:
+        paper_id = _clean_paper_id(paper_id)
+        if not annotation_id.strip():
+            raise HTTPException(status_code=400, detail="标注 ID 不能为空")
+        item = _annotation_call(
+            annotations.update_annotation,
+            paper_id,
+            annotation_id.strip(),
+            payload.model_dump(exclude_none=True),
+            db_path,
+        )
+        return {"ok": True, "annotation": item}
+
+    @app.delete("/api/papers/{paper_id}/annotations/{annotation_id}")
+    def paper_annotation_delete(paper_id: str, annotation_id: str) -> dict[str, Any]:
+        paper_id = _clean_paper_id(paper_id)
+        if not annotation_id.strip():
+            raise HTTPException(status_code=400, detail="标注 ID 不能为空")
+        deleted = _annotation_call(
+            annotations.delete_annotation,
+            paper_id,
+            annotation_id.strip(),
+            db_path,
+        )
+        return {"ok": True, "annotationId": deleted}
 
     # ---------- AI：功能开关、provider 配置与按需翻译 ----------
     @app.get("/api/ai/features")
