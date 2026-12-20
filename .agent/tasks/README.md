@@ -40,4 +40,4 @@
 | [DP-023](DP-023-card-keyword-aggregation-icons.md) | 卡片关键词聚合与资源图标精细交互 | P1 | done |
 | [DP-024](DP-024-pdf-reader-annotations.md) | 高保真 PDF 阅读器、划线与备注 | P1 | done |
 | [DP-025](DP-025-global-light-dark-theme.md) | 全局 light/dark 主题适配 | P1 | done |
-| [DP-026](DP-026-url-state-sync.md) | 页面与操作 URL 状态同步 | P1 | in_progress |
+| [DP-026](DP-026-url-state-sync.md) | 页面与操作 URL 状态同步 | P1 | done |

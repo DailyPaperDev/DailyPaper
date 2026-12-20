@@ -10,13 +10,13 @@
 2. **架构层 `docs/architecture/`**：跨功能的系统结构与约束：
    - [overview.md](architecture/overview.md)：系统边界、组件关系与总体数据流。
    - [backend.md](architecture/backend.md)：后端模块职责、API-only 约束与通用约定。
-   - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、全局 light/dark 主题、路由与 UI 基线。
+   - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、全局 URL 状态同步、全局 light/dark 主题、路由与 UI 基线。
    - [data.md](architecture/data.md)：数据库模型、ORM 规则、运行时数据目录、路径解析与私有数据安全。
 3. **功能层 `docs/features/`**：按功能撰写行为、API、交互不变量与验证点：
-   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助与评分归档。
-   - [paper-reading.md](features/paper-reading.md)：统一论文卡片（信息降噪、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠/悬停展开、保留多行阅读）、完整论文池（`PaperPoolPage`/`PoolControls`、`usePagedRequest` 共享分页，按天/期刊/关键词/时间排序）、回到顶部按钮、按需翻译、基于全文的 AI 方法/贡献解读、直达补充材料图标、收藏/笔记与 PDFium WASM 本地 PDF 阅读器（高分屏/缩放瓦片、文本选区标记、备注自动保存、跟随全局 light/dark 主题与降级）。
+   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、URL 分页/隐藏状态与评分归档。
+   - [paper-reading.md](features/paper-reading.md)：统一论文卡片（信息降噪、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠/悬停展开、保留多行阅读、展开/译文 URL 同步）、完整论文池（`PaperPoolPage`/`PoolControls`、`usePagedRequest` 共享分页，按天/期刊/关键词/时间排序与筛选 URL 同步）、回到顶部按钮、按需翻译、基于全文的 AI 方法/贡献解读、直达补充材料图标、收藏/笔记与 PDFium WASM 本地 PDF 阅读器（高分屏/缩放瓦片、文本选区标记、备注自动保存、跟随全局 light/dark 主题、URL 视图恢复与降级）。
    - [collection.md](features/collection.md)：公开来源采集、并发与重试、来源隔离、进度与多时间点定时调度。
-   - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider 配置、采集时间编辑与在线数据目录迁移。
+   - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider 配置、采集时间编辑、在线数据目录迁移与引导/面板 URL 参数。
    - [data-management.md](features/data-management.md)：本地备份/恢复、显式迁移与运行时配置安全。
 4. **任务层 `.agent/tasks/`**：任务文件与索引，记录待开发/开发中的工作、认领状态和验证结果；不代替长期文档。
 5. `docs/architecture.md` 保留为旧链接的兼容跳转页，具体内容已拆分到 `docs/architecture/`。

@@ -31,6 +31,11 @@
 - 点击评分/收藏/打开 PDF 等操作不导致卡片重新排序或跳动；评分折叠与悬停/聚焦动画展开重选规则见 [recommendations.md](recommendations.md)。
 - 1 档评分后卡片默认隐藏，偏好页可展开显示（隐藏数据仍保留）。
 
+### 卡片视图 URL 状态
+
+- 摘要/方法/贡献展开与中文译文切换会同步到 URL：`open=<paperId>.abstract|method|contribution`（逗号分隔、排序去重）与 `zh=<paperId>`（逗号分隔、排序去重）；参数解析/校验见 [frontend.md](../architecture/frontend.md#url-状态同步)。切换控件即时 `router.replace`，刷新/深链恢复展开字段与译文视图（译文仍需 `aiFeatures.translation` 开启且存在 `abstractZh`）。
+- `open`/`zh` 仅在 `recommend`/`favorites`/`daily` 卡片路由生效；离开卡片路由（如设置/偏好）自动从 URL 清除，浏览器后退回到卡片路由时按 URL 恢复。无效 token、重复项与超长列表被忽略/规范化；左侧 `hidden=1` 全局隐藏显示状态与卡片视图共用同一套 URL 同步机制。
+
 ## AI 功能开关与界面裁剪
 
 设置页 `#ai-feature-toggles` 提供三个独立开关（默认全开，保存在 `ai_features` JSON 设置中）：
@@ -107,6 +112,7 @@
 - `GET /api/pool` 是论文池唯一数据源，**完整展示全部论文**：不排除 `poolOnly` 论文、不隐藏 1 档（不感兴趣）论文，也不受全局 `showHidden` 影响。查询参数：`date`（按 `collectedDate` 采集日筛选，缺省为整个论文池）、`q`（引号短语 tokens）、`keyword`（规范化关键词聚合）、`journal`、`sort`、`page`、`pageSize`；响应返回当前页论文及当前页 ratings/scores/favorites/localPdfs、`dateOptions`（全部日期与各采集日计数，含仅含 `poolOnly` 的日期）、`journalOptions`（当前日期范围内的期刊计数）、`baseTotal`（当前日期范围总数）、`poolTotal`（全池总数）、`keyword`（规范展示名）、`runLine`、总数与总页数。旧 `/api/archive` 兼容路由与 `scope`/`eligibleTotal`/`hiddenScope`/`availability`/`runs`/`journals` 字段已移除。
 - 排序：`published`（发表时间新→旧，默认）、`published_asc`（发表时间旧→新，空日期置后）、`collected`（采集时间新→旧）、`interest`（兴趣程度）、`curated`（收录顺序）、`journal`（期刊名称）；未知排序回落默认。按天口径、日期分组与排序统一由 `paper_pool.py` 提供，论文池页面与每日推荐候选/状态共用同一规则。
 - 前端筛选项：`#run-select` 按天筛选（“全部日期（N）”与各采集日“YYYY-MM-DD（N）”选项，切换同步 `/daily/:date` 或 `/daily` 路由）、`#journal-select` 按期刊筛选（带计数）；`#sort-select` 默认“发表时间（新→旧）”并含旧→新与采集时间选项。列表顶部保留 `#archive-page-size`、`#archive-pagination`；切换筛选/排序/条数回到第 1 页，分页状态与竞态保护由共享 `usePagedRequest` 维护。
+- 论文池 URL 状态：日期在路径 `/daily/:date?`，其余筛选 `q`、`keyword`、`journal`（非 `all`）、`sort`（非 `published`）、`page`（>1）、`pageSize`（非默认 10/20/50）在查询串；`PaperPoolPage.vue` 在挂载与路由变化时解析并调用 `pool.applyRouteState`，`PoolControls.vue` 只更新 store，页面再写回规范化 URL。刷新、直接打开深链与浏览器前进/后退恢复相同日期/筛选/排序/分页；日期切换保留搜索/期刊/排序/关键词，关键词清除保留日期，越界页码收敛到有效页，无效/重复参数被忽略或清理。搜索输入防抖后仅请求一次页面，URL 写回不会覆盖正在输入的值。
 - 评分后论文池当前页顺序保持冻结、卡片原地更新：1 档论文不隐藏、不重排、不扣减分页/总数，只提示“已标记不感兴趣”；收藏夹与推荐页既有的 1 档隐藏行为保持不变。空状态区分“该日期没有论文”（查看全部日期）、“论文池还没有论文”和“没有匹配的论文”（重置搜索与筛选）。
 - 旧 `/YYYY-MM-DD/` 链接仍重定向到 `/daily/YYYY-MM-DD`，日期切换同步路由与筛选状态。
 
@@ -114,7 +120,7 @@
 
 - 数据库以规范化 `Keyword`/`PaperKeyword` 表承载关键词聚合（见 [data.md](../architecture/data.md)）：`Paper.tags_json` 写入采集时及 `init_db` 启动回填时同步，规范化采用 NFKC + 小写 + 合并空白并去重，同时清理过期关联。
 - `GET /api/keywords` 返回按论文数降序的 `{name, normalized, count}` 聚合列表；`GET /api/pool?keyword=<词>` 通过关联表筛选当前论文池，保持完整池语义（不排除 `poolOnly`/1 档），可与 `date`、`q`、`journal`、`sort`、`page`、`pageSize` 组合；响应新增 `keyword` 字段返回服务端规范展示名（未知关键词返回裁剪后的输入且匹配 0 篇）。关键词过长（>200）返回 400。
-- 卡片关键词点击通过 `PaperCard.vue` 的 `openKeyword` 路由跳转到 `/daily?keyword=<词>`（清除日期参数以聚合全部日期）；`PaperPoolPage.vue` 监听 `route.fullPath` 将 `route.query.keyword` 与日期参数一起写入 `stores/pool.ts` 的 `setRouteFilters`，不会重复请求。
+- 卡片关键词点击通过 `PaperCard.vue` 的 `openKeyword` 路由跳转到 `/daily?keyword=<词>`（清除日期参数以聚合全部日期）；`PaperPoolPage.vue` 监听 `route.fullPath` 将 `route.query.keyword` 与日期参数一起写入 `stores/pool.ts` 的 `applyRouteState`，不会重复请求。
 - 论文池顶部 `PoolControls.vue` 在关键词激活时显示 `#keyword-filter`（“关键词聚合 #词 共 N 篇 清除”）；`data-action="clear-keyword"` 清除关键词并保留当前日期，结果行显示 `关键词聚合：#词`，搜索 token 以“搜索：”区分；切换日期/期刊/排序时保留关键词查询，日期同步写入 `/daily/:date?keyword=...`；重置筛选（空状态按钮）同时清除关键词并保留日期。触屏、键盘与 390px 布局均可用。
 
 ## 回到顶部按钮
@@ -130,6 +136,7 @@
 - `POST /api/favorites/pdf` 查找开放获取 PDF，若 `AppSetting` 开启自动下载则尽力下载本地文件，下载失败不使查询本身失败。
 - `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF；`GET/POST /api/pdf/settings` 读写自动下载开关。
 - 前端阅读器位于 `App.vue` 覆盖层 `PdfViewer.vue`（`ui.pdfViewerId` 控制，不新增路由、不改变页签），通过 `defineAsyncComponent` + `<Suspense>` 懒加载；加载占位为 `#pdf-loader`。关闭后回到原列表，不因下载或打开 PDF 而重排或跳动；无本地 PDF 时仍回退到开放获取链接。
+- PDF URL 视图状态：打开本地 PDF 后写入 `pdf=<paperId>`；页码（1 基）、缩放百分比、适合宽度、备注侧栏开合与选中标注分别同步 `pdfPage`、`pdfZoom`、`pdfFit=1`、`pdfNotes=0/1`、`pdfAnnotation`（覆盖层仍不新增路由）。刷新或深链时重新打开同一 PDF，文档就绪后一次性恢复页码/缩放或适合宽度，标注加载后恢复选中标注并跳转其页（标注不存在则移除 `pdfAnnotation`）；窄屏未指定 `pdfNotes` 时默认关闭侧栏并规范化为 `pdfNotes=0`。关闭（按钮或 `Escape`）清理全部 `pdf*` 参数并保留底层列表查询参数；无效 `pdf`/越界页码/缩放值被忽略并清理，PDF 纸面保持白底原色。
 - 渲染/文本选择使用 `@embedpdf/engine` + `@embedpdf/vue` headless 插件（版本精确锁定，Apache-2.0；底层 PDFium WASM 运行在 Web Worker）：`stagePlugin`、`renderPlugin`/`RenderLayer`、`interactionPlugin`、`selectionPlugin`/`SelectionLayer`/`SelectionMenu`/`SelectionHandles` 与 `Scrollbar`。WASM、字体与 worker 均由 Vite 构建到本地静态资源，运行时零外部 CDN 请求；`Viewer` 以 `/api/papers/{id}/pdf` 字节打开 PDF，原文件不被改写。
 - 清晰渲染：`RenderLayer` 整页底图不超过 640 设备像素，超过后由 512 设备像素瓦片按可见区域覆盖并重绘，高倍缩放不拉伸底图；缩放以左上角（`zoomAlign: {x:'start', y:'start'}`）保持当前阅读位置，连续滚动、上一页/下一页、适应宽度与 100% 基准。横向/纵向 `Scrollbar` 可拖动，宽页面缩放后不丢失左列。
 - 触摸仲裁使用 Stage 手势：单指平移/滚动、双指捏合缩放、轻点、长按选择单词（进入文本选择）；鼠标拖选文本；双击/三击选择词/行由 selection 插件处理。缩放/滚动后标注坐标随 `page.transform.toPixels` 实时重算。
