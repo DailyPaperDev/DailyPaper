@@ -225,6 +225,14 @@ main {
   border-top: 0;
 }
 
+.entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
 .entry-meta {
   display: flex;
   flex-wrap: wrap;
@@ -267,6 +275,29 @@ main {
   text-underline-offset: 3px;
 }
 
+.entry-title .title-external-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  color: var(--muted);
+  vertical-align: -1px;
+  opacity: 0;
+  transform: translate(-2px, 2px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.entry-title a:hover .title-external-icon,
+.entry-title a:focus-visible .title-external-icon {
+  opacity: 0.7;
+  transform: translate(0, 0);
+}
+
+.entry-title .title-external-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
 .entry-line {
   display: grid;
   grid-template-columns: 2.9em minmax(0, 1fr);
@@ -295,56 +326,22 @@ main {
   overflow-wrap: anywhere;
 }
 
-.entry-foot {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dotted #dfdfd8;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.75;
-}
-
-.entry-resources {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-}
-
-.entry-resources a {
-  color: var(--blue);
-  text-decoration: underline;
-  text-decoration-color: rgba(45, 95, 139, 0.32);
-  text-underline-offset: 2px;
-}
-
-.entry-resources a:hover {
-  text-decoration-color: currentColor;
-}
-
-.doi-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: #66737b;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 11px;
-  text-align: left;
-}
-
-.doi-link:hover {
-  color: var(--accent-dark);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .entry-tags {
-  margin-top: 3px;
-  color: #858d88;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+  color: #7d8680;
+  font-size: 11.5px;
+  line-height: 1.65;
 }
 
 .entry-tags span {
   color: #69736d;
+}
+
+.entry-tags .entry-tag-sep {
+  color: #b0b6b1;
 }
 
 /* 偏好匹配与解释 */
@@ -439,19 +436,41 @@ main {
   white-space: nowrap;
 }
 
-/* 每篇论文的兴趣选择：文字按钮，低干扰 */
+/* 卡片底部：评分与图标工具 */
 
-.entry-rate {
+.entry-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
+  justify-content: space-between;
+  gap: 4px 10px;
   margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dotted #dfdfd8;
+}
+
+.entry-rate {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
   color: var(--muted);
   font-size: 12px;
 }
 
+.rate-options {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
 .rate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 7em;
+  min-width: 0;
+  margin-right: 2px;
   padding: 3px 8px;
   border: 1px solid transparent;
   border-radius: 3px;
@@ -460,7 +479,24 @@ main {
   font-size: 12.5px;
   line-height: 1.55;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  overflow: hidden;
+  transition: background-color 0.12s ease, color 0.12s ease,
+    max-width 0.17s ease, margin-right 0.17s ease, padding 0.17s ease,
+    border-width 0.17s ease, opacity 0.13s ease;
+}
+
+.rate-btn:last-child {
+  margin-right: 0;
+}
+
+.rate-btn.is-hidden-option {
+  max-width: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .rate-btn:hover {
@@ -470,6 +506,88 @@ main {
 
 .rate-btn[aria-pressed="true"] {
   font-weight: 700;
+}
+
+.entry-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #77807a;
+  line-height: 1;
+  text-decoration: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.icon-btn:hover {
+  background: #f1f2ee;
+  color: var(--accent-dark);
+  text-decoration: none;
+}
+
+.icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.icon-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.icon-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.icon-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.icon-svg.is-expanded svg {
+  transform: rotate(180deg);
+}
+
+.icon-svg.is-spinning svg {
+  animation: icon-spin 0.9s linear infinite;
+}
+
+.icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #d6d9d5;
+  border-radius: 4px;
+  color: #69736d;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+@keyframes icon-spin {
+  to { transform: rotate(360deg); }
 }
 
 .rate-btn.rate-1[aria-pressed="true"] {
@@ -596,6 +714,14 @@ mark {
     width: calc(100% - 28px);
   }
 
+  .entry-head {
+    align-items: flex-start;
+  }
+
+  .entry-tags {
+    flex-basis: 100%;
+  }
+
   .control-row {
     align-items: stretch;
   }
@@ -629,8 +755,8 @@ mark {
     font-size: 13.3px;
   }
 
-  .entry-rate {
-    gap: 2px 1px;
+  .entry-actions {
+    align-items: flex-start;
   }
 
   .rate-btn {
@@ -661,12 +787,14 @@ mark {
   }
 
   *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
 
 @media print {
-  .controls, .summary-row, .entry-rate, .toast {
+  .controls, .summary-row, .entry-actions, .toast {
     display: none !important;
   }
 
@@ -804,15 +932,7 @@ mark {
 }
 
 .fav-btn {
-  margin-left: auto;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
   color: #82601f;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: nowrap;
 }
 
 .fav-btn:hover {
@@ -823,7 +943,10 @@ mark {
 .fav-btn.is-favorite {
   background: #fbf4e5;
   color: #765211;
-  font-weight: 700;
+}
+
+.fav-btn.is-favorite .icon-svg svg {
+  fill: currentColor;
 }
 
 #toggle-hidden {
@@ -844,35 +967,16 @@ mark {
 }
 
 .favorite-tools {
-  margin-top: 12px;
-  padding-top: 11px;
+  margin-top: 10px;
+  padding-top: 9px;
   border-top: 1px dotted #dfdfd8;
 }
 
 .favorite-tool-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.pdf-link {
-  color: var(--accent-dark);
-  font-size: 12.5px;
-  font-weight: 680;
-  text-decoration: underline;
-  text-decoration-color: #9fb9b0;
-  text-underline-offset: 2px;
-}
-
-.pdf-link:hover {
-  color: var(--accent);
-  text-decoration-color: currentColor;
-}
-
-.pdf-missing {
-  color: #7a7261;
-  font-size: 12px;
+  gap: 2px 4px;
 }
 
 .fav-note-label {
@@ -911,7 +1015,7 @@ mark {
 
 .favorite-note-actions {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
   margin-top: 5px;
@@ -932,9 +1036,6 @@ mark {
     font-size: 17px;
   }
 
-  .fav-btn {
-    margin-left: 2px;
-  }
 }
 
 /* 固定在顶部的页签栏：不再使用占空间的站点页眉 */
@@ -986,24 +1087,14 @@ mark {
 .abstract-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 2px;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 1px;
 }
 
-.abstract-actions .text-btn {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent-dark);
-  font-size: 12px;
-  text-decoration: underline;
-  text-decoration-color: #aab8b2;
-  text-underline-offset: 2px;
-}
-
-.abstract-actions .text-btn:hover {
-  color: var(--accent);
-  text-decoration-color: currentColor;
+.abstract-actions .icon-btn {
+  width: 28px;
+  height: 28px;
 }
 
 @media (max-width: 720px) {
@@ -1975,20 +2066,7 @@ mark {
   }
 }
 
-/* DP-012: AI methods/contribution actions and the supplementary-material entry under the DOI. */
-.doi-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-}
-
-.doi-stack .supplement-link {
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
+/* AI methods/contribution actions and generated-content note. */
 .insight-note {
   color: var(--faint);
   font-size: 11.5px;

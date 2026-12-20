@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   RATE_BUTTON_LABELS,
   computeFit,
   highlightText,
+  iconSvg,
+  resolveResourceIcon,
   shortTitleOf,
 } from "../../domain";
 import { insightPoints } from "../../domain/insights";
@@ -36,9 +38,14 @@ const currentRating = computed<number | null>(() => content.ratingOf(props.paper
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
 const labels = computed(() => content.ratingsLabels || {});
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
-const supplementUrl = computed(() => props.paper.supplementaryUrl || doiUrl.value);
 const tags = computed(() => (props.paper.tags || []).slice(0, 4));
-const links = computed(() => props.paper.links || []);
+const resourceLinks = computed(() => (props.paper.links || [])
+  .filter((link) => Boolean(link?.url))
+  .map((link, index) => ({
+    key: `${link.url}-${index}`,
+    url: link.url,
+    ...resolveResourceIcon(link),
+  })));
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
 const remotePdfUrl = computed(() => props.paper.pdfUrl || props.paper.oaUrl || "");
 const fit = computed(() => {
@@ -69,24 +76,112 @@ const translating = computed(() => reading.translatingIds.has(props.paper.id));
 const generatingMethod = computed(() => reading.isGeneratingInsight(props.paper.id, "method"));
 const generatingContribution = computed(() => reading.isGeneratingInsight(props.paper.id, "contribution"));
 
+const ratingExpanded = ref(false);
+const hasRating = computed(() => currentRating.value !== null);
+const ratingCollapsed = computed(() => hasRating.value && !ratingExpanded.value);
+let lastRatePointerDownAt = 0;
+
+watch(currentRating, () => {
+  ratingExpanded.value = false;
+});
+
 function ratingAriaLabel(level: number): string {
   return `将《${shortTitleOf(props.paper)}》的兴趣评为 ${level} 档：${labels.value[String(level)] || ""}`;
 }
 
 function ratingTitle(level: number): string {
-  return `${level} 档 · ${labels.value[String(level)] || ""}${currentRating.value === level ? "（再次点击取消）" : ""}`;
+  const base = `${level} 档 · ${labels.value[String(level)] || ""}`;
+  if (currentRating.value !== level) return base;
+  if (ratingCollapsed.value) {
+    return `${base}（点击展开并重选；再次点击取消）`;
+  }
+  return `${base}（再次点击取消）`;
+}
+
+function onRatePointerEnter(event: PointerEvent): void {
+  if (event.pointerType === "mouse" && hasRating.value) {
+    ratingExpanded.value = true;
+  }
+}
+
+function onRatePointerLeave(event: PointerEvent): void {
+  if (event.pointerType !== "mouse") return;
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement
+    && active.matches(":focus-visible")
+    && (event.currentTarget as HTMLElement).contains(active)
+  ) {
+    return;
+  }
+  ratingExpanded.value = false;
+}
+
+function onRatePointerDown(): void {
+  lastRatePointerDownAt = Date.now();
+}
+
+function onRateFocusIn(event: FocusEvent): void {
+  const target = event.target;
+  if (!hasRating.value || !(target instanceof HTMLElement)) return;
+  if (Date.now() - lastRatePointerDownAt < 500) return;
+  if (target.matches(":focus-visible")) {
+    ratingExpanded.value = true;
+  }
+}
+
+function onRateFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget;
+  if (!(next instanceof Node) || !(event.currentTarget as HTMLElement).contains(next)) {
+    ratingExpanded.value = false;
+  }
+}
+
+function onRateKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !hasRating.value) return;
+  ratingExpanded.value = false;
+  const selected = (event.currentTarget as HTMLElement)
+    .querySelector<HTMLElement>(".rate-btn[aria-pressed='true']");
+  selected?.focus();
+}
+
+async function onRateClick(level: number): Promise<void> {
+  if (preferences.saving) return;
+  if (currentRating.value !== null && !ratingExpanded.value && currentRating.value === level) {
+    // Touch has no hover: first tap expands the collapsed rating for reselection.
+    ratingExpanded.value = true;
+    return;
+  }
+  await preferences.submitRating(props.paper.id, level);
+  ratingExpanded.value = false;
 }
 </script>
 
 <template>
   <article class="paper-entry" :data-paper-id="paper.id">
-    <div class="entry-meta">
-      <span class="entry-journal" v-html="highlightText(paper.journal, tokens)"></span>
-      <span class="entry-sep" aria-hidden="true">·</span>
-      <span>在线发表 {{ paper.published }}</span>
+    <div class="entry-head">
+      <div class="entry-meta">
+        <span class="entry-journal" v-html="highlightText(paper.journal, tokens)"></span>
+        <span class="entry-sep" aria-hidden="true">·</span>
+        <span>在线发表 {{ paper.published }}</span>
+      </div>
+      <div v-if="tags.length" class="entry-tags" role="list" aria-label="主题标签">
+        <template v-for="(tag, index) in tags" :key="index">
+          <span v-if="index" class="entry-tag-sep" aria-hidden="true">·</span>
+          <span role="listitem" v-html="highlightText(tag, tokens)"></span>
+        </template>
+      </div>
     </div>
     <h2 class="entry-title">
-      <a :href="doiUrl" target="_blank" rel="noopener noreferrer" v-html="highlightText(paper.title, tokens)"></a>
+      <a
+        :href="doiUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="`在 DOI 打开：${paper.doi}`"
+      >
+        <span v-html="highlightText(paper.title, tokens)"></span>
+        <span class="title-external-icon icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
+      </a>
     </h2>
     <p v-if="fit" class="entry-fit" :class="`is-${fit.tone}`">
       <span class="fit-score">偏好匹配 {{ fit.match }}%</span>
@@ -115,25 +210,45 @@ function ratingTitle(level: number): string {
           v-html="highlightText(shownAbstract, tokens)"
         ></span>
         <span v-else class="entry-placeholder">暂无公开摘要，可查看下方方法与贡献</span>
-        <div class="abstract-actions">
+        <div v-if="longAbstract || (abstractText && translationEnabled)" class="abstract-actions">
           <button
             v-if="longAbstract"
             type="button"
-            class="text-btn"
+            class="icon-btn"
             data-action="toggle-abstract"
             :data-paper-id="paper.id"
+            :title="expanded ? '收起摘要' : '显示全部摘要'"
+            :aria-label="expanded ? '收起摘要' : '显示全部摘要'"
             :aria-expanded="expanded ? 'true' : 'false'"
             @click="reading.toggleAbstract(paper.id)"
-          >{{ expanded ? "收起" : "显示全部" }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-expanded': expanded }"
+              aria-hidden="true"
+              v-html="iconSvg('chevron-down')"
+            ></span>
+          </button>
           <button
             v-if="abstractText && translationEnabled"
             type="button"
-            class="text-btn"
+            class="icon-btn"
+            :class="{ 'is-active': showChinese }"
             data-action="toggle-language"
             :data-paper-id="paper.id"
             :disabled="translating"
+            :title="translating ? '正在翻译摘要…' : (showChinese ? '显示英文原文' : '显示中文译文')"
+            :aria-label="translating ? '正在翻译摘要…' : (showChinese ? '显示英文原文' : '显示中文译文')"
+            :aria-pressed="showChinese ? 'true' : 'false'"
             @click="reading.translateAbstract(paper.id)"
-          >{{ translating ? "翻译中…" : (showChinese ? "英文原文" : "中文") }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-spinning': translating }"
+              aria-hidden="true"
+              v-html="iconSvg(translating ? 'loader-circle' : 'languages')"
+            ></span>
+          </button>
         </div>
       </div>
     </div>
@@ -153,23 +268,41 @@ function ratingTitle(level: number): string {
           <button
             v-if="reading.isLong(methodText)"
             type="button"
-            class="text-btn"
+            class="icon-btn"
             data-action="toggle-field"
             data-field="method"
             :data-paper-id="paper.id"
+            :title="reading.isExpanded(paper.id, 'method') ? '收起方法要点' : '显示全部方法要点'"
+            :aria-label="reading.isExpanded(paper.id, 'method') ? '收起方法要点' : '显示全部方法要点'"
             :aria-expanded="reading.isExpanded(paper.id, 'method') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'method')"
-          >{{ reading.isExpanded(paper.id, "method") ? "收起" : "显示全部" }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-expanded': reading.isExpanded(paper.id, 'method') }"
+              aria-hidden="true"
+              v-html="iconSvg('chevron-down')"
+            ></span>
+          </button>
           <button
             v-if="!methodText"
             type="button"
-            class="text-btn"
+            class="icon-btn"
             data-action="generate-insight"
             data-field="method"
             :data-paper-id="paper.id"
             :disabled="generatingMethod"
+            :title="generatingMethod ? '正在生成方法解读…' : 'AI 生成方法解读'"
+            :aria-label="generatingMethod ? '正在生成方法解读…' : 'AI 生成方法解读'"
             @click="reading.generateInsight(paper.id, 'method')"
-          >{{ generatingMethod ? "生成中…" : "AI 生成方法解读" }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-spinning': generatingMethod }"
+              aria-hidden="true"
+              v-html="iconSvg(generatingMethod ? 'loader-circle' : 'sparkles')"
+            ></span>
+          </button>
           <span
             v-if="paper.methodGeneratedAt"
             class="insight-note"
@@ -194,23 +327,41 @@ function ratingTitle(level: number): string {
           <button
             v-if="reading.isLong(contributionText)"
             type="button"
-            class="text-btn"
+            class="icon-btn"
             data-action="toggle-field"
             data-field="contribution"
             :data-paper-id="paper.id"
+            :title="reading.isExpanded(paper.id, 'contribution') ? '收起贡献要点' : '显示全部贡献要点'"
+            :aria-label="reading.isExpanded(paper.id, 'contribution') ? '收起贡献要点' : '显示全部贡献要点'"
             :aria-expanded="reading.isExpanded(paper.id, 'contribution') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'contribution')"
-          >{{ reading.isExpanded(paper.id, "contribution") ? "收起" : "显示全部" }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-expanded': reading.isExpanded(paper.id, 'contribution') }"
+              aria-hidden="true"
+              v-html="iconSvg('chevron-down')"
+            ></span>
+          </button>
           <button
             v-if="!contributionText"
             type="button"
-            class="text-btn"
+            class="icon-btn"
             data-action="generate-insight"
             data-field="contribution"
             :data-paper-id="paper.id"
             :disabled="generatingContribution"
+            :title="generatingContribution ? '正在生成贡献解读…' : 'AI 生成贡献解读'"
+            :aria-label="generatingContribution ? '正在生成贡献解读…' : 'AI 生成贡献解读'"
             @click="reading.generateInsight(paper.id, 'contribution')"
-          >{{ generatingContribution ? "生成中…" : "AI 生成贡献解读" }}</button>
+          >
+            <span
+              class="icon-svg"
+              :class="{ 'is-spinning': generatingContribution }"
+              aria-hidden="true"
+              v-html="iconSvg(generatingContribution ? 'loader-circle' : 'sparkles')"
+            ></span>
+          </button>
           <span
             v-if="paper.contributionGeneratedAt"
             class="insight-note"
@@ -220,65 +371,102 @@ function ratingTitle(level: number): string {
       </div>
     </div>
 
-    <div class="entry-foot">
-      <div class="entry-resources">
-        <template v-for="(link, index) in links" :key="index">
-          <a :href="link.url" target="_blank" rel="noopener noreferrer" v-html="highlightText(link.label, tokens)"></a>
-        </template>
+    <div class="entry-actions">
+      <div
+        class="entry-rate"
+        :class="{ 'is-collapsed': ratingCollapsed }"
+        role="group"
+        :aria-label="`对《${shortTitleOf(paper)}》的兴趣程度`"
+        @pointerdown="onRatePointerDown"
+        @pointerenter="onRatePointerEnter"
+        @pointerleave="onRatePointerLeave"
+        @focusin="onRateFocusIn"
+        @focusout="onRateFocusOut"
+        @keydown="onRateKeydown"
+      >
+        <div class="rate-options">
+          <button
+            v-for="level in [1, 2, 3, 4, 5]"
+            :key="level"
+            type="button"
+            class="rate-btn"
+            :class="[`rate-${level}`, { 'is-hidden-option': ratingCollapsed && currentRating !== level }]"
+            :data-paper-id="paper.id"
+            :data-rating="level"
+            :tabindex="ratingCollapsed && currentRating !== level ? -1 : 0"
+            :aria-hidden="ratingCollapsed && currentRating !== level ? 'true' : undefined"
+            :aria-pressed="currentRating === level ? 'true' : 'false'"
+            :aria-expanded="currentRating === level ? (ratingCollapsed ? 'false' : 'true') : undefined"
+            :aria-label="ratingAriaLabel(level)"
+            :title="ratingTitle(level)"
+            @click="onRateClick(level)"
+          >{{ RATE_BUTTON_LABELS[level] }}</button>
+        </div>
+      </div>
+
+      <div class="entry-tools" role="group" aria-label="论文资源与操作">
         <button
           v-if="localPdf"
           type="button"
-          class="text-btn"
+          class="icon-btn"
           data-action="open-local-pdf"
           :data-paper-id="paper.id"
+          title="打开本地 PDF"
+          aria-label="打开本地 PDF"
           @click="pdf.open(paper.id)"
-        >打开 PDF</button>
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-check')"></span>
+        </button>
         <a
           v-else-if="remotePdfUrl"
-          class="pdf-link"
+          class="icon-btn"
+          data-action="open-remote-pdf"
           :href="remotePdfUrl"
           target="_blank"
           rel="noopener noreferrer"
-        >开放获取 PDF ↗</a>
-        <div class="doi-stack">
-          <span class="doi-link">DOI：<a :href="doiUrl" target="_blank" rel="noopener noreferrer" v-html="highlightText(paper.doi, tokens)"></a></span>
-          <a
-            class="supplement-link"
-            :href="supplementUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            :title="paper.supplementaryUrl ? '打开论文补充材料' : '前往出版商页面查找补充材料'"
-          >补充材料 ↗</a>
-        </div>
+          title="开放获取 PDF（新窗口）"
+          aria-label="开放获取 PDF（新窗口）"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-text')"></span>
+        </a>
+        <a
+          v-for="link in resourceLinks"
+          :key="link.key"
+          class="icon-btn"
+          :href="link.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          :title="link.tooltip"
+          :aria-label="link.tooltip"
+        >
+          <span v-if="link.icon" class="icon-svg" aria-hidden="true" v-html="iconSvg(link.icon)"></span>
+          <span v-else class="icon-badge" aria-hidden="true">{{ link.badge }}</span>
+        </a>
+        <a
+          v-if="paper.supplementaryUrl"
+          class="icon-btn"
+          data-action="open-supplement"
+          :href="paper.supplementaryUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="补充材料"
+          aria-label="补充材料"
+        >
+          <span class="icon-badge" aria-hidden="true">附</span>
+        </a>
+        <button
+          type="button"
+          class="icon-btn fav-btn"
+          :class="{ 'is-favorite': favorite }"
+          :data-favorite-id="paper.id"
+          :aria-pressed="favorite ? 'true' : 'false'"
+          :title="favorite ? '取消收藏' : '收藏'"
+          :aria-label="favorite ? '取消收藏' : '收藏'"
+          @click="favorites.toggleFavorite(paper.id, !favorite)"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('star')"></span>
+        </button>
       </div>
-      <div v-if="tags.length" class="entry-tags">
-        主题：<span v-html="tags.map((tag) => highlightText(tag, tokens)).join('、')"></span>
-      </div>
-    </div>
-
-    <div class="entry-rate" role="group" :aria-label="`对《${shortTitleOf(paper)}》的兴趣程度`">
-      <button
-        v-for="level in [1, 2, 3, 4, 5]"
-        :key="level"
-        type="button"
-        class="rate-btn"
-        :class="`rate-${level}`"
-        :data-paper-id="paper.id"
-        :data-rating="level"
-        :aria-pressed="currentRating === level ? 'true' : 'false'"
-        :aria-label="ratingAriaLabel(level)"
-        :title="ratingTitle(level)"
-        @click="preferences.submitRating(paper.id, level)"
-      >{{ RATE_BUTTON_LABELS[level] }}</button>
-      <button
-        type="button"
-        class="fav-btn"
-        :class="{ 'is-favorite': favorite }"
-        :data-favorite-id="paper.id"
-        :aria-pressed="favorite ? 'true' : 'false'"
-        :title="favorite ? '移出收藏夹' : '收藏'"
-        @click="favorites.toggleFavorite(paper.id, !favorite)"
-      >{{ favorite ? "★ 已收藏" : "☆ 收藏" }}</button>
     </div>
 
     <FavoriteTools v-if="favoriteTools && favorite" :paper="paper" :favorite="favorite" />

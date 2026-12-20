@@ -4,18 +4,29 @@
 
 `frontend/src/components/paper/PaperCard.vue` 对所有论文（含候选/`poolOnly`）使用同一卡片结构：
 
-1. 顶部：期刊、在线发表日期、标题（链接到 DOI）。
-2. 推荐解释：`entry-fit`（偏好匹配百分比与理由）+ `.fit-dimensions` 多维标签（仅未评分且有信号时显示；逻辑见 [recommendations.md](recommendations.md)）。
-3. 正文固定顺序：**摘要 → 方法 → 贡献**，缺失字段使用一致的占位文案，不计为不同卡片布局。
-4. 长文本支持“显示全部/收起”，展开/收起不改变列表顺序。
-5. 底部：资源链接、DOI 与“补充材料 ↗”、主题标签、1–5 档兴趣按钮与收藏按钮；收藏后显示 `FavoriteTools`。
-6. `favoriteTools` 为 true 且已收藏时显示收藏工具（文件夹/笔记/解读提示词/导出等）。
+1. 顶部元信息：期刊、在线发表日期；主题标签 `tags`（最多 4 个）位于同一元信息行右侧（移动端换行），去掉“主题：”前缀并以低对比度展示。
+2. 标题：唯一的 DOI 入口（新窗口打开），悬停/键盘聚焦时显示轻微外链图标；不再显示独立 DOI 文本行、`.doi-link` 或 `.doi-stack`。
+3. 推荐解释：`entry-fit`（偏好匹配百分比与理由）+ `.fit-dimensions` 多维标签（仅未评分且有信号时显示；逻辑见 [recommendations.md](recommendations.md)）。
+4. 正文固定顺序：**摘要 → 方法 → 贡献**，缺失字段使用一致的占位文案，不计为不同卡片布局；摘要、方法要点与贡献要点保持现有完整多行展示、行数限制与“显示全部/收起”，不压缩为单行。
+5. 字段操作：展开/收起、摘要翻译、AI 生成使用 `28px` 图标按钮（`title` + `aria-label`），翻译/生成中显示旋转加载图标；图标不挤压正文宽度。
+6. 底部 `.entry-actions`：左侧评分，右侧 `.entry-tools` 图标工具（PDF、资源链接、直达补充材料、收藏；移动端自动换行）；`favoriteTools` 为 true 且已收藏时在底部显示 `FavoriteTools`（收藏夹页使用）。
+
+### 卡片图标与资源识别
+
+- `frontend/src/domain/icons.ts` 提供本地内联 SVG（无运行时外链/CDN、无新图标依赖）：通用操作图标来自 Lucide（ISC），品牌资源图标来自 Simple Icons（CC0，品牌商标归各品牌所有）。
+- 资源链接优先按 URL 域名识别，其次按原 `label`/URL 关键词识别：
+  - 品牌图标：GitHub、GitLab、Gitee、Bitbucket、Hugging Face、Kaggle、Zenodo、Figshare、OSF、Mendeley、ORCID、arXiv、PubMed（GitHub 与 GitLab 使用不同图形）。
+  - 通用类型：代码仓库未匹配品牌用 `code`，数据集用 `database`，其他外链用 `external-link`。
+  - 无对应品牌/类型图标时使用单字徽标：附件/补充材料 `附`、Dryad 等无品牌图标的数据来源 `数`、无法识别链接 `链`；tooltip 与 `aria-label` 保留原始标签或来源说明。
+- PDF 仅显示状态图标：已有本地 PDF 为本地文件图标（点击打开本地查看器），只有远程开放获取 PDF 为远程文件图标（新窗口打开），两者都没有时普通卡片不显示 PDF 图标。
+- 补充材料仅在有经核实的直达 `supplementaryUrl` 时显示 `附` 图标；不再在没有直达链接时回落到 DOI 页面重复入口（标题已经是 DOI 入口）。
+- 所有资源/工具图标均有 `title`/`aria-label`、键盘焦点样式与可见 hover/focus 状态；收藏为星形图标，空心/实心及 `aria-pressed` 表示状态。
 
 保留的交互细节：
 
-- 摘要仅按需翻译：点击“中文”才触发，按钮状态显示“翻译中…”；已有缓存直接切换，不重复调用。设置中关闭“摘要翻译”后不显示语言按钮，且即使已有 `abstractZh` 缓存也只展示英文原文。
-- 方法与贡献仅在点击各自“AI 生成方法解读”/“AI 生成贡献解读”按钮时按需生成；已有内容直接展示为要点列表。关闭“AI 总结与解读”后不渲染方法/贡献两个解读区（含 AI 生成标记、按钮与已生成解读内容）及收藏工具的“复制解读提示词”按钮；原始字段与缓存保留，重新开启后恢复显示。
-- 点击评分/收藏/打开 PDF 等操作不导致卡片重新排序或跳动。
+- 摘要仅按需翻译：点击翻译图标才触发，加载中显示旋转图标；已有缓存直接切换，不重复调用。设置中关闭“摘要翻译”后不显示翻译图标，且即使已有 `abstractZh` 缓存也只展示英文原文。
+- 方法与贡献仅在点击各自 Sparkles 图标（提示“AI 生成方法解读”/“AI 生成贡献解读”）时按需生成；已有内容直接展示为要点列表。关闭“AI 总结与解读”后不渲染方法/贡献两个解读区（含 AI 生成标记、生成图标与已生成解读内容）及收藏工具的复制提示词图标；原始字段与缓存保留，重新开启后恢复显示。
+- 点击评分/收藏/打开 PDF 等操作不导致卡片重新排序或跳动；评分折叠与悬停/聚焦动画展开重选规则见 [recommendations.md](recommendations.md)。
 - 1 档评分后卡片默认隐藏，偏好页可展开显示（隐藏数据仍保留）。
 
 ## AI 功能开关与界面裁剪
@@ -31,7 +42,7 @@
 
 ## 按需摘要翻译
 
-- 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击“中文”时触发（且仅在 `aiFeatures.translation` 开启时可用）；未配置 AI（`content.aiConfigured` 为 false，来自轻量 bootstrap/偏好/设置同步）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
+- 前端：`stores/reading.ts` 的 `translateAbstract` 只在点击摘要翻译图标时触发（且仅在 `aiFeatures.translation` 开启时可用）；未配置 AI（`content.aiConfigured` 为 false，来自轻量 bootstrap/偏好/设置同步）时提示“请先配置 API Key”，记录 `pendingTranslationPaperId` 并跳转 `/settings`；保存 provider/API Key 后恢复待翻译摘要。
 - 后端：`POST /api/translate` 接受 `paperId`、`field`（仅支持 `abstract`）：
   - 摘要源文本在采集入库或启动修复时已转为纯文本；翻译只发送清洗后的英文摘要，历史 `Paper.abstractZh` 中的残留 HTML/JATS 标签也会被幂等清除（不改变译文时间、模型等元数据）。
   - 已有 `abstractZh` 直接返回缓存（`cached: true`），不调用模型。
@@ -76,9 +87,9 @@
 
 ## 补充材料链接
 
-- DOI 下方显示「补充材料 ↗」入口（`.supplement-link`，新标签页、`noopener noreferrer`）。
-- 若论文有经核实的 `supplementaryUrl` 使用该直达地址；否则回落到 `https://doi.org/{doi}` 的出版商 DOI 页面，不拼接或伪造直达链接。
-- `PaperInsight.supplementary_url` 缓存已核实 URL，页面级论文响应序列化为 `supplementaryUrl`；新采集论文无缓存时自动使用 DOI 回落链接。
+- 仅当论文有经核实的直达 `supplementaryUrl` 时，在卡片工具图标区显示 `附` 单字徽标（新标签页、`noopener noreferrer`，`title`/`aria-label` 为“补充材料”）。
+- 不把 `https://doi.org/{doi}` 作为补充材料回落入口重复展示：无直达链接时隐藏入口，标题本身已打开 DOI/出版商页面；不拼接或伪造直达链接。
+- `PaperInsight.supplementary_url` 缓存已核实 URL，页面级论文响应序列化为 `supplementaryUrl`；无缓存时不生成回落链接。
 - 链接打开不触发列表重排或卡片跳动。
 
 ## 收藏夹、笔记与阅读工具
@@ -86,7 +97,7 @@
 - 收藏切换、文件夹/笔记保存与 Markdown 导出保持既有行为；收藏数据存于 `Favorite`（paperId、folder、note、时间戳）。收藏夹页通过 `GET /api/favorites/page` 分页获取当前页条目、评分/推荐分数/本地 PDF 状态与总数/隐藏数；顶部提供 `#favorites-page-size`（10/20/50）与 `.pagination-bar` 翻页，导出按钮点击时才请求 `GET /api/favorites/export` 获取服务端生成的 Markdown。
 - 收藏/笔记变更接口只返回 `paperId` 与受影响 `favoriteRecord`（或 `favorite` 布尔值），前端更新缓存并调整收藏计数；在收藏夹页取消收藏后只重载当前页。PDF 查找/下载只返回链接、检查时间与 `localPdf`，不附带完整状态。
 - PDF 查找（`POST /api/favorites/pdf`）按 DOI 查找开放获取链接，结果缓存到 `Paper.pdfUrl`/`oaUrl`/`pdfCheckedAt`；已有缓存不重复外查。
-- 解读提示词复制保持既有模板与行为；收藏工具组件 `FavoriteTools.vue` 保持可复用职责。
+- 收藏后展开的 `FavoriteTools.vue` 不再重复 PDF 打开/远程 PDF 文本入口：主卡片 PDF 图标负责打开本地或远程 PDF；收藏工具仅在有远程 PDF 且无本地文件时显示下载图标（`download`），在没有可用 PDF 时显示查找/重新查找图标（`search`），复制提示词为 `copy` 图标，保存笔记为 `check` 图标并保留笔记输入框与明确 `aria-label`；AI 总结关闭时复制提示词图标同样隐藏。解读提示词复制保持既有模板与行为。
 
 ## 论文池与列表展示
 
@@ -130,4 +141,4 @@
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
 - `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
-- 浏览器回归：统一卡片占位与展开、翻译/全文解读按钮与错误提示、AI 开关切换后语言按钮/方法贡献区即时隐藏与恢复、补充材料链接位置、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏/PDF 覆盖层关闭后不重排、内容签名同步、390px 无溢出。
+- 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、品牌与单字图标识别/tooltip、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。

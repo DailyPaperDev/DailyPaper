@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { iconSvg } from "../../domain";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { usePdfStore } from "../../stores/pdf";
@@ -14,6 +15,16 @@ const noteId = computed(() => `favorite-note-${props.paper.id.replace(/[^a-zA-Z0
 const loadingPdf = computed(() => favorites.pdfLoadingIds.has(props.paper.id));
 const downloadingPdf = computed(() => pdf.downloadingIds.has(props.paper.id));
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
+const showLookup = computed(() => (
+  !loadingPdf.value
+  && !downloadingPdf.value
+  && !localPdf.value
+  && !props.paper.pdfUrl
+  && !props.paper.oaUrl
+));
+const lookupTitle = computed(() => (
+  props.paper.pdfCheckedAt ? "未找到开放获取 PDF，点击重新查找" : "查找开放获取 PDF"
+));
 
 watch(() => props.favorite.note, (note) => {
   if ((note || "") !== noteDraft.value) noteDraft.value = note || "";
@@ -22,51 +33,55 @@ watch(() => props.favorite.note, (note) => {
 
 <template>
   <div class="favorite-tools">
-    <div class="favorite-tool-row">
+    <div v-if="loadingPdf || downloadingPdf || (!localPdf && paper.pdfUrl) || showLookup || content.aiFeatures.insights" class="favorite-tool-row">
       <button
         v-if="loadingPdf || downloadingPdf"
         type="button"
-        class="text-btn"
-        data-action="lookup-pdf"
+        class="icon-btn"
+        :data-action="downloadingPdf ? 'download-local-pdf' : 'lookup-pdf'"
         :data-paper-id="paper.id"
         disabled
-      >{{ downloadingPdf ? "下载中…" : "查找中…" }}</button>
+        :title="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
+        :aria-label="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
+      >
+        <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
+      </button>
       <button
-        v-else-if="localPdf"
+        v-else-if="!localPdf && paper.pdfUrl"
         type="button"
-        class="text-btn"
-        data-action="open-local-pdf"
+        class="icon-btn"
+        data-action="download-local-pdf"
         :data-paper-id="paper.id"
-        @click="pdf.open(paper.id)"
-      >打开本地 PDF</button>
-      <template v-else-if="paper.pdfUrl">
-        <a class="pdf-link" :href="paper.pdfUrl" target="_blank" rel="noopener noreferrer">开放获取 PDF ↗</a>
-        <button
-          type="button"
-          class="text-btn"
-          data-action="download-local-pdf"
-          :data-paper-id="paper.id"
-          @click="pdf.download(paper.id)"
-        >下载到本地</button>
-      </template>
-      <a v-else-if="paper.oaUrl" class="pdf-link" :href="paper.oaUrl" target="_blank" rel="noopener noreferrer">开放获取全文 ↗</a>
-      <span v-else-if="paper.pdfCheckedAt" class="pdf-missing">未找到开放获取 PDF</span>
+        title="下载 PDF 到本地"
+        aria-label="下载 PDF 到本地"
+        @click="pdf.download(paper.id)"
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
+      </button>
       <button
-        v-else
+        v-else-if="showLookup"
         type="button"
-        class="text-btn"
+        class="icon-btn"
         data-action="lookup-pdf"
         :data-paper-id="paper.id"
+        :title="lookupTitle"
+        :aria-label="lookupTitle"
         @click="favorites.lookupFavoritePdf(paper.id)"
-      >查找开放获取 PDF</button>
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('search')"></span>
+      </button>
       <button
         v-if="content.aiFeatures.insights"
         type="button"
-        class="text-btn"
+        class="icon-btn"
         data-action="copy-ai-prompt"
         :data-paper-id="paper.id"
+        title="复制解读提示词"
+        aria-label="复制解读提示词"
         @click="favorites.copyAiPrompt(paper.id)"
-      >复制解读提示词</button>
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('copy')"></span>
+      </button>
     </div>
     <label class="fav-note-label" :for="noteId">笔记</label>
     <textarea
@@ -80,11 +95,15 @@ watch(() => props.favorite.note, (note) => {
     <div class="favorite-note-actions">
       <button
         type="button"
-        class="text-btn"
+        class="icon-btn"
         data-action="save-note"
         :data-paper-id="paper.id"
+        title="保存笔记"
+        aria-label="保存笔记"
         @click="favorites.saveFavoriteNote(paper.id, noteDraft)"
-      >保存笔记</button>
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('check')"></span>
+      </button>
     </div>
   </div>
 </template>

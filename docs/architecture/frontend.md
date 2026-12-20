@@ -10,7 +10,7 @@
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
 | `src/services/` | `fetch` 与后端 API 操作函数 |
-| `src/domain/` | 类型化纯逻辑：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具（列表顺序/筛选由服务端页面接口权威计算） |
+| `src/domain/` | 类型化纯逻辑：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、内联图标与资源识别（`icons.ts`：Lucide 通用图标 ISC + Simple Icons 品牌图标 CC0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
 | `src/composables/` | 可复用组合式函数：文档标题同步与 `usePagedRequest` 服务端分页共享逻辑 |
@@ -66,7 +66,7 @@
 - 保持浅色、内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言。
 - 不要引入新的设计系统、Tailwind、组件库或全局样式框架。
 - `frontend/src/styles.css` 是样式的唯一来源；不要重写颜色、字体、间距、边框、圆角、阴影、响应式断点或布局结构。
-- 保留现有模板类名、ID、`data-*` 属性和用户可见文案，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`。自动化检查和其他页面可能依赖它们。
+- 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`；工具型按钮可使用图标 + `title`/`aria-label` 呈现（见 DP-022）。自动化检查和其他页面可能依赖它们。
 - 改 UI 相关代码后，必须用真实浏览器核对桌面宽度（约 1280px）与约 390px 移动宽度，确认视觉和交互没有回归；不能只凭 `vite build` 判断 UI 正常。
 
 ## 功能行为与不变量
