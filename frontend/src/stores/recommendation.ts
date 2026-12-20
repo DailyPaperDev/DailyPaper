@@ -71,12 +71,9 @@ export const useRecommendationStore = defineStore("recommendation", () => {
   });
   const { page, total, totalPages, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;
 
-  async function ensureDailyRecommendation(): Promise<boolean> {
+  async function ensureCurrentRecord(): Promise<boolean> {
     if (dailyLoading.value || ensureInFlight) return false;
-    const fetched = await load();
-    if (!fetched) return false;
-    if (record.value && Array.isArray(record.value.recommendedIds)) return false;
-    if (!record.value || !record.value.date) return false;
+    if (!record.value || Array.isArray(record.value.recommendedIds) || !record.value.date) return false;
     ensureInFlight = true;
     dailyLoading.value = true;
     try {
@@ -93,6 +90,21 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     }
   }
 
+  async function ensureDailyRecommendation(): Promise<boolean> {
+    if (dailyLoading.value || ensureInFlight) return false;
+    const fetched = await load();
+    if (!fetched) return false;
+    return ensureCurrentRecord();
+  }
+
+  async function applyRouteState(date: string | null, pageNumber: number): Promise<void> {
+    dailyDate.value = date && date.trim() ? date.trim() : null;
+    page.value = Math.max(1, pageNumber || 1);
+    const fetched = await load();
+    if (!fetched) return;
+    await ensureCurrentRecord();
+  }
+
   async function reload(): Promise<void> {
     if (!loaded.value) return;
     await load();
@@ -103,7 +115,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     resetPage();
     await load();
     if (record.value && record.value.recommendedIds === null) {
-      await ensureDailyRecommendation();
+      await ensureCurrentRecord();
     }
     window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -129,6 +141,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     hasPrev,
     hasNext,
     ensureDailyRecommendation,
+    applyRouteState,
     setDailyDate,
     setPage,
     setPageSize,

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { parseQuery } from "../domain";
+import type { PoolRouteState } from "../domain/urlState";
 import { usePagedRequest } from "../composables/usePagedRequest";
 import { fetchPoolPageApi } from "../services/pool";
 import type { Paper, PoolDateOption, PoolPageResponse, PoolSort } from "../types/api";
@@ -69,10 +70,18 @@ export const usePoolStore = defineStore("pool", () => {
     void load();
   }
 
-  function setRouteFilters(nextDate: string | null, nextKeyword: string): void {
-    date.value = nextDate && nextDate.trim() ? nextDate : null;
-    keyword.value = nextKeyword.trim();
-    resetPage();
+  function applyRouteState(next: PoolRouteState): void {
+    if (queryTimer) {
+      window.clearTimeout(queryTimer);
+      queryTimer = undefined;
+    }
+    date.value = next.date;
+    query.value = next.query;
+    keyword.value = next.keyword;
+    journal.value = next.journal;
+    sort.value = next.sort;
+    tokens.value = parseQuery(next.query);
+    page.value = Math.max(1, next.page);
     void load();
   }
 
@@ -145,7 +154,7 @@ export const usePoolStore = defineStore("pool", () => {
     hasNext,
     setDate,
     setKeyword,
-    setRouteFilters,
+    applyRouteState,
     setQuery,
     setJournal,
     setSort,

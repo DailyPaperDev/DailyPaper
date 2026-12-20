@@ -20,6 +20,7 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Compact resource icons distinguish brands and data sources (GitHub, GitLab, Gitee, Hugging Face, Kaggle, Zenodo, Figshare, OSF, Mendeley, ORCID, arXiv, PubMed, etc.) without runtime icon/CDN requests. Hover/focus shows a full-title tooltip above the icon (never covered by the pointer) and highlights the icon itself in its type color; PDF uses a dedicated PDF icon with red highlight; Zenodo and Kaggle use clear symbol marks; repeated links of the same kind collapse into one icon with a count badge and a clickable link panel above it.
 - A circular back-to-top button with an upward arrow appears at the bottom-right when scrolled to the bottom of a long page and smoothly returns to the top.
 - Paginated paper lists on 每日推荐, 论文池 and 收藏夹, with a top-of-list 每页篇数 selector (10/20/50, persisted locally) and previous/next page controls.
+- URL-synced page and operation state: recommendation/favorites/pool filters, sorting, pagination and pool dates; global hidden-card, expanded card fields, Chinese abstract view, onboarding step/replay, settings panels/provider editing and PDF page/zoom/fit/notes/annotation selection live in the query string. Refresh, direct links and browser back/forward restore the same view; closing a viewer/onboarding/settings panel cleans its parameters while preserving unrelated state. Invalid or oversized query values are ignored/canonicalized, and sensitive drafts (API keys, notes, path input, preference text) are never written to the URL. See [frontend.md](docs/architecture/frontend.md#url-状态同步).
 - Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
 - Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
 - Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
@@ -146,8 +147,8 @@ frontend/src/
   components/           Shared paper, layout and paper-pool controls
   stores/               Pinia application and feature state
   services/             API clients
-  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry)
-  composables/          Document title and shared server-pagination helpers
+  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry, URL state parsing)
+  composables/          Document title, shared server-pagination, URL query writers and global URL state sync
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)

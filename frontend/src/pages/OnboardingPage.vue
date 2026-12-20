@@ -27,7 +27,6 @@ const providerForm = ref({
   apiKey: "",
 });
 const providerEditingId = ref<string | null>(null);
-const started = ref(false);
 
 const steps = ["数据目录", "选择期刊", "AI 翻译", "开始采集"];
 const step = computed(() => onboarding.step);
@@ -44,13 +43,13 @@ const stepSubtitle = computed(() => {
   if (step.value === 3) return providerConfigured.value ? "已配置，可修改或直接继续" : "可选，用于摘要中文翻译";
   return `${selectedCount.value} 个期刊 · AI ${aiReady.value ? "已配置" : "未配置"}`;
 });
-const collectionStarted = computed(() => started.value);
+const collectionStarted = computed(() => onboarding.collectionStarted);
 const collectionFailed = computed(() => (
-  started.value && !collector.running
+  collectionStarted.value && !collector.running
   && (Boolean(collector.status?.lastError) || collector.failedSources.length > 0)
 ));
 const collectionDone = computed(() => (
-  started.value && !collector.running
+  collectionStarted.value && !collector.running
   && !collector.status?.lastError
   && !collector.failedSources.length
   && Boolean(collector.status?.lastReport)
@@ -162,7 +161,7 @@ async function skipOnboarding(): Promise<void> {
 
 async function startCollection(): Promise<void> {
   if (collector.running) return;
-  started.value = true;
+  onboarding.setCollectionStarted(true);
   onboarding.lastError = "";
   await collector.trigger(true);
 }

@@ -1,16 +1,12 @@
 <script setup lang="ts">
-import { useRouter } from "vue-router";
 import { usePoolStore } from "../../stores/pool";
 import type { PoolSort } from "../../types/api";
 
 const pool = usePoolStore();
-const router = useRouter();
 
 function onRunChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
-  const query = pool.keyword ? { keyword: pool.keyword } : {};
   pool.setDate(value || null);
-  void router.replace({ name: "daily", params: value ? { date: value } : {}, query });
 }
 
 function onQueryInput(event: Event): void {
@@ -26,9 +22,7 @@ function onSortChange(event: Event): void {
 }
 
 function onClearKeyword(): void {
-  const params = pool.date ? { date: pool.date } : {};
   pool.setKeyword("");
-  void router.replace({ name: "daily", params, query: {} });
 }
 </script>
 

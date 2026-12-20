@@ -10,10 +10,10 @@
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
 | `src/services/` | `fetch` 与后端 API 操作函数（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`pdf.ts` 含标注列表/创建/更新/删除） |
-| `src/domain/` | 类型化纯逻辑与 DOM 辅助：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
+| `src/domain/` | 类型化纯逻辑与 DOM 辅助：URL 状态纯解析/校验（`urlState.ts`：安全 ID/日期/枚举/页码/缩放/长度与 token 上限）、推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
-| `src/composables/` | 可复用组合式函数：文档标题同步与 `usePagedRequest` 服务端分页共享逻辑 |
+| `src/composables/` | 可复用组合式函数：文档标题同步、`usePagedRequest` 服务端分页共享逻辑、`useUrlQuery`（查询参数不可变补丁、当前路由目标、串行 `router.replace` 队列与 `useRouteWriter`）与 `useUrlStateSync`（跨页面隐藏/卡片展开与译文/PDF/首次引导 URL 同步） |
 
 当前 `components/` 只保留六个组件，不要扩成大量微组件：
 
@@ -41,10 +41,27 @@
 - 回到顶部由 `App.vue` 直接渲染 `.back-to-top`（不新增组件）：仅在页面滚动超过 120px 且距底部 160px 内显示；固定右下角圆形向上箭头，点击平滑回到顶部（`prefers-reduced-motion` 时直接跳转）并隐藏；PDF 覆盖层打开或打印时隐藏，随滚动/尺寸/路由变化通过 `requestAnimationFrame` 节流更新。
 - AI 功能开关的前端裁剪只由 `content.aiFeatures` 控制：`PaperCard` 在 `translation` 关闭时隐藏语言切换按钮且不展示缓存译文；`insights` 关闭时不渲染方法/贡献解读区、AI 生成标记与 `FavoriteTools` 的复制提示词按钮；`recommendation` 关闭时偏好页隐藏 AI 开关与 AI 解析结果，保存按本地关键词/描述模式提交。设置页 `stores/settings.ts` 的 `setFeature` 调用 `/api/ai/features`，修改推荐开关时刷新已加载的推荐/归档/收藏/偏好页。
 - 每个页面 store 只通过 `services/pool.ts`、`services/recommendation.ts`、`services/favorites.ts`、`services/preferences.ts` 请求本页数据与变更：推荐页 `stores/recommendation.ts`、论文池页 `stores/pool.ts`（页面 `PaperPoolPage.vue`）、收藏页 `stores/favorites.ts`、偏好页 `stores/preferences.ts`。评分/收藏/笔记/归档等变更使用瘦身响应更新缓存，不把返回结果当完整应用状态。
-- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`keyword`、`journal`、`sort` 由服务端执行并以响应回写归一化状态（`keyword` 返回服务端规范展示名），响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。`stores/pool.ts` 持有 `keyword` 状态与 `setRouteFilters`/`setKeyword`，`PaperPoolPage.vue` 将 `route.query.keyword` 与日期路由参数一起同步，`PoolControls.vue` 显示 `#keyword-filter` 聚合条并清除关键词（保留日期），日期切换保留当前关键词查询。
-- `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
+- 服务端分页参数统一为 `page`/`pageSize`（推荐页与收藏页另带 `showHidden`）；`usePagedRequest` 统一维护 `page`/`total`/`totalPages`/`loading`/`loaded`、请求序号竞态保护、越界页码收敛与 `setPage`/`setPageSize`，论文池、推荐与收藏 store 复用。论文池 `GET /api/pool` 的 `date`、`q`、`keyword`、`journal`、`sort` 由服务端执行并以响应回写归一化状态（`keyword` 返回服务端规范展示名），响应包含 `dateOptions`、`journalOptions`、`baseTotal`、`poolTotal`、`runLine` 与总数/总页数；已移除旧 `scope`、`eligibleTotal`、`hiddenScope`、`availability`、`runs`/`journals` 兼容字段。论文池不做 1 档隐藏，不传递 `showHidden`；旧 `/api/archive` 路由已删除。`stores/pool.ts` 持有 `keyword` 状态与 `applyRouteState`/`setKeyword`；`PaperPoolPage.vue` 在挂载与路由变化时解析日期路径与查询参数并调用 `applyRouteState`，`PoolControls.vue` 只更新 store 状态而不直接导航（URL 由页面统一写入 `domain/urlState.ts` 的规范化规则，详见下文 URL 状态同步）。
+- `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，`DEFAULT_PAGE_SIZE`，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页；非默认 `pageSize` 同时由页面写入 URL（默认 10 不出现在 URL）。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
 - `stores/theme.ts` 维护全局主题：`preference`（`system`/`light`/`dark`，存 `localStorage.dailypaper.theme`，旧 `dailypaper.pdfTheme` 自动迁移并移除；无存储时为 `system`）监听 `prefers-color-scheme` 并解析 `resolved`（`light`/`dark`），`watch` 把结果写入 `document.documentElement.dataset.theme` 并更新 `meta[name="theme-color"]`。`App.vue` 启动时初始化（首次引导页同样生效）；`AppTabs.vue` 右侧 `#theme-toggle` 与 `PdfViewer` 的 `#pdf-theme-toggle` 共用 `toggle()`（太阳/月亮图标，只提供 `data-tooltip` 与 `aria-label`）；`index.html` 在挂载前同步应用已存/系统主题避免浅色闪烁，`html` 与 `:root[data-theme="dark"]` 同步 `color-scheme`。
+
+## URL 状态同步
+
+页面与主要操作视图以 URL 为可刷新/可分享的恢复来源；`domain/urlState.ts` 提供纯解析/校验函数，`composables/useUrlQuery.ts` 提供 `applyQueryPatch`、`currentRouteTarget`、串行 `queueRouteReplace` 与 `useRouteWriter`，`composables/useUrlStateSync.ts` 由 `App.vue` 在启动时挂载一次管理跨页面状态。所有路由写入使用 `router.replace` 且保留无关 query/hash；写入队列串行读取最新路由，相同 `fullPath` 跳过，避免页面 watcher 与自身写入互相回退。页面写入前检查当前路由名，避免切页后误导航；解析失败/重复/越界/超长值会被忽略或重写为规范化值。
+
+| 作用域 | URL 参数 | 行为 |
+| --- | --- | --- |
+| `/recommend` | `date=YYYY-MM-DD`、`page`（>1）、`pageSize`（非默认） | 推荐页日期（只接受合法日历日期，无效回落到当前日期）、页码与每页条数；切换日期回第 1 页并移除 `page`；分页数据由 `/api/recommendations` 加载 |
+| `/favorites` | `page`（>1）、`pageSize`（非默认） | 收藏夹分页与每页条数；越界页码收敛后清理 |
+| `/daily/:date?` | 路径日期（无日期为全池）；`q`、`keyword`、`journal`（非 `all`）、`sort`（非 `published`）、`page`（>1）、`pageSize`（非默认） | 论文池完备状态：搜索、关键词聚合、期刊、排序与分页；日期切换写路径并保留查询；`keyword` 清除保留日期；无效枚举/页码/条数/空值规范化移除；`q` 搜索防抖仅触发一次请求，不因 URL 写回丢失输入 |
+| 全局（推荐/收藏/偏好/卡片） | `hidden=1`；`open=<paperId>.abstract\|method\|contribution,...`；`zh=<paperId>,...` | `hidden=1` 同步 `ui.showHidden` 并跨页保持；`open`/`zh` 仅在卡片路由（`recommend`/`favorites`/`daily`）生效，按排序去重规范序列化，离开卡片路由自动清理；刷新后恢复展开字段与中文译文视图（译文仍需 AI 翻译功能开启且存在 `abstractZh`） |
+| 全局 PDF 覆盖层 | `pdf=<paperId>`、`pdfPage`（1 基）、`pdfZoom`（25–800 百分比）、`pdfFit=1`、`pdfNotes=0\|1`、`pdfAnnotation=<id>` | `pdf` 控制查看器打开（不新增路由）；`PdfViewer` 在文档 ready 后一次性恢复页码/适合宽度或缩放/侧栏/选中标注；查看器关闭或 `Escape` 清理全部 `pdf*` 参数但保留底层列表状态（如 `q`）；无效 `pdf` 参数被清理 |
+| 首次引导（应用级） | `onboarding=1..4`、`collect=1`（仅步骤 4 且已开始采集） | 刷新恢复步骤与重放/采集态；完成、跳过或返回无 `onboarding` 的历史记录时覆盖层关闭并清理 `onboarding`/`collect`；无效值规范化移除 |
+| `/settings` | `journals=1`、`schedule=1`、`paths=1`、`provider=new\|<providerId>`、`advanced=1`、`tech=1` | 刷新恢复展开的期刊选择、时间编辑区、路径迁移编辑器、provider 新建/编辑表单（含高级折叠）与技术信息折叠；提交/取消/关闭后同步清理对应参数；不存在的 provider 会取消编辑并按默认流程处理 |
+
+- 安全与边界：ID 仅接受 `[A-Za-z0-9_-]{1,120}`（`open` paperId 允许 `.` 以便按最后 `.` 分隔字段，但字段必须是 `abstract`/`method`/`contribution`）；`q` 上限 500、`keyword`/`journal` 上限 200、`open`/`zh` 原文上限 8000 且最多 100 项、PDF 页码/缩放/分页均有范围校验；`pdfAnnotation` 不存在时在标注加载后从 URL 清除。
+- 不进入 URL 的内容：API Key、备注/笔记草稿、偏好关键词/描述、数据目录输入等敏感或长文本表单草稿；tooltip/资源浮层/删除确认等瞬态状态。主题 `localStorage.dailypaper.theme`、每页条数 `localStorage.dailypaper.pageSize` 与 PDF 标记色 `localStorage.dailypaper.pdfMarkColor` 仍由本地偏好持久化。
 
 ## PDF 阅读器
 
@@ -55,6 +72,7 @@
 - 右侧 `标注` 面板列出当前 PDF 的标注（页码、类型色点、引用摘要、备注 textarea 与删除图标）：点击卡片跳转并选中该标注；备注输入经 650ms 防抖与失焦保存（`PATCH`），保留用户输入中的尾随空白，保存状态以“保存中…/已保存/保存失败”轻量提示；删除经 `DELETE` 并更新列表。面板在桌面可收起，在窄屏（≤900px）作为右侧抽屉；标注加载/错误有独立状态。
 - 主题与偏好：PDF 阅读器跟随全局 `stores/theme.ts`（`#pdf-theme-toggle` 调用全局 `toggle()`，与顶部 `#theme-toggle` 同步，不再维护独立 `data-theme` 或 `dailypaper.pdfTheme`）；`styles.css` 在 `.pdf-overlay` 中提供 `--pdf-*` 与 EmbedPDF 变量，`:root[data-theme="dark"] .pdf-overlay` 覆盖深色值（工具栏、面板、卡片、输入、选区、滚动条、阴影），**PDF 纸面始终保持白底原色**；标记颜色偏好存 `dailypaper.pdfMarkColor`。阅读器颜色/尺寸全部来自 `styles.css` 的 `.pdf-*` 规则与变量，不引入新样式框架。
 - UI 基线补充：PDF 工具栏与选区工具条只使用图标按钮（`data-tooltip` + `aria-label`），不显示重复的操作文字或大段解释；空标注状态只显示“暂无标注”，备注占位为“备注…”。关键钩子保留 `#pdf-viewer`、`#pdf-close-btn`、`#pdf-page-status`、`#pdf-prev-page`/`#pdf-next-page`、`#pdf-zoom-in`/`#pdf-zoom-out`/`#pdf-zoom-level`、`#pdf-fit-width`、`#pdf-theme-toggle`、`#pdf-notes-toggle`/`#pdf-notes-panel`/`#pdf-notes-close`、`#pdf-new-window`/`#pdf-download-link`、`#pdf-selection-menu`、`.pdf-mark*`、`.pdf-note-*` 与 `#pdf-error`/`#pdf-loading`。
+- URL 视图同步：打开时 `ui.openPdfViewer(paperId)` 经全局同步写入 `pdf=<paperId>`；`PdfViewer.vue` 监听 `StageToken` 状态（`page`/`zoomLevel`/`zoomMode`/`notesOpen`/`selectedId`）并写入 `pdfPage`（1 基，仅 >1）、`pdfFit=1` 或非 100% 的 `pdfZoom`、`pdfNotes=0/1` 与 `pdfAnnotation`。文档 ready 后由 `applyPendingView()` 按 URL 一次性调用 `stage.fitWidth()`/`stage.zoomTo()`/`stage.goToPage()`；标注加载后恢复选中标注（不存在则移除 `pdfAnnotation`），窄屏未指定 `pdfNotes` 时默认关闭并写入 `pdfNotes=0`。关闭按钮或 `Escape` 清理全部 `pdf*` 参数并保留原列表查询（如 `q`），无效/越界值被忽略或规范化。
 
 ## 路由与页签
 

@@ -1,21 +1,65 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { onMounted, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import PaperCard from "../components/paper/PaperCard.vue";
+import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
+import { parseRecommendRouteState } from "../domain/urlState";
 import { useCollectorStore } from "../stores/collector";
 import { usePreferencesStore } from "../stores/preferences";
 import { useRecommendationStore } from "../stores/recommendation";
-import { PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 
+const route = useRoute();
 const router = useRouter();
+const writer = useRouteWriter();
 const ui = useUiStore();
 const collector = useCollectorStore();
 const recommendation = useRecommendationStore();
 const preferences = usePreferencesStore();
+let hydrated = false;
+
+function writeRoute(): void {
+  if (!hydrated) return;
+  void writer.write((current) => {
+    if (current.name !== "recommend") return null;
+    const query = applyQueryPatch(current.query, {
+      date: recommendation.dailyDate || recommendation.record?.date || null,
+      page: recommendation.page > 1 ? recommendation.page : null,
+      pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
+    });
+    return currentRouteTarget(current, query);
+  });
+}
+
+function syncFromRoute(force = false): void {
+  const state = parseRecommendRouteState(route.query, PAGE_SIZE_OPTIONS);
+  const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
+  if (pageSizeChanged) ui.setPageSize(state.pageSize!);
+  const same = recommendation.loaded
+    && recommendation.dailyDate === state.date
+    && recommendation.page === state.page;
+  if (force || !same || pageSizeChanged) {
+    void recommendation.applyRouteState(state.date, state.page).finally(() => {
+      hydrated = true;
+      writeRoute();
+    });
+  } else {
+    hydrated = true;
+    writeRoute();
+  }
+}
+
+watch(() => route.fullPath, () => {
+  if (writer.isWriting()) return;
+  syncFromRoute();
+});
+watch(() => [recommendation.dailyDate, recommendation.page, ui.pageSize], () => {
+  writeRoute();
+});
 
 onMounted(async () => {
   await collector.refresh(true);
-  await recommendation.ensureDailyRecommendation();
+  syncFromRoute(true);
 });
 
 async function onDateChange(event: Event): Promise<void> {

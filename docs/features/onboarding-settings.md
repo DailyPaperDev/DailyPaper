@@ -10,6 +10,7 @@
   - AI 翻译：可选启用 provider 类型/模型/API Key（名称、Base URL 等高级字段可折叠）；不配置也可继续。
   - 开始采集：触发采集并显示阶段/百分比/来源进度；完成后刷新应用数据并可进入推荐页。
 - **完成/跳过状态**：保存在本地数据库 `Meta`：`onboardingCompleted`、`onboardingCompletedAt`、`onboardingSkipped`；设置页提供“重新打开引导”入口。
+- **URL 步骤与重放**：应用级覆盖层同步 `onboarding=1..4`，步骤 4 已开始采集时同步 `collect=1`；刷新/深链恢复对应步骤与重放/采集展示（例如 `/settings?onboarding=4&collect=1`），无效步骤或非步骤 4 的 `collect` 自动清理。完成、跳过或浏览器后退到无 `onboarding` 的历史记录时关闭覆盖层并从 URL 移除 `onboarding`/`collect`。
 - 首次引导数据目录切换（`POST /api/setup/data-dir`）仅允许当前数据库为空且未配置 API Key/provider 时使用：
   - 校验绝对路径/不与当前目录相同/不嵌套/目标可初始化；拒绝环境变量覆盖。
   - 在目标目录初始化空数据库与配置并更新 `paths.json`；已有论文或读者数据时拒绝，必须使用显式迁移。
@@ -23,6 +24,7 @@
 - **AI 功能**：`#ai-feature-toggles` 提供“摘要翻译”“AI 总结与解读”“AI 推荐偏好辅助”独立开关（默认全开，切换即保存并 toast），下方保留 provider 列表与按需展开的新增/编辑表单（provider 类型、模型、API Key；名称/Base URL 等放在高级折叠区或现有紧凑表单中）；默认 provider 标记与连接测试；只显示掩码 Key 提示。
 - **本地数据**：数据目录/数据库/PDF 路径、自动下载 PDF 开关、路径迁移编辑器（默认折叠，展开后输入新绝对路径并确认迁移、展示实时迁移进度条与错误）、技术信息折叠区。
 - 设置页不长期展示开发/兼容细节，不把每个配置占成一大段；保留已有 ID/类名/交互不变量（如 `#settings-view`、provider 表单、`#paths-settings`、`#refresh-button`、`#onboarding-reopen-btn` 等）。
+- **设置页 URL 面板状态**：同步 `journals=1`（期刊选择）、`schedule=1`（采集时间编辑器）、`paths=1`（路径迁移编辑器）、`provider=new|<providerId>`（新建或编辑 provider 表单）、`advanced=1`（provider 高级折叠）、`tech=1`（技术信息折叠）。刷新/深链恢复展开状态与当前编辑 provider；取消、提交、关闭或切换后自动清理对应参数；无效 provider id 会取消编辑（无可用活动 provider 时回到新建流程）。API Key、模型/名称/URL 草稿、数据目录输入与时间草稿不写入 URL，刷新后由服务端状态重新初始化表单。
 
 ## AI provider 配置
 
@@ -63,4 +65,4 @@
 - `tests/test_schedule_and_migration.py`：设置页时间/迁移 API 校验、非法目标拒绝、实时迁移进度、运行中阻止与成功切换。
 - `tests/test_ai_providers.py`：provider 管理、默认切换、掩码与测试连接。
 - `tests/test_ai_feature_toggles.py`：AI 功能开关默认值、持久化、校验、bootstrap/偏好同步与接口门控。
-- 浏览器回归：引导居中/移动端、设置页紧凑展开与 AI 功能开关切换、时间编辑、迁移进度条、无 Console 错误与横向溢出。
+- 浏览器回归：引导居中/移动端、设置页紧凑展开与 AI 功能开关切换、时间编辑、迁移进度条、无 Console 错误与横向溢出；验证引导步骤/重放与设置面板/编辑 provider 刷新恢复、完成/跳过后 URL 清理、浏览器前进后退、敏感草稿不进入 URL，以及无效/恶意 query 被规范化（详见 [verification.md](../workflows/verification.md)）。
