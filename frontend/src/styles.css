@@ -167,6 +167,43 @@ main {
   max-width: 190px;
 }
 
+.keyword-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dotted #dfdfd8;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.keyword-filter-label {
+  color: #5e6963;
+  font-weight: 650;
+}
+
+.keyword-filter-chip {
+  padding: 1px 7px;
+  border: 1px solid #cfe2db;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.keyword-filter-count {
+  color: var(--muted);
+}
+
+.keyword-filter-clear {
+  margin-left: 2px;
+  font-size: 12px;
+}
+
 /* 摘要与偏好提示 */
 
 .summary-row {
@@ -329,15 +366,39 @@ main {
 .entry-tags {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 5px;
-  color: #7d8680;
+  align-items: center;
+  gap: 0 2px;
+  color: #69736d;
   font-size: 11.5px;
   line-height: 1.65;
 }
 
-.entry-tags span {
+.entry-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 15em;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
   color: #69736d;
+  font: inherit;
+  line-height: inherit;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.entry-tag-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-tag-btn:hover,
+.entry-tag-btn:focus-visible {
+  background: #eef3f0;
+  color: var(--accent-dark);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .entry-tags .entry-tag-sep {
@@ -517,6 +578,7 @@ main {
 }
 
 .icon-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -533,9 +595,10 @@ main {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.icon-btn:hover {
-  background: #f1f2ee;
-  color: var(--accent-dark);
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  background: var(--icon-hover-bg, #f1f2ee);
+  color: var(--icon-hover-color, var(--accent-dark));
   text-decoration: none;
 }
 
@@ -547,6 +610,144 @@ main {
 .icon-btn.is-active {
   background: var(--accent-soft);
   color: var(--accent-dark);
+}
+
+.icon-color-pdf { --icon-hover-color: #d92d20; --icon-hover-bg: #fdf0ee; }
+.icon-color-github { --icon-hover-color: #181717; --icon-hover-bg: #f0f1f2; }
+.icon-color-gitlab { --icon-hover-color: #e24329; --icon-hover-bg: #fef1ec; }
+.icon-color-gitee { --icon-hover-color: #c71d23; --icon-hover-bg: #fdf0ef; }
+.icon-color-bitbucket { --icon-hover-color: #0052cc; --icon-hover-bg: #eef4fd; }
+.icon-color-huggingface { --icon-hover-color: #c78100; --icon-hover-bg: #fff7e6; }
+.icon-color-kaggle { --icon-hover-color: #0b9ad6; --icon-hover-bg: #eef9fe; }
+.icon-color-zenodo { --icon-hover-color: #1682d4; --icon-hover-bg: #eef6fd; }
+.icon-color-figshare { --icon-hover-color: #556472; --icon-hover-bg: #f1f3f5; }
+.icon-color-osf { --icon-hover-color: #1a8ec4; --icon-hover-bg: #eef8fd; }
+.icon-color-mendeley { --icon-hover-color: #9d1620; --icon-hover-bg: #fbefef; }
+.icon-color-orcid { --icon-hover-color: #7f9f22; --icon-hover-bg: #f4f9e8; }
+.icon-color-arxiv { --icon-hover-color: #b31b1b; --icon-hover-bg: #fbefef; }
+.icon-color-pubmed { --icon-hover-color: #326599; --icon-hover-bg: #eef4fa; }
+.icon-color-dryad { --icon-hover-color: #2f6f5e; --icon-hover-bg: #eef6f3; }
+.icon-color-supplement { --icon-hover-color: #7b5ea7; --icon-hover-bg: #f5f0fb; }
+.icon-color-code { --icon-hover-color: #365a7a; --icon-hover-bg: #eef4f9; }
+.icon-color-data { --icon-hover-color: #2f6f5e; --icon-hover-bg: #eef6f3; }
+.icon-color-link { --icon-hover-color: #3f6b8f; --icon-hover-bg: #eef4f9; }
+.icon-color-action { --icon-hover-color: var(--accent-dark); --icon-hover-bg: var(--accent-soft); }
+.icon-color-language { --icon-hover-color: #0e7490; --icon-hover-bg: #ecf8fb; }
+.icon-color-insight { --icon-hover-color: #7c3aed; --icon-hover-bg: #f4f0ff; }
+.icon-color-search { --icon-hover-color: #1a7a97; --icon-hover-bg: #edf8fb; }
+.icon-color-copy { --icon-hover-color: #0e6f63; --icon-hover-bg: #eef8f6; }
+.icon-color-save { --icon-hover-color: #0f766e; --icon-hover-bg: #eaf7f4; }
+
+.resource-group {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.resource-group.is-open {
+  z-index: 45;
+}
+
+.resource-group-btn {
+  overflow: visible;
+}
+
+.resource-count-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border: 1px solid #fff;
+  border-radius: 8px;
+  background: #4b5a53;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.resource-panel {
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: min(310px, calc(100vw - 20px));
+  max-height: min(280px, 60vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #d8ddd8;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(27, 37, 32, 0.16);
+  text-align: left;
+}
+
+.resource-panel-title {
+  margin: 0 4px 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.resource-panel-link {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.45;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.resource-panel-link:hover,
+.resource-panel-link:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  text-decoration: none;
+}
+
+.resource-panel-label {
+  font-weight: 620;
+}
+
+.resource-panel-url {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.app-tooltip {
+  position: fixed;
+  z-index: 100;
+  max-width: min(250px, calc(100vw - 16px));
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: #2f3733;
+  color: #fff;
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: left;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 12px rgba(27, 37, 32, 0.22);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.app-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 .icon-svg {
@@ -580,7 +781,7 @@ main {
   height: 18px;
   border: 1px solid #d6d9d5;
   border-radius: 4px;
-  color: #69736d;
+  color: inherit;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -671,6 +872,39 @@ main {
 }
 
 /* 提示条极简，仅作保存确认 */
+
+.back-to-top {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid #cfd6d1;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--accent-dark);
+  box-shadow: 0 3px 12px rgba(27, 37, 32, 0.14);
+  transition: background-color 0.14s ease, color 0.14s ease,
+    border-color 0.14s ease, transform 0.14s ease;
+}
+
+.back-to-top:hover,
+.back-to-top:focus-visible {
+  border-color: #b8d7cd;
+  background: var(--accent-soft);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.back-to-top .icon-svg {
+  width: 18px;
+  height: 18px;
+}
 
 .toast {
   position: fixed;
@@ -793,8 +1027,17 @@ mark {
   }
 }
 
+@media (max-width: 720px) {
+  .back-to-top {
+    right: 16px;
+    bottom: 18px;
+    width: 38px;
+    height: 38px;
+  }
+}
+
 @media print {
-  .controls, .summary-row, .entry-actions, .toast {
+  .controls, .summary-row, .entry-actions, .toast, .back-to-top {
     display: none !important;
   }
 
@@ -933,16 +1176,24 @@ mark {
 
 .fav-btn {
   color: #82601f;
+  --icon-hover-color: #b45309;
+  --icon-hover-bg: #fbf4e5;
 }
 
-.fav-btn:hover {
+.fav-btn:hover,
+.fav-btn:focus-visible {
   background: #fbf4e5;
-  color: #674711;
+  color: #b45309;
 }
 
 .fav-btn.is-favorite {
   background: #fbf4e5;
   color: #765211;
+}
+
+.fav-btn.is-favorite:hover,
+.fav-btn.is-favorite:focus-visible {
+  color: #9a5b05;
 }
 
 .fav-btn.is-favorite .icon-svg svg {

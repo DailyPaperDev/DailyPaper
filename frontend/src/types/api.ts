@@ -517,11 +517,23 @@ export interface RecommendationPageResponse extends PageInfo {
   localPdfs: Record<string, LocalPdf>;
 }
 
+export interface KeywordCount {
+  name: string;
+  normalized: string;
+  count: number;
+}
+
+export interface KeywordsResponse {
+  ok: boolean;
+  keywords: KeywordCount[];
+}
+
 export interface PoolPageResponse extends PageInfo {
   ok: boolean;
   date: string | null;
   query: string;
   tokens: string[];
+  keyword: string;
   journal: string;
   sort: PoolSort;
   baseTotal: number;

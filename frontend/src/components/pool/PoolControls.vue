@@ -8,8 +8,9 @@ const router = useRouter();
 
 function onRunChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value;
+  const query = pool.keyword ? { keyword: pool.keyword } : {};
   pool.setDate(value || null);
-  void router.replace({ name: "daily", params: value ? { date: value } : {} });
+  void router.replace({ name: "daily", params: value ? { date: value } : {}, query });
 }
 
 function onQueryInput(event: Event): void {
@@ -22,6 +23,12 @@ function onJournalChange(event: Event): void {
 
 function onSortChange(event: Event): void {
   pool.setSort((event.target as HTMLSelectElement).value as PoolSort);
+}
+
+function onClearKeyword(): void {
+  const params = pool.date ? { date: pool.date } : {};
+  pool.setKeyword("");
+  void router.replace({ name: "daily", params, query: {} });
 }
 </script>
 
@@ -64,6 +71,18 @@ function onSortChange(event: Event): void {
         <option value="curated">收录顺序</option>
         <option value="journal">期刊名称（A→Z）</option>
       </select>
+    </div>
+    <div v-if="pool.keyword" class="keyword-filter" id="keyword-filter" role="status" aria-live="polite">
+      <span class="keyword-filter-label">关键词聚合</span>
+      <strong class="keyword-filter-chip">#{{ pool.keyword }}</strong>
+      <span class="keyword-filter-count">共 {{ pool.total }} 篇</span>
+      <button
+        type="button"
+        class="text-btn keyword-filter-clear"
+        data-action="clear-keyword"
+        :aria-label="`清除关键词聚合：${pool.keyword}`"
+        @click="onClearKeyword"
+      >清除</button>
     </div>
   </section>
 </template>

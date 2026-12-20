@@ -11,6 +11,7 @@ export const usePoolStore = defineStore("pool", () => {
 
   const date = ref<string | null>(null);
   const query = ref("");
+  const keyword = ref("");
   const journal = ref("all");
   const sort = ref<PoolSort>("published");
   const tokens = ref<string[]>([]);
@@ -30,6 +31,7 @@ export const usePoolStore = defineStore("pool", () => {
   function applyResponse(response: PoolPageResponse): void {
     date.value = response.date;
     query.value = response.query;
+    keyword.value = response.keyword || "";
     journal.value = response.journal;
     sort.value = response.sort;
     tokens.value = response.tokens;
@@ -47,6 +49,7 @@ export const usePoolStore = defineStore("pool", () => {
       return fetchPoolPageApi({
         date: date.value,
         q: query.value,
+        keyword: keyword.value,
         journal: journal.value,
         sort: sort.value,
         page,
@@ -62,6 +65,19 @@ export const usePoolStore = defineStore("pool", () => {
 
   function setDate(value: string | null): void {
     date.value = value && value.trim() ? value : null;
+    resetPage();
+    void load();
+  }
+
+  function setRouteFilters(nextDate: string | null, nextKeyword: string): void {
+    date.value = nextDate && nextDate.trim() ? nextDate : null;
+    keyword.value = nextKeyword.trim();
+    resetPage();
+    void load();
+  }
+
+  function setKeyword(value: string): void {
+    keyword.value = value.trim();
     resetPage();
     void load();
   }
@@ -95,6 +111,7 @@ export const usePoolStore = defineStore("pool", () => {
       queryTimer = undefined;
     }
     query.value = "";
+    keyword.value = "";
     tokens.value = [];
     journal.value = "all";
     sort.value = "published";
@@ -109,6 +126,7 @@ export const usePoolStore = defineStore("pool", () => {
   return {
     date,
     query,
+    keyword,
     journal,
     sort,
     tokens,
@@ -126,6 +144,8 @@ export const usePoolStore = defineStore("pool", () => {
     hasPrev,
     hasNext,
     setDate,
+    setKeyword,
+    setRouteFilters,
     setQuery,
     setJournal,
     setSort,
