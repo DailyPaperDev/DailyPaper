@@ -17,6 +17,7 @@ const plugins = [
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
 import type { Kernel, OpenInput, PageContextValue } from "@embedpdf/vue/runtime";
 import { RenderLayer } from "@embedpdf/vue/render";
@@ -31,7 +32,16 @@ import {
   quadCorners,
   quadNumbers,
 } from "../../domain/pdfAnnotations";
+import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { iconSvg } from "../../domain";
+import {
+  parsePdfAnnotationId,
+  parsePdfFitWidth,
+  parsePdfNotes,
+  parsePdfPage,
+  parsePdfPaperId,
+  parsePdfZoomPercent,
+} from "../../domain/urlState";
 import { pdfFileUrl } from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
@@ -69,6 +79,8 @@ function errorText(error: unknown): string {
   return "未知错误";
 }
 
+const route = useRoute();
+const urlWriter = useRouteWriter();
 const ui = useUiStore();
 const content = useContentStore();
 const pdf = usePdfStore();
@@ -102,6 +114,33 @@ const toolbar = reactive({
   zoomLevel: 1,
   zoomMode: "",
 });
+
+interface PdfRouteViewState {
+  page: number | null;
+  zoomPercent: number | null;
+  fit: boolean;
+  notes: boolean | null;
+  annotationId: string | null;
+}
+
+function emptyPdfViewState(): PdfRouteViewState {
+  return { page: null, zoomPercent: null, fit: false, notes: null, annotationId: null };
+}
+
+function readRouteView(paperId: string | null): PdfRouteViewState {
+  if (!paperId || parsePdfPaperId(route.query) !== paperId) return emptyPdfViewState();
+  return {
+    page: parsePdfPage(route.query),
+    zoomPercent: parsePdfZoomPercent(route.query),
+    fit: parsePdfFitWidth(route.query),
+    notes: parsePdfNotes(route.query),
+    annotationId: parsePdfAnnotationId(route.query),
+  };
+}
+
+let pendingView: PdfRouteViewState = emptyPdfViewState();
+let pendingAnnotationId: string | null = null;
+let viewRestored = false;
 
 const kernelRef = ref<Kernel | null>(null);
 let unsubscribeKernel: (() => void) | null = null;
@@ -324,6 +363,25 @@ function refreshDocState(): void {
     const currentPage = stage.getCurrentPageIndex();
     if (page.value !== currentPage) page.value = currentPage;
   }
+  applyPendingView();
+}
+
+function applyPendingView(): void {
+  if (viewRestored || !toolbar.ready) return;
+  const stage = getStage();
+  if (!stage || !activePaperId.value) return;
+  viewRestored = true;
+  const wanted = pendingView;
+  if (wanted.fit) stage.fitWidth();
+  else if (wanted.zoomPercent !== null) stage.zoomTo(wanted.zoomPercent / 100);
+  if (wanted.page !== null) {
+    const index = Math.max(0, Math.min(Math.max(0, toolbar.pageCount - 1), wanted.page - 1));
+    stage.goToPage(index);
+  } else if (wanted.annotationId) {
+    const annotation = pdf.annotations.find((item) => item.id === wanted.annotationId);
+    if (annotation) stage.goToPage(annotation.pageIndex);
+  }
+  window.requestAnimationFrame(refreshDocState);
 }
 
 function onViewerReady(kernel: Kernel): void {
@@ -370,6 +428,9 @@ function retryViewer(): void {
   toolbar.ready = false;
   toolbar.pageCount = 0;
   selectedId.value = null;
+  pendingView = readRouteView(activePaperId.value);
+  pendingAnnotationId = pendingView.annotationId;
+  viewRestored = false;
   viewerSessionKey.value += 1;
   if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
 }
@@ -513,14 +574,87 @@ watch(paperId, (id) => {
   zoom.value = undefined;
   activePaperId.value = id;
   viewerSessionKey.value += 1;
+  const initialView = readRouteView(id);
+  pendingView = initialView;
+  pendingAnnotationId = initialView.annotationId;
+  viewRestored = false;
   if (id) {
-    notesOpen.value = !isNarrowScreen();
+    notesOpen.value = initialView.notes ?? !isNarrowScreen();
     void pdf.loadAnnotations(id);
   } else {
     notesOpen.value = false;
+    pendingView = emptyPdfViewState();
+    pendingAnnotationId = null;
+    viewRestored = true;
     pdf.clearAnnotations();
   }
 }, { immediate: true });
+
+watch(
+  () => [pdf.annotations, pdf.annotationsLoading] as const,
+  () => {
+    if (!pendingAnnotationId || pdf.annotationsLoading) return;
+    const wanted = pendingAnnotationId;
+    pendingAnnotationId = null;
+    const found = pdf.annotations.find((item) => item.id === wanted);
+    if (!found) {
+      if (parsePdfAnnotationId(route.query) === wanted) void urlWriter.patch({ pdfAnnotation: null });
+      return;
+    }
+    selectedId.value = found.id;
+    if (viewRestored && toolbar.ready && pendingView.page === null) {
+      const stage = getStage();
+      if (stage) {
+        stage.goToPage(found.pageIndex);
+        window.requestAnimationFrame(refreshDocState);
+      }
+    }
+  },
+);
+
+watch(
+  () => [
+    toolbar.ready,
+    toolbar.zoomLevel,
+    toolbar.zoomMode,
+    page.value,
+    notesOpen.value,
+    selectedId.value,
+    activePaperId.value,
+    route.query.pdf,
+  ],
+  () => {
+    if (!toolbar.ready || !activePaperId.value) return;
+    const targetId = activePaperId.value;
+    if (ui.pdfViewerId !== targetId) return;
+    const snapshot = {
+      page: page.value + 1,
+      fit: toolbar.zoomMode === "fit-width",
+      zoomPercent: Math.round(toolbar.zoomLevel * 100),
+      notes: notesOpen.value ? "1" : "0",
+      annotation: selectedId.value,
+    };
+    void urlWriter.write((current) => {
+      if (ui.pdfViewerId !== targetId || activePaperId.value !== targetId) return null;
+      if (parsePdfPaperId(current.query) !== targetId) return null;
+      const query = { ...current.query };
+      if (snapshot.page > 1) query.pdfPage = String(snapshot.page);
+      else delete query.pdfPage;
+      if (snapshot.fit) {
+        query.pdfFit = "1";
+        delete query.pdfZoom;
+      } else {
+        delete query.pdfFit;
+        if (snapshot.zoomPercent !== 100) query.pdfZoom = String(snapshot.zoomPercent);
+        else delete query.pdfZoom;
+      }
+      query.pdfNotes = snapshot.notes;
+      if (snapshot.annotation) query.pdfAnnotation = snapshot.annotation;
+      else delete query.pdfAnnotation;
+      return currentRouteTarget(current, query);
+    });
+  },
+);
 
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
