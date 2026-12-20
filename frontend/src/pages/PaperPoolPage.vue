@@ -1,51 +1,74 @@
 <script setup lang="ts">
 import { onMounted, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import PoolControls from "../components/pool/PoolControls.vue";
 import PaperCard from "../components/paper/PaperCard.vue";
+import { applyQueryPatch, useRouteWriter } from "../composables/useUrlQuery";
+import { parsePoolRouteState, type PoolRouteState } from "../domain/urlState";
 import { usePoolStore } from "../stores/pool";
-import { PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 
 const route = useRoute();
-const router = useRouter();
+const writer = useRouteWriter();
 const ui = useUiStore();
 const pool = usePoolStore();
+let hydrated = false;
 
-function routeKeyword(): string {
-  const raw = route.query.keyword;
-  if (typeof raw === "string") return raw.trim();
-  if (Array.isArray(raw)) return String(raw[0] || "").trim();
-  return "";
+function sameAsRoute(state: PoolRouteState): boolean {
+  return pool.loaded
+    && pool.date === state.date
+    && pool.query === state.query
+    && pool.keyword === state.keyword
+    && pool.journal === state.journal
+    && pool.sort === state.sort
+    && pool.page === state.page;
+}
+
+function writeRoute(): void {
+  if (!hydrated) return;
+  void writer.write((current) => {
+    if (current.name !== "daily") return null;
+    const query = applyQueryPatch(current.query, {
+      q: pool.query || null,
+      keyword: pool.keyword || null,
+      journal: pool.journal !== "all" ? pool.journal : null,
+      sort: pool.sort !== "published" ? pool.sort : null,
+      page: pool.page > 1 ? pool.page : null,
+      pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
+    });
+    return { name: "daily", params: pool.date ? { date: pool.date } : {}, query, hash: current.hash };
+  });
 }
 
 function syncFromRoute(): void {
-  const value = typeof route.params.date === "string" && route.params.date ? route.params.date : null;
-  const keyword = routeKeyword();
-  if (!pool.loaded || pool.date !== value || pool.keyword !== keyword) {
-    pool.setRouteFilters(value, keyword);
-  }
+  const state = parsePoolRouteState(route.params.date, route.query, PAGE_SIZE_OPTIONS);
+  const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
+  if (pageSizeChanged) ui.setPageSize(state.pageSize!);
+  if (pageSizeChanged || !sameAsRoute(state)) pool.applyRouteState(state);
+  hydrated = true;
+  writeRoute();
 }
 
 function showAllDates(): void {
-  const query = pool.keyword ? { keyword: pool.keyword } : {};
   pool.setDate(null);
-  void router.replace({ name: "daily", query });
 }
 
 function resetFilters(): void {
   pool.resetFilters();
-  if (route.query.keyword !== undefined) {
-    const params = pool.date ? { date: pool.date } : {};
-    void router.replace({ name: "daily", params, query: {} });
-  }
 }
 
 function onPageSizeChange(event: Event): void {
   pool.setPageSize(Number((event.target as HTMLSelectElement).value));
 }
 
+watch(() => route.fullPath, () => {
+  if (writer.isWriting()) return;
+  syncFromRoute();
+});
+watch(() => [pool.date, pool.query, pool.keyword, pool.journal, pool.sort, pool.page, ui.pageSize], () => {
+  writeRoute();
+});
 onMounted(syncFromRoute);
-watch(() => route.fullPath, syncFromRoute);
 </script>
 
 <template>

@@ -68,6 +68,11 @@ export const useFavoritesStore = defineStore("favorites", () => {
     if (loaded.value) await load();
   }
 
+  async function applyRouteState(pageNumber: number): Promise<void> {
+    page.value = Math.max(1, pageNumber || 1);
+    await load();
+  }
+
   async function toggleFavorite(paperId: string, favorite: boolean): Promise<void> {
     if (favoriteBusy.value) return;
     favoriteBusy.value = true;
@@ -198,6 +203,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
     load,
     markHiddenLocally,
     reload,
+    applyRouteState,
     setPage,
     setPageSize,
     toggleFavorite,

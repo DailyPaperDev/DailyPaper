@@ -4,7 +4,7 @@ import type { ToastState } from "../types/api";
 
 const PAGE_SIZE_KEY = "dailypaper.pageSize";
 export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
-const DEFAULT_PAGE_SIZE = 10;
+export const DEFAULT_PAGE_SIZE = 10;
 
 function loadPageSize(): number {
   try {
