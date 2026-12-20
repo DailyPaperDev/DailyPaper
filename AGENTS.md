@@ -30,10 +30,11 @@
 | 路径 | 职责 |
 | --- | --- |
 | `api.py` | FastAPI 路由、输入模型、异常处理、后台任务与采集器生命周期 |
+| `annotations.py` | 本地 PDF 标注与备注 CRUD、page-space quads/颜色/长度校验与论文归属检查（独立 SQLite，不修改原 PDF） |
 | `store.py` | 应用状态、每日推荐、评分归档、推荐偏好、收藏与设置操作（变更函数只返回瘦身结果） |
 | `page_data.py` | 轻量 bootstrap、健康摘要与页面级分页数据（论文池/推荐/收藏/偏好/导出） |
 | `paper_pool.py` | 论文池按采集日口径、日期分组与排序规则（论文池、每日推荐候选与状态共用） |
-| `db.py` | SQLAlchemy ORM 模型、引擎/session、schema 初始化与规范化关键词回填/同步 |
+| `db.py` | SQLAlchemy ORM 模型、引擎/session、schema 初始化（含 `pdf_annotations` 表）与规范化关键词回填/同步 |
 | `recommend.py` | 多信号可解释推荐、多样性重排与采集提示 |
 | `onboarding.py` | 首次启动状态、空库数据目录切换与完成标记 |
 | `paths.py` | 数据目录/数据库/PDF 路径解析与配置 |
@@ -72,7 +73,7 @@
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签与全局 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
-| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器 |
+| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）、备注侧栏与自动保存、缩放瓦片与滚动条、light/dark 主题、iframe 降级 |
 | `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选与关键词聚合条 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
 | `src/stores/pool.ts` | 论文池日期/关键词/搜索/期刊/排序与分页状态（复用 `usePagedRequest`，路由同步） |
@@ -80,15 +81,15 @@
 | `src/stores/content.ts` | 页面级缓存与推荐/反馈/档案/收藏/PDF 状态合并 |
 | `src/stores/favorites.ts` | 收藏切换操作 |
 | `src/stores/onboarding.ts` | 首次引导流程状态 |
-| `src/stores/pdf.ts` | PDF 查找、下载与查看状态 |
+| `src/stores/pdf.ts` | PDF 查找、下载与查看状态，标注加载/创建/更新/删除与草稿同步 |
 | `src/stores/preferences.ts` | 评分、归档、偏好保存与操作 |
 | `src/stores/reading.ts` | 展开/收起、翻译与 AI 解读生成状态 |
 | `src/stores/recommendation.ts` | 每日推荐快照与完成态顺序冻结 |
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf`、`paths`、`settings`、`setup`） |
-| `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`icons`、`tooltip`、`index`） |
-| `src/types/api.ts` | API 数据模型 TypeScript 类型 |
+| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`） |
+| `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`pdfAnnotations`、`icons`、`tooltip`、`index`） |
+| `src/types/api.ts` | API 数据模型 TypeScript 类型（含 `PdfAnnotation`/标注请求响应） |
 | `src/router/index.ts` | 路由表与旧日期链接重定向 |
 | `src/composables/useDocumentTitle.ts` | 页面标题同步 |
 | `src/composables/usePagedRequest.ts` | 服务端分页状态共享逻辑（竞态保护、页码收敛、翻页与每页数量） |
@@ -117,6 +118,7 @@
 | `tests/test_keyword_aggregation.py` | 关键词规范化回填、聚合计数、大小写/NFKC 筛选、组合筛选与幂等性 |
 | `tests/test_paths_migration.py` | 路径解析与显式迁移 |
 | `tests/test_pdf_download.py` | PDF 查找、下载与安全 |
+| `tests/test_pdf_annotations.py` | PDF 标注创建/列表/更新备注/删除、输入校验、本地 PDF 要求、跨论文隔离与原 PDF 不变 |
 | `tests/test_recommendation_v2.py` | 推荐 v2、偏好与评分归档 |
 | `tests/test_schedule_and_migration.py` | 调度时间与在线数据目录迁移 |
 | `tests/test_unified_paper_card.py` | 统一卡片、DB 初始化与翻译 |

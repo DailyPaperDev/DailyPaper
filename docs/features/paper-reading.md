@@ -122,13 +122,48 @@
 - `App.vue` 在页面滚动超过 120px 且距页面底部 ≤160px 时，在视口右下角显示圆形 `.back-to-top` 按钮（40px 桌面，38px 移动端；`right: 24px` 桌面 / `16px` 移动端，`border-radius: 50%`，向上箭头 `arrow-up`），`data-action="back-to-top"`、`data-tooltip="回到顶部"`、`aria-label="回到顶部"`。
 - 页面中部不显示；点击平滑滚动到顶部并立即隐藏（`prefers-reduced-motion: reduce` 时无动画直接跳转），滚动/缩放/路由变化通过 `requestAnimationFrame` 节流更新；PDF 查看器打开时隐藏，打印时隐藏；不新增组件、不改变页签/路由。
 
-## 本地 PDF 查看器
+## 本地 PDF 查看器与标注
+
+### PDF 引擎、清晰渲染与操作
 
 - PDF 查找/下载：`pdf.py` 负责开放获取查询与安全 URL 校验；`pdfstore.py` 负责本地 PDF 文件名安全校验、下载验证（PDF 文件头）、元数据与按需内容读取。本地下载没有固定文件大小上限（删除原 30MB 限制），自动下载与手动下载共用同一链路；仍保留安全 URL、重定向次数、超时、Content-Type 与 `%PDF-` 文件头校验及临时文件原子替换。全文解读的 PDF 解析依赖 guttersnipe Python API（Windows 等平台由 `pypdfium2` 提供 PDFium）。
 - `POST /api/favorites/pdf` 查找开放获取 PDF，若 `AppSetting` 开启自动下载则尽力下载本地文件，下载失败不使查询本身失败。
-- `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF。
-- 查看器是 `App.vue` 中的覆盖层（由 `ui.pdfViewerId` 控制），不新增路由、不改变页签；关闭后回到原列表，不因下载或打开 PDF 而重排或跳动。无本地 PDF 时仍回退到开放获取链接。
-- `GET/POST /api/pdf/settings` 读写自动下载开关。
+- `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF；`GET/POST /api/pdf/settings` 读写自动下载开关。
+- 前端阅读器位于 `App.vue` 覆盖层 `PdfViewer.vue`（`ui.pdfViewerId` 控制，不新增路由、不改变页签），通过 `defineAsyncComponent` + `<Suspense>` 懒加载；加载占位为 `#pdf-loader`。关闭后回到原列表，不因下载或打开 PDF 而重排或跳动；无本地 PDF 时仍回退到开放获取链接。
+- 渲染/文本选择使用 `@embedpdf/engine` + `@embedpdf/vue` headless 插件（版本精确锁定，Apache-2.0；底层 PDFium WASM 运行在 Web Worker）：`stagePlugin`、`renderPlugin`/`RenderLayer`、`interactionPlugin`、`selectionPlugin`/`SelectionLayer`/`SelectionMenu`/`SelectionHandles` 与 `Scrollbar`。WASM、字体与 worker 均由 Vite 构建到本地静态资源，运行时零外部 CDN 请求；`Viewer` 以 `/api/papers/{id}/pdf` 字节打开 PDF，原文件不被改写。
+- 清晰渲染：`RenderLayer` 整页底图不超过 640 设备像素，超过后由 512 设备像素瓦片按可见区域覆盖并重绘，高倍缩放不拉伸底图；缩放以左上角（`zoomAlign: {x:'start', y:'start'}`）保持当前阅读位置，连续滚动、上一页/下一页、适应宽度与 100% 基准。横向/纵向 `Scrollbar` 可拖动，宽页面缩放后不丢失左列。
+- 触摸仲裁使用 Stage 手势：单指平移/滚动、双指捏合缩放、轻点、长按选择单词（进入文本选择）；鼠标拖选文本；双击/三击选择词/行由 selection 插件处理。缩放/滚动后标注坐标随 `page.transform.toPixels` 实时重算。
+- 顶部工具栏只保留图标按钮（`#pdf-close-btn`、`#pdf-prev-page`/`#pdf-next-page`、`#pdf-zoom-out`/`#pdf-zoom-in`、`#pdf-fit-width`、`#pdf-theme-toggle`、`#pdf-notes-toggle`、`#pdf-new-window`、`#pdf-download-link`），每个按钮用 `data-tooltip` + `aria-label` 提供操作名；页码状态 `#pdf-page-status` 为 `当前页 / 总页数`，缩放显示 `#pdf-zoom-level` 百分比。无原生 `title`，无冗余说明文字。
+
+### 划线与备注
+
+- 拖选文本后，`<SelectionMenu>` 在选区上方（上方空间不足时在下方）显示紧凑浮动工具条 `#pdf-selection-menu`：4 个颜色圆点（黄/绿/蓝/粉，`data-mark-color`）与 4 个图标动作 `data-mark-action="highlight|underline|strikeout|note"`（高亮/下划线/删除线/添加备注），均有 `aria-label`/`data-tooltip`；无可见操作文字。选区在同一次拖选手势结束时缓存快照，点击工具条时以缓存的选区 quads/quote 创建标注。
+- 点击“高亮/下划线/删除线”创建对应 `kind` 标注（当前颜色），清除选区、选中新标注并更新侧栏。点击“添加备注”创建高亮标注后自动打开备注面板并聚焦对应该标注的 textarea。当前仅支持同一页面内的选区；跨页选区提示“请先在同一页内选择文本”，不创建标注。
+- 标注绘制层为每页内的 `<svg class="pdf-mark-layer">`：高亮为四角 `polygon`（`fill-opacity: .38; mix-blend-mode: multiply`），下划线沿 quad 基线，删除线沿 quad 中线；数据坐标是 page-space 四角（每个 quad 8 个数），缩放/滚动/旋转时由 `page.transform.toPixels` 换算。标记本身 `pointer-events: none`，不影响在已有标记上继续选字；带备注的标注在选区右上方显示“注”徽标（`.pdf-mark-note-badge`，可点击/Enter 聚焦侧栏对应备注）。选中标注有更明显描边，侧栏卡片同步高亮。
+- 右侧 `标注` 面板（`#pdf-notes-panel`，桌面默认展开/可收起，≤900px 为右侧抽屉，初始关闭）：标题“标注”+数量徽标+关闭图标；空状态只显示“暂无标注”；加载/错误有 `#pdf-notes-loading`/`#pdf-notes-error` 与重试。每张卡片显示页码、类型色点与类型名、引用摘要、备注 textarea（占位“备注…”）和删除图标（`data-tooltip="删除标注"`/`aria-label`）。
+- 备注交互：输入时 650ms 防抖保存，失焦立即保存（`PATCH`）；保存请求期间再次输入会排队，成功后保持草稿（不截掉用户刚输入的尾随空格，避免连续输入丢失空格）并显示“已保存”，失败显示“保存失败”并 toast；删除清除草稿与未触发定时器并更新标注/徽标计数。点击卡片跳转到标注页码并选中该标注；点击“注”徽标聚焦对应备注。笔记由 `stores/pdf.ts` 维护并在加载/创建/更新/删除后同步，切换论文或卸载时清理草稿并尽力刷新未保存修改。
+- 标记颜色保存到 `localStorage`（`dailypaper.pdfMarkColor`，容错读写），默认黄色 `#ffd84d`；可选 `#7fd68a`、`#71b7ff`、`#ff8fb3`。后端也接受任意 `#rrggbb` 并规范为小写。
+- 移动端选中文本后的高亮/下划线/删除线不会自动打开抽屉；添加备注会打开抽屉。390px 下工具栏为两行图标按钮，不横向溢出，页面按自动适应宽度渲染，可缩放/滚动。
+
+### 标注数据模型、API 与校验
+
+- 数据独立存于 SQLite `pdf_annotations`（`PdfAnnotation`，定义见 [data.md](../architecture/data.md)）；不修改 `LocalPdf` 文件或 PDF 内容。删除论文时由外键级联删除标注；备份/恢复/迁移随数据库自动包含标注。
+- API（均在 `api.py`，业务校验与 CRUD 在 `annotations.py`）：
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/api/papers/{paper_id}/annotations` | 校验论文存在，按 `page_index` 升序（同页按创建时间、id）返回 `{ok, paperId, annotations}` |
+| POST | `/api/papers/{paper_id}/annotations` | 校验论文和本地 PDF 存在；创建并返回 `{ok, annotation}` |
+| PATCH | `/api/papers/{paper_id}/annotations/{annotation_id}` | 校验标注归属该论文；可部分更新 `note` 与/或 `color`，返回 `{ok, annotation}` |
+| DELETE | `/api/papers/{paper_id}/annotations/{annotation_id}` | 校验归属后删除，返回 `{ok, annotationId}` |
+
+- 输入校验（失败返回 400 安全文案；Pydantic 未知字段/类型错误返回 422；不泄露 traceback）：`pageIndex` 非负整数（拒绝 bool、>100000）；`kind` ∈ `highlight`/`underline`/`strikeout`；`color` 匹配 `^#[0-9a-fA-F]{6}$` 并转小写；`quads` 非空数组、最多 200 个、每个 8 个有限数字、范围 `0..1000000` 并保留四位小数；`quote` 去首尾空白且 ≤4000 字符；`prefix`/`suffix` ≤256 字符（不裁剪内部/边缘空白）；`note` 去首尾空白且 ≤10000 字符；未知字段拒绝。论文/标注不存在或标注属于其他论文返回 404；`PATCH/DELETE` 可对无本地 PDF 的旧标注清理，`GET` 仅要求论文存在。
+- 标注响应字段：`id`、`paperId`、`pageIndex`、`kind`、`color`、`quads`（`number[][]`，page-space 四角，顺序 upperLeft → upperRight → lowerRight → lowerLeft）、`quote`、`prefix`、`suffix`、`note`、`createdAt`、`updatedAt`。
+
+### Light/dark 主题、错误与降级
+
+- 主题存在 `localStorage` 的 `dailypaper.pdfTheme`（`light`/`dark`），无存储时跟随系统 `prefers-color-scheme`；点击 `#pdf-theme-toggle` 在太阳/月亮图标间切换并持久化。`PdfViewer` 根节点设置 `data-theme`，`styles.css` 通过 CSS 变量（`--pdf-*` 与 EmbedPDF 的 `--epdf-accent`、`--epdf-page-background`、`--epdf-page-shadow`、`--epdf-text-selection`、`--epdf-scrollbar-thumb` 等）驱动工具栏、侧栏、卡片、输入、选区、滚动条和阴影；**PDF 纸面在两种主题下都保持白底原色**，不做默认反色/滤镜，保证论文图表颜色和高精度阅读保真。
+- 加载/错误状态：`#pdf-engine-loading`、`#pdf-loading`；引擎启动失败（`Viewer #error`）自动显示浏览器原生 `iframe` 兼容查看器并报错/重试；PDF 读取失败（`DocumentGate #error`，如 404/非 PDF）显示 `#pdf-error`、重试与“兼容模式”按钮；加密 PDF（`#locked`）提示后可用兼容模式；重试会重建 Viewer（保留共享引擎）。`App.vue` 只在 `ui.pdfViewerId` 存在时渲染异步查看器与加载占位，关闭后释放内核。
 
 ## 功能 API
 
@@ -147,6 +182,8 @@
 | GET/POST | `/api/pdf/settings` | 读取/保存 PDF 自动下载设置 |
 | POST | `/api/papers/{id}/pdf/download` | 下载/重试本地 PDF |
 | GET/HEAD | `/api/papers/{id}/pdf` | 读取本地 PDF 文件 |
+| GET/POST | `/api/papers/{id}/annotations` | 读取/创建本地 PDF 标注与备注（POST 需本地 PDF 就绪） |
+| PATCH/DELETE | `/api/papers/{id}/annotations/{annotationId}` | 更新备注/颜色或删除标注（校验论文归属） |
 
 ## 相关测试与验证
 
@@ -154,7 +191,9 @@
 - `tests/test_unified_paper_card.py`：schema/初始化、翻译缓存与按需调用。
 - `tests/test_paper_insights.py`：全文来源选择、guttersnipe Markdown/图片缓存及其命中与失效、解析失败不落缓存、JATS 文本提取、全文不可得时拒绝生成且不调用模型、生成/缓存/错误、不同字段提示词、补充材料序列化、生成不改变推荐结果。
 - `tests/test_pdf_download.py`：安全 URL/文件名/重定向、超过原 30MB 的 PDF 下载、本地状态与瘦身 PDF 响应。
+- `tests/test_pdf_annotations.py`：标注创建/列表/更新备注与颜色/删除、本地 PDF 前置要求、输入校验（kind/color/空或畸形 quads/负坐标/pageIndex/超长 note/quote/prefix/suffix/未知字段）、跨论文隔离、删除后不可重复删除、原 PDF 字节不变。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
 - `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
 - 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、全部图标（含 Zenodo `ze`、Kaggle `k`、PDF `file-pdf`）在 16px 下正常渲染、完整标题 tooltip 在图标上方且不被指针遮挡、按类型图标高亮色、同类型双/三链接合并为计数角标并在悬停/点击/聚焦时显示可点击链接面板（保持移入、外部/Escape 关闭、键盘 Tab 链接）、关键词点击聚合 `/daily?keyword=` 与清除/日期/期刊/搜索组合、回到顶部在底部出现并可平滑回顶、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。
+- PDF 阅读器浏览器回归：打开本地 PDF 不出现 iframe（主路径为 PDFium 瓦片图像），加载网络仅本机资源；文本拖选显示图标工具条，高亮/下划线/删除线以选区颜色保存并渲染在正确坐标；备注输入（含停顿后的尾随空格续写）自动保存、刷新/重开后仍存在、点击“注”徽标聚焦备注、删除同步 API/侧栏/页码徽标；“备注”动作创建高亮并聚焦侧栏；跨页选区安全提示；适应宽度/150% 缩放保留页首与左边缘、瓦片以 1:1 设备像素显示、横向/纵向滚动条可拖动；深色主题下界面变量切换而纸面保持 `rgb(255,255,255)`，再切回浅色；Escape 关闭后重开标注仍在；390px 布局两行图标工具栏、无横向溢出、触摸长按选词出现浮动工具条、点高亮新增标注且不强行弹出抽屉、抽屉可开合；Console 无错误。

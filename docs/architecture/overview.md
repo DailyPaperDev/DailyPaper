@@ -11,7 +11,8 @@ collector providers → normalize/de-duplicate → transactional ORM insert
 Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
                                                    │
                                                    └── ratings/archives, profile,
-                                                       favorites, AI settings, PDFs
+                                                       favorites, AI settings, PDFs,
+                                                       PDF annotations/notes
 ```
 
 ## 边界与分层

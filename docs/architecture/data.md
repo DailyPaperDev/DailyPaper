@@ -8,6 +8,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 - `init_db` 在首次启动时创建全部当前 ORM 表并写入安全默认元数据；已有记录保持不变。
 - 新增表由 `Base.metadata.create_all` 自动创建；修改既有表结构需考虑已有本地数据的兼容与迁移。
 - `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
+- `PdfAnnotation` 由 `Base.metadata.create_all` 在新旧数据库自动建表，不改既有表结构；表无回填需求。标注只存应用数据库，不改写 `pdfs/` 原文件；删除论文时由 SQLite 外键级联清理标注。数据库备份/恢复与显式迁移会随 SQLite 文件一起带走标注数据；`pdf_annotations` 不保存任何文件路径或 API Key。
 - 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
 
 ## ORM 模型
@@ -29,6 +30,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 | `AiProvider` | 私有 AI provider 配置与 API Key |
 | `AppSetting` | 兼容设置、PDF 自动下载与 `ai_features` JSON（AI 功能开关）等选项 |
 | `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
+| `PdfAnnotation` | PDF 标注与备注（独立于原 PDF）：`paper_id` 外键级联删除、0 基 `page_index`、`kind`（`highlight`/`underline`/`strikeout`）、`#rrggbb` `color`、page-space 选区 `quads_json`（每个 quad 8 个角点坐标）、`quote`、`prefix`/`suffix`、`note` 与创建/更新时间；`paper_id` 索引 |
 
 ## 运行时数据目录
 
@@ -36,7 +38,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 
 | 路径 | 用途 |
 | --- | --- |
-| `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置与 PDF 元数据 |
+| `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置、PDF 元数据与 PDF 标注/备注（`pdf_annotations`） |
 | `pdfs/` | 下载的开放获取 PDF（也作为 AI 方法/贡献解读的本地全文来源） |
 | `fulltext-cache/` | guttersnipe PDF 解析缓存：每篇论文目录含 `<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（PDF 指纹、解析器版本、图片清单；可重建，不写入数据库） |
 | `config/collector.json` | 首次启动从 `config/collector.json` 复制的本地可编辑采集默认配置 |
@@ -56,6 +58,6 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 
 ## 私有数据与安全
 
-- `runtime/radar.db` 是本机私有数据库，可能包含评分、收藏、笔记、译文、AI 生成内容与 API Key；不要作为公开测试夹具或提交进 Git。
+- `runtime/radar.db` 是本机私有数据库，可能包含评分、收藏、笔记、PDF 标注与备注、译文、AI 生成内容与 API Key；不要作为公开测试夹具或提交进 Git。
 - 不提交敏感信息、API Key、读者数据库、下载 PDF、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份。
 - 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。

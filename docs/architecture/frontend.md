@@ -9,8 +9,8 @@
 | `src/pages/` | 路由页面：页面级组合、页面专属标题/空状态/统计/表单、路由生命周期；`OnboardingPage.vue` 是应用级引导页 |
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
-| `src/services/` | `fetch` 与后端 API 操作函数 |
-| `src/domain/` | 类型化纯逻辑与 DOM 辅助：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针）（列表顺序/筛选由服务端页面接口权威计算） |
+| `src/services/` | `fetch` 与后端 API 操作函数（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`pdf.ts` 含标注列表/创建/更新/删除） |
+| `src/domain/` | 类型化纯逻辑与 DOM 辅助：推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
 | `src/composables/` | 可复用组合式函数：文档标题同步与 `usePagedRequest` 服务端分页共享逻辑 |
@@ -45,6 +45,16 @@
 - `stores/ui.ts` 维护全局 `pageSize`（10/20/50，默认 10，使用 `localStorage` 持久化并 try/catch 容错）；推荐页、论文池页、收藏页列表顶部提供每页条数选择（`#recommend-page-size`、`#archive-page-size`、`#favorites-page-size`）以及 `.pagination-bar` 的上一页/下一页与页码信息。修改 `pageSize` 或筛选后回到第 1 页；页码越界时由 store 收敛到有效页。
 - 分页条直接写在页面模板中，继续遵守 `components/` 只保留六个既有组件的约定；统一样式只在 `frontend/src/styles.css` 的 `.pagination-bar` 等规则中维护。
 
+## PDF 阅读器
+
+- `PdfViewer.vue` 仍是 `App.vue` 渲染的全屏覆盖层（`ui.pdfViewerId` 控制，不新增路由）；`App.vue` 以 `defineAsyncComponent` + `<Suspense>` 懒加载，把阅读器、引擎与 Worker 排除在首屏主包之外。
+- 渲染/选择内核使用 `@embedpdf/engine`（`localEngine()`）与 headless `@embedpdf/vue` 插件：`stagePlugin`（连续滚动、缩放、`zoomAlign: {x:'start', y:'start'}`）、`renderPlugin`/`RenderLayer`（高分屏与深缩放瓦片）、`interactionPlugin`、`selectionPlugin`/`SelectionLayer`/`SelectionMenu`/`SelectionHandles`，以及 `Scrollbar`（纵向/横向）。WASM 与字体资源由构建产物本地提供，无外部 CDN；`@embedpdf/engine` 与 `@embedpdf/vue` 版本精确锁定在 `frontend/package.json`。
+- `Viewer` 通过 `@ready` 返回 `Kernel`；`PdfViewer` 用 `kernel.tryCapability(StageToken/SelectionToken, docId)` 调用缩放、翻页、选区读取与清理，通过 `v-model:page`/`v-model:zoom` 和 kernel 订阅同步工具栏页码/缩放状态。PDF 以 `/api/papers/{id}/pdf` 字节交给引擎（不写回原文件），加载失败/引擎失败显示安全错误与重试，必要时切回原生 `iframe` 兼容模式。
+- 标注 UI 以自建 SVG 层绘在 PDF 页面上：`PdfAnnotation` 来自 `stores/pdf.ts` 的 `annotations`；选中文本后浮动工具条只显示颜色圆点与高亮/下划线/删除线/备注图标（`data-mark-action`），点击后调用 `stores/pdf.ts` 的 `createAnnotation` 持久化 page-space quads、quote、color 与 kind；跨页选区提示需在同一页内选择。标记形状 `pointer-events: none`，带备注的标记显示可点击“注”徽标以聚焦对应备注。
+- 右侧 `标注` 面板列出当前 PDF 的标注（页码、类型色点、引用摘要、备注 textarea 与删除图标）：点击卡片跳转并选中该标注；备注输入经 650ms 防抖与失焦保存（`PATCH`），保留用户输入中的尾随空白，保存状态以“保存中…/已保存/保存失败”轻量提示；删除经 `DELETE` 并更新列表。面板在桌面可收起，在窄屏（≤900px）作为右侧抽屉；标注加载/错误有独立状态。
+- 主题与偏好：`theme` 存在 `localStorage` 的 `dailypaper.pdfTheme`（初值跟随 `prefers-color-scheme`），作用于 `.pdf-overlay[data-theme]` 的 CSS 变量（工具栏、面板、卡片、输入、选区、滚动条、阴影），**PDF 纸面始终保持白底原色**；标记颜色偏好存 `dailypaper.pdfMarkColor`。阅读器颜色/尺寸全部来自 `styles.css` 的 `.pdf-*` 规则与变量，不引入新样式框架。
+- UI 基线补充：PDF 工具栏与选区工具条只使用图标按钮（`data-tooltip` + `aria-label`），不显示重复的操作文字或大段解释；空标注状态只显示“暂无标注”，备注占位为“备注…”。关键钩子保留 `#pdf-viewer`、`#pdf-close-btn`、`#pdf-page-status`、`#pdf-prev-page`/`#pdf-next-page`、`#pdf-zoom-in`/`#pdf-zoom-out`/`#pdf-zoom-level`、`#pdf-fit-width`、`#pdf-theme-toggle`、`#pdf-notes-toggle`/`#pdf-notes-panel`/`#pdf-notes-close`、`#pdf-new-window`/`#pdf-download-link`、`#pdf-selection-menu`、`.pdf-mark*`、`.pdf-note-*` 与 `#pdf-error`/`#pdf-loading`。
+
 ## 路由与页签
 
 当前页签和路由是 UI 基线的一部分，必须保留：
@@ -65,6 +75,7 @@
 当前 UI 是已确认的基线，**除非用户明确要求视觉改版，否则不要改变外观**：
 
 - 保持浅色、内容优先、单列居中卡片、绿色强调色、sticky 顶部页签的现有视觉语言。
+- 界面避免冗余文字解释：常见操作使用清晰图标/布局与 `data-tooltip`/`aria-label` 提示，状态文案保持短句，不堆叠说明性段落。
 - 不要引入新的设计系统、Tailwind、组件库或全局样式框架。
 - `frontend/src/styles.css` 是样式的唯一来源；不要重写颜色、字体、间距、边框、圆角、阴影、响应式断点或布局结构。
 - 保留现有模板类名、关键 ID、`data-*` 属性和核心文案/提示，例如 `recommend-view`、`recommend-title`、`daily-date-select`、`paper-list`、`paper-entry`、`rate-btn`、`fav-btn`、`toast`、`recommend-empty`；工具型图标按钮使用 `data-tooltip` + `aria-label`（由共享 tooltip 层在图标上方显示完整标题，不依赖原生 `title`），并按类型设置图标本身 hover/focus 高亮色；卡片关键词使用 `.entry-tag-btn` 并携带 `data-keyword`/`data-action="aggregate-keyword"`；同类型重复资源使用 `.resource-group`/`.resource-count-badge`/`.resource-panel`（见 DP-023）。自动化检查和其他页面可能依赖它们。

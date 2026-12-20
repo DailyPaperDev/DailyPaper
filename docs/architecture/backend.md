@@ -20,8 +20,9 @@
 | --- | --- |
 | `config.py` | 项目路径、默认值、CORS 与应用常量 |
 | `paths.py` | 数据目录、数据库/PDF 路径解析和本地路径配置；所有模块共享的唯一路径入口 |
-| `db.py` | ORM 模型、引擎/session 生命周期、首次启动 schema/默认元数据初始化与规范化关键词回填/同步 |
+| `db.py` | ORM 模型（含 `PdfAnnotation`）、引擎/session 生命周期、首次启动 schema/默认元数据初始化与规范化关键词回填/同步 |
 | `store.py` | 应用状态、每日推荐快照/重建、评分归档、推荐偏好、AI 功能开关、评分、收藏与设置操作；变更函数只返回瘦身结果，读取 session 状态辅助函数供页面数据复用 |
+| `annotations.py` | 本地 PDF 标注与备注 CRUD：校验论文存在、本地 PDF 就绪（创建时）、page-space quads/颜色/kind/文本长度与范围，返回 API 标注模型；数据仅存 SQLite，不改写原 PDF |
 | `paper_pool.py` | 论文池领域规则：按 `collectedDate`（回落 `runDate`）的统一按天口径、日期列表/分组与全部排序键（发表时间/采集时间/兴趣/收录顺序/期刊） |
 | `page_data.py` | 轻量 bootstrap、健康摘要、服务端筛选/关键词聚合/排序/分页的完整论文池、`/api/keywords` 聚合计数与每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
 | `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |
@@ -53,7 +54,7 @@ API 按功能记录在对应功能文档中：
 | --- | --- | --- |
 | 状态引导与页面数据 | [frontend.md](frontend.md)、[verification.md](../workflows/verification.md) | `/api/health`、`/api/data`、`/api/pool`（含 `keyword`）、`/api/keywords`、`/api/recommendations`、`/api/preferences` |
 | 推荐、评分、归档、自定义偏好 | [recommendations.md](../features/recommendations.md) | `/api/recommendations`、`/api/preferences`、`/api/daily-recommendations/*`、`/api/recommendation/profile`、`/api/feedback/*`、`/api/collection-hints` |
-| 论文卡片、论文池、翻译、AI 解读、收藏、PDF | [paper-reading.md](../features/paper-reading.md) | `/api/pool`、`/api/translate`、`/api/interpret`、`/api/favorites/*`（含 `/page`、`/export`）、`/api/pdf/settings`、`/api/papers/*/pdf*` |
+| 论文卡片、论文池、翻译、AI 解读、收藏、PDF 阅读与标注 | [paper-reading.md](../features/paper-reading.md) | `/api/pool`、`/api/keywords`、`/api/translate`、`/api/interpret`、`/api/favorites/*`（含 `/page`、`/export`）、`/api/pdf/settings`、`/api/papers/*/pdf*`、`/api/papers/*/annotations*` |
 | 采集、期刊与调度 | [collection.md](../features/collection.md) | `/api/collect/*` |
 | 首次引导、设置与在线迁移 | [onboarding-settings.md](../features/onboarding-settings.md) | `/api/setup/*`、`/api/ai/*`（含 `/api/ai/features`）、`/api/paths*` |
 | 备份与显式迁移（CLI） | [data-management.md](../features/data-management.md) | CLI |

@@ -5,7 +5,7 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 ## Architecture
 
 - **Backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. The backend exposes `/api/*` only.
-- **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`.
+- **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
 
@@ -24,6 +24,7 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 - Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
 - Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
 - Favorites, notes, PDF lookup/download/viewing (no fixed PDF file-size cap), and Markdown export.
+- In-app high-fidelity PDF reader: local PDFs render through PDFium WASM in a Web Worker with sharp re-rendering at every zoom (512px deep-zoom tiles), continuous scrolling, text selection and horizontal/vertical scrollbars; the original PDF is left untouched. Selecting text opens a compact icon toolbar for highlight, underline, strikeout or adding a note; notes are edited in the sidebar, saved automatically, and stored in SQLite (`pdf_annotations`) independent of the PDF file. Light/dark reader themes follow the system or a manual toggle while the paper stays true white. The reader is lazy-loaded, uses icon-only controls with tooltips/accessibility labels and concise empty states, and falls back to the browser iframe only when needed.
 - On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers. Stored abstracts are normalized to plain text (HTML/JATS tags and entities removed, with math comparisons and block boundaries preserved); existing abstracts and cached translations are repaired idempotently at startup. Methods and contributions are summarized from the full article (local PDF, open-access PDF, or Europe PMC full-text XML); if no full text can be obtained, generation is refused with a clear message instead of falling back to the abstract. PDF parsing uses the guttersnipe Python API in local-only mode: Markdown and extracted images are cached under the data directory. Insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
 - A compact supplementary-material icon (`附`) only when a verified direct supplementary-material URL is available; otherwise no duplicate fallback is shown because the title already links to the DOI/publisher page.
 - Scheduled and manually triggered literature collection, with parallel source/batch fetching, live progress and per-source errors.
@@ -77,7 +78,7 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 
 | Path | Purpose |
 | --- | --- |
-| `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings and PDF metadata |
+| `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings, PDF metadata and PDF annotations/notes (`pdf_annotations`) |
 | `pdfs/` | Downloaded open-access PDFs |
 | `fulltext-cache/` | Reusable guttersnipe parse cache: per-paper Markdown, extracted PNG images and metadata (`meta.json`) |
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
@@ -127,6 +128,7 @@ Collection supports `--source pubmed|europepmc`, `--since`, `--until`, `--collec
 ```text
 src/dailypaper/
   api.py                FastAPI API
+  annotations.py        Local PDF annotation/note CRUD and validation
   backup.py             Verified local backup and restore
   onboarding.py         First-run status, empty data-directory switch and completion flag
   db.py                 SQLAlchemy ORM, schema initialization and sessions
@@ -143,9 +145,9 @@ frontend/src/
   components/           Shared paper, layout and paper-pool controls
   stores/               Pinia application and feature state
   services/             API clients
-  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips)
+  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry)
   composables/          Document title and shared server-pagination helpers
-tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs)
+tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)
 scripts/                Windows start/stop scripts
