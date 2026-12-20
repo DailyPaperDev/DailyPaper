@@ -20,7 +20,8 @@ from dailypaper.db import Paper, PdfAnnotation, open_session, utc_now
 
 ANNOTATION_KINDS = ("highlight", "underline", "strikeout")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-MAX_QUADS = 200
+MAX_QUADS = 2000
+MAX_PAGES = 100
 MAX_COORD = 1_000_000.0
 MAX_QUOTE = 4000
 MAX_NOTE = 10000
@@ -77,18 +78,101 @@ def _clean_page_index(value: Any) -> int:
     return value
 
 
-def _public(row: PdfAnnotation) -> dict[str, Any]:
+def _clean_pages(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, (list, tuple)) or not value:
+        raise AnnotationValidationError("pages 必须是非空数组")
+    if len(value) > MAX_PAGES:
+        raise AnnotationValidationError(f"pages 最多允许 {MAX_PAGES} 页")
+    pages: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    total_quads = 0
+    for entry in value:
+        if not isinstance(entry, dict):
+            raise AnnotationValidationError("每个 page 必须包含 pageIndex 与 quads")
+        page_index = _clean_page_index(entry.get("pageIndex"))
+        if page_index in seen:
+            raise AnnotationValidationError("pages 不能包含重复页码")
+        seen.add(page_index)
+        quads = _clean_quads(entry.get("quads"))
+        total_quads += len(quads)
+        if total_quads > MAX_QUADS:
+            raise AnnotationValidationError(f"quads 总共最多允许 {MAX_QUADS} 个选区")
+        pages.append({"pageIndex": page_index, "quads": quads})
+    pages.sort(key=lambda item: item["pageIndex"])
+    return pages
+
+
+def _resolve_pages(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_pages = payload.get("pages")
+    raw_page_index = payload.get("pageIndex")
+    raw_quads = payload.get("quads")
+    if raw_pages is not None:
+        pages = _clean_pages(raw_pages)
+        if raw_page_index is not None or raw_quads is not None:
+            if raw_page_index is None or raw_quads is None:
+                raise AnnotationValidationError("pageIndex 与 quads 需同时提供")
+            legacy_page = _clean_page_index(raw_page_index)
+            legacy_quads = _clean_quads(raw_quads)
+            first = pages[0]
+            if legacy_page != first["pageIndex"] or legacy_quads != first["quads"]:
+                raise AnnotationValidationError("pages 首页必须与 pageIndex/quads 一致")
+        return pages
+    if raw_page_index is None or raw_quads is None:
+        raise AnnotationValidationError("需要提供 pages 或 pageIndex/quads")
+    return [{
+        "pageIndex": _clean_page_index(raw_page_index),
+        "quads": _clean_quads(raw_quads),
+    }]
+
+
+def _encode_pages(pages: list[dict[str, Any]]) -> str:
+    data: Any = pages[0]["quads"] if len(pages) == 1 else {"version": 2, "pages": pages}
+    return json.dumps(data, separators=(",", ":"))
+
+
+def _decode_pages(row: PdfAnnotation) -> list[dict[str, Any]]:
     try:
-        quads = json.loads(row.quads_json)
+        data = json.loads(row.quads_json)
     except (TypeError, ValueError):
-        quads = []
+        data = []
+    if isinstance(data, dict) and isinstance(data.get("pages"), list):
+        pages: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for entry in data["pages"]:
+            if not isinstance(entry, dict):
+                continue
+            page_index = entry.get("pageIndex")
+            quads = entry.get("quads")
+            if (
+                isinstance(page_index, int)
+                and not isinstance(page_index, bool)
+                and 0 <= page_index <= 100000
+                and page_index not in seen
+                and isinstance(quads, list)
+                and quads
+            ):
+                seen.add(page_index)
+                pages.append({"pageIndex": page_index, "quads": quads})
+        if pages:
+            pages.sort(key=lambda item: item["pageIndex"])
+            return pages
+        return [{"pageIndex": row.page_index, "quads": []}]
+    if isinstance(data, list):
+        return [{"pageIndex": row.page_index, "quads": data}]
+    return [{"pageIndex": row.page_index, "quads": []}]
+
+
+def _public(row: PdfAnnotation) -> dict[str, Any]:
+    pages = _decode_pages(row)
+    first = pages[0]
     return {
         "id": row.id,
         "paperId": row.paper_id,
-        "pageIndex": row.page_index,
+        "pageIndex": first["pageIndex"],
         "kind": row.kind,
         "color": row.color,
-        "quads": quads,
+        "quads": first["quads"],
+        "pages": pages,
         "quote": row.quote,
         "prefix": row.prefix,
         "suffix": row.suffix,
@@ -119,8 +203,7 @@ def create_annotation(
     if kind not in ANNOTATION_KINDS:
         raise AnnotationValidationError("kind 必须是 highlight、underline 或 strikeout")
     color = _clean_color(payload.get("color"))
-    quads = _clean_quads(payload.get("quads"))
-    page_index = _clean_page_index(payload.get("pageIndex"))
+    pages = _resolve_pages(payload)
     quote = _clean_text(payload.get("quote", ""), "quote", MAX_QUOTE, strip=True)
     prefix = _clean_text(payload.get("prefix", ""), "prefix", MAX_CONTEXT, strip=False)
     suffix = _clean_text(payload.get("suffix", ""), "suffix", MAX_CONTEXT, strip=False)
@@ -132,10 +215,10 @@ def create_annotation(
         row = PdfAnnotation(
             id=uuid.uuid4().hex,
             paper_id=paper_id,
-            page_index=page_index,
+            page_index=pages[0]["pageIndex"],
             kind=kind,
             color=color,
-            quads_json=json.dumps(quads, separators=(",", ":")),
+            quads_json=_encode_pages(pages),
             quote=quote,
             prefix=prefix,
             suffix=suffix,

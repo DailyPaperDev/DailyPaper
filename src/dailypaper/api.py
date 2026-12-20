@@ -121,13 +121,21 @@ class PdfDownloadIn(BaseModel):
     url: str | None = None
 
 
-class AnnotationCreateIn(BaseModel):
+class AnnotationPageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pageIndex: int
+    quads: list[list[float]]
+
+
+class AnnotationCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pageIndex: int | None = None
     kind: str
     color: str
-    quads: list[list[float]]
+    quads: list[list[float]] | None = None
+    pages: list[AnnotationPageIn] | None = None
     quote: str = ""
     prefix: str = ""
     suffix: str = ""
