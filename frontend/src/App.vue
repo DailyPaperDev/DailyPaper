@@ -55,6 +55,26 @@ watch(() => [route.fullPath, ui.pdfViewerId], async () => {
   scheduleBackToTopUpdate();
 });
 
+let pdfBackgroundScrollY = 0;
+watch(
+  () => Boolean(ui.pdfViewerId),
+  (open, wasOpen) => {
+    if (open) {
+      pdfBackgroundScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      document.documentElement.classList.add("pdf-viewer-open");
+    } else {
+      document.documentElement.classList.remove("pdf-viewer-open");
+      if (wasOpen) {
+        const targetY = pdfBackgroundScrollY;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: targetY, left: 0, behavior: "auto" });
+        });
+      }
+    }
+  },
+  { immediate: true },
+);
+
 onMounted(async () => {
   window.addEventListener("scroll", scheduleBackToTopUpdate, { passive: true });
   window.addEventListener("resize", scheduleBackToTopUpdate);
@@ -65,6 +85,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener("scroll", scheduleBackToTopUpdate);
   window.removeEventListener("resize", scheduleBackToTopUpdate);
+  document.documentElement.classList.remove("pdf-viewer-open");
 });
 
 function reload(): void {

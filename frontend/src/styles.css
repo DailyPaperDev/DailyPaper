@@ -1921,6 +1921,11 @@ mark {
 }
 
 /* 本地开放获取 PDF 查看器 */
+html.pdf-viewer-open,
+html.pdf-viewer-open body {
+  overflow: hidden;
+}
+
 .pdf-overlay {
   position: fixed;
   inset: 0;
@@ -2247,14 +2252,17 @@ mark {
 }
 
 .pdf-stage [data-embedpdf-scrollbar] {
+  z-index: 8;
   background: color-mix(in srgb, var(--pdf-ink) 7%, transparent);
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="y"] {
+  width: 14px !important;
   border-left: 1px solid var(--pdf-line-soft);
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="x"] {
+  height: 14px !important;
   border-top: 1px solid var(--pdf-line-soft);
 }
 
@@ -2318,8 +2326,7 @@ mark {
 }
 
 .pdf-mark-highlight {
-  fill-opacity: 0.38;
-  mix-blend-mode: multiply;
+  fill-opacity: 0.42;
   stroke: transparent;
   stroke-width: 1.1;
 }
@@ -2388,12 +2395,15 @@ mark {
 }
 
 .pdf-color-swatch {
+  appearance: none;
+  -webkit-appearance: none;
   width: 16px;
   height: 16px;
   flex: none;
   padding: 0;
   border: 1.5px solid var(--pdf-swatch-border);
   border-radius: 50%;
+  cursor: pointer;
 }
 
 .pdf-color-swatch.is-active {
