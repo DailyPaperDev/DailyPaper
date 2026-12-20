@@ -13,8 +13,9 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     throw new Error("本地服务返回了无法识别的内容");
   }
   if (!response.ok) {
-    const errorPayload = payload as { error?: string } | null;
-    throw new Error(errorPayload?.error || `请求失败（HTTP ${response.status}）`);
+    const errorPayload = payload as { error?: string; detail?: unknown } | null;
+    const detail = typeof errorPayload?.detail === "string" ? errorPayload.detail : "";
+    throw new Error(errorPayload?.error || detail || `请求失败（HTTP ${response.status}）`);
   }
   return payload as T;
 }
