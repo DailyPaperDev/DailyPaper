@@ -38,3 +38,4 @@
 | [DP-021](DP-021-codebase-refactor.md) | 代码清理与前后端业务抽象重构 | P1 | done |
 | [DP-022](DP-022-card-ui-icons-rating.md) | 论文卡片信息降噪、图标化与评分折叠交互 | P1 | done |
 | [DP-023](DP-023-card-keyword-aggregation-icons.md) | 卡片关键词聚合与资源图标精细交互 | P1 | done |
+| [DP-024](DP-024-pdf-reader-annotations.md) | 高保真 PDF 阅读器、划线与备注 | P1 | in_progress |
