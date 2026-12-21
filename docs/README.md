@@ -4,21 +4,21 @@
 
 ## 文档分层与阅读顺序
 
-1. **流程层 `docs/workflows/`**：如何协作开发与验证。每次开发前先读：
+1. **流程层 `docs/workflows/`**：开发前先读：
    - [development.md](workflows/development.md)：任务认领、分支、Draft PR、小步提交、冲突处理与仅 PR 合并流程。
-   - [verification.md](workflows/verification.md)：运行服务、测试命令与真实浏览器验证要求。
+   - [verification.md](workflows/verification.md)：桌面开发启动、Rust/前端测试命令、真实桌面验证与数据安全。
 2. **架构层 `docs/architecture/`**：跨功能的系统结构与约束：
-   - [overview.md](architecture/overview.md)：系统边界、组件关系与总体数据流。
-   - [backend.md](architecture/backend.md)：后端模块职责、API-only 约束与通用约定。
-   - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、全局 URL 状态同步、全局 light/dark 主题、路由与 UI 基线。
-   - [data.md](architecture/data.md)：数据库模型、ORM 规则、运行时数据目录、路径解析与私有数据安全。
-3. **功能层 `docs/features/`**：按功能撰写行为、API、交互不变量与验证点：
-   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、URL 分页/隐藏状态与评分归档。
-   - [paper-reading.md](features/paper-reading.md)：统一论文卡片（信息降噪、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠/悬停展开、保留多行阅读、展开/译文 URL 同步）、完整论文池（`PaperPoolPage`/`PoolControls`、`usePagedRequest` 共享分页，按天/期刊/关键词/时间排序与筛选 URL 同步）、回到顶部按钮、按需翻译、基于全文的 AI 方法/贡献解读、直达补充材料图标、收藏/笔记（本地 PDF 状态以 Rust SQLite 为准并在收藏页刷新合并）与 PDFium WASM 本地 PDF 阅读器（高分屏/缩放瓦片、选区颜色预览、跨页文本选区标记、备注自动保存、自定义滚动条与背景滚动锁、跟随全局 light/dark 主题、URL 视图恢复与锁定/错误降级）；Tauri 桌面标题栏提供 Chrome 风格 PDF 多标签页（打开/切换/关闭，选中仅文字高亮）并通过系统浏览器打开 HTTP(S) 外链。
-   - [collection.md](features/collection.md)：公开来源采集、并发与重试、来源隔离、进度与多时间点定时调度。
-   - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider 配置、采集时间编辑、在线数据目录迁移与引导/面板 URL 参数。
-   - [data-management.md](features/data-management.md)：本地备份/恢复、显式迁移与运行时配置安全。
-4. **任务层 `.agent/tasks/`**：任务文件与索引，记录待开发/开发中的工作、认领状态和验证结果（当前至 `DP-028`）；不代替长期文档。
+   - [overview.md](architecture/overview.md)：Tauri 桌面总体架构、Rust crates 与前端数据流。
+   - [backend.md](architecture/backend.md)：Rust workspace 各 crate 职责、IPC 边界与通用约定。
+   - [frontend.md](architecture/frontend.md)：桌面端前端分层、页面/组件/store/service/domain 规则、路由、URL 状态同步、主题与 UI 基线。
+   - [data.md](architecture/data.md)：SQLx/SQLite 模型、数据目录/路径解析、私有文件与备份安全。
+3. **功能层 `docs/features/`**：按功能撰写行为、IPC 服务、交互不变量与验证点：
+   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态。
+   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、论文池、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签。
+   - [collection.md](features/collection.md)：公开来源采集、并发重试、规范化去重、来源元信息、进度与多时间点调度。
+   - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider/功能开关、采集配置与在线数据目录迁移。
+   - [data-management.md](features/data-management.md)：数据模型、显式迁移、旧数据导入、校验型 ZIP 备份/恢复与环境变量。
+4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-028`）；不代替长期文档。
 5. `docs/architecture.md` 保留为旧链接的兼容跳转页，具体内容已拆分到 `docs/architecture/`。
 
 ## 每次开发后必须更新对应文档
@@ -27,12 +27,12 @@
 
 | 变更类型 | 必须更新的文档 |
 | --- | --- |
-| 功能、用户可见行为、启动方式、环境变量、CLI | `README.md` + 对应 `docs/features/*.md` |
-| 后端模块、API、校验/错误约定、AI 调用边界 | `docs/architecture/backend.md` + 对应功能文档 |
+| 功能、用户可见行为、启动方式、环境变量 | `README.md` + 对应 `docs/features/*.md` |
+| Rust crate、Tauri IPC、校验/错误约定、存储或 AI 边界 | `docs/architecture/backend.md` + 对应功能文档 |
 | 前端路由、页面、组件、store、service、domain、样式基线或交互不变量 | `docs/architecture/frontend.md` + 对应功能文档 |
-| 数据库模型/表、ORM 规则、路径解析、运行时数据布局、私有数据约束 | `docs/architecture/data.md` + 对应功能文档 |
+| 数据库模型/表、数据目录布局、路径解析、私有数据约束 | `docs/architecture/data.md` + 对应功能文档 |
 | 协作流程、分支/PR/提交/冲突规则 | `docs/workflows/development.md` |
-| 运行、测试、浏览器验证方式 | `docs/workflows/verification.md` |
+| 启动、测试、验证方式 | `docs/workflows/verification.md` |
 | 新增/删除/重命名源码或文档文件、目录职责变化 | `AGENTS.md` 文件索引 + 本文件索引（+ `README.md` 项目结构） |
 | 任务认领/完成/验证记录 | `.agent/tasks/DP-*.md` + `.agent/tasks/README.md` |
 

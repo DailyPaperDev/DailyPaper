@@ -42,4 +42,4 @@
 | [DP-025](DP-025-global-light-dark-theme.md) | 全局 light/dark 主题适配 | P1 | done |
 | [DP-026](DP-026-url-state-sync.md) | 页面与操作 URL 状态同步 | P1 | done |
 | [DP-027](DP-027-pdf-annotation-fixes.md) | PDF 标记显示修复、预览与滚动条问题排查与跨页标记 | P1 | done |
-| [DP-028](DP-028-tauri-rust-migration.md) | Tauri 桌面应用与 Rust 后端迁移 | P0 | in_progress |
+| [DP-028](DP-028-tauri-rust-migration.md) | Tauri 桌面应用与 Rust 后端迁移 | P0 | done |

@@ -1,0 +1,62 @@
+//! Typed Tauri IPC commands exposed to the Vue frontend.
+//!
+//! Commands in this crate are thin adapters: they validate/serialize inputs,
+//! call the stable runtime/storage/feature APIs and map errors to safe strings.
+
+mod ai;
+mod collector;
+mod favorites;
+mod feedback;
+mod import;
+mod pages;
+mod paths;
+mod pdf;
+mod recommendation;
+mod runtime;
+mod setup;
+mod storage;
+
+pub use ai::{
+    AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,
+    get_ai_settings, interpret_paper, save_ai_features, save_ai_settings, set_default_ai_provider,
+    test_ai_provider, translate_paper, update_ai_provider,
+};
+pub use collector::{
+    get_collector_history, get_collector_journals, get_collector_schedule, get_collector_status,
+    save_collector_journals, trigger_collect, update_collector_schedule,
+};
+pub use favorites::{
+    FavoriteNoteResponse, FavoriteToggleResponse, FavoritesListResponse, FavoritesPageResponse,
+    get_favorites_page, list_favorites, save_favorite_note, set_favorite,
+};
+pub use feedback::{
+    FeedbackArchiveDeleteResponse, FeedbackArchiveResponse, FeedbackArchivesResponse,
+    FeedbackBulkResponse, FeedbackClearResponse, FeedbackRestoreResponse, FeedbackSaveResponse,
+    archive_feedback, delete_feedback_archive, list_feedback_archives, reset_feedback,
+    restore_feedback_archive, save_feedback, save_feedback_bulk,
+};
+pub use import::{import_legacy_data, inspect_legacy_data};
+pub use pages::{
+    ensure_daily_recommendation, get_pool_page, get_preferences, get_recommendations_page,
+    rebuild_daily_recommendation,
+};
+pub use paths::{
+    DataMigrationState, DesktopPathState, MigrationProgress, PathMigrationResult,
+    PathMigrationStartResponse, PathMigrationStatusResponse, PathsResponse, get_local_paths,
+    get_path_migration_status, migrate_data_dir,
+};
+pub use pdf::{
+    LocalPdfsResponse, create_annotation, delete_annotation, download_paper_pdf, find_favorite_pdf,
+    get_pdf_settings, list_annotations, list_local_pdfs, read_local_pdf, save_pdf_settings,
+    update_annotation,
+};
+pub use recommendation::{
+    RecommendationAiStatus, RecommendationProfileResponse, RecommendationProfileResponseWithAi,
+    get_recommendation_profile, save_recommendation_profile,
+};
+pub use runtime::{OpenExternalUrlResponse, get_runtime_info, open_external_url};
+pub use setup::{
+    ChangeSetupDataDirResponse, SetupJournals, SetupStatusResponse, change_setup_data_dir,
+    complete_onboarding, get_setup_status,
+};
+pub use storage::{KeywordsResponse, export_favorites_markdown, get_bootstrap, get_keywords};
