@@ -34,7 +34,7 @@ claimed_at: 2026-12-21
 ## 实施阶段
 
 1. **桌面基础层（当前阶段）**：建立 Cargo workspace、公共错误类型、runtime 功能 crate 与稳定 runtime API；接入现有 Vue 构建；Tauri shell 通过薄 IPC command 调用 runtime API；确立 tracing、配置与数据目录约定并完成桌面窗口/导航适配。
-2. **数据与核心领域**：storage crate 已提供 SQLx/SQLite 增量 schema、完整性检查、健康摘要和轻量 bootstrap API；paths crate 已接入 runtime，使用 OS app-data 持久化当前数据目录并恢复路径；Tauri 启动时打开 storage，`get_bootstrap` IPC 与前端 bootstrap service 已接通。后续完成显式旧数据导入，再迁移论文池、收藏、评分、推荐、偏好、onboarding 与设置，保持 API 既有数据语义和分页行为。
+2. **数据与核心领域**：`dailypaper-storage` 负责管理所有本地数据：SQLx/SQLite 增量 schema、完整性检查、健康摘要、轻量 bootstrap API 与显式旧数据目录导入（数据库快照、PDF/本地配置复制、暂存校验与失败回滚）已完成；paths crate 已接入 runtime，使用 OS app-data 持久化当前数据目录并恢复路径；Tauri 启动时打开 storage，`get_bootstrap` IPC 与前端 bootstrap service 已接通。后续接入导入 IPC/UI，再按 `dailypaper-collector`（含每篇论文来源元信息的数据库设计）、`dailypaper-ai`、`dailypaper-pdf` 与 `dailypaper-api`（负责前端 IPC）迁移论文池、收藏、评分、推荐、偏好、onboarding 与设置，保持 API 既有数据语义和分页行为。
 3. **采集与 AI**：先在 collector/network crate 实现稳定 provider/collector APIs，再接入 Tauri commands/events；以 reqwest 迁移 Europe PMC/PubMed、重试、调度。先在 AI crate 基于 rig 实现 provider service APIs 并测试，再经应用层和 IPC 暴露摘要翻译、方法/贡献解读和推荐偏好 AI；保留 provider 配置/endpoint 能力、安全错误分类及功能开关。
 4. **PDF 与数据管理**：在 PDF crate 实现 PDF 查找/下载与 `pdf4rag` 全文解析 API，在存储/API crate 实现标注；各自稳定测试通过后再接入 IPC。备份/恢复和路径迁移遵循同样的独立 API → facade → IPC 顺序，保留失败回滚、进度事件和既有 SQLite/PDF 数据。
 5. **桌面体验与退役旧栈**：适配原生文件/目录选择、系统数据目录、路由/可恢复状态、键盘与窗口行为；验证目标 OS 打包后，逐步移除 FastAPI/uvicorn、Web CORS/代理和不再需要的 Python 业务依赖。

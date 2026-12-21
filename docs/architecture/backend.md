@@ -2,7 +2,7 @@
 
 当前业务后端位于 `src/dailypaper/`，使用 Python 3.12、FastAPI、SQLAlchemy 2 和 SQLite，仅提供 `/api/*` API。`frontend/src-tauri/` 是 Tauri 2/Rust 桌面后端基础；迁移按功能分批完成前，Python API 仍是未迁移功能的兼容服务，不得提前移除。
 
-Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 collector/network，`rig` 属于 AI，`pdf4rag` 属于 PDF/fulltext，`rayon` 属于 CPU 密集型处理，`tracing` 属于 runtime/application。每个 feature crate 先稳定并测试自己的 Rust API，再由 application crate 编排，最后以薄 Tauri command/event 暴露给 Vue。网络 I/O 不放入 Rayon 阻塞线程池；PDF parser 的 worker 数要与 Rayon 并行度协调，避免线程过量。当前 workspace 已落地 `dailypaper-core`、`dailypaper-runtime`、`dailypaper-storage` 与 `dailypaper-paths`；存储 crate 使用 SQLx/SQLite，校验已有库完整性、只增量创建缺失 schema，并提供健康摘要与轻量 bootstrap API；Tauri 启动时打开解析出的数据库并经 `get_bootstrap` IPC 提供与现有前端一致的数据形状。paths crate 在 OS app-data 原子保存私有 `data-location.json`，首次启动记录解析出的默认目录，后续启动优先读取该位置，并允许显式环境变量覆盖。业务 API 仍按功能迁移，避免把业务库堆在 Tauri shell。
+Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 collector/network，`rig` 属于 AI，`pdf4rag` 属于 PDF/fulltext，`rayon` 属于 CPU 密集型处理，`tracing` 属于 runtime/application。每个 feature crate 先稳定并测试自己的 Rust API，再由 application crate 编排，最后以薄 Tauri command/event 暴露给 Vue。网络 I/O 不放入 Rayon 阻塞线程池；PDF parser 的 worker 数要与 Rayon 并行度协调，避免线程过量。当前 workspace 已落地 `dailypaper-core`、`dailypaper-runtime`、`dailypaper-storage` 与 `dailypaper-paths`；`dailypaper-storage` 负责全部本地数据管理：使用 SQLx/SQLite 校验已有库完整性、只增量创建缺失 schema，提供健康摘要、轻量 bootstrap API 与显式旧数据目录导入（数据库快照、PDF 与本地配置暂存校验、失败回滚、不覆盖非空目标且不改动源目录）；Tauri 启动时打开解析出的数据库并经 `get_bootstrap` IPC 提供与现有前端一致的数据形状。paths crate 在 OS app-data 原子保存私有 `data-location.json`，首次启动记录解析出的默认目录，后续启动优先读取该位置，并允许显式环境变量覆盖。业务 API 仍按功能迁移，避免把业务库堆在 Tauri shell。
 
 ## 共同约束
 

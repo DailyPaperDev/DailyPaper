@@ -66,7 +66,7 @@
 | `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；`src/lib.rs` 注册薄 IPC commands，feature crates 按功能提供独立稳定 API（迁移中） |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo IPC API |
-| `src-tauri/crates/dailypaper-storage/` | SQLx SQLite 增量 migration、完整性校验、私有文件权限、健康摘要与 bootstrap API（由 Tauri IPC 暴露） |
+| `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件权限、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护；由 Tauri IPC 暴露） |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、paths.json 与资源级路径优先级 API |
 | `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |

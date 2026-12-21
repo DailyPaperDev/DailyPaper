@@ -52,7 +52,7 @@ npm run build
 
 - 依赖变化后同步 `pyproject.toml`、`uv.lock` 并运行 `uv sync --locked`。
 - Rust 依赖变化需提交 `frontend/src-tauri/Cargo.toml` 与 `Cargo.lock`；至少运行 `cargo fmt --all -- --check`、`cargo test` 和 `cargo check`（使用 `cd frontend/src-tauri`）。Tauri 桌面发布前还需在目标 OS 完成构建与启动检查。
-- SQLite storage crate 可独立运行 `cargo test -p dailypaper-storage`，测试新库建表/默认元数据、既有数据重开、bootstrap/AI 开关与敏感配置裁剪、损坏库拒绝迁移。
+- SQLite storage crate 可独立运行 `cargo test -p dailypaper-storage`，测试新库建表/默认元数据、既有数据重开、bootstrap/AI 开关与敏感配置裁剪、损坏库拒绝迁移，以及显式旧数据导入（只读 inspect、WAL 提交数据、空目标安装、旧 schema 增量补表、PDF/配置复制校验、失败清理与源目录不变、敏感配置不出现在 bootstrap）。
 - Rust path resolver 可独立运行 `cargo test -p dailypaper-paths`，测试 legacy `paths.json`、app-data 位置记录的首次创建/后续恢复、环境变量优先级、空值、`~` 扩展、权限与错误配置；该 crate 不复制或移动用户数据。
 - 桌面 bootstrap 使用 `cargo test -p dailypaper-storage` 覆盖 bootstrap 序列化字段、快照一致性、AI 配置裁剪与数据完整性；Tauri command 是 storage API 的薄异步 IPC adapter。
 - 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。

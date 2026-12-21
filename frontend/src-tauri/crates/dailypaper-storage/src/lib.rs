@@ -12,6 +12,13 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+mod legacy_import;
+
+pub use legacy_import::{
+    ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
+    LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
+};
+
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, thiserror::Error)]
@@ -415,7 +422,7 @@ fn parse_ai_features(raw: Option<&str>) -> AiFeatures {
 }
 
 #[cfg(unix)]
-fn set_private_file_permissions(path: &Path) -> Result<(), StorageError> {
+pub(crate) fn set_private_file_permissions(path: &Path) -> Result<(), StorageError> {
     use std::os::unix::fs::PermissionsExt;
 
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -423,7 +430,20 @@ fn set_private_file_permissions(path: &Path) -> Result<(), StorageError> {
 }
 
 #[cfg(not(unix))]
-fn set_private_file_permissions(_path: &Path) -> Result<(), StorageError> {
+pub(crate) fn set_private_file_permissions(_path: &Path) -> Result<(), StorageError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn set_private_directory_permissions(path: &Path) -> Result<(), StorageError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn set_private_directory_permissions(_path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 

@@ -6,7 +6,8 @@
 
 - Tauri 在 OS app-data 中维护私有 `data-location.json`，保存当前绝对数据目录。首次启动选择 debug `runtime/` 或 release `<app-data>/data`，初始化目录并原子写入位置；后续启动先读该位置，再解析 SQLite/PDF/config 路径。
 - 显式 `DAILYPAPER_DATA_DIR` 优先于已保存位置，legacy `paths.json:dataDir` 仅在没有位置记录时作为兼容回退。损坏/不支持版本的位置记录会显式报错，不会静默切换到空数据库。
-- 位置记录不复制或迁移数据库/PDF。Tauri 启动时会在该位置初始化 SQLite schema，或对已有数据库运行完整性检查与只增量补表；不会重建/删除表。跨目录切换仍需执行既有数据备份、校验、显式切换与回滚流程。
+- 位置记录不复制或迁移数据库/PDF。Tauri 启动时会在该位置初始化 SQLite schema，或对已有数据库运行完整性检查与只增量补表；不会重建/删除表。
+- 显式旧数据导入由 `dailypaper-storage` 提供：`inspect_legacy_data(sourceDir)` 返回只读摘要（表计数、论文/评分/收藏/标注数量、PDF 文件数与字节、可选配置文件、跳过目录）；`import_legacy_data({sourceDir, targetDir})` 与带进度回调版本将旧目录复制到新的空目录或不存在目录，绝不覆盖非空目标。导入先通过 `VACUUM INTO` 获取 WAL 一致的数据库快照并校验完整性与增量 schema（保留既有数据、新增缺失表），再逐文件验证 `%PDF-` 头并流式复制 PDF（常规 `pdfs/*.pdf` 扁平文件，拒绝符号链接/子目录/非 PDF）与 `config/collector.json`、`collector-journals.json`、`collector-state.json`（合法 JSON 对象），跳过可重建的 `fulltext-cache/` 与 `logs/`，并写入目标 `paths.json`。全部暂存在 `<targetDir>.importing`，校验通过后原子安装；任一步失败清理暂存并保持目标为空/不存在，源目录不被修改。目标必须为空或不存在；已有数据的目录仍需走后续显式迁移/备份恢复流程。
 
 ## 本地备份
 
