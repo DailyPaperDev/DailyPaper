@@ -23,7 +23,18 @@ pub fn run() {
             dailypaper_api::trigger_collect,
             dailypaper_api::get_collector_journals,
             dailypaper_api::save_collector_journals,
-            dailypaper_api::get_collector_history
+            dailypaper_api::get_collector_history,
+            dailypaper_api::get_ai_features,
+            dailypaper_api::save_ai_features,
+            dailypaper_api::get_ai_settings,
+            dailypaper_api::save_ai_settings,
+            dailypaper_api::get_ai_providers,
+            dailypaper_api::create_ai_provider,
+            dailypaper_api::update_ai_provider,
+            dailypaper_api::delete_ai_provider,
+            dailypaper_api::set_default_ai_provider,
+            dailypaper_api::test_ai_provider,
+            dailypaper_api::translate_paper
         ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
@@ -67,6 +78,7 @@ pub fn run() {
             app.manage(runtime);
             app.manage(storage);
             app.manage(collector_manager);
+            app.manage(dailypaper_api::AiOperationLocks::default());
             Ok(())
         })
         .run(tauri::generate_context!())

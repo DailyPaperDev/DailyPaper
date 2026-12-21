@@ -63,7 +63,7 @@
 - **启用 AI 且已配置活动 provider**：`POST /api/recommendation/profile` 调用 `ai.analyze_recommendation_profile`，要求模型返回 JSON `{"keywords": [...], "summary": "..."}`；解析后去重、截断并保存。响应只返回 `aiStatus` 摘要，不回显 API Key。
 - **AI 调用失败**：保存原始关键词/描述与 `aiError`，清除不完整的派生词，返回 HTTP 200 且 `aiStatus.fallback: true`；前端提示“AI 解析失败，当前使用关键词匹配”，推荐严格回退到本地关键词/描述匹配。
 - 保存偏好时若 `aiEnabled` 为 false，会清除旧 AI 派生字段，避免过期词继续生效。
-- 偏好页在 AI 功能开关开启且 provider 可用时显示 AI 开关/解析结果；不可用时禁用 AI 开关并提供“去设置 AI”链接；全局开关关闭时整行隐藏并按本地关键词/描述模式保存。`aiConfigured` 与 `aiFeatures` 包含在轻量 bootstrap/状态签名中，轮询/聚焦/返回偏好页时同步。
+- 偏好页在 AI 功能开关开启且 provider 可用时显示 AI 开关/解析结果；不可用时禁用 AI 开关并提供“去设置 AI”链接；全局开关关闭时整行隐藏并按本地关键词/描述模式保存。`aiConfigured` 与 `aiFeatures` 包含在轻量 bootstrap/状态签名中，轮询/聚焦/返回偏好页时同步。Tauri 模式下设置页的 AI 功能开关读写经 `get_ai_features`/`save_ai_features` IPC 持久化到 storage；推荐偏好 AI 生成与推荐评分/页面接口仍走临时 HTTP 兼容路径，后续迁移。
 - 响应与日志不得泄露 API Key；AI 提示词只包含用户填写的关键词/描述。
 
 ## 评分归档与重新启用

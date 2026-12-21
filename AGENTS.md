@@ -65,9 +65,9 @@
 | --- | --- |
 | `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；`src/lib.rs` 仅装配应用、初始化 runtime/storage 与 `CollectorManager` 状态、启动调度轮询并注册 `dailypaper-api` 命令 |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
-| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、旧数据检查与导入（含进度事件），以及采集状态/触发/调度读写/期刊选择/历史等 Tauri commands |
+| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译等 Tauri commands |
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API |
-| `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件与 data_dir 权限、受控相对路径私有 JSON/文本原子读写（路径穿越/绝对路径/符号链接防护）、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护）、论文来源元信息 `paper_sources` 存取 API，以及采集批次事务写入（run/期刊/候选论文/关键词关联/来源元信息/meta）与去重键读取 |
+| `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件与 data_dir 权限、受控相对路径私有 JSON/文本原子读写（路径穿越/绝对路径/符号链接防护）、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护）、论文来源元信息 `paper_sources` 存取 API，、采集批次事务写入（run/期刊/候选论文/关键词关联/来源元信息/meta）与去重键读取，以及 AI provider CRUD/默认切换/legacy Key 同步与掩码、AI 功能开关、摘要译文与解读缓存读写 |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、paths.json 与资源级路径优先级 API |
 | `src-tauri/crates/dailypaper-collector/` | 公开来源采集 crate：配置解析与调度时间规范化、基于 storage 私有文件的用户配置/状态/暂存/期刊选择持久化、采集模型与规范化去重、reqwest 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider、来源元信息映射、窗口解析/去重/并发编排/dry-run/批量入库 `service`、线程安全进度快照 `progress`，以及基于 Asia/Shanghai 多时间点的调度计算与 `CollectorManager`（单任务锁、手动/定时触发、状态查询与调度更新）、期刊选择校验/保存与历史摘要 |
 | `src-tauri/crates/dailypaper-ai/` | AI 能力 crate：provider 类型/URL/字段校验、Key 掩码、安全错误分类、推荐偏好 JSON 解析，以及基于 `rig` 的 Responses/Anthropic/Gemini 调用与摘要翻译、全文方法/贡献解读、推荐偏好扩展任务 |
@@ -98,7 +98,7 @@
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/theme.ts` | 全局 light/dark 主题偏好（system/light/dark）、系统偏好监听、持久化与 PDF 主题联动 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端与 Tauri IPC adapter（`content` 按平台取 bootstrap、`desktop` runtime/bootstrap、旧数据导入、collector typed invoke、`http`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`） |
+| `src/services/*.ts` | HTTP API 客户端与 Tauri IPC adapter（`content` 按平台取 bootstrap、`desktop` runtime/bootstrap、旧数据导入、collector 与 AI provider/features/translation typed invoke、`http`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`） |
 | `src/domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、卡片展开/译文、PDF 视图、首次引导与设置面板；ID/枚举/长度校验） |
 | `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`pdfAnnotations`、`icons`、`tooltip`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型（含 `PdfAnnotation`/标注请求响应） |

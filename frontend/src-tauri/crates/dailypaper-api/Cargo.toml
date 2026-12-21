@@ -5,7 +5,11 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dailypaper-ai = { path = "../dailypaper-ai" }
 dailypaper-collector = { path = "../dailypaper-collector" }
 dailypaper-runtime = { path = "../dailypaper-runtime" }
 dailypaper-storage = { path = "../dailypaper-storage" }
 tauri = { version = "2.13.1" }
+tokio = { version = "1.55.0", features = ["sync"] }

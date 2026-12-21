@@ -57,6 +57,7 @@
   - 调用活动 provider 翻译英文摘要，成功后将译文、模型与时间写入 `Paper.abstractZh` / `translationModel` / `translatedAt`，返回 `cached: false` 与模型名。
   - 错误分类为安全消息（key、rate、connection、model 等），不暴露 provider 原始错误细节或 API Key。
 - 翻译提示要求准确完整、保留专业术语英文原名、不总结不添加信息，只输出译文正文。
+- Tauri 模式下 `services/translation.ts`、`services/settings.ts` 与 `services/aiproviders.ts` 切换到 typed IPC：`translate_paper` 在 Tauri 后端校验功能开关、按 `paperId:abstract` 串行化、读取论文摘要源与已缓存译文（缓存命中返回 `cached: true` 及模型，空缓存模型回落到默认模型）、调用当前默认 provider 的 `rig` 任务并写入 `abstract_zh`/`translation_model`/`translated_at`；错误文案与 Python 兼容（功能关闭、论文不存在、无英文摘要、未配置 provider/Key、无权限等）。AI provider 增删改/默认切换/连接测试与功能开关同样通过 `desktop.ts` typed invoke，公开响应不包含明文 Key；浏览器/尚未迁移的解读与推荐 AI 服务继续使用 `/api/*` 兼容路径。
 
 ## AI 方法与贡献解读
 
@@ -196,7 +197,7 @@
 
 ## Rust AI 能力（迁移中）
 
-- `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。
+- `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。storage crate 已提供 AI provider CRUD/legacy 迁移同步/脱敏、功能开关与译文/解读缓存 API；`translate_paper` IPC 已接入 Tauri 前端设置/翻译服务，`interpret` 后续接入全文加载后迁移。
 
 ## Rust PDF 能力（迁移中）
 

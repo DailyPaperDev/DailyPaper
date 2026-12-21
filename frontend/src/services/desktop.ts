@@ -1,10 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AiFeatures,
+  AiFeaturesResponse,
+  AiProvidersResponse,
+  AiSettingsResponse,
   BootstrapData,
   CollectorJournalsResponse,
   CollectorScheduleResponse,
   CollectorStatus,
+  ProviderTestResult,
+  TranslationResponse,
 } from "../types/api";
 
 export interface DesktopRuntimeInfo {
@@ -19,6 +25,16 @@ export interface DesktopCollectorTriggerResult {
   ok: boolean;
   running: boolean;
   message?: string;
+}
+
+export interface DesktopAiProviderInput {
+  name?: string;
+  providerType?: string;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+  isDefault?: boolean;
+  clearApiKey?: boolean;
 }
 
 export interface DesktopCollectorHistory {
@@ -127,4 +143,61 @@ export function saveDesktopCollectorJournals(
 
 export function getDesktopCollectorHistory(): Promise<DesktopCollectorHistory> {
   return invoke<DesktopCollectorHistory>("get_collector_history");
+}
+
+export function getDesktopAiFeatures(): Promise<AiFeaturesResponse> {
+  return invoke<AiFeaturesResponse>("get_ai_features");
+}
+
+export function saveDesktopAiFeatures(
+  features: Partial<AiFeatures>,
+): Promise<AiFeaturesResponse> {
+  return invoke<AiFeaturesResponse>("save_ai_features", { features });
+}
+
+export function getDesktopAiSettings(): Promise<AiSettingsResponse> {
+  return invoke<AiSettingsResponse>("get_ai_settings");
+}
+
+export function saveDesktopAiSettings(
+  apiKey: string | null,
+  clear: boolean,
+): Promise<AiSettingsResponse> {
+  return invoke<AiSettingsResponse>("save_ai_settings", { apiKey, clear });
+}
+
+export function getDesktopAiProviders(): Promise<AiProvidersResponse> {
+  return invoke<AiProvidersResponse>("get_ai_providers");
+}
+
+export function createDesktopAiProvider(
+  input: DesktopAiProviderInput,
+): Promise<AiProvidersResponse> {
+  return invoke<AiProvidersResponse>("create_ai_provider", { input });
+}
+
+export function updateDesktopAiProvider(
+  providerId: string,
+  input: DesktopAiProviderInput,
+): Promise<AiProvidersResponse> {
+  return invoke<AiProvidersResponse>("update_ai_provider", { providerId, input });
+}
+
+export function deleteDesktopAiProvider(providerId: string): Promise<AiProvidersResponse> {
+  return invoke<AiProvidersResponse>("delete_ai_provider", { providerId });
+}
+
+export function setDefaultDesktopAiProvider(providerId: string): Promise<AiProvidersResponse> {
+  return invoke<AiProvidersResponse>("set_default_ai_provider", { providerId });
+}
+
+export function testDesktopAiProvider(providerId: string): Promise<ProviderTestResult> {
+  return invoke<ProviderTestResult>("test_ai_provider", { providerId });
+}
+
+export function translateDesktopPaper(
+  paperId: string,
+  field: string,
+): Promise<TranslationResponse> {
+  return invoke<TranslationResponse>("translate_paper", { paperId, field });
 }

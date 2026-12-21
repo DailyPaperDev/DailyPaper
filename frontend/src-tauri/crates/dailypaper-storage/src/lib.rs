@@ -12,11 +12,17 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+mod ai;
 mod collection;
 mod legacy_import;
 mod paper_sources;
 mod private_files;
 
+pub use ai::{
+    AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret, AiProvidersState,
+    DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, GeneratedInsightRecord, LEGACY_AI_PROVIDER_NAME,
+    LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTranslationRecord,
+};
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
     CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
@@ -45,6 +51,8 @@ pub enum StorageError {
     InvalidStoredData(#[from] serde_json::Error),
     #[error("record contains invalid fields")]
     InvalidRecord,
+    #[error("{0}")]
+    InvalidValue(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
