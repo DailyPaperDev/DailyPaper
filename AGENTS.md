@@ -73,7 +73,7 @@
 | `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签、全局 light/dark 图标切换与 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
-| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL |
+| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏（隐藏原生滚动条、点击定位标记）与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL |
 | `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选（写回 store，由页面同步 URL）与关键词聚合条 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
 | `src/stores/pool.ts` | 论文池日期/关键词/搜索/期刊/排序与分页状态（复用 `usePagedRequest`，路由同步） |

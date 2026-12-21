@@ -42,6 +42,7 @@ claimed_at: 2026-12-21
 - PDF 查看器（`PdfViewer.vue`、`styles.css`）：选区高亮通过 overlay 内联 `--epdf-text-selection = withAlpha(markColor, 0.32)` 跟随当前标记色；高亮移除 `mix-blend-mode`，改为 `fill-opacity: 0.42` 直接半透明着色；色块按钮 `appearance: none`。跨页选区按页聚合 quads 并以 `pages` 创建单个标注，`creating` 提前置位防重复提交，quote 截断 4000，按页绘制标记，跨页备注徽标仅出现在最后一页且点击聚焦备注，笔记卡片显示页范围。自定义纵向/横向 `Scrollbar` 设 `auto-hide=false`、`min-thumb-size=36`，轨道 14px 与 `z-index: 8`；Stage ≤600px 紧凑断点 padding 改为 `{top:12,right:20,bottom:12,left:12}` 避免滚动条覆盖页面。`#locked` 槽在 `nativeFallback` 时真实渲染 iframe 与重试按钮。
 - 背景滚动（`App.vue`）：监听 `ui.pdfViewerId`，打开时记录 `window.scrollY` 并加 `pdf-viewer-open`（`overflow: hidden`），关闭后下一帧恢复滚动位置，修复底层原生竖滚动条及关闭后滚动位置丢失。
 - 选区工具条区分画笔与文字操作（`PdfViewer.vue`、`styles.css`）：画笔只显示单个当前色圆点 `#pdf-mark-color-trigger`，不再平铺 4 个色块；鼠标悬停展开、点击/Enter/触屏轻点切换、外部点击/Escape 收起；色板 `#pdf-color-palette` 在工具栏上方弹出（空间不足时向下），选择色块只切换画笔颜色与选区预览、不创建标注；分隔线右侧保留高亮/下划线/删除线/备注文字动作；`onKey` 在色板打开时先收起色板再响应阅读器关闭。
+- 滚动条与标记定位（`PdfViewer.vue`、`styles.css`）：`pdf-viewer-open` 隐藏 html/body 原生滚动条，`.pdf-notes-body` 保持可滚动但隐藏原生滚动条，查看器仅保留 PDF 内容区内部自定义滚动条；`focusAnnotation` 计算标注对应页 quads 的 page-space 包围盒并调用 `stage.reveal` 平滑居中定位标记，跨页卡片定位首页。
 
 ## 验证记录
 
@@ -53,4 +54,5 @@ claimed_at: 2026-12-21
   - 纵向/横向自定义滚动条可见并成功拖动（y 轴 page1→13/34，x 轴 0→212）；PDF 打开时底层 `html` 不再可滚动、无原生竖滚动条且 overlay 全宽，关闭后页面滚动位置恢复（493 → 0 → 493）。
   - 390px 移动端：overlay 宽度 390、无横向溢出、页面宽 358px、滚动条不覆盖页面、选区菜单位于视口内、四个色块可见且选区/标记蓝色正常、Console 无错误。
   - 画笔调色板回归：选区菜单初始只显示单个当前色圆点（0 个平铺色块），鼠标悬停展开 4 色色板（桌面与 390px 均不超出视口）、移入色板保持展开并显示“画笔颜色：绿”tooltip；选择绿色/蓝色仅更新圆点颜色、选区预览 `rgba(...)` 与持久化，不新增标注（API 数量不变）；随后点击高亮才创建蓝色标注；Escape 先收起色板并聚焦圆点、再按一次关闭阅读器；390px 触屏轻点圆点展开色板后轻点蓝色选中、菜单保持打开；Console 无错误。
+  - 滚动条与定位回归：桌面侧栏打开时 `.pdf-notes-body` 仍可滚动（scrollTop 0→300）但 `scrollbarWidth: none`、无原生滚动条 gutter，页面无原生滚动条，仅剩 Stage 内部 1 条自定义纵向滚动条；点击第 2 页标注卡片后平滑滚动使标记中心位于 Stage 视口中心附近（y≈482 / Stage 中心 472.5）、页码 `2 / 34` 与 URL `pdfPage=2`/`pdfAnnotation` 同步并选中卡片；从第 2 页点击第 1 页卡片回到 `1 / 34` 并选中；跨页卡片定位首页；Console 无错误。
   - 文档同步更新：`README.md`、`docs/README.md`、`docs/architecture/backend.md`、`docs/architecture/frontend.md`、`docs/architecture/data.md`、`docs/features/paper-reading.md`、`docs/workflows/verification.md`、`AGENTS.md`、`.agent/tasks/README.md`。

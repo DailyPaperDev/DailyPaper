@@ -307,12 +307,40 @@ function focusNoteEditor(annotationId: string): void {
   card?.scrollIntoView({ block: "nearest" });
 }
 
+function annotationRevealRect(annotation: PdfAnnotation, pageIndex: number): { x: number; y: number; width: number; height: number } | null {
+  const pages = annotationPages(annotation);
+  const page = pages.find((entry) => entry.pageIndex === pageIndex) ?? pages[0];
+  if (!page) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const quad of page.quads) {
+    for (const [x, y] of quadCorners(quad)) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
+  return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
 function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?: number): void {
   selectedId.value = annotation.id;
   if (isNarrowScreen()) notesOpen.value = true;
   const stage = getStage();
   const targetPage = pageIndex ?? annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex;
-  stage?.goToPage(targetPage);
+  const rect = annotationRevealRect(annotation, targetPage);
+  if (stage) {
+    if (rect) {
+      stage.reveal(targetPage, { rect, align: { x: "center", y: "center" }, zoom: "keep", behavior: "smooth" });
+    } else {
+      stage.goToPage(targetPage);
+    }
+  }
   if (editNote) {
     notesOpen.value = true;
     void nextTick(() => focusNoteEditor(annotation.id));
