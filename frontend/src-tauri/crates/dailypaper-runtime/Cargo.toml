@@ -5,12 +5,12 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
-dailypaper-core = { path = "../dailypaper-core" }
-dailypaper-paths = { path = "../dailypaper-paths" }
-serde = { version = "1.0", features = ["derive"] }
-tracing = "0.1"
-tracing-appender = "0.2"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dailypaper-core = { workspace = true }
+dailypaper-paths = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3.20"
+tempfile = { workspace = true }

@@ -63,7 +63,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；`src/lib.rs` 仅装配应用、初始化 runtime/storage 与 `CollectorManager` 状态、启动调度轮询并注册 `dailypaper-api` 命令 |
+| `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；根 `Cargo.toml` 统一在 `[workspace.dependencies]` 声明所有成员/第三方依赖，成员 crate 通过 `workspace = true` 引用；`src/lib.rs` 仅装配应用、初始化 runtime/storage 与 `CollectorManager` 状态、启动调度轮询并注册 `dailypaper-api` 命令 |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
 | `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译/全文方法贡献解读、推荐偏好读取/保存与 AI 扩展、PDF 设置/下载/收藏夹查找/本地 PDF 字节读取与标注 CRUD 等 Tauri commands |
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API |

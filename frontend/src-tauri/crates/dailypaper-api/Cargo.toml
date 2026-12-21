@@ -5,12 +5,12 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-dailypaper-ai = { path = "../dailypaper-ai" }
-dailypaper-collector = { path = "../dailypaper-collector" }
-dailypaper-pdf = { path = "../dailypaper-pdf" }
-dailypaper-runtime = { path = "../dailypaper-runtime" }
-dailypaper-storage = { path = "../dailypaper-storage" }
-tauri = { version = "2.13.1" }
-tokio = { version = "1.55.0", features = ["sync"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dailypaper-ai = { workspace = true }
+dailypaper-collector = { workspace = true }
+dailypaper-pdf = { workspace = true }
+dailypaper-runtime = { workspace = true }
+dailypaper-storage = { workspace = true }
+tauri = { workspace = true }
+tokio = { workspace = true }
