@@ -2,6 +2,7 @@ use std::{
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::{Arc, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
@@ -211,6 +212,178 @@ pub struct ResolvedPaths {
     pub database_path: PathBuf,
     pub pdf_dir: PathBuf,
     pub config_path: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub db_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_dir: Option<String>,
+}
+
+impl PathConfig {
+    pub fn for_paths(data_dir: &Path, db_path: &Path, pdf_dir: &Path) -> Self {
+        Self {
+            data_dir: Some(data_dir.to_string_lossy().into_owned()),
+            db_path: Some(db_path.to_string_lossy().into_owned()),
+            pdf_dir: Some(pdf_dir.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathsDescription {
+    pub data_dir: String,
+    pub db_path: String,
+    pub pdf_dir: String,
+    pub data_source: String,
+    pub db_source: String,
+    pub pdf_source: String,
+    pub config_path: String,
+    pub config_exists: bool,
+}
+
+/// Read/write `paths.json` atomically with private permissions.
+pub fn write_path_config(path: &Path, config: &PathConfig) -> Result<(), PathError> {
+    let target = Path::new(path);
+    let parent = target.parent().ok_or(PathError::InvalidValue)?;
+    fs::create_dir_all(parent).map_err(PathError::LocationWrite)?;
+    set_private_directory_permissions(parent).map_err(PathError::LocationWrite)?;
+    let contents = serde_json::to_vec_pretty(config).map_err(PathError::InvalidLocation)?;
+    let mut temporary = NamedTempFile::new_in(parent).map_err(PathError::LocationWrite)?;
+    temporary
+        .write_all(&contents)
+        .and_then(|()| temporary.write_all(b"\n"))
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(PathError::LocationWrite)?;
+    set_private_file_permissions(temporary.path()).map_err(PathError::LocationWrite)?;
+    temporary
+        .persist(target)
+        .map_err(|error| PathError::LocationWrite(error.error))?;
+    Ok(())
+}
+
+pub fn read_path_config(path: &Path) -> Result<PathConfig, PathError> {
+    if !path.is_file() {
+        return Ok(PathConfig::default());
+    }
+    let contents = fs::read(path).map_err(PathError::ConfigRead)?;
+    let stored: StoredPaths =
+        serde_json::from_slice(&contents).map_err(PathError::InvalidConfig)?;
+    for value in [&stored.data_dir, &stored.db_path, &stored.pdf_dir] {
+        if let Some(raw) = value.as_deref()
+            && raw.trim().is_empty()
+            && !raw.is_empty()
+        {
+            return Err(PathError::InvalidValue);
+        }
+    }
+    Ok(PathConfig {
+        data_dir: stored.data_dir.filter(|value| !value.is_empty()),
+        db_path: stored.db_path.filter(|value| !value.is_empty()),
+        pdf_dir: stored.pdf_dir.filter(|value| !value.is_empty()),
+    })
+}
+
+#[derive(Clone)]
+pub struct RuntimePaths {
+    resolved: Arc<RwLock<ResolvedPaths>>,
+    default_data_dir: PathBuf,
+    config_path: PathBuf,
+    env_data_dir: bool,
+    env_db_path: bool,
+    env_pdf_dir: bool,
+}
+
+impl RuntimePaths {
+    pub fn from_inputs(inputs: &PathInputs) -> Result<Self, PathError> {
+        let resolved = inputs.resolve()?;
+        Ok(Self {
+            config_path: resolved.config_path.clone(),
+            resolved: Arc::new(RwLock::new(resolved)),
+            default_data_dir: inputs.default_data_dir.clone(),
+            env_data_dir: inputs
+                .env_data_dir
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
+            env_db_path: inputs
+                .env_db_path
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
+            env_pdf_dir: inputs
+                .env_pdf_dir
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
+        })
+    }
+
+    pub fn current(&self) -> ResolvedPaths {
+        self.resolved
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn default_data_dir(&self) -> &Path {
+        &self.default_data_dir
+    }
+
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    pub fn update(&self, data_dir: PathBuf, database_path: PathBuf, pdf_dir: PathBuf) {
+        let mut resolved = self
+            .resolved
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        resolved.data_dir = data_dir;
+        resolved.database_path = database_path;
+        resolved.pdf_dir = pdf_dir;
+    }
+
+    pub fn has_resource_env_overrides(&self) -> bool {
+        self.env_db_path || self.env_pdf_dir
+    }
+
+    pub fn describe(&self) -> Result<PathsDescription, PathError> {
+        let resolved = self.current();
+        let stored = read_path_config(&self.config_path)?;
+        let data_source = if self.env_data_dir {
+            "environment"
+        } else {
+            "default"
+        };
+        let db_source = if self.env_db_path {
+            "environment"
+        } else if stored.db_path.is_some() {
+            "config"
+        } else {
+            "default"
+        };
+        let pdf_source = if self.env_pdf_dir {
+            "environment"
+        } else if stored.pdf_dir.is_some() {
+            "config"
+        } else {
+            "default"
+        };
+        Ok(PathsDescription {
+            data_dir: resolved.data_dir.to_string_lossy().into_owned(),
+            db_path: resolved.database_path.to_string_lossy().into_owned(),
+            pdf_dir: resolved.pdf_dir.to_string_lossy().into_owned(),
+            data_source: data_source.to_owned(),
+            db_source: db_source.to_owned(),
+            pdf_source: pdf_source.to_owned(),
+            config_path: self.config_path.to_string_lossy().into_owned(),
+            config_exists: self.config_path.is_file(),
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]

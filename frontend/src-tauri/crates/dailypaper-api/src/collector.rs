@@ -6,6 +6,8 @@ use dailypaper_collector::{
 };
 use tauri::State;
 
+use crate::paths::DataMigrationState;
+
 #[tauri::command]
 pub async fn get_collector_status(
     manager: State<'_, Arc<CollectorManager>>,
@@ -36,9 +38,13 @@ pub async fn update_collector_schedule(
 #[tauri::command]
 pub fn trigger_collect(
     manager: State<'_, Arc<CollectorManager>>,
+    migration: State<'_, DataMigrationState>,
     apply: Option<bool>,
     source: Option<String>,
 ) -> Result<TriggerResult, String> {
+    if migration.is_running() {
+        return Err("数据目录迁移中，请稍后再采集".to_owned());
+    }
     let source = source
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());

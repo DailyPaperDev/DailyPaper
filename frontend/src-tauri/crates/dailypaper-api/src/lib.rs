@@ -6,9 +6,11 @@
 mod ai;
 mod collector;
 mod import;
+mod paths;
 mod pdf;
 mod recommendation;
 mod runtime;
+mod setup;
 mod storage;
 
 pub use ai::{
@@ -21,6 +23,11 @@ pub use collector::{
     save_collector_journals, trigger_collect, update_collector_schedule,
 };
 pub use import::{import_legacy_data, inspect_legacy_data};
+pub use paths::{
+    DataMigrationState, DesktopPathState, MigrationProgress, PathMigrationResult,
+    PathMigrationStartResponse, PathMigrationStatusResponse, PathsResponse, get_local_paths,
+    get_path_migration_status, migrate_data_dir,
+};
 pub use pdf::{
     create_annotation, delete_annotation, download_paper_pdf, find_favorite_pdf, get_pdf_settings,
     list_annotations, read_local_pdf, save_pdf_settings, update_annotation,
@@ -30,4 +37,8 @@ pub use recommendation::{
     get_recommendation_profile, save_recommendation_profile,
 };
 pub use runtime::get_runtime_info;
+pub use setup::{
+    ChangeSetupDataDirResponse, SetupJournals, SetupStatusResponse, change_setup_data_dir,
+    complete_onboarding, get_setup_status,
+};
 pub use storage::get_bootstrap;

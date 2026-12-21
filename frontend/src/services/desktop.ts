@@ -16,9 +16,13 @@ import type {
   PdfAnnotationDeleteResponse,
   PdfAnnotationMutationResponse,
   PdfAnnotationsResponse,
+  PathMigrationStartResponse,
+  PathMigrationStatusResponse,
+  PathsResponse,
   PdfDownloadResponse,
   PdfSettingsResponse,
   ProfileSaveResponse,
+  SetupStatusResponse,
   ProviderTestResult,
   TranslationResponse,
 } from "../types/api";
@@ -233,6 +237,36 @@ export function findDesktopFavoritePdf(paperId: string): Promise<FavoritePdfResp
 
 export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_local_pdf", { paperId });
+}
+
+export function getDesktopSetupStatus(): Promise<SetupStatusResponse> {
+  return invoke<SetupStatusResponse>("get_setup_status");
+}
+
+export function changeDesktopSetupDataDir(
+  dataDir: string,
+): Promise<SetupStatusResponse & { changed: boolean }> {
+  return invoke<SetupStatusResponse & { changed: boolean }>("change_setup_data_dir", {
+    dataDir,
+  });
+}
+
+export function completeDesktopOnboarding(skipped = false): Promise<SetupStatusResponse> {
+  return invoke<SetupStatusResponse>("complete_onboarding", { skipped });
+}
+
+export function getDesktopLocalPaths(): Promise<PathsResponse> {
+  return invoke<PathsResponse>("get_local_paths");
+}
+
+export function startDesktopDataMigration(
+  dataDir: string,
+): Promise<PathMigrationStartResponse> {
+  return invoke<PathMigrationStartResponse>("migrate_data_dir", { dataDir });
+}
+
+export function getDesktopPathMigrationStatus(): Promise<PathMigrationStatusResponse> {
+  return invoke<PathMigrationStatusResponse>("get_path_migration_status");
 }
 
 export function listDesktopAnnotations(paperId: string): Promise<PdfAnnotationsResponse> {

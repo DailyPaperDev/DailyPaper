@@ -251,3 +251,60 @@ fn explicit_paths_can_override_all_configured_locations() {
         "PDF directory follows the selected data directory unless explicitly configured"
     );
 }
+
+#[test]
+fn describes_runtime_sources_and_updates_after_explicit_switch() {
+    let temp = tempdir().expect("temporary directory should be available");
+    let root = temp.path();
+    let mut inputs = inputs(root);
+    inputs.env_db_path = Some("./environment.db".to_owned());
+    let runtime = dailypaper_paths::RuntimePaths::from_inputs(&inputs).unwrap();
+    let description = runtime.describe().unwrap();
+    assert_eq!(description.data_source, "default");
+    assert_eq!(description.db_source, "environment");
+    assert_eq!(description.pdf_source, "default");
+    assert_eq!(
+        description.config_path,
+        root.join("legacy-runtime/paths.json").to_string_lossy()
+    );
+    assert!(!description.config_exists);
+
+    let config_path = root.join("active/paths.json");
+    let data_dir = root.join("new-data");
+    let db_path = data_dir.join("radar.db");
+    let pdf_dir = data_dir.join("pdfs");
+    dailypaper_paths::write_path_config(
+        &config_path,
+        &dailypaper_paths::PathConfig::for_paths(&data_dir, &db_path, &pdf_dir),
+    )
+    .unwrap();
+    let written = dailypaper_paths::read_path_config(&config_path).unwrap();
+    assert_eq!(
+        written.data_dir.as_deref(),
+        Some(data_dir.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        written.db_path.as_deref(),
+        Some(db_path.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        written.pdf_dir.as_deref(),
+        Some(pdf_dir.to_string_lossy().as_ref())
+    );
+
+    let runtime = dailypaper_paths::RuntimePaths::from_inputs(&PathInputs {
+        env_paths_config: Some(config_path.to_string_lossy().into_owned()),
+        ..inputs
+    })
+    .unwrap();
+    let stored = runtime.describe().unwrap();
+    assert_eq!(stored.db_source, "environment");
+    assert_eq!(stored.pdf_source, "config");
+    assert!(stored.config_exists);
+
+    runtime.update(data_dir.clone(), db_path.clone(), pdf_dir.clone());
+    let updated = runtime.describe().unwrap();
+    assert_eq!(updated.data_dir, data_dir.to_string_lossy());
+    assert_eq!(updated.db_path, db_path.to_string_lossy());
+    assert_eq!(updated.pdf_dir, pdf_dir.to_string_lossy());
+}

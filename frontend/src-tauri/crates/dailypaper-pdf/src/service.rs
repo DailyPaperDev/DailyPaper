@@ -3,8 +3,8 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
 };
 
 use dailypaper_storage::{LocalPdfRecord, LocalPdfUpdate, Storage, StorageError};
@@ -67,7 +67,7 @@ pub struct FavoritePdfResponse {
 
 pub struct PdfService {
     storage: Arc<Storage>,
-    pdf_dir: PathBuf,
+    pdf_dir: RwLock<PathBuf>,
     enforce_url_policy: bool,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
@@ -85,7 +85,7 @@ impl PdfService {
     ) -> Self {
         Self {
             storage,
-            pdf_dir: pdf_dir.into(),
+            pdf_dir: RwLock::new(pdf_dir.into()),
             enforce_url_policy,
             locks: Mutex::new(HashMap::new()),
         }
@@ -95,8 +95,18 @@ impl PdfService {
         &self.storage
     }
 
-    pub fn pdf_dir(&self) -> &Path {
-        &self.pdf_dir
+    pub fn pdf_dir(&self) -> PathBuf {
+        self.pdf_dir
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn set_pdf_dir(&self, directory: PathBuf) {
+        *self
+            .pdf_dir
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = directory;
     }
 
     pub(crate) fn allows_url(&self, url: &str) -> bool {
@@ -127,7 +137,8 @@ impl PdfService {
         if record.status != "ready" {
             return None;
         }
-        let path = resolve_pdf_path(&self.pdf_dir, &record.file_name).ok()?;
+        let pdf_dir = self.pdf_dir();
+        let path = resolve_pdf_path(&pdf_dir, &record.file_name).ok()?;
         let metadata = tokio::fs::metadata(path).await.ok()?;
         if metadata.is_file() && metadata.len() > 0 {
             Some(record)
@@ -210,7 +221,8 @@ impl PdfService {
             });
         }
         let file_name = safe_file_name(paper_id);
-        let destination = resolve_pdf_path(&self.pdf_dir, &file_name)?;
+        let pdf_dir = self.pdf_dir();
+        let destination = resolve_pdf_path(&pdf_dir, &file_name)?;
         if self.enforce_url_policy && !is_safe_url(url) {
             let error = PdfError::new("仅支持 http/https 的开放获取链接", PdfErrorCategory::Url);
             if existing.is_none() {
@@ -266,7 +278,8 @@ impl PdfService {
                 "本地还没有这篇论文的 PDF".to_owned(),
             ));
         };
-        let path = resolve_pdf_path(&self.pdf_dir, &record.file_name)
+        let pdf_dir = self.pdf_dir();
+        let path = resolve_pdf_path(&pdf_dir, &record.file_name)
             .map_err(|error| PdfServiceError::Validation(error.message))?;
         let mut file = match tokio::fs::File::open(&path).await {
             Ok(file) => file,

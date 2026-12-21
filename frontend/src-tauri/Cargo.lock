@@ -1476,6 +1476,7 @@ version = "0.4.0"
 dependencies = [
  "dailypaper-ai",
  "dailypaper-collector",
+ "dailypaper-paths",
  "dailypaper-pdf",
  "dailypaper-runtime",
  "dailypaper-storage",
@@ -1553,6 +1554,7 @@ dependencies = [
 name = "dailypaper-storage"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-paths",
  "serde",
  "serde_json",
  "sha1 0.11.0",

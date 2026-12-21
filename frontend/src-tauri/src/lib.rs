@@ -3,7 +3,7 @@ use std::sync::Arc;
 use dailypaper_collector::{
     BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
 };
-use dailypaper_paths::{DataDirectoryStore, PathInputs};
+use dailypaper_paths::{DataDirectoryStore, PathInputs, RuntimePaths};
 use dailypaper_pdf::{FullTextService, PdfService};
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
@@ -47,7 +47,13 @@ pub fn run() {
             dailypaper_api::list_annotations,
             dailypaper_api::create_annotation,
             dailypaper_api::update_annotation,
-            dailypaper_api::delete_annotation
+            dailypaper_api::delete_annotation,
+            dailypaper_api::get_setup_status,
+            dailypaper_api::change_setup_data_dir,
+            dailypaper_api::complete_onboarding,
+            dailypaper_api::get_local_paths,
+            dailypaper_api::migrate_data_dir,
+            dailypaper_api::get_path_migration_status
         ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
@@ -61,7 +67,9 @@ pub fn run() {
             let mut inputs = PathInputs::from_process(default_data_dir.clone(), default_data_dir)
                 .map_err(std::io::Error::other)?;
             inputs.persisted_data_dir = location_store.load().map_err(std::io::Error::other)?;
-            let resolved_paths = inputs.resolve().map_err(std::io::Error::other)?;
+            let runtime_paths =
+                RuntimePaths::from_inputs(&inputs).map_err(std::io::Error::other)?;
+            let resolved_paths = runtime_paths.current();
             let data_dir = resolved_paths.data_dir.clone();
             let database_path = resolved_paths.database_path.clone();
             let pdf_dir = resolved_paths.pdf_dir.clone();
@@ -88,6 +96,12 @@ pub fn run() {
             ));
             let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
             let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
+            let desktop_paths = dailypaper_api::DesktopPathState::new(
+                runtime_paths,
+                location_store,
+                Arc::clone(&pdf_service),
+                Arc::clone(&collector_manager),
+            );
             let scheduler_manager = Arc::clone(&collector_manager);
             tauri::async_runtime::spawn(async move {
                 let _ = scheduler_manager.spawn_scheduler();
@@ -97,6 +111,8 @@ pub fn run() {
             app.manage(collector_manager);
             app.manage(pdf_service);
             app.manage(fulltext_service);
+            app.manage(desktop_paths);
+            app.manage(dailypaper_api::DataMigrationState::default());
             app.manage(dailypaper_api::AiOperationLocks::default());
             Ok(())
         })

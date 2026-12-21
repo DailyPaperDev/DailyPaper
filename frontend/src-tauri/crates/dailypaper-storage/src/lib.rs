@@ -17,6 +17,8 @@ mod ai;
 mod annotations;
 mod collection;
 mod legacy_import;
+mod migration;
+mod onboarding;
 mod paper_sources;
 mod pdf_records;
 mod private_files;
@@ -36,6 +38,11 @@ pub use legacy_import::{
     ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
     LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
 };
+pub use migration::{
+    DataMigrationReport, MigrationDatabaseReport, MigrationError, MigrationPdfReport,
+    migrate_data_dir, migrate_data_dir_with_progress, validate_data_dir_migration,
+};
+pub use onboarding::OnboardingMeta;
 pub use paper_sources::PaperSourceRecord;
 pub use pdf_records::{LocalPdfRecord, LocalPdfUpdate, PaperPdfCache, PaperPdfInfo};
 pub use recommendation_profile::RecommendationProfile;

@@ -182,6 +182,17 @@ impl CollectorManager {
             .clone()
     }
 
+    pub fn replace_config(&self, config: CollectorConfig) {
+        *self
+            .config
+            .write()
+            .expect("collector config lock should not be poisoned") = config;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
     pub fn schedule_status(&self) -> CollectorScheduleStatus {
         schedule_state(&self.config(), time::now_seconds())
     }

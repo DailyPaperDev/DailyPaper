@@ -130,7 +130,6 @@ struct FullTextCacheMeta {
 
 pub struct FullTextService {
     pdf_service: Arc<PdfService>,
-    cache_root: PathBuf,
     open_access: OpenAccessEndpoints,
     europepmc: EuropePmcEndpoints,
     client: Client,
@@ -139,13 +138,8 @@ pub struct FullTextService {
 
 impl FullTextService {
     pub fn new(pdf_service: Arc<PdfService>) -> Self {
-        let cache_root = pdf_service
-            .storage()
-            .data_dir()
-            .join(FULLTEXT_CACHE_DIRNAME);
         Self::with_options(
             pdf_service,
-            cache_root,
             OpenAccessEndpoints::default(),
             EuropePmcEndpoints::default(),
         )
@@ -157,16 +151,11 @@ impl FullTextService {
         open_access: OpenAccessEndpoints,
         europepmc: EuropePmcEndpoints,
     ) -> Self {
-        let cache_root = pdf_service
-            .storage()
-            .data_dir()
-            .join(FULLTEXT_CACHE_DIRNAME);
-        Self::with_options(pdf_service, cache_root, open_access, europepmc)
+        Self::with_options(pdf_service, open_access, europepmc)
     }
 
     fn with_options(
         pdf_service: Arc<PdfService>,
-        cache_root: PathBuf,
         open_access: OpenAccessEndpoints,
         europepmc: EuropePmcEndpoints,
     ) -> Self {
@@ -177,7 +166,6 @@ impl FullTextService {
             .unwrap_or_else(|_| Client::new());
         Self {
             pdf_service,
-            cache_root,
             open_access,
             europepmc,
             client,
@@ -189,8 +177,11 @@ impl FullTextService {
         &self.pdf_service
     }
 
-    pub fn cache_root(&self) -> &Path {
-        &self.cache_root
+    pub fn cache_root(&self) -> PathBuf {
+        self.pdf_service
+            .storage()
+            .data_dir()
+            .join(FULLTEXT_CACHE_DIRNAME)
     }
 
     pub fn cache_dir_for(&self, paper_id: &str) -> PathBuf {
@@ -198,7 +189,7 @@ impl FullTextService {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        self.cache_root.join(&digest[..24])
+        self.cache_root().join(&digest[..24])
     }
 
     async fn markdown_lock(&self, paper_id: &str) -> OwnedMutexGuard<()> {
@@ -296,7 +287,8 @@ impl FullTextService {
 
     async fn local_pdf_markdown(&self, paper_id: &str) -> Option<(CachedMarkdown, LocalPdfRecord)> {
         let record = self.pdf_service.local_pdf_for(paper_id).await.ok()??;
-        let path = crate::resolve_pdf_path(self.pdf_service.pdf_dir(), &record.file_name).ok()?;
+        let pdf_dir = self.pdf_service.pdf_dir();
+        let path = crate::resolve_pdf_path(&pdf_dir, &record.file_name).ok()?;
         let cached = self.load_pdf_markdown(paper_id, &path).await.ok()?;
         Some((cached, record))
     }

@@ -11,9 +11,9 @@
   - 开始采集：触发采集并显示阶段/百分比/来源进度；完成后刷新应用数据并可进入推荐页。
 - **完成/跳过状态**：保存在本地数据库 `Meta`：`onboardingCompleted`、`onboardingCompletedAt`、`onboardingSkipped`；设置页提供“重新打开引导”入口。
 - **URL 步骤与重放**：应用级覆盖层同步 `onboarding=1..4`，步骤 4 已开始采集时同步 `collect=1`；刷新/深链恢复对应步骤与重放/采集展示（例如 `/settings?onboarding=4&collect=1`），无效步骤或非步骤 4 的 `collect` 自动清理。完成、跳过或浏览器后退到无 `onboarding` 的历史记录时关闭覆盖层并从 URL 移除 `onboarding`/`collect`。
-- 首次引导数据目录切换（`POST /api/setup/data-dir`）仅允许当前数据库为空且未配置 API Key/provider 时使用：
+- 首次引导数据目录切换（`POST /api/setup/data-dir`；Tauri 下经 `services/setup.ts` → `change_setup_data_dir` IPC）仅允许当前数据库为空且未配置 API Key/provider 时使用：
   - 校验绝对路径/不与当前目录相同/不嵌套/目标可初始化；拒绝环境变量覆盖。
-  - 在目标目录初始化空数据库与配置并更新 `paths.json`；已有论文或读者数据时拒绝，必须使用显式迁移。
+  - 在目标目录初始化空数据库与配置、复制已选期刊并更新目标/活动 `paths.json` 与 app-data 位置记录；Tauri 随后热切换 storage 数据库、PDF 目录与运行时路径并重载采集配置。已有论文或读者数据时拒绝，必须使用显式迁移。
 - 引导期间的提示保持低干扰（quiet toast 策略），采集失败仅在已开始采集后展示可恢复错误。
 
 ## 精简设置页
@@ -36,11 +36,11 @@
 
 ## 在线数据目录迁移
 
-- `GET /api/paths` 返回有效数据目录、数据库/PDF 路径、来源与配置路径。
-- `POST /api/paths/migrate` 启动后台迁移任务：
+- `GET /api/paths` 返回有效数据目录、数据库/PDF 路径、来源与配置路径（Tauri 下经 `services/paths.ts` → `get_local_paths` IPC，并由 `RuntimePaths::describe` 提供）。
+- `POST /api/paths/migrate` 启动后台迁移任务（Tauri 下经 `migrate_data_dir` IPC，调用 `dailypaper-storage` 迁移并把进度/结果保存在 `DataMigrationState`；采集运行中与迁移中拒绝）：
   - **前置校验**：采集运行中、迁移进行中拒绝；目标必须是绝对路径、不同于当前目录、非当前目录嵌套、非空/已占用、不与环境变量路径覆盖冲突；数据库存在。
   - **复制/校验**：阶段化复制 SQLite（在线备份、WAL 安全）到目标、复制并校验 PDF 文件（逐文件进度回调）、复制本地采集配置/状态/期刊选择，写入目标 `paths.json`；校验表计数与文件数量/大小。
-  - **切换**：校验成功后原子安装目标目录，写入活动路径配置，更新运行服务的数据库/PDF/配置路径与环境变量，保留旧目录作为回滚备份；失败清理目标并不改动原数据。
+  - **切换**：校验成功后原子安装目标目录，写入活动路径配置，更新运行服务的数据库/PDF/配置路径与环境变量（Tauri 下热切换 storage/SQLite 与 `PdfService` 目录、更新 `RuntimePaths`、保存 app-data 位置记录并重载采集配置），保留旧目录作为回滚备份；失败清理目标并不改动原数据。
   - **进度**：进度快照包含 `active`、`stage`、`percent`（0–100 单调递增）、`message`、起止时间与结果/错误；通过 `GET /api/paths/migrate/status` 轮询。
 - 前端设置页路径编辑器：输入新目录、二次确认后启动迁移，自动滚动至进度条并轮询状态；成功后刷新路径、PDF 与采集状态并提示新目录；失败在原处显示安全错误并允许重试。
 - CLI 显式迁移 `dailypaper migrate` 与备份/恢复的操作细节见 [data-management.md](data-management.md)；路径解析规则见 [data.md](../architecture/data.md)。
@@ -63,6 +63,7 @@
 - `tests/test_onboarding_parallel.py`：首次状态、空库数据目录切换、引导完成、期刊/引导状态。
 - `tests/test_bootstrap.py`：空数据首次启动与无假快照。
 - `tests/test_schedule_and_migration.py`：设置页时间/迁移 API 校验、非法目标拒绝、实时迁移进度、运行中阻止与成功切换。
+- Rust `crates/dailypaper-storage/tests/onboarding.rs`、`crates/dailypaper-storage/tests/migration.rs` 与 `crates/dailypaper-paths/tests/paths.rs`：引导元数据/用户数据检测、迁移目标校验、暂存失败清理与源目录保护、数据库/PDF/配置复制校验、进度单调与路径运行时来源。
 - `tests/test_ai_providers.py`：provider 管理、默认切换、掩码与测试连接。
 - `tests/test_ai_feature_toggles.py`：AI 功能开关默认值、持久化、校验、bootstrap/偏好同步与接口门控。
 - 浏览器回归：引导居中/移动端、设置页紧凑展开与 AI 功能开关切换、时间编辑、迁移进度条、无 Console 错误与横向溢出；验证引导步骤/重放与设置面板/编辑 provider 刷新恢复、完成/跳过后 URL 清理、浏览器前进后退、敏感草稿不进入 URL，以及无效/恶意 query 被规范化（详见 [verification.md](../workflows/verification.md)）。

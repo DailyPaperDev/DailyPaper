@@ -9,6 +9,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 dailypaper-ai = { workspace = true }
 dailypaper-collector = { workspace = true }
+dailypaper-paths = { workspace = true }
 dailypaper-pdf = { workspace = true }
 dailypaper-runtime = { workspace = true }
 dailypaper-storage = { workspace = true }
