@@ -5,6 +5,7 @@ import type {
 } from "../types/api";
 import { isTauri } from "@tauri-apps/api/core";
 import {
+  exportDesktopFavoritesMarkdown,
   findDesktopFavoritePdf,
   saveDesktopFavoriteNote,
   setDesktopFavorite,
@@ -48,6 +49,7 @@ export function fetchFavoritesPageApi(options: {
 }
 
 export async function exportFavoritesMarkdownApi(): Promise<string> {
+  if (isTauri()) return exportDesktopFavoritesMarkdown();
   const response = await fetch("/api/favorites/export", { cache: "no-store" });
   if (!response.ok) {
     let message = `导出失败（HTTP ${response.status}）`;

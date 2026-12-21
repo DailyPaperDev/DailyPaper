@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 
+use crate::papers::PaperRecord;
 use crate::{Storage, StorageError};
 
 const DEFAULT_FOLDER: &str = "待精读";
@@ -76,6 +77,39 @@ async fn paper_exists(
 }
 
 impl Storage {
+    pub async fn list_favorites(&self) -> Result<Vec<FavoriteRecord>, StorageError> {
+        let pool = self.pool();
+        let mut connection = pool.acquire().await?;
+        let rows = sqlx::query(
+            "SELECT paper_id, folder, note, created_at, updated_at \
+             FROM favorites ORDER BY created_at DESC, paper_id ASC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut favorites = Vec::with_capacity(rows.len());
+        for row in rows {
+            favorites.push(favorite_from_row(&row)?);
+        }
+        Ok(favorites)
+    }
+
+    pub async fn favorites_markdown(&self) -> Result<String, StorageError> {
+        let papers = self.list_papers().await?;
+        let ratings = self.load_ratings().await?;
+        let favorites = self.list_favorites().await?;
+        let pool = self.pool();
+        let local_now: Option<String> =
+            sqlx::query_scalar("SELECT strftime('%Y/%m/%d %H:%M:%S', 'now', 'localtime')")
+                .fetch_one(&pool)
+                .await?;
+        Ok(build_favorites_markdown(
+            &papers,
+            &ratings,
+            &favorites,
+            &local_now.unwrap_or_default(),
+        ))
+    }
+
     pub async fn set_favorite(
         &self,
         paper_id: &str,
@@ -158,4 +192,110 @@ impl Storage {
             favorite_record: record,
         })
     }
+}
+
+fn rating_label(rating: i64) -> &'static str {
+    match rating {
+        1 => "不感兴趣",
+        2 => "较少关注",
+        3 => "一般",
+        4 => "感兴趣",
+        5 => "非常感兴趣",
+        _ => "",
+    }
+}
+
+pub(crate) fn build_favorites_markdown(
+    papers: &[PaperRecord],
+    ratings: &std::collections::BTreeMap<String, i64>,
+    favorites: &[FavoriteRecord],
+    local_now: &str,
+) -> String {
+    let papers_by_id: std::collections::BTreeMap<&str, &PaperRecord> = papers
+        .iter()
+        .map(|paper| (paper.id.as_str(), paper))
+        .collect();
+    let mut lines: Vec<String> = vec![
+        "# 论文收藏夹 · 待精读".to_owned(),
+        String::new(),
+        format!("导出时间：{local_now}"),
+        String::new(),
+    ];
+    for (index, favorite) in favorites.iter().enumerate() {
+        let Some(paper) = papers_by_id.get(favorite.paper_id.as_str()) else {
+            continue;
+        };
+        lines.push(format!("## {}. {}", index + 1, paper.title));
+        lines.push(String::new());
+        lines.push(format!(
+            "- 期刊：{}｜在线发表：{}",
+            paper.journal, paper.published
+        ));
+        lines.push(format!(
+            "- DOI：[{}](https://doi.org/{})",
+            paper.doi, paper.doi
+        ));
+        let rating_text = match ratings.get(&paper.id) {
+            Some(rating) if (1..=5).contains(rating) => {
+                format!("{}（{rating} 档）", rating_label(*rating))
+            }
+            _ => "未评".to_owned(),
+        };
+        lines.push(format!("- 评分：{rating_text}"));
+        if !paper.tags.is_empty() {
+            lines.push(format!("- 主题：{}", paper.tags.join("、")));
+        }
+        if paper.pool_only {
+            lines.extend([
+                String::new(),
+                "### 摘要".to_owned(),
+                String::new(),
+                paper
+                    .abstract_text
+                    .clone()
+                    .filter(|text| !text.is_empty())
+                    .or_else(|| Some(paper.method.clone()).filter(|text| !text.is_empty()))
+                    .unwrap_or_default(),
+            ]);
+        } else {
+            lines.extend([
+                String::new(),
+                "### 核心方法".to_owned(),
+                String::new(),
+                paper.method.clone(),
+                String::new(),
+                "### 方法学贡献".to_owned(),
+                String::new(),
+                paper.contribution.clone(),
+                String::new(),
+                "### 数据与代码".to_owned(),
+                String::new(),
+                paper.data_code.clone(),
+            ]);
+        }
+        if !paper.links.is_empty() {
+            lines.extend([String::new(), "### 公开资源".to_owned(), String::new()]);
+            for link in &paper.links {
+                lines.push(format!("- [{}]({})", link.label, link.url));
+            }
+        }
+        lines.extend([
+            String::new(),
+            "### 待读笔记 / AI 解读".to_owned(),
+            String::new(),
+        ]);
+        let note = favorite.note.trim();
+        lines.push(if note.is_empty() {
+            "（尚无笔记）".to_owned()
+        } else {
+            note.to_owned()
+        });
+        if let Some(url) = paper.pdf_url.as_deref().filter(|text| !text.is_empty()) {
+            lines.extend([String::new(), format!("PDF：{url}")]);
+        } else if let Some(url) = paper.oa_url.as_deref().filter(|text| !text.is_empty()) {
+            lines.extend([String::new(), format!("开放获取全文：{url}")]);
+        }
+        lines.extend([String::new(), "---".to_owned(), String::new()]);
+    }
+    lines.join("\n")
 }

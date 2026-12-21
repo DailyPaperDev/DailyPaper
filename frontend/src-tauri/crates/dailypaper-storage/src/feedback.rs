@@ -248,6 +248,25 @@ fn parse_bulk_rating(raw: &Value) -> Option<i64> {
 }
 
 impl Storage {
+    pub async fn load_ratings(&self) -> Result<BTreeMap<String, i64>, StorageError> {
+        let pool = self.pool();
+        let mut connection = pool.acquire().await?;
+        let rows = sqlx::query(
+            "SELECT paper_id, rating FROM feedback ORDER BY updated_at ASC, paper_id ASC",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut ratings = BTreeMap::new();
+        for row in rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            let rating: i64 = row.try_get("rating")?;
+            if (1..=5).contains(&rating) {
+                ratings.insert(paper_id, rating);
+            }
+        }
+        Ok(ratings)
+    }
+
     pub async fn set_feedback(
         &self,
         paper_id: &str,

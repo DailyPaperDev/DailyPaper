@@ -109,6 +109,10 @@ export function getDesktopBootstrap(): Promise<BootstrapData> {
   return invoke<BootstrapData>("get_bootstrap");
 }
 
+export function exportDesktopFavoritesMarkdown(): Promise<string> {
+  return invoke<string>("export_favorites_markdown");
+}
+
 export function inspectLegacyData(sourceDir: string): Promise<LegacyDataSummary> {
   return invoke<LegacyDataSummary>("inspect_legacy_data", { sourceDir });
 }

@@ -16,6 +16,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dailypaper_api::get_runtime_info,
             dailypaper_api::get_bootstrap,
+            dailypaper_api::get_keywords,
+            dailypaper_api::export_favorites_markdown,
             dailypaper_api::inspect_legacy_data,
             dailypaper_api::import_legacy_data,
             dailypaper_api::get_collector_status,

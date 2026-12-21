@@ -23,6 +23,7 @@ mod legacy_import;
 mod migration;
 mod onboarding;
 mod paper_sources;
+mod papers;
 mod pdf_records;
 mod private_files;
 mod recommendation_profile;
@@ -56,6 +57,17 @@ pub use migration::{
 };
 pub use onboarding::OnboardingMeta;
 pub use paper_sources::PaperSourceRecord;
+pub use papers::{KeywordCount, PaperLink, PaperRecord};
+
+#[doc(hidden)]
+pub fn favorites_markdown_for_test(
+    papers: &[PaperRecord],
+    ratings: &std::collections::BTreeMap<String, i64>,
+    favorites: &[FavoriteRecord],
+    local_now: &str,
+) -> String {
+    favorites::build_favorites_markdown(papers, ratings, favorites, local_now)
+}
 pub use pdf_records::{LocalPdfRecord, LocalPdfUpdate, PaperPdfCache, PaperPdfInfo};
 pub use recommendation_profile::RecommendationProfile;
 

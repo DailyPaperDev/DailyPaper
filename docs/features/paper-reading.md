@@ -103,7 +103,7 @@
 
 ## 收藏夹、笔记与阅读工具
 
-- 收藏切换、文件夹/笔记保存与 Markdown 导出保持既有行为；收藏数据存于 `Favorite`（paperId、folder、note、时间戳）。收藏夹页通过 `GET /api/favorites/page` 分页获取当前页条目、评分/推荐分数/本地 PDF 状态与总数/隐藏数；顶部提供 `#favorites-page-size`（10/20/50）与 `.pagination-bar` 翻页，导出按钮点击时才请求 `GET /api/favorites/export` 获取服务端生成的 Markdown。
+- 收藏切换、文件夹/笔记保存与 Markdown 导出保持既有行为；收藏数据存于 `Favorite`（paperId、folder、note、时间戳）。收藏夹页通过 `GET /api/favorites/page` 分页获取当前页条目、评分/推荐分数/本地 PDF 状态与总数/隐藏数；顶部提供 `#favorites-page-size`（10/20/50）与 `.pagination-bar` 翻页，导出按钮点击时才请求 `GET /api/favorites/export`（Tauri 下经 `services/favorites.ts` 切换到 `export_favorites_markdown` IPC）获取服务端生成的 Markdown。
 - 收藏/笔记变更接口（Tauri 下经 `services/favorites.ts` 切换到 `set_favorite`/`save_favorite_note` IPC，存储层校验论文存在、默认“待精读”、笔记仅限已收藏与 10000 字符上限）只返回 `paperId` 与受影响 `favoriteRecord`（或 `favorite` 布尔值），前端更新缓存并调整收藏计数；在收藏夹页取消收藏后只重载当前页。PDF 查找/下载只返回链接、检查时间与 `localPdf`，不附带完整状态。
 - PDF 查找（`POST /api/favorites/pdf`）按 DOI 查找开放获取链接，结果缓存到 `Paper.pdfUrl`/`oaUrl`/`pdfCheckedAt`；已有缓存不重复外查。
 - 收藏后展开的 `FavoriteTools.vue` 不再重复 PDF 打开/远程 PDF 文本入口：主卡片 PDF 图标负责打开本地或远程 PDF；收藏工具仅在有远程 PDF 且无本地文件时显示下载图标（`download`），在没有可用 PDF 时显示查找/重新查找图标（`search`），复制提示词为 `copy` 图标，保存笔记为 `check` 图标并保留笔记输入框与明确 `aria-label`；AI 总结关闭时复制提示词图标同样隐藏。解读提示词复制保持既有模板与行为。
@@ -213,7 +213,7 @@
 - `tests/test_pdf_annotations.py`：标注创建/列表/更新备注与颜色/删除、单页旧格式与跨页 `pages` 往返（含乱序页码、quote/note 保留、刷新后 PATCH 保持 pages）、本地 PDF 前置要求、输入校验（kind/color/空或畸形 quads/负坐标/pageIndex/超长 note/quote/prefix/suffix/未知字段/空 pages/重复页码/101 页/2001 quads/pages 与旧字段不一致）、跨论文隔离、删除后不可重复删除、原 PDF 字节不变。
 - `tests/test_ai_providers.py`：provider CRUD、默认 provider、密钥掩码、翻译与连接测试。
 - `tests/test_ai_feature_toggles.py`：开关默认值/持久化/校验/bootstrap 签名，翻译与解读关闭时接口拒绝且不调用模型，缓存保留与重新开启恢复。
-- - Rust `crates/dailypaper-storage/tests/favorites.rs`：收藏创建/取消、默认文件夹、笔记裁剪与仅已收藏/长度校验、未知论文拒绝。
+- - Rust `crates/dailypaper-storage/tests/favorites.rs`、`tests/papers.rs`：收藏创建/取消、默认文件夹、笔记裁剪与仅已收藏/长度校验、未知论文拒绝，以及论文/洞察字段映射、`collectedDate` 转换、关键词聚合计数与收藏夹 Markdown 导出。
 - `tests/test_page_data.py`：页面级响应裁剪与分页、完整论文池（含 `poolOnly` 与 1 档）、按天/期刊/搜索、发表时间与其他排序、推荐候选来自池、收藏夹与偏好紧凑数据、导出与瘦身响应，以及已移除旧端点返回 404。
 - 浏览器回归：卡片移除独立 DOI/重复 PDF/无直达补充材料回落、全部图标（含 Zenodo `ze`、Kaggle `k`、PDF `file-pdf`）在 16px 下正常渲染、完整标题 tooltip 在图标上方且不被指针遮挡、按类型图标高亮色、同类型双/三链接合并为计数角标并在悬停/点击/聚焦时显示可点击链接面板（保持移入、外部/Escape 关闭、键盘 Tab 链接）、关键词点击聚合 `/daily?keyword=` 与清除/日期/期刊/搜索组合、回到顶部在底部出现并可平滑回顶、摘要方法与贡献保持完整多行与展开、评分折叠/悬停动画展开/重选/取消、翻译/全文解读图标与错误提示、AI 开关切换后翻译图标/方法贡献区即时隐藏与恢复、论文池按天/期刊筛选与发表时间排序/分页及 1 档原地保留、收藏工具图标与 PDF 覆盖层关闭后不重排、内容签名同步、1280/390px 无溢出与 Console 无错误。
 - PDF 阅读器浏览器回归：打开本地 PDF 不出现 iframe（主路径为 PDFium 瓦片图像），加载网络仅本机资源；底部原生竖滚动条不出现且覆盖层占满宽度，关闭后恢复原页面滚动位置；自定义纵向/横向滚动条可见、按 14px 轨道且可拖动，390px 下滚动条不覆盖页面；拖选文本显示图标工具条且选区高亮预览随所选颜色切换，高亮/下划线/删除线以选区颜色保存并渲染在正确坐标（高亮不使用 blend 模式）；跨页拖选创建单个标注，各页标记均渲染、列表显示页范围、备注徽标仅在最后一页且点击聚焦、刷新/重开 PDF 仍完整恢复；备注输入（含停顿后的尾随空格续写）自动保存、点击“注”徽标聚焦备注、删除同步 API/侧栏/页码徽标；“备注”动作创建高亮并聚焦侧栏；适应宽度/150% 缩放保留页首与左边缘、瓦片以 1:1 设备像素显示；锁定/读取失败时兼容模式 iframe 真实显示；主题切换（`#pdf-theme-toggle` 或顶部 `#theme-toggle`）时界面 token 更新且两者同步持久化、纸面保持 `rgb(255,255,255)`，再切回浅色；Escape 关闭后重开标注仍在；390px 布局两行图标工具栏、无横向溢出、触摸长按选词出现浮动工具条、点高亮新增标注且不强行弹出抽屉、抽屉可开合；Console 无错误。

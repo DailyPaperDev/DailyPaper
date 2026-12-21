@@ -52,4 +52,4 @@ pub use setup::{
     ChangeSetupDataDirResponse, SetupJournals, SetupStatusResponse, change_setup_data_dir,
     complete_onboarding, get_setup_status,
 };
-pub use storage::get_bootstrap;
+pub use storage::{KeywordsResponse, export_favorites_markdown, get_bootstrap, get_keywords};
