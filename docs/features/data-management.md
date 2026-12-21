@@ -13,6 +13,11 @@
 
 ## 本地备份
 
+- Rust `dailypaper-storage` 已提供可独立测试的校验型备份 API：`create_backup(archive, db_path, pdf_dir)`、`inspect_backup(archive)`、`restore_backup(archive, db_path, pdf_dir, overwrite, dry_run)`；当前 Python CLI `dailypaper backup` / `backup-check` / `restore` 仍是用户兼容入口。
+- `create_backup` 返回归档/数据库路径、PDF 数量、字节数与 `containsSecrets: true`，不覆盖已存在的归档；只读 `VACUUM INTO` 快照包含未检查点的已提交 WAL 数据，递归包含非符号链接 PDF。
+- `inspect_backup` 不修改用户数据：在临时目录解压校验 ZIP 路径安全、重复名、manifest 1 MiB 上限、版本/schemaVersion、条目集合/大小/SHA-256、PDF 数量，以及 SQLite 完整性和当前必需表（兼容旧库缺少新增 `paper_sources` 表）。
+- `restore_backup` 默认拒绝覆盖已有数据库或非空 PDF 目录；`overwrite` 时先生成数据库旁的 `.rollback.zip`，再原子切换数据库（含 `-wal`/`-shm`）与 PDF 目录，失败恢复原内容并返回安全错误；目标 PDF 非空但数据库缺失时拒绝生成不完整回滚；`dry_run` 只校验并返回目标信息。
+
 `dailypaper backup --output PATH`：
 
 - 创建包含 SQLite 在线备份快照（包含已提交 WAL 数据，含读者评分、收藏、笔记与 PDF 标注/备注）和本地 PDF 文件的 ZIP。

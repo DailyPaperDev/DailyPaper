@@ -44,6 +44,7 @@ roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
+sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = [
   "runtime-tokio",
   "sqlite",
@@ -68,6 +69,7 @@ tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 url = "2.5.9"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lib]
 name = "dailypaper_tauri_lib"

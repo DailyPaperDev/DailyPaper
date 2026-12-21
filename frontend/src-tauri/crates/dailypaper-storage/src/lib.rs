@@ -15,6 +15,7 @@ use sqlx::{
 
 mod ai;
 mod annotations;
+mod backup;
 mod collection;
 mod legacy_import;
 mod migration;
@@ -30,6 +31,10 @@ pub use ai::{
     LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTranslationRecord,
 };
 pub use annotations::{AnnotationError, AnnotationPage, PdfAnnotation};
+pub use backup::{
+    BackupError, BackupFileEntry, BackupInspectResult, BackupManifest, BackupRestoreResult,
+    BackupResult, create_backup, inspect_backup, restore_backup,
+};
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
     CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
