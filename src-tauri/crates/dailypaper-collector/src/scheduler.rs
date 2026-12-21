@@ -18,7 +18,7 @@ use crate::{
     config::{CollectorConfig, ConfigError},
     config_store,
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
-    progress::{CollectionProgress, ProgressSnapshot},
+    progress::{CollectionProgress, ProgressListener, ProgressSnapshot},
     service::{CollectOptions, collect_with_progress},
     state::{self, CollectorHistory},
     time,
@@ -159,6 +159,7 @@ pub struct CollectorManager {
     last_report: RwLock<Option<Value>>,
     last_error: RwLock<Option<String>>,
     progress: RwLock<Option<Arc<CollectionProgress>>>,
+    progress_listener: RwLock<Option<ProgressListener>>,
     last_scheduled_slot: Mutex<Option<(String, u32)>>,
 }
 
@@ -171,6 +172,7 @@ impl CollectorManager {
             last_report: RwLock::new(None),
             last_error: RwLock::new(None),
             progress: RwLock::new(None),
+            progress_listener: RwLock::new(None),
             last_scheduled_slot: Mutex::new(None),
         }
     }
@@ -187,6 +189,23 @@ impl CollectorManager {
             .config
             .write()
             .expect("collector config lock should not be poisoned") = config;
+    }
+
+    /// Register the callback that receives real-time progress snapshots for
+    /// every collection run (manual or scheduled).
+    pub fn set_progress_listener(&self, listener: ProgressListener) {
+        *self
+            .progress_listener
+            .write()
+            .expect("progress listener lock should not be poisoned") = Some(listener.clone());
+        let active_progress = self
+            .progress
+            .read()
+            .expect("progress lock should not be poisoned")
+            .clone();
+        if let Some(progress) = active_progress.filter(|progress| progress.is_active()) {
+            progress.set_listener(listener);
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -301,10 +320,18 @@ impl CollectorManager {
             .write()
             .expect("last error lock should not be poisoned") = None;
         let progress = Arc::new(CollectionProgress::new());
+        let listener = self
+            .progress_listener
+            .read()
+            .expect("progress listener lock should not be poisoned")
+            .clone();
         *self
             .progress
             .write()
             .expect("progress lock should not be poisoned") = Some(progress.clone());
+        if let Some(listener) = listener {
+            progress.set_listener(listener);
+        }
         let manager = Arc::clone(self);
         tokio::spawn(async move {
             let result = run_trigger(&manager, apply, source, journals, progress.clone()).await;
@@ -319,6 +346,9 @@ impl CollectorManager {
                 let _ = state::save_state(&manager.storage, &saved).await;
             }
             manager.running.store(false, Ordering::SeqCst);
+            // Emit one final snapshot after the running flag and persisted
+            // report/state are consistent so listeners can refresh immediately.
+            progress.notify();
         });
         TriggerResult {
             ok: true,
@@ -396,10 +426,9 @@ async fn run_trigger(
         apply,
         ..Default::default()
     };
-    let report =
-        collect_with_progress(&config, &manager.storage, &options, Some(progress.as_ref()))
-            .await
-            .map_err(|error| error.to_string())?;
+    let report = collect_with_progress(&config, &manager.storage, &options, Some(progress))
+        .await
+        .map_err(|error| error.to_string())?;
     *manager
         .last_report
         .write()

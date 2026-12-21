@@ -1,10 +1,16 @@
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
 use serde_json::json;
 
 mod support;
 
 use dailypaper_collector::{
-    CollectRequest, CollectorConfig, EuropePmcProvider, HttpFetcher, HttpOptions, JournalGroups,
-    SourceConfig, TagRule,
+    CollectRequest, CollectionProgress, CollectorConfig, EuropePmcProvider, HttpFetcher,
+    HttpOptions, JournalGroups, SourceConfig, TagRule,
 };
 use support::{MockResponse, MockServer};
 
@@ -219,4 +225,184 @@ async fn resolves_tracked_journal_by_issn_and_reports_http_errors() {
         .await;
     assert!(!report.ok());
     assert!(report.error.unwrap().contains("HTTP 404"));
+}
+
+#[tokio::test]
+async fn reports_page_progress_while_collecting() {
+    let abstract_text = "A long enough abstract describing nanopore genome variant calling methods and results for testing.";
+    let page1 = json!({"resultList": {"result": [
+        {
+            "id": "P1",
+            "title": "Untracked one",
+            "doi": "10.1000/p1",
+            "journalTitle": "Unknown A",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": abstract_text
+        },
+        {
+            "id": "P2",
+            "title": "Untracked two",
+            "doi": "10.1000/p2",
+            "journalTitle": "Unknown B",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": abstract_text
+        }
+    ]}});
+    let page2 = json!({"resultList": {"result": [
+        {
+            "id": "P3",
+            "title": "Tracked one",
+            "doi": "10.1000/p3",
+            "journalTitle": "Nature",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": abstract_text
+        },
+        {
+            "id": "P4",
+            "title": "Tracked two",
+            "doi": "10.1000/p4",
+            "journalTitle": "Nature",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": abstract_text
+        }
+    ]}});
+    let server = MockServer::start(vec![
+        MockResponse::json(200, page1.to_string()),
+        MockResponse::json(200, page2.to_string()),
+    ])
+    .await;
+    let base_url = format!("{}/search", server.base_url);
+    let progress = Arc::new(CollectionProgress::with_sources(["europepmc".to_owned()]));
+    progress.begin_source("europepmc");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+    let provider = EuropePmcProvider::new(config(&base_url, &[("Nature", "0028-0836")]), fetcher())
+        .with_progress(progress.clone());
+    let report = provider
+        .collect(&CollectRequest {
+            since: "2026-12-13".to_owned(),
+            until: "2026-12-21".to_owned(),
+            limit: 2,
+            collected_date: "2026-12-21".to_owned(),
+        })
+        .await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.requests, 2);
+    assert_eq!(report.raw_hits, 4);
+    assert_eq!(report.candidates.len(), 2);
+    let snapshots = seen.lock().unwrap();
+    let source_messages = snapshots
+        .iter()
+        .filter_map(|snapshot| snapshot.sources.first())
+        .map(|source| source.message.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        source_messages
+            .iter()
+            .any(|message| message == "Europe PMC 正在检索第 1 页…")
+    );
+    assert!(
+        source_messages
+            .iter()
+            .any(|message| message == "Europe PMC 第 1 页：命中 2 条，候选 0 篇")
+    );
+    assert!(
+        source_messages
+            .iter()
+            .any(|message| message.contains("正在检索第 2 页"))
+    );
+    assert!(
+        source_messages
+            .iter()
+            .any(|message| message == "Europe PMC 第 2 页：命中 4 条，候选 2 篇")
+    );
+    let last_source = snapshots
+        .last()
+        .and_then(|snapshot| snapshot.sources.first())
+        .expect("progress source should be present");
+    assert_eq!(last_source.percent, 95);
+    assert_eq!(last_source.raw_hits, 4);
+    assert_eq!(last_source.candidates, 2);
+}
+
+#[tokio::test]
+async fn partitions_large_queries_across_concurrent_workers_with_progress() {
+    let mut journal_issns = BTreeMap::new();
+    let mut core = Vec::new();
+    for index in 0..80 {
+        let name = format!("Journal {index}");
+        let issn = format!("{:04}-{:04}", 1000 + index, 2000 + index);
+        core.push(name.clone());
+        journal_issns.insert(name, vec![issn]);
+    }
+    let mut cfg = config("http://unused.invalid/search", &[]);
+    cfg.journals = JournalGroups {
+        core,
+        extended: Vec::new(),
+    };
+    cfg.journal_issns = journal_issns;
+    let empty = json!({"resultList": {"result": []}}).to_string();
+    let server = MockServer::start(
+        (0..4)
+            .map(|_| MockResponse::json(200, empty.clone()).with_delay(Duration::from_millis(120)))
+            .collect(),
+    )
+    .await;
+    cfg.sources.insert(
+        "europepmc".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: format!("{}/search", server.base_url),
+        },
+    );
+    let progress = Arc::new(CollectionProgress::with_sources(["europepmc".to_owned()]));
+    progress.begin_source("europepmc");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+    let provider = EuropePmcProvider::new(cfg, fetcher()).with_progress(progress);
+    let report = provider
+        .collect(&CollectRequest {
+            since: "2026-12-13".to_owned(),
+            until: "2026-12-21".to_owned(),
+            limit: 10,
+            collected_date: "2026-12-21".to_owned(),
+        })
+        .await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.requests, 4);
+    assert_eq!(server.requests().len(), 4);
+    assert!(
+        server.max_in_flight() >= 2,
+        "partitioned queries should run concurrently, max in flight: {}",
+        server.max_in_flight()
+    );
+    let snapshots = seen.lock().unwrap();
+    let messages = snapshots
+        .iter()
+        .filter_map(|snapshot| snapshot.sources.first())
+        .map(|source| source.message.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Europe PMC 分批检索：共 4 批…")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "Europe PMC 分批检索：4/4 批完成")
+    );
+    let last_source = snapshots
+        .last()
+        .and_then(|snapshot| snapshot.sources.first())
+        .unwrap();
+    assert_eq!(last_source.percent, 90);
 }

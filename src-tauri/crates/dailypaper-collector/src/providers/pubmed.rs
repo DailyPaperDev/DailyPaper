@@ -7,6 +7,7 @@ use tokio::task::JoinSet;
 use crate::{
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
+    progress::CollectionProgress,
     providers::{
         CandidateInput, CollectRequest, build_candidate, extra_object, push_unique_issn,
         resolve_journal,
@@ -21,11 +22,33 @@ const MAX_BATCH_WORKERS: usize = 4;
 pub struct PubMedProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
+    progress: Option<Arc<CollectionProgress>>,
 }
 
 impl PubMedProvider {
     pub fn new(config: crate::config::CollectorConfig, fetcher: HttpFetcher) -> Self {
-        Self { config, fetcher }
+        Self {
+            config,
+            fetcher,
+            progress: None,
+        }
+    }
+
+    pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    fn report_progress(&self, percent: i32, message: String, raw_hits: u32, candidates: u32) {
+        if let Some(progress) = &self.progress {
+            progress.update_source(
+                "pubmed",
+                Some(percent),
+                Some(&message),
+                Some(raw_hits),
+                Some(candidates),
+            );
+        }
     }
 
     fn esearch_url(&self) -> String {
@@ -89,6 +112,7 @@ impl PubMedProvider {
             ("sort".to_owned(), "pub date".to_owned()),
         ];
         self.eutils_params(&mut params);
+        self.report_progress(10, "PubMed 正在检索文献…".to_owned(), 0, 0);
         let payload = self
             .fetcher
             .post_form_json_with_get_fallback(&self.esearch_url(), &params)
@@ -111,7 +135,14 @@ impl PubMedProvider {
             .take(limit)
             .collect::<Vec<_>>();
         report.raw_hits = pmids.len() as u32;
+        self.report_progress(
+            25,
+            format!("PubMed 命中 {} 条，准备获取摘要…", report.raw_hits),
+            report.raw_hits,
+            0,
+        );
         if pmids.is_empty() {
+            self.report_progress(95, "PubMed 未命中文献".to_owned(), 0, 0);
             return Ok(());
         }
 
@@ -119,15 +150,33 @@ impl PubMedProvider {
             .chunks(EFETCH_BATCH_SIZE)
             .map(|batch| batch.to_vec())
             .collect::<Vec<_>>();
+        let batch_count = batches.len();
         let mut results: BTreeMap<usize, Vec<CollectedPaper>> = BTreeMap::new();
         if batches.len() == 1 {
-            results.insert(
+            self.report_progress(
+                35,
+                "PubMed 获取摘要：0/1 批完成".to_owned(),
+                report.raw_hits,
                 0,
-                self.fetch_batch(&batches[0], &request.collected_date)
-                    .await?,
             );
+            let papers = self
+                .fetch_batch(&batches[0], &request.collected_date)
+                .await?;
             report.requests += 1;
+            self.report_progress(
+                90,
+                format!("PubMed 摘要获取完成：候选 {} 篇", papers.len().min(limit)),
+                report.raw_hits,
+                papers.len().min(limit) as u32,
+            );
+            results.insert(0, papers);
         } else {
+            self.report_progress(
+                30,
+                format!("PubMed 获取摘要：共 {batch_count} 批…"),
+                report.raw_hits,
+                0,
+            );
             let semaphore = Arc::new(Semaphore::new(MAX_BATCH_WORKERS.min(batches.len())));
             let mut tasks = JoinSet::new();
             for (index, batch) in batches.into_iter().enumerate() {
@@ -141,9 +190,13 @@ impl PubMedProvider {
                 });
             }
             let mut first_error = None;
+            let mut completed_batches = 0usize;
+            let mut completed_candidates = 0usize;
             while let Some(joined) = tasks.join_next().await {
+                completed_batches += 1;
                 match joined {
                     Ok((index, Ok(papers))) => {
+                        completed_candidates = completed_candidates.saturating_add(papers.len());
                         results.insert(index, papers);
                     }
                     Ok((_, Err(error))) => {
@@ -159,6 +212,13 @@ impl PubMedProvider {
                         }
                     }
                 }
+                let percent = 35 + (55 * completed_batches as i32 / batch_count.max(1) as i32);
+                self.report_progress(
+                    percent.min(95),
+                    format!("PubMed 获取摘要：{completed_batches}/{batch_count} 批完成"),
+                    report.raw_hits,
+                    completed_candidates.min(limit) as u32,
+                );
             }
             if let Some(error) = first_error {
                 return Err(error);
@@ -198,7 +258,11 @@ impl PubMedProvider {
             .fetcher
             .post_form_text_with_get_fallback(&self.efetch_url(), &params)
             .await?;
-        self.parse_xml(&xml_payload, collected_date)
+        let provider = self.clone();
+        let collected_date = collected_date.to_owned();
+        tokio::task::spawn_blocking(move || provider.parse_xml(&xml_payload, &collected_date))
+            .await
+            .map_err(|_| CollectorHttpError::Message("PubMed XML 解析任务异常".to_owned()))?
     }
 
     fn parse_xml(

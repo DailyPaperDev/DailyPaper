@@ -1,7 +1,13 @@
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -14,6 +20,7 @@ pub struct MockResponse {
     pub status: u16,
     pub content_type: &'static str,
     pub body: String,
+    pub delay: Duration,
 }
 
 impl MockResponse {
@@ -22,6 +29,7 @@ impl MockResponse {
             status,
             content_type: "application/json",
             body: body.into(),
+            delay: Duration::ZERO,
         }
     }
 
@@ -30,6 +38,7 @@ impl MockResponse {
             status,
             content_type: "application/xml",
             body: body.into(),
+            delay: Duration::ZERO,
         }
     }
 
@@ -38,7 +47,13 @@ impl MockResponse {
             status,
             content_type: "text/plain",
             body: body.into(),
+            delay: Duration::ZERO,
         }
+    }
+
+    pub fn with_delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
     }
 }
 
@@ -52,6 +67,8 @@ pub struct RecordedRequest {
 pub struct MockServer {
     pub base_url: String,
     pub requests: Arc<Mutex<Vec<RecordedRequest>>>,
+    in_flight: Arc<AtomicUsize>,
+    max_in_flight: Arc<AtomicUsize>,
     handle: JoinHandle<()>,
 }
 
@@ -67,50 +84,73 @@ impl MockServer {
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let tracked_in_flight = in_flight.clone();
+        let tracked_max_in_flight = max_in_flight.clone();
         let handle = tokio::spawn(async move {
-            let mut queue: VecDeque<MockResponse> = responses.into();
+            let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     break;
                 };
-                let Some(request) = read_request(&mut stream).await else {
-                    continue;
-                };
-                recorded.lock().unwrap().push(request);
-                let response = queue
-                    .pop_front()
-                    .unwrap_or(MockResponse::text(500, "no mock response configured"));
-                let reason = match response.status {
-                    200 => "OK",
-                    404 => "Not Found",
-                    408 => "Request Timeout",
-                    409 => "Conflict",
-                    429 => "Too Many Requests",
-                    500 => "Internal Server Error",
-                    503 => "Service Unavailable",
-                    _ => "Status",
-                };
-                let payload = format!(
-                    "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    response.status,
-                    reason,
-                    response.content_type,
-                    response.body.len(),
-                    response.body
-                );
-                let _ = stream.write_all(payload.as_bytes()).await;
-                let _ = stream.shutdown().await;
+                let recorded = recorded.clone();
+                let queue = queue.clone();
+                let in_flight = tracked_in_flight.clone();
+                let max_in_flight = tracked_max_in_flight.clone();
+                tokio::spawn(async move {
+                    let Some(request) = read_request(&mut stream).await else {
+                        return;
+                    };
+                    recorded.lock().unwrap().push(request);
+                    let response =
+                        queue.lock().unwrap().pop_front().unwrap_or_else(|| {
+                            MockResponse::text(500, "no mock response configured")
+                        });
+                    let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(current, Ordering::SeqCst);
+                    if !response.delay.is_zero() {
+                        tokio::time::sleep(response.delay).await;
+                    }
+                    let reason = match response.status {
+                        200 => "OK",
+                        404 => "Not Found",
+                        408 => "Request Timeout",
+                        409 => "Conflict",
+                        429 => "Too Many Requests",
+                        500 => "Internal Server Error",
+                        503 => "Service Unavailable",
+                        _ => "Status",
+                    };
+                    let payload = format!(
+                        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        response.status,
+                        reason,
+                        response.content_type,
+                        response.body.len(),
+                        response.body
+                    );
+                    let _ = stream.write_all(payload.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                });
             }
         });
         Self {
             base_url: format!("http://{address}"),
             requests,
+            in_flight,
+            max_in_flight,
             handle,
         }
     }
 
     pub fn requests(&self) -> Vec<RecordedRequest> {
         self.requests.lock().unwrap().clone()
+    }
+
+    pub fn max_in_flight(&self) -> usize {
+        self.max_in_flight.load(Ordering::SeqCst)
     }
 }
 

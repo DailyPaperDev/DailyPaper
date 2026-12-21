@@ -6,8 +6,8 @@
 
 - **页面** `src/pages/`：推荐、收藏夹、论文池、偏好、设置与首次引导。除引导外均经 `<router-view>` + `<keep-alive>` 缓存；页面 watcher 必须校验 `route.name`，避免缓存页面在后台路由变化时请求或写回 URL。页面负责组装布局与调用 stores，不直接 `invoke`。
 - **组件** `src/components/`：`layout/`（`DesktopTitleBar`、`AppTabs`、`ToastHost`）、`paper/`（`PaperCard`、`FavoriteTools`、`PdfViewer`）、`pool/PoolControls`。组件通过 props/stores 交互，不直接调用 Tauri API（`PdfViewer` 通过 `services/pdf` 获取字节）。
-- **Stores** `src/stores/`：`content` 统一缓存论文、评分、收藏、本地 PDF、推荐分数与偏好；`ui` 管理 toast、每页数量、隐藏状态、PDF 覆盖层可见性与多标签（`pdfViewerVisible` 与活动 `pdfViewerId` 分离，隐藏覆盖层保留挂载与标签，关闭最后一个标签才卸载）；其他功能 store 管理各自加载/分页/表单状态。页面加载经 `usePagedRequest` 防竞态并收敛页码。
-- **Services** `src/services/`：`desktop.ts` 是所有 `@tauri-apps/api` 调用（`invoke`/`listen`）的唯一位置，导出 typed 函数；功能 service 只封装对应 IPC 调用与返回类型，不包含 HTTP 或浏览器兼容分支。
+- **Stores** `src/stores/`：`content` 统一缓存论文、评分、收藏、本地 PDF、推荐分数与偏好；`ui` 管理 toast、每页数量、隐藏状态、PDF 覆盖层可见性与多标签（`pdfViewerVisible` 与活动 `pdfViewerId` 分离，隐藏覆盖层保留挂载与标签，关闭最后一个标签才卸载）；`collector` 通过 `collector-progress` 事件实时合并采集进度快照，结束事件去抖刷新最终状态并检查更新，事件监听不可用时才启用状态轮询后备；其他功能 store 管理各自加载/分页/表单状态。页面加载经 `usePagedRequest` 防竞态并收敛页码。
+- **Services** `src/services/`：`desktop.ts` 是所有 `@tauri-apps/api` 调用（`invoke`/`listen`）的唯一位置，导出 typed 函数与事件常量（`COLLECTOR_PROGRESS_EVENT`、`LEGACY_IMPORT_PROGRESS_EVENT`）；功能 service 只封装对应 IPC 调用、事件监听与返回类型，不包含 HTTP 或浏览器兼容分支。
 - **Domain** `src/domain/`：纯逻辑与 DOM 辅助（格式、颜色/图标、provider 预设、推荐解释、PDF 标注几何、URL 状态解析/校验、tooltip 等）；`types/api.ts` 维护 IPC 请求/响应类型。
 - **Composables** `src/composables/`：标题、共享分页、URL query 补丁/串行写入队列与跨页面 URL 状态同步。
 

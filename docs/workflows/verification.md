@@ -45,7 +45,7 @@ git diff --check
 - 核心测试覆盖：
   - `dailypaper-storage`：schema 初始化/增量迁移、bootstrap/签名、paper sources、采集事务、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
-  - `dailypaper-collector`：配置/状态/期刊持久化、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed provider、并发编排/事务入库/dry-run、调度与 CollectorManager。
+  - `dailypaper-collector`：配置/状态/期刊持久化、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed provider（页/批次进度、长查询与多批并发 max-in-flight 断言）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、PdfService 幂等下载/本地状态/自动下载、FullTextService 缓存/JATS 回退/pdf4rag 解析。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
@@ -57,6 +57,7 @@ git diff --check
 
 - 启动后无原生边框主窗口显示，左侧可折叠侧栏与自绘标题栏可用；后端初始化/采集/分页等不阻塞 UI 线程。
 - 标题栏仅应用图标；可拖动、双击最大化/还原、最小化/最大化/关闭；light/dark 切换生效并持久化；检查更新与采集进度胶囊可用。
+- 实时采集进度：在设置页/推荐页/引导触发采集后，无需等待 800ms 轮询即可看到来源级消息从检索、命中/分批/分页到摘要获取、去重、入库连续更新；双来源同时采集时各自进度并发推进；结束事件到达后状态自动切换为完成/失败并刷新最近报告与检查更新。
 - PDF 多标签：多个 PDF 自动缩短宽度、选中仅文字高亮、无背景色块，hover 有背景反馈；点击切换，X 关闭当前切换到相邻，最后关闭卸载覆盖层；切换页面隐藏覆盖层但保留标签与阅读状态，重新点击同一 PDF 恢复页码/缩放/标注状态且不重新加载；隐藏 PDF 不覆盖其他页面或拦截点击。
 - 外链：点击卡片 DOI/资源/补充材料/开放获取链接由系统浏览器打开，WebView 不跳转；非法链接不打开并有错误提示。
 - 每日推荐/论文池/收藏夹/偏好/设置页面：

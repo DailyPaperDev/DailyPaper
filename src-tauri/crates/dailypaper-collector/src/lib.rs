@@ -35,7 +35,10 @@ pub use normalize::{
     auto_tags, dedup_keys, make_paper_id, normalize_doi, normalize_title, parse_date,
     require_abstract,
 };
-pub use progress::{CollectionProgress, ProgressSnapshot, SourceProgress};
+pub use progress::{
+    COLLECTOR_PROGRESS_EVENT, CollectionProgress, ProgressListener, ProgressSnapshot,
+    SourceProgress,
+};
 pub use providers::{
     CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider, build_candidate,
     extra_object, parse_pubmed_date_parts, resolve_journal,

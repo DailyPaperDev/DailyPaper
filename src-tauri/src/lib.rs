@@ -8,7 +8,7 @@ use dailypaper_pdf::{FullTextService, PdfService};
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     let app_data_dir = handle
@@ -49,6 +49,12 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     let collector_manager = Arc::new(CollectorManager::new(
         Arc::clone(&shared_storage),
         collector_config,
+    ));
+    let event_handle = handle.clone();
+    collector_manager.set_progress_listener(Arc::new(
+        move |snapshot: dailypaper_collector::ProgressSnapshot| {
+            let _ = event_handle.emit(dailypaper_collector::COLLECTOR_PROGRESS_EVENT, snapshot);
+        },
     ));
     let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
     let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));

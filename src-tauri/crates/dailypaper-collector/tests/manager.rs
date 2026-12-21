@@ -1,6 +1,6 @@
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dailypaper_collector::{CollectorConfig, CollectorManager, CollectorStatus};
@@ -156,4 +156,68 @@ async fn scheduled_tick_triggers_once_per_slot_and_reports_errors() {
         saved.last_error.as_deref(),
         Some("来源未在配置中启用：pubmed")
     );
+}
+
+#[tokio::test]
+async fn forwards_realtime_progress_to_registered_listener() {
+    let server = MockServer::start(vec![epmc_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage,
+        epmc_config(&server.base_url, &["06:00"]),
+    ));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let weak = Arc::downgrade(&manager);
+    let captured = Arc::clone(&events);
+    manager.set_progress_listener(Arc::new(move |snapshot| {
+        let running = weak.upgrade().map(|manager| manager.is_running());
+        captured.lock().unwrap().push((snapshot, running));
+    }));
+
+    let started = manager
+        .trigger(
+            false,
+            Some("europepmc".to_owned()),
+            Some(vec!["Nature".to_owned()]),
+        )
+        .await;
+    assert!(started.ok);
+    let _status = wait_until_idle(&manager).await;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let finished = {
+            let recorded = events.lock().unwrap();
+            recorded
+                .iter()
+                .any(|(snapshot, running)| !snapshot.active && *running == Some(false))
+        };
+        if finished {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "final inactive progress event was not delivered"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let recorded = events.lock().unwrap();
+    assert!(
+        recorded
+            .iter()
+            .any(|(snapshot, running)| snapshot.active && *running == Some(true))
+    );
+    assert!(recorded.iter().any(|(snapshot, _)| {
+        snapshot
+            .sources
+            .first()
+            .is_some_and(|source| source.message == "Europe PMC 第 1 页：命中 1 条，候选 1 篇")
+    }));
+    let (last_snapshot, last_running) = recorded.last().unwrap();
+    assert!(!last_snapshot.active);
+    assert_eq!(last_snapshot.stage, "done");
+    assert_eq!(last_snapshot.percent, 100);
+    assert_eq!(*last_running, Some(false));
 }

@@ -51,7 +51,7 @@
 | `crates/dailypaper-paths/` | 本地数据目录解析（环境变量 > `paths.json` > app-data `data-location.json` > 默认值）、`PathsDescription`、资源级路径覆盖与可热更新的 `RuntimePaths` |
 | `crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migrations、完整性检查、`open_with_data_dir`/`swap_to` 热切换、健康/bootstrap、私有 JSON/文本原子读写（路径穿越/绝对路径/符号链接与权限防护）、显式旧数据目录导入（数据库快照/PDF/配置暂存校验、失败回滚与源目录保护）、校验型 ZIP 备份/检查/恢复（WAL 一致快照、SHA-256 清单、回滚备份）、论文/关键词/来源元信息、采集批次事务写入、评分/批量/管道/档案恢复删除、收藏/笔记/收藏页分页/Markdown 导出、推荐偏好与 AI 派生字段、AI provider CRUD/默认切换/legacy Key 迁移/掩码、AI 功能开关/译文/解读缓存、每日推荐快照 CRUD、PDF 自动下载/开放获取缓存/本地 PDF 记录、标注 page-space quads CRUD（兼容旧单页与跨页 v2）、引导元数据与显式数据目录迁移 |
 | `crates/dailypaper-recommend/` | 推荐领域：`profile.rs` 偏好关键词规范化与 AI 功能门控；`engine.rs` 多信号可解释推荐（TF-IDF/中英文特征、标签/期刊/意图/新鲜度/探索与多样性重排、维度与理由）；`pool.rs` 论文池采集日分组、查询解析/文本匹配与全部排序；`pages.rs` 论文池/每日推荐/偏好分页读模型与每日推荐 ensure/rebuild 快照逻辑 |
-| `crates/dailypaper-collector/` | 公开来源采集：配置解析/内嵌默认配置、私有配置/状态/暂存/期刊选择持久化、模型与文本规范化/去重、`reqwest` 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider（分页/长查询分批/POST 表单与 GET 回退）、窗口解析/并发编排/dry-run/事务入库、进度快照、Asia/Shanghai 多时间点调度与 `CollectorManager`（单任务锁、手动/定时触发、历史与状态查询）、期刊选择校验 |
+| `crates/dailypaper-collector/` | 公开来源采集：配置解析/内嵌默认配置、私有配置/状态/暂存/期刊选择持久化、模型与文本规范化/去重、`reqwest` 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider（分页/长查询分批/多批 EFetch 并发/XML 阻塞线程池解析/POST 表单与 GET 回退）、窗口解析/多线程并发编排/dry-run/事务入库、线程安全进度快照与 `ProgressListener`/`collector-progress` 事件、Asia/Shanghai 多时间点调度与 `CollectorManager`（单任务锁、监听器转发、手动/定时触发、历史与状态查询）、期刊选择校验 |
 | `crates/dailypaper-ai/` | AI 能力：provider 类型/URL/字段校验、Key 掩码、Debug 脱敏、安全错误分类、推荐偏好 JSON 解析，基于 `rig` 的 Responses/Anthropic/Gemini 调用及摘要翻译、全文方法/贡献解读、推荐偏好扩展任务 |
 | `crates/dailypaper-pdf/` | PDF 能力：开放获取 URL 安全策略、文件命名/路径校验、`%PDF-` 校验、流式 `reqwest` 下载（重定向/类型/超时/原子落盘、无固定大小上限）、OpenAlex/Unpaywall 开放获取查找、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/本地 PDF 路径与字节读取、`local_pdfs_state` 数据库+文件过滤、`FullTextService` 本地/开放获取 PDF 经 `pdf4rag` 解析与 `fulltext-cache` Markdown/图片/meta 校验缓存或回退 Europe PMC JATS XML 正文 |
 | `crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info/bootstrap/关键词/页面分页（论文池、每日推荐、偏好、每日 ensure/rebuild）/收藏页与列表/评分与档案/收藏与笔记/PDF 设置/下载/查找/本地 PDF 字节/标注 CRUD/外链/首次引导与路径迁移/旧数据导入（含进度事件）/采集状态、调度、触发、期刊与历史/AI 功能开关、provider 设置与连接测试、摘要翻译、全文方法与贡献解读、推荐偏好保存 |
@@ -83,14 +83,14 @@
 | `stores/preferences.ts` | 评分、归档、偏好保存与刷新联动 |
 | `stores/content.ts` | 页面级缓存、论文/收藏/本地 PDF/评分/推荐/偏好合并 |
 | `stores/favorites.ts` | 收藏切换、笔记、PDF 查找、导出与收藏页分页 |
-| `stores/collector.ts` | 采集状态/进度/期刊/调度轮询与触发 |
+| `stores/collector.ts` | 采集状态/实时进度事件监听（失败回退轮询）/期刊/调度与触发 |
 | `stores/onboarding.ts` | 首次引导状态、重放与 URL 恢复 |
 | `stores/pdf.ts` | PDF 设置、下载、标注 CRUD 与查看状态 |
 | `stores/reading.ts` | 卡片展开/收起、摘要翻译与 AI 解读生成 |
 | `stores/settings.ts` | AI provider 设置、待续操作恢复与功能开关联动 |
 | `stores/theme.ts` | 全局 light/dark（system/light/dark）主题偏好、系统监听与持久化 |
 | `stores/ui.ts` | toast、页面大小、隐藏/显示、当前页、PDF 覆盖层可见性与多标签状态 |
-| `services/desktop.ts` | 统一 Tauri IPC invoke/listen 封装（runtime、bootstrap、页面读模型、收藏、反馈、PDF、标注、采集、AI、paths、setup、旧数据导入与每日推荐变更） |
+| `services/desktop.ts` | 统一 Tauri IPC invoke/listen 封装（runtime、bootstrap、页面读模型、收藏、反馈、PDF、标注、采集状态/触发与 `collector-progress` 事件、AI、paths、setup、旧数据导入与每日推荐变更） |
 | `services/*.ts` | 按功能划分的薄 IPC 服务封装：`content`, `pool`, `recommendation`, `daily`, `preferences`, `favorites`, `feedback`, `pdf`, `insights`, `translation`, `aiproviders`, `settings`, `collector`, `paths`, `setup` |
 | `composables/useDocumentTitle.ts` | 页面标题同步 |
 | `composables/usePagedRequest.ts` | 服务端分页状态共享逻辑（竞态保护、页码收敛、翻页与每页数量） |

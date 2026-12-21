@@ -1,10 +1,15 @@
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
 use serde_json::json;
 
 mod support;
 
 use dailypaper_collector::{
-    CollectRequest, CollectorConfig, HttpFetcher, HttpOptions, JournalGroups, PubMedProvider,
-    SourceConfig, TagRule, parse_pubmed_date_parts,
+    CollectRequest, CollectionProgress, CollectorConfig, HttpFetcher, HttpOptions, JournalGroups,
+    PubMedProvider, SourceConfig, TagRule, parse_pubmed_date_parts,
 };
 use support::{MockResponse, MockServer};
 
@@ -209,4 +214,112 @@ fn parses_pubmed_dates_from_parts_and_medline_fallback() {
     assert_eq!(parse_pubmed_date_parts("2026", "bad", "", ""), "2026");
     assert_eq!(parse_pubmed_date_parts("2026", "02", "30", ""), "2026");
     assert_eq!(parse_pubmed_date_parts("", "", "", ""), "");
+}
+
+#[tokio::test]
+async fn reports_progress_through_search_and_fetch_stages() {
+    let xml = efetch_xml();
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            200,
+            json!({"esearchresult": {"idlist": ["12345678", "99999999"]}}).to_string(),
+        ),
+        MockResponse::xml(200, xml),
+    ])
+    .await;
+    let progress = Arc::new(CollectionProgress::with_sources(["pubmed".to_owned()]));
+    progress.begin_source("pubmed");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+    let provider = PubMedProvider::new(config(&server.base_url), fetcher()).with_progress(progress);
+    let report = provider.collect(&request()).await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    let snapshots = seen.lock().unwrap();
+    let messages = snapshots
+        .iter()
+        .filter_map(|snapshot| snapshot.sources.first())
+        .map(|source| source.message.clone())
+        .collect::<Vec<_>>();
+    for expected in [
+        "PubMed 正在检索文献…",
+        "PubMed 命中 2 条，准备获取摘要…",
+        "PubMed 获取摘要：0/1 批完成",
+        "PubMed 摘要获取完成：候选 1 篇",
+    ] {
+        assert!(
+            messages.iter().any(|message| message == expected),
+            "missing progress message {expected:?} in {messages:?}"
+        );
+    }
+    let last_source = snapshots
+        .last()
+        .and_then(|snapshot| snapshot.sources.first())
+        .unwrap();
+    assert_eq!(last_source.percent, 90);
+    assert_eq!(last_source.raw_hits, 2);
+    assert_eq!(last_source.candidates, 1);
+}
+
+#[tokio::test]
+async fn fetches_large_result_sets_across_concurrent_batches_with_progress() {
+    let ids = (0..151)
+        .map(|index| format!("{:08}", index + 1))
+        .collect::<Vec<_>>();
+    let xml = efetch_xml();
+    let server = MockServer::start(vec![
+        MockResponse::json(200, json!({"esearchresult": {"idlist": ids}}).to_string()),
+        MockResponse::xml(200, xml.clone()).with_delay(Duration::from_millis(120)),
+        MockResponse::xml(200, xml).with_delay(Duration::from_millis(120)),
+    ])
+    .await;
+    let progress = Arc::new(CollectionProgress::with_sources(["pubmed".to_owned()]));
+    progress.begin_source("pubmed");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+    let provider = PubMedProvider::new(config(&server.base_url), fetcher()).with_progress(progress);
+    let report = provider
+        .collect(&CollectRequest {
+            limit: 151,
+            ..request()
+        })
+        .await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.requests, 3);
+    assert_eq!(report.raw_hits, 151);
+    assert_eq!(report.candidates.len(), 2);
+    assert!(
+        server.max_in_flight() >= 2,
+        "efetch batches should run concurrently, max in flight: {}",
+        server.max_in_flight()
+    );
+    let snapshots = seen.lock().unwrap();
+    let messages = snapshots
+        .iter()
+        .filter_map(|snapshot| snapshot.sources.first())
+        .map(|source| source.message.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "PubMed 获取摘要：共 2 批…")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "PubMed 获取摘要：2/2 批完成")
+    );
+    let last_source = snapshots
+        .last()
+        .and_then(|snapshot| snapshot.sources.first())
+        .unwrap();
+    assert_eq!(last_source.percent, 90);
+    assert_eq!(last_source.raw_hits, 151);
 }

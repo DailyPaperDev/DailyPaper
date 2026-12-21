@@ -31,6 +31,7 @@ claimed_at: 2026-12-21
 - 删除全部 Web 兼容分支：`services/http.ts`、所有 `isTauri()` HTTP fallback、Vite API 代理与 `VITE_API_*` 类型、浏览器 `createWebHistory`、App 浏览器失败/加载/标题栏分支、AppTabs 浏览器主题按钮与 shell 条件、`html[data-shell="desktop"]` CSS 门控、PdfViewer 浏览器 `/api/.../pdf` 文件 URL 回退。
 - 所有前端服务直接调用 `src/services/desktop.ts` typed IPC；新增桌面页面读模型/每日推荐 wrappers；`vite.config.ts` 移除代理，路由固定 hash history。
 - 保留此前完成的桌面能力：无原生边框自绘标题栏、可折叠侧栏、KeepAlive 页面缓存、多 PDF 标签与状态保留、外链系统浏览器、收藏持久化/收藏页分页、light/dark、图标等。
+- 采集多线程与实时进度：Europe PMC 长查询分批（最多 4 worker）与分页、PubMed EFetch 分批（最多 4 worker）并发，PubMed XML 解析移入 `spawn_blocking` 阻塞线程池；双来源使用独立 HTTP 客户端/限流器并发；provider 通过 `Arc<CollectionProgress>` 上报页/批次/命中/候选进度，`CollectionProgress` 增加线程安全 listener 与并发单调更新；`CollectorManager` 触发时绑定 listener，Tauri 壳层经 `Emitter::emit("collector-progress", snapshot)` 推送并在运行结束后发送最终快照；前端 `collector` store 注册 `listen("collector-progress")` 实时更新进度、结束去抖刷新报告并检查更新，仅事件不可用时回退轮询。
 
 ### 文档
 
@@ -46,4 +47,5 @@ claimed_at: 2026-12-21
 - `npm run tauri:build -- --debug --no-bundle` 通过（标准根目录配置与 embedding 构建成功）
 - 使用临时 `DAILYPAPER_DATA_DIR` 冒烟启动 debug 桌面二进制 12 秒无启动错误（超时退出）
 - `git diff --check` 通过
+- 实时进度增量验证：新增 `CollectionProgress` listener/并发单调测试、Europe PMC 页级进度与长查询并发 max-in-flight 测试、PubMed 阶段进度与多批 EFetch 并发测试、`CollectorManager` 实时事件与最终 `running=false` 顺序测试；`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过
 - 推荐引擎在合成样本上与旧 Python 实现逐字段对比（分数、维度、理由、标签偏好、统计与来源）一致；标签并列序因旧实现依赖 Python set 哈希顺序，Rust 采用确定性字典序。

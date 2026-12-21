@@ -9,13 +9,13 @@
    - [verification.md](workflows/verification.md)：桌面开发启动、Rust/前端测试命令、真实桌面验证与数据安全。
 2. **架构层 `docs/architecture/`**：跨功能的系统结构与约束：
    - [overview.md](architecture/overview.md)：Tauri 桌面总体架构、Rust crates 与前端数据流。
-   - [backend.md](architecture/backend.md)：Rust workspace 各 crate 职责、IPC 边界与通用约定。
+   - [backend.md](architecture/backend.md)：Rust workspace 各 crate 职责、采集并发与实时进度事件、IPC 边界与通用约定。
    - [frontend.md](architecture/frontend.md)：桌面端前端分层、页面/组件/store/service/domain 规则、路由、URL 状态同步、主题与 UI 基线。
    - [data.md](architecture/data.md)：SQLx/SQLite 模型、数据目录/路径解析、私有文件与备份安全。
 3. **功能层 `docs/features/`**：按功能撰写行为、IPC 服务、交互不变量与验证点：
    - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态。
    - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、论文池、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签。
-   - [collection.md](features/collection.md)：公开来源采集、并发重试、规范化去重、来源元信息、进度与多时间点调度。
+   - [collection.md](features/collection.md)：公开来源采集、多线程并发重试、规范化去重、来源元信息、实时 `collector-progress` 进度与多时间点调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider/功能开关、采集配置与在线数据目录迁移。
    - [data-management.md](features/data-management.md)：数据模型、显式迁移、旧数据导入、校验型 ZIP 备份/恢复与环境变量。
 4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-028`）；不代替长期文档。

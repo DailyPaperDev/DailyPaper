@@ -93,3 +93,99 @@ fn fail_marks_unfinished_sources_and_keeps_finished_ones() {
     assert_eq!(snapshot.sources[1].error.as_deref(), Some("来源全部失败"));
     assert_eq!(snapshot.sources[1].message, "失败：来源全部失败");
 }
+
+#[test]
+fn notifies_listener_for_updates_with_monotonic_progress() {
+    use std::sync::{Arc, Mutex};
+
+    let progress = CollectionProgress::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+
+    {
+        let snapshots = seen.lock().unwrap();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].stage, "starting");
+        assert!(snapshots[0].active);
+    }
+
+    progress.set_sources(["europepmc".to_owned(), "pubmed".to_owned()]);
+    progress.begin_source("europepmc");
+    progress.update_source(
+        "europepmc",
+        Some(40),
+        Some("Europe PMC 第 1 页：命中 3 条，候选 2 篇"),
+        Some(3),
+        Some(2),
+    );
+    progress.complete("采集完成");
+
+    let snapshots = seen.lock().unwrap();
+    assert!(snapshots.len() >= 5);
+    let percents = snapshots
+        .iter()
+        .map(|item| item.percent)
+        .collect::<Vec<_>>();
+    assert!(
+        percents.windows(2).all(|pair| pair[0] <= pair[1]),
+        "progress should not regress: {percents:?}"
+    );
+    let source_event = snapshots
+        .iter()
+        .find(|item| {
+            item.sources
+                .first()
+                .is_some_and(|source| source.percent == 40)
+        })
+        .expect("source progress update should be emitted");
+    let source = &source_event.sources[0];
+    assert_eq!(source.status, "running");
+    assert_eq!(source.message, "Europe PMC 第 1 页：命中 3 条，候选 2 篇");
+    assert_eq!(source.raw_hits, 3);
+    assert_eq!(source.candidates, 2);
+    let last = snapshots.last().unwrap();
+    assert!(!last.active);
+    assert_eq!(last.stage, "done");
+    assert_eq!(last.percent, 100);
+}
+
+#[test]
+fn merges_concurrent_source_updates_without_regressing_counts() {
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    let progress = Arc::new(CollectionProgress::with_sources(["europepmc".to_owned()]));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen);
+    progress.set_listener(Arc::new(move |snapshot| {
+        captured.lock().unwrap().push(snapshot);
+    }));
+
+    let mut handles = Vec::new();
+    for worker in 1..=8u32 {
+        let progress = Arc::clone(&progress);
+        handles.push(thread::spawn(move || {
+            progress.update_source(
+                "europepmc",
+                Some(worker as i32 * 10),
+                Some(&format!("worker {worker}")),
+                Some(worker * 2),
+                Some(worker),
+            );
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+
+    let snapshot = progress.snapshot();
+    assert_eq!(snapshot.sources[0].percent, 80);
+    assert_eq!(snapshot.sources[0].raw_hits, 16);
+    assert_eq!(snapshot.sources[0].candidates, 8);
+    let snapshots = seen.lock().unwrap();
+    assert_eq!(snapshots.len(), 9);
+    assert_eq!(snapshots.last().unwrap().sources[0].raw_hits, 16);
+}

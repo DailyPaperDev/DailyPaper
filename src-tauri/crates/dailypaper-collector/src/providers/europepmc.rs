@@ -11,6 +11,7 @@ use url::Url;
 use crate::{
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
+    progress::CollectionProgress,
     providers::{
         CandidateInput, CollectRequest, MAX_SINGLE_QUERY_URL, build_candidate, extra_object,
         push_unique_issn, resolve_journal,
@@ -25,11 +26,33 @@ const MAX_PARTITION_WORKERS: usize = 4;
 pub struct EuropePmcProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
+    progress: Option<Arc<CollectionProgress>>,
 }
 
 impl EuropePmcProvider {
     pub fn new(config: crate::config::CollectorConfig, fetcher: HttpFetcher) -> Self {
-        Self { config, fetcher }
+        Self {
+            config,
+            fetcher,
+            progress: None,
+        }
+    }
+
+    pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    fn report_progress(&self, percent: i32, message: String, raw_hits: u32, candidates: u32) {
+        if let Some(progress) = &self.progress {
+            progress.update_source(
+                "europepmc",
+                Some(percent),
+                Some(&message),
+                Some(raw_hits),
+                Some(candidates),
+            );
+        }
     }
 
     pub fn build_query(&self, since: &str, until: &str, issn_expr: &str) -> String {
@@ -106,7 +129,7 @@ impl EuropePmcProvider {
         }
 
         match self
-            .fetch_pages(&query, limit, &request.collected_date)
+            .fetch_pages(&query, limit, &request.collected_date, true)
             .await
         {
             Ok((candidates, requests, raw_hits)) => {
@@ -138,6 +161,7 @@ impl EuropePmcProvider {
         query: &str,
         limit: usize,
         collected_date: &str,
+        report_progress: bool,
     ) -> Result<(Vec<CollectedPaper>, u32, u32), CollectorHttpError> {
         let page_size = limit.min(100);
         let mut candidates = Vec::new();
@@ -146,6 +170,15 @@ impl EuropePmcProvider {
         let mut seen_ids = HashSet::new();
         let mut page = 1u32;
         while candidates.len() < limit {
+            if report_progress {
+                let percent = 12 + ((candidates.len() * 78 / limit.max(1)) as i32).min(78);
+                self.report_progress(
+                    percent.min(95),
+                    format!("Europe PMC 正在检索第 {page} 页…"),
+                    raw_hits,
+                    candidates.len() as u32,
+                );
+            }
             let url = self.search_url(query, page, page_size)?;
             let payload = self.fetcher.get_json(&url).await?;
             requests += 1;
@@ -188,6 +221,20 @@ impl EuropePmcProvider {
                         break;
                     }
                 }
+            }
+            if report_progress {
+                let percent = 15
+                    + ((candidates.len() * 78 / limit.max(1)) as i32).min(78)
+                    + page.min(2) as i32;
+                self.report_progress(
+                    percent.min(95),
+                    format!(
+                        "Europe PMC 第 {page} 页：命中 {raw_hits} 条，候选 {} 篇",
+                        candidates.len()
+                    ),
+                    raw_hits,
+                    candidates.len() as u32,
+                );
             }
             if results.len() < page_size {
                 break;
@@ -385,6 +432,12 @@ impl EuropePmcProvider {
             ));
         }
         let chunk_count = chunks.len();
+        self.report_progress(
+            10,
+            format!("Europe PMC 分批检索：共 {chunk_count} 批…"),
+            0,
+            0,
+        );
         let semaphore = Arc::new(Semaphore::new(MAX_PARTITION_WORKERS.min(chunk_count)));
         let mut tasks = JoinSet::new();
         for (index, chunk) in chunks.into_iter().enumerate() {
@@ -401,15 +454,24 @@ impl EuropePmcProvider {
                     .collect::<Vec<_>>()
                     .join(" OR ");
                 let query = provider.build_query(&since, &until, &issn_expr);
-                let result = provider.fetch_pages(&query, limit, &collected_date).await;
+                let result = provider
+                    .fetch_pages(&query, limit, &collected_date, false)
+                    .await;
                 (index, result)
             });
         }
         let mut results: BTreeMap<usize, (Vec<CollectedPaper>, u32, u32)> = BTreeMap::new();
         let mut errors = Vec::new();
+        let mut completed_chunks = 0usize;
+        let mut completed_raw_hits = 0u32;
+        let mut completed_candidates = 0u32;
         while let Some(joined) = tasks.join_next().await {
+            completed_chunks += 1;
             match joined {
                 Ok((index, Ok(result))) => {
+                    completed_raw_hits = completed_raw_hits.saturating_add(result.2);
+                    completed_candidates =
+                        completed_candidates.saturating_add(result.0.len() as u32);
                     results.insert(index, result);
                 }
                 Ok((index, Err(error))) => errors.push((index, error)),
@@ -418,6 +480,13 @@ impl EuropePmcProvider {
                     CollectorHttpError::Message("Europe PMC 分批检索任务异常".to_owned()),
                 )),
             }
+            let percent = 15 + (75 * completed_chunks as i32 / chunk_count.max(1) as i32);
+            self.report_progress(
+                percent.min(95),
+                format!("Europe PMC 分批检索：{completed_chunks}/{chunk_count} 批完成"),
+                completed_raw_hits,
+                completed_candidates,
+            );
         }
         if results.is_empty() {
             errors.sort_by_key(|(index, _)| *index);

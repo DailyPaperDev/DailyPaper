@@ -3,6 +3,7 @@
 //! validated batch through `dailypaper-storage`.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use dailypaper_storage::{
     CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
@@ -206,7 +207,7 @@ pub async fn collect_with_progress(
     config: &CollectorConfig,
     storage: &Storage,
     options: &CollectOptions,
-    progress: Option<&CollectionProgress>,
+    progress: Option<Arc<CollectionProgress>>,
 ) -> Result<RunReport, CollectError> {
     let started_at = time::utc_now();
     let requested_source = non_empty(options.source.as_deref());
@@ -247,7 +248,7 @@ pub async fn collect_with_progress(
         }
         enabled
     };
-    if let Some(progress) = progress {
+    if let Some(progress) = progress.as_deref() {
         progress.set_sources(selected.iter().map(|name| (*name).to_owned()));
         for name in &selected {
             progress.begin_source(name);
@@ -261,26 +262,38 @@ pub async fn collect_with_progress(
         collected_date: window.collected_date.clone(),
     };
     let reports = match selected.as_slice() {
-        ["europepmc"] => vec![
-            EuropePmcProvider::new(selected_config.clone(), fetcher)
-                .collect(&request)
-                .await,
-        ],
-        ["pubmed"] => vec![
-            PubMedProvider::new(selected_config.clone(), fetcher)
-                .collect(&request)
-                .await,
-        ],
+        ["europepmc"] => {
+            let mut provider = EuropePmcProvider::new(selected_config.clone(), fetcher);
+            if let Some(progress) = progress.as_ref() {
+                provider = provider.with_progress(progress.clone());
+            }
+            vec![provider.collect(&request).await]
+        }
+        ["pubmed"] => {
+            let mut provider = PubMedProvider::new(selected_config.clone(), fetcher);
+            if let Some(progress) = progress.as_ref() {
+                provider = provider.with_progress(progress.clone());
+            }
+            vec![provider.collect(&request).await]
+        }
         _ => {
-            let epmc = EuropePmcProvider::new(selected_config.clone(), fetcher.clone());
-            let pubmed = PubMedProvider::new(selected_config.clone(), fetcher);
+            // Give each upstream host its own HTTP client/rate limiter so
+            // Europe PMC and PubMed requests can run in parallel instead of
+            // waiting on one another's polite rate-limit interval.
+            let pubmed_fetcher = HttpFetcher::from_config(&selected_config)?;
+            let mut epmc = EuropePmcProvider::new(selected_config.clone(), fetcher);
+            let mut pubmed = PubMedProvider::new(selected_config.clone(), pubmed_fetcher);
+            if let Some(progress) = progress.as_ref() {
+                epmc = epmc.with_progress(progress.clone());
+                pubmed = pubmed.with_progress(progress.clone());
+            }
             let (epmc_report, pubmed_report) =
                 tokio::join!(epmc.collect(&request), pubmed.collect(&request));
             vec![epmc_report, pubmed_report]
         }
     };
 
-    if let Some(progress) = progress {
+    if let Some(progress) = progress.as_deref() {
         for report in &reports {
             progress.finish_source(report);
         }
@@ -324,7 +337,7 @@ pub async fn collect_with_progress(
     report.staging_path = state::write_staging(storage, &staging).await?;
 
     if options.apply {
-        if let Some(progress) = progress {
+        if let Some(progress) = progress.as_deref() {
             progress.set_stage("saving", "正在写入本地论文库…", Some(96));
         }
         let checked_journals = checked_journals(&selected_config, &report.new_candidates);

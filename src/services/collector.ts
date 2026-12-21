@@ -1,11 +1,13 @@
 import type {
   CollectorJournalsResponse,
+  CollectorProgress,
   CollectorScheduleResponse,
   CollectorStatus,
 } from "../types/api";
 import {
   getDesktopCollectorJournals,
   getDesktopCollectorStatus,
+  onDesktopCollectorProgress,
   saveDesktopCollectorJournals,
   saveDesktopCollectorSchedule,
   triggerDesktopCollect,
@@ -13,6 +15,12 @@ import {
 
 export function getCollectorStatusApi(): Promise<CollectorStatus> {
   return getDesktopCollectorStatus();
+}
+
+export function onCollectorProgressApi(
+  handler: (progress: CollectorProgress) => void,
+): Promise<() => void> {
+  return onDesktopCollectorProgress(handler);
 }
 
 export function triggerCollectApi(apply: boolean, source: string | null = null): Promise<{ ok: boolean; running: boolean }> {

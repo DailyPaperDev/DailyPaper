@@ -1,10 +1,15 @@
 //! Thread-safe collection progress snapshots exposed by the collector API.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{models::ProviderReport, time::utc_now};
+
+/// Tauri event emitted whenever collection progress changes.
+pub const COLLECTOR_PROGRESS_EVENT: &str = "collector-progress";
+
+pub type ProgressListener = Arc<dyn Fn(ProgressSnapshot) + Send + Sync>;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +95,7 @@ impl ProgressInner {
 
 pub struct CollectionProgress {
     inner: Mutex<ProgressInner>,
+    listener: RwLock<Option<ProgressListener>>,
 }
 
 impl Default for CollectionProgress {
@@ -110,7 +116,47 @@ impl CollectionProgress {
                 order: Vec::new(),
                 sources: Vec::new(),
             }),
+            listener: RwLock::new(None),
         }
+    }
+
+    pub fn set_listener(&self, listener: ProgressListener) {
+        *self
+            .listener
+            .write()
+            .expect("progress listener lock should not be poisoned") = Some(listener);
+        self.notify();
+    }
+
+    fn snapshot_inner(inner: &ProgressInner) -> ProgressSnapshot {
+        ProgressSnapshot {
+            active: inner.active,
+            stage: inner.stage.clone(),
+            message: inner.message.clone(),
+            percent: inner.percent,
+            started_at: inner.started_at.clone(),
+            sources: inner.sources.clone(),
+        }
+    }
+
+    /// Notify the listener (if any) with a fresh snapshot after releasing locks.
+    pub fn notify(&self) {
+        let listener = self
+            .listener
+            .read()
+            .expect("progress listener lock should not be poisoned")
+            .clone();
+        let Some(listener) = listener else {
+            return;
+        };
+        let snapshot = {
+            let inner = self
+                .inner
+                .lock()
+                .expect("progress lock should not be poisoned");
+            Self::snapshot_inner(&inner)
+        };
+        listener(snapshot);
     }
 
     pub fn with_sources(sources: impl IntoIterator<Item = String>) -> Self {
@@ -128,6 +174,8 @@ impl CollectionProgress {
             inner.entry_mut(&source);
         }
         inner.recompute();
+        drop(inner);
+        self.notify();
     }
 
     pub fn begin_source(&self, source: &str) {
@@ -140,6 +188,8 @@ impl CollectionProgress {
         entry.percent = entry.percent.max(5);
         entry.message = "开始检索…".to_owned();
         inner.recompute();
+        drop(inner);
+        self.notify();
     }
 
     pub fn update_source(
@@ -165,12 +215,14 @@ impl CollectionProgress {
             entry.message = message.to_owned();
         }
         if let Some(raw_hits) = raw_hits {
-            entry.raw_hits = raw_hits;
+            entry.raw_hits = entry.raw_hits.max(raw_hits);
         }
         if let Some(candidates) = candidates {
-            entry.candidates = candidates;
+            entry.candidates = entry.candidates.max(candidates);
         }
         inner.recompute();
+        drop(inner);
+        self.notify();
     }
 
     pub fn finish_source(&self, report: &ProviderReport) {
@@ -196,6 +248,8 @@ impl CollectionProgress {
             ),
         };
         inner.recompute();
+        drop(inner);
+        self.notify();
     }
 
     pub fn set_stage(&self, stage: &str, message: &str, percent: Option<i32>) {
@@ -208,6 +262,8 @@ impl CollectionProgress {
         if let Some(percent) = percent {
             inner.percent = percent.clamp(0, 100);
         }
+        drop(inner);
+        self.notify();
     }
 
     pub fn complete(&self, message: &str) {
@@ -219,6 +275,8 @@ impl CollectionProgress {
         inner.stage = "done".to_owned();
         inner.message = message.to_owned();
         inner.percent = 100;
+        drop(inner);
+        self.notify();
     }
 
     pub fn fail(&self, message: &str) {
@@ -236,6 +294,8 @@ impl CollectionProgress {
                 entry.message = format!("失败：{message}");
             }
         }
+        drop(inner);
+        self.notify();
     }
 
     pub fn is_active(&self) -> bool {
@@ -250,13 +310,6 @@ impl CollectionProgress {
             .inner
             .lock()
             .expect("progress lock should not be poisoned");
-        ProgressSnapshot {
-            active: inner.active,
-            stage: inner.stage.clone(),
-            message: inner.message.clone(),
-            percent: inner.percent,
-            started_at: inner.started_at.clone(),
-            sources: inner.sources.clone(),
-        }
+        Self::snapshot_inner(&inner)
     }
 }

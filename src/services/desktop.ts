@@ -7,6 +7,7 @@ import type {
   AiSettingsResponse,
   BootstrapData,
   CollectorJournalsResponse,
+  CollectorProgress,
   CollectorScheduleResponse,
   CollectorStatus,
   DailyMutationResponse,
@@ -107,6 +108,7 @@ export interface LegacyImportReport {
 }
 
 export const LEGACY_IMPORT_PROGRESS_EVENT = "legacy-import-progress";
+export const COLLECTOR_PROGRESS_EVENT = "collector-progress";
 
 export function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo> {
   return invoke<DesktopRuntimeInfo>("get_runtime_info");
@@ -200,6 +202,14 @@ export function onLegacyImportProgress(
   handler: (progress: LegacyImportProgress) => void,
 ): Promise<UnlistenFn> {
   return listen<LegacyImportProgress>(LEGACY_IMPORT_PROGRESS_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onDesktopCollectorProgress(
+  handler: (progress: CollectorProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<CollectorProgress>(COLLECTOR_PROGRESS_EVENT, (event) => {
     handler(event.payload);
   });
 }
