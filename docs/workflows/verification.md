@@ -23,7 +23,7 @@ npm run dev
 
 后端默认 `http://127.0.0.1:8765`（仅 `/api/*`），前端默认 `http://127.0.0.1:5173`，Vite 将 `/api` 代理到后端。也可使用根目录脚本：Linux `./start.sh`，Windows `start.cmd` 或 `scripts/start.ps1` / `scripts/stop.ps1`。脚本会检查健康状态；`DAILYPAPER_NO_BROWSER=1` 可跳过自动打开浏览器。
 
-Tauri 桌面壳迁移开发（当前业务 API 尚由 Python 提供）：
+Tauri 桌面壳迁移开发（当前业务 API 尚由 Python 提供；runtime info 包含已解析的数据/数据库/PDF/config 路径，不会打开数据库）：
 
 ```sh
 # Terminal 1
@@ -53,6 +53,7 @@ npm run build
 - 依赖变化后同步 `pyproject.toml`、`uv.lock` 并运行 `uv sync --locked`。
 - Rust 依赖变化需提交 `frontend/src-tauri/Cargo.toml` 与 `Cargo.lock`；至少运行 `cargo fmt --all -- --check`、`cargo test` 和 `cargo check`（使用 `cd frontend/src-tauri`）。Tauri 桌面发布前还需在目标 OS 完成构建与启动检查。
 - SQLite storage crate 可独立运行 `cargo test -p dailypaper-storage`，测试新库建表/默认元数据、既有数据重开、bootstrap/AI 开关与敏感配置裁剪、损坏库拒绝迁移。
+- Rust path resolver 可独立运行 `cargo test -p dailypaper-paths`，测试 legacy `paths.json`、app-data 位置记录的首次创建/后续恢复、环境变量优先级、空值、`~` 扩展、权限与错误配置；该 crate 不复制或移动用户数据。
 - 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。
 - Windows 上同样运行完整后端测试。POSIX 文件权限位断言（如新建数据库 `0600`）只在 POSIX 检查；Windows 使用 ACL。跨平台代码不得使用 Unix 专用的 `strftime` 标志（如 `%-m`/`%-d`），备份落盘对 `os.fsync` 使用可写句柄（Windows 只读句柄会报 `EBADF`）；恢复测试打开临时数据库后需释放/`dispose_engine` 再清理临时目录，避免 Windows 文件占用错误。
 - **纯文档改动**：至少运行 `git diff --check`，核对新增/修改的相对链接、文件路径、命令和任务索引是否指向真实存在的文件；不要求重复运行与改动无关的代码测试。

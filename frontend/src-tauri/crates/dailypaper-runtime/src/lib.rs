@@ -1,6 +1,7 @@
 use std::{fs, path::Path, sync::Mutex};
 
 use dailypaper_core::{AppError, AppResult};
+use dailypaper_paths::ResolvedPaths;
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
@@ -9,6 +10,9 @@ use tracing_subscriber::EnvFilter;
 pub struct RuntimeInfo {
     pub version: String,
     pub data_dir: String,
+    pub database_path: String,
+    pub pdf_dir: String,
+    pub config_path: String,
 }
 
 pub struct RuntimeContext {
@@ -27,10 +31,10 @@ pub struct RuntimeService;
 impl RuntimeService {
     pub fn initialize(
         version: impl Into<String>,
-        data_dir: impl AsRef<Path>,
+        paths: ResolvedPaths,
         log_dir: impl AsRef<Path>,
     ) -> AppResult<RuntimeContext> {
-        let data_dir = data_dir.as_ref();
+        let data_dir = &paths.data_dir;
         let log_dir = log_dir.as_ref();
         fs::create_dir_all(data_dir)?;
         fs::create_dir_all(log_dir)?;
@@ -50,6 +54,9 @@ impl RuntimeService {
             info: RuntimeInfo {
                 version: version.into(),
                 data_dir: data_dir.to_string_lossy().into_owned(),
+                database_path: paths.database_path.to_string_lossy().into_owned(),
+                pdf_dir: paths.pdf_dir.to_string_lossy().into_owned(),
+                config_path: paths.config_path.to_string_lossy().into_owned(),
             },
             _log_guard: Mutex::new(guard),
         };
@@ -76,6 +83,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::RuntimeService;
+    use dailypaper_paths::ResolvedPaths;
 
     #[test]
     fn initializes_app_data_and_exposes_a_stable_runtime_info() {
@@ -83,11 +91,29 @@ mod tests {
         let data_dir = temp.path().join("data");
         let log_dir = temp.path().join("logs");
 
-        let runtime = RuntimeService::initialize("test-version", &data_dir, &log_dir)
+        let paths = ResolvedPaths {
+            data_dir: data_dir.clone(),
+            database_path: data_dir.join("radar.db"),
+            pdf_dir: data_dir.join("pdfs"),
+            config_path: data_dir.join("paths.json"),
+        };
+        let runtime = RuntimeService::initialize("test-version", paths, &log_dir)
             .expect("runtime initialization should succeed");
 
         assert_eq!(runtime.info().version, "test-version");
         assert_eq!(runtime.info().data_dir, data_dir.to_string_lossy());
+        assert_eq!(
+            runtime.info().database_path,
+            data_dir.join("radar.db").to_string_lossy()
+        );
+        assert_eq!(
+            runtime.info().pdf_dir,
+            data_dir.join("pdfs").to_string_lossy()
+        );
+        assert_eq!(
+            runtime.info().config_path,
+            data_dir.join("paths.json").to_string_lossy()
+        );
         assert!(data_dir.is_dir());
         assert!(log_dir.is_dir());
 

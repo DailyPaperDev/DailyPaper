@@ -1,4 +1,6 @@
+use dailypaper_paths::{DataDirectoryStore, PathInputs};
 use dailypaper_runtime::{RuntimeContext, RuntimeInfo, RuntimeService};
+use std::path::PathBuf;
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -11,9 +13,24 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_runtime_info])
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            let app_data_dir = app.path().app_data_dir()?;
             let log_dir = app.path().app_log_dir()?;
-            let runtime = RuntimeService::initialize(env!("CARGO_PKG_VERSION"), data_dir, log_dir)
+            let default_data_dir = if cfg!(debug_assertions) {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime")
+            } else {
+                app_data_dir.join("data")
+            };
+            let location_store = DataDirectoryStore::new(&app_data_dir);
+            let mut inputs = PathInputs::from_process(default_data_dir.clone(), default_data_dir)
+                .map_err(std::io::Error::other)?;
+            inputs.persisted_data_dir = location_store.load().map_err(std::io::Error::other)?;
+            let resolved_paths = inputs.resolve().map_err(std::io::Error::other)?;
+            let data_dir = resolved_paths.data_dir.clone();
+            let runtime =
+                RuntimeService::initialize(env!("CARGO_PKG_VERSION"), resolved_paths, log_dir)
+                    .map_err(std::io::Error::other)?;
+            location_store
+                .save(&data_dir)
                 .map_err(std::io::Error::other)?;
             app.manage(runtime);
             Ok(())

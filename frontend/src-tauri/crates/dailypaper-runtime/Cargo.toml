@@ -6,6 +6,7 @@ rust-version = "1.95"
 
 [dependencies]
 dailypaper-core = { path = "../dailypaper-core" }
+dailypaper-paths = { path = "../dailypaper-paths" }
 serde = { version = "1.0", features = ["derive"] }
 tracing = "0.1"
 tracing-appender = "0.2"

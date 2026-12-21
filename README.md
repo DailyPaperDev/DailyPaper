@@ -9,9 +9,9 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 - **Rust target stack:** feature crates will use `reqwest` for async HTTP, `rig` for AI provider features, `pdf4rag` for PDF-to-Markdown, `rayon` for CPU-bound parallel work, and `tracing` for diagnostics. Core/runtime/storage foundations are implemented; each business dependency is introduced with its feature API.
 - **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
-- **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
+- **Local data:** the Python app defaults to `<project>/runtime/`; Tauri debug keeps that location for compatibility, while packaged Tauri defaults to `<app-data>/data`. Tauri stores the selected data-directory path in a private app-data `data-location.json` so startup can restore it; use `DAILYPAPER_DATA_DIR` to explicitly override.
 
-The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and the OS app-data/log directory; database and feature migration are not yet complete.
+The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and OS app-data for logs plus the persistent data-directory pointer; database and feature migration are not yet complete.
 
 ## Features
 
@@ -96,6 +96,8 @@ The start scripts check service health and open the frontend. Linux writes logs 
 
 The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before starting the application to use another directory. It contains:
 
+The table below describes the current Python backend and Tauri debug data layout. Packaged Tauri defaults to `<OS app-data>/data`; it keeps the selected absolute data-directory path in `<OS app-data>/data-location.json` so later launches can restore it. This location record does not move or migrate database/PDF files.
+
 | Path | Purpose |
 | --- | --- |
 | `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings, PDF metadata and PDF annotations/notes (`pdf_annotations`) |
@@ -172,6 +174,7 @@ frontend/src-tauri/     Tauri desktop shell and Rust backend (migration in progr
     dailypaper-core/    Shared Rust errors and domain types
     dailypaper-runtime/ OS data/log directories, tracing and runtime API
     dailypaper-storage/ SQLx SQLite migrations, health and bootstrap APIs
+    dailypaper-paths/   App-data data-location pointer and legacy/resource-path resolution API
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)
