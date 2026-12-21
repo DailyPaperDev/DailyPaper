@@ -7,7 +7,7 @@ Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 coll
 - `dailypaper-storage` 负责全部本地数据管理：使用 SQLx/SQLite 校验已有库完整性、保持旧表只增量创建缺失 schema（含 0002 `paper_sources` 每篇论文来源元信息表及 upsert/list/find API），提供健康摘要、轻量 bootstrap API 与显式旧数据目录导入（数据库快照、PDF 与本地配置暂存校验、失败回滚、不覆盖非空目标且不改动源目录）。
 - `dailypaper-paths` 在 OS app-data 原子保存私有 `data-location.json`，首次启动记录解析出的默认目录，后续启动优先读取该位置，并允许显式环境变量覆盖。
 - `dailypaper-api` 是前端 IPC 薄适配层：Tauri 启动时打开解析出的数据库并经 `get_bootstrap` 提供与现有前端一致的数据形状，另有 `get_runtime_info`、`inspect_legacy_data`、`import_legacy_data`（进度通过 `legacy-import-progress` 事件发送）。
-- `dailypaper-ai` 负责 AI 能力：已提供 provider 类型/URL/字段校验、Key 掩码、安全错误分类与推荐偏好 JSON 解析，后续用 `rig` 实现 provider 调用与摘要翻译/解读/推荐偏好扩展。
+- `dailypaper-ai` 负责 AI 能力：提供 provider 类型/URL/字段校验、Key 掩码、安全错误分类、推荐偏好 JSON 解析，以及基于 `rig` 的 OpenAI-compatible（Responses API）/Anthropic/Gemini 文本调用（`AiProviderConfig` 的 Debug 与错误均不泄露 API Key）。`translate_abstract`、`generate_insight`（`InsightField::Method`/`Contribution`）与 `analyze_recommendation_profile` 保留现有提示词、温度、输入前置校验与安全错误分类，离线 mock Responses 覆盖成功/401/连接失败。
 - `dailypaper-pdf` 负责 PDF 能力：已提供开放获取 URL 安全策略、稳定文件名/路径校验与 `%PDF-` 头校验，后续用 `reqwest` 下载并用 `pdf4rag` 解析全文。
 - `dailypaper-collector` 负责公开来源采集：配置解析（`CollectorConfig`，含期刊分组/ISSN/标签规则/来源开关与超时重试限速）、采集模型、DOI/标题/日期/摘要/标签规范化去重、`CollectedPaper -> PaperSourceRecord` 映射、基于异步 `reqwest` 的 `HttpFetcher`（限速、408/425/429/5xx 与网络错误重试、POST 表单 GET 回退）以及 `EuropePmcProvider`/`PubMedProvider`（Europe PMC JSON、PubMed ESearch/EFetch XML、`roxmltree` 解析、Europe PMC 长 ISSN 查询分批并发、作者/ISSN/来源 URL/PMID/PMCID 等元信息保留）。调度与数据库写入迁移后续完成。
 

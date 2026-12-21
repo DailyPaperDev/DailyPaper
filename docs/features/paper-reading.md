@@ -194,6 +194,10 @@
 | GET/POST | `/api/papers/{id}/annotations` | 读取/创建本地 PDF 标注与备注（POST 需本地 PDF 就绪） |
 | PATCH/DELETE | `/api/papers/{id}/annotations/{annotationId}` | 更新备注/颜色或删除标注（校验论文归属） |
 
+## Rust AI 能力（迁移中）
+
+- `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。
+
 ## 相关测试与验证
 
 - `tests/test_keyword_aggregation.py`：规范化关键词回填与幂等、标签变更/NFKC/大小写/重复清理、`/api/keywords` 聚合计数、`/api/pool?keyword=` 组合筛选与未知/超长关键词。

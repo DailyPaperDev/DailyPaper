@@ -1,11 +1,18 @@
 //! AI capability crate: provider configuration validation, safe error
-//! classification and AI preference suggestion parsing. Provider network
-//! calls are built on `rig` in later modules.
+//! classification, `rig`-backed completions and the translation / full-text
+//! insight / recommendation-profile AI tasks.
 
+mod client;
 mod errors;
+mod prompts;
 mod provider;
 mod recommendation;
+mod tasks;
 
+#[cfg(test)]
+mod test_support;
+
+pub use client::{AiProviderConfig, complete};
 pub use errors::{
     AiError, AiErrorCategory, classify_provider_error, empty_output_error, missing_input_error,
     missing_key_error, missing_provider_error,
@@ -15,4 +22,7 @@ pub use provider::{
 };
 pub use recommendation::{
     MAX_SUGGESTION_KEYWORDS, RecommendationSuggestion, parse_recommendation_suggestion,
+};
+pub use tasks::{
+    InsightField, analyze_recommendation_profile, generate_insight, translate_abstract,
 };

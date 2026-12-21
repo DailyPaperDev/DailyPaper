@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
+rig = { version = "0.44.0", default-features = false, features = ["reqwest", "rustls"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 url = "2"
+
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread"] }
