@@ -632,6 +632,11 @@ export interface ProfileSaveResponse {
 
 export type PdfAnnotationKind = "highlight" | "underline" | "strikeout";
 
+export interface PdfAnnotationPage {
+  pageIndex: number;
+  quads: number[][];
+}
+
 export interface PdfAnnotation {
   id: string;
   paperId: string;
@@ -639,6 +644,7 @@ export interface PdfAnnotation {
   kind: PdfAnnotationKind;
   color: string;
   quads: number[][];
+  pages: PdfAnnotationPage[];
   quote: string;
   prefix: string;
   suffix: string;
@@ -648,10 +654,11 @@ export interface PdfAnnotation {
 }
 
 export interface PdfAnnotationCreate {
-  pageIndex: number;
+  pageIndex?: number;
   kind: PdfAnnotationKind;
   color: string;
-  quads: number[][];
+  quads?: number[][];
+  pages?: PdfAnnotationPage[];
   quote?: string;
   prefix?: string;
   suffix?: string;

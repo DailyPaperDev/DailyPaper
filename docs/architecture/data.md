@@ -30,7 +30,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 | `AiProvider` | 私有 AI provider 配置与 API Key |
 | `AppSetting` | 兼容设置、PDF 自动下载与 `ai_features` JSON（AI 功能开关）等选项 |
 | `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
-| `PdfAnnotation` | PDF 标注与备注（独立于原 PDF）：`paper_id` 外键级联删除、0 基 `page_index`、`kind`（`highlight`/`underline`/`strikeout`）、`#rrggbb` `color`、page-space 选区 `quads_json`（每个 quad 8 个角点坐标）、`quote`、`prefix`/`suffix`、`note` 与创建/更新时间；`paper_id` 索引 |
+| `PdfAnnotation` | PDF 标注与备注（独立于原 PDF）：`paper_id` 外键级联删除、0 基 `page_index`（跨页标注存首页索引）、`kind`（`highlight`/`underline`/`strikeout`）、`#rrggbb` `color`、page-space 选区 `quads_json`（单页旧格式为 quad 数组 `[[...]]`，每个 quad 8 个角点坐标；跨页格式为版本化 JSON `{"version":2,"pages":[{"pageIndex":0,"quads":[[...]]},...]}`，读取时兼容两种格式并过滤非法页）、`quote`、`prefix`/`suffix`、`note` 与创建/更新时间；`paper_id` 索引 |
 
 ## 运行时数据目录
 

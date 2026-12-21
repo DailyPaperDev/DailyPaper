@@ -80,6 +80,7 @@ class PdfAnnotationTests(unittest.TestCase):
         self.assertEqual(item["kind"], "highlight")
         self.assertEqual(item["color"], "#ffd24a")
         self.assertEqual(item["quads"], [[10.1235, 20.0, 110.1235, 20.0, 110.1235, 36.0, 10.1235, 36.0]])
+        self.assertEqual(item["pages"], [{"pageIndex": 0, "quads": [[10.1235, 20.0, 110.1235, 20.0, 110.1235, 36.0, 10.1235, 36.0]]}])
         self.assertEqual(item["quote"], "Selected sentence.")
         self.assertEqual(item["prefix"], "lead ")
         self.assertEqual(item["suffix"], " trail")
@@ -156,6 +157,84 @@ class PdfAnnotationTests(unittest.TestCase):
         self.assertEqual(self.client.patch(f"{url}/{created['id']}", json={"color": "blue"}).status_code, 400)
         self.assertEqual(self.client.patch(f"{url}/{created['id']}", json={"note": "x" * 10001}).status_code, 400)
         self.assertEqual(self.client.patch(f"{url}/{created['id']}", json={"unknown": 1}).status_code, 422)
+
+
+    def test_cross_page_annotation_round_trip(self) -> None:
+        created = self.client.post(
+            f"/api/papers/{self.paper_id}/annotations",
+            json={
+                "kind": "highlight",
+                "color": "#7FD68A",
+                "quote": "  first page ... second page  ",
+                "note": "  cross page note  ",
+                "pages": [
+                    {"pageIndex": 2, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]},
+                    {"pageIndex": 0, "quads": [[10, 20, 110, 20, 110, 36, 10, 36], [10, 40, 80, 40, 80, 56, 10, 56]]},
+                ],
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        item = created.json()["annotation"]
+        self.assertEqual(item["pageIndex"], 0)
+        self.assertEqual(item["quads"], [[10.0, 20.0, 110.0, 20.0, 110.0, 36.0, 10.0, 36.0], [10.0, 40.0, 80.0, 40.0, 80.0, 56.0, 10.0, 56.0]])
+        self.assertEqual(item["pages"], [
+            {"pageIndex": 0, "quads": [[10.0, 20.0, 110.0, 20.0, 110.0, 36.0, 10.0, 36.0], [10.0, 40.0, 80.0, 40.0, 80.0, 56.0, 10.0, 56.0]]},
+            {"pageIndex": 2, "quads": [[1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 1.0, 4.0]]},
+        ])
+        self.assertEqual(item["quote"], "first page ... second page")
+        self.assertEqual(item["note"], "cross page note")
+
+        listed = self.client.get(f"/api/papers/{self.paper_id}/annotations").json()["annotations"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["pages"], item["pages"])
+
+        updated = self.client.patch(
+            f"/api/papers/{self.paper_id}/annotations/{item['id']}",
+            json={"color": "#71B7FF", "note": "updated"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["annotation"]["pages"], item["pages"])
+        self.assertEqual(updated.json()["annotation"]["color"], "#71b7ff")
+        self.assertEqual(updated.json()["annotation"]["note"], "updated")
+
+        deleted = self.client.delete(f"/api/papers/{self.paper_id}/annotations/{item['id']}")
+        self.assertEqual(deleted.status_code, 200)
+
+    def test_cross_page_annotation_validation_bounds(self) -> None:
+        url = f"/api/papers/{self.paper_id}/annotations"
+        too_many_pages = [{"pageIndex": i, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]} for i in range(101)]
+        too_many_quads = [{"pageIndex": 0, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]] * 2001}]
+        bad_payloads = [
+            self._payload(pageIndex=None, quads=None),
+            self._payload(pageIndex=None, quads=None, pages=[]),
+            self._payload(pageIndex=None, quads=None, pages=[
+                {"pageIndex": 1, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]},
+                {"pageIndex": 1, "quads": [[5, 6, 7, 6, 7, 8, 5, 8]]},
+            ]),
+            self._payload(pageIndex=None, quads=None, pages=too_many_pages),
+            self._payload(pageIndex=None, quads=None, pages=too_many_quads),
+            self._payload(pageIndex=0, quads=[[1, 2, 3, 2, 3, 4, 1, 4]], pages=[
+                {"pageIndex": 1, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]},
+            ]),
+            self._payload(pageIndex=None, quads=None, pages=[{"pageIndex": -1, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]}]),
+            self._payload(pageIndex=None, quads=None, pages=[{"pageIndex": 0, "quads": []}]),
+        ]
+        for payload in bad_payloads:
+            response = self.client.post(url, json=payload)
+            self.assertEqual(response.status_code, 400, f"{response.text}")
+            self.assertNotIn("Traceback", response.text)
+        created = self.client.post(
+            url,
+            json={
+                **self._payload(),
+                "pages": [
+                    {"pageIndex": 0, "quads": [[10.1235, 20.0, 110.1235, 20.0, 110.1235, 36.0, 10.1235, 36.0]]},
+                    {"pageIndex": 1, "quads": [[1, 2, 3, 2, 3, 4, 1, 4]]},
+                ],
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual([p["pageIndex"] for p in created.json()["annotation"]["pages"]], [0, 1])
 
     def test_annotations_are_scoped_to_their_paper(self) -> None:
         created = self.client.post(f"/api/papers/{self.paper_id}/annotations", json=self._payload()).json()["annotation"]

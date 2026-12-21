@@ -22,7 +22,7 @@
 | `paths.py` | 数据目录、数据库/PDF 路径解析和本地路径配置；所有模块共享的唯一路径入口 |
 | `db.py` | ORM 模型（含 `PdfAnnotation`）、引擎/session 生命周期、首次启动 schema/默认元数据初始化与规范化关键词回填/同步 |
 | `store.py` | 应用状态、每日推荐快照/重建、评分归档、推荐偏好、AI 功能开关、评分、收藏与设置操作；变更函数只返回瘦身结果，读取 session 状态辅助函数供页面数据复用 |
-| `annotations.py` | 本地 PDF 标注与备注 CRUD：校验论文存在、本地 PDF 就绪（创建时）、page-space quads/颜色/kind/文本长度与范围，返回 API 标注模型；数据仅存 SQLite，不改写原 PDF |
+| `annotations.py` | 本地 PDF 标注与备注 CRUD：校验论文存在、本地 PDF 就绪（创建时）、单页/跨页 `pages` 或旧 `pageIndex/quads` 的 quads/页码/颜色/kind/文本长度与总页数/总 quads 上限，兼容旧单页 `quads_json` 并返回 API 标注模型；数据仅存 SQLite，不改写原 PDF |
 | `paper_pool.py` | 论文池领域规则：按 `collectedDate`（回落 `runDate`）的统一按天口径、日期列表/分组与全部排序键（发表时间/采集时间/兴趣/收录顺序/期刊） |
 | `page_data.py` | 轻量 bootstrap、健康摘要、服务端筛选/关键词聚合/排序/分页的完整论文池、`/api/keywords` 聚合计数与每日推荐/收藏夹数据、紧凑偏好页数据与收藏 Markdown 导出 |
 | `onboarding.py` | 首次启动引导状态、空库数据目录切换与完成标记 |

@@ -1921,6 +1921,17 @@ mark {
 }
 
 /* 本地开放获取 PDF 查看器 */
+html.pdf-viewer-open,
+html.pdf-viewer-open body {
+  overflow: hidden;
+  scrollbar-width: none;
+}
+
+html.pdf-viewer-open::-webkit-scrollbar,
+html.pdf-viewer-open body::-webkit-scrollbar {
+  display: none;
+}
+
 .pdf-overlay {
   position: fixed;
   inset: 0;
@@ -2247,14 +2258,17 @@ mark {
 }
 
 .pdf-stage [data-embedpdf-scrollbar] {
+  z-index: 8;
   background: color-mix(in srgb, var(--pdf-ink) 7%, transparent);
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="y"] {
+  width: 14px !important;
   border-left: 1px solid var(--pdf-line-soft);
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="x"] {
+  height: 14px !important;
   border-top: 1px solid var(--pdf-line-soft);
 }
 
@@ -2318,8 +2332,7 @@ mark {
 }
 
 .pdf-mark-highlight {
-  fill-opacity: 0.38;
-  mix-blend-mode: multiply;
+  fill-opacity: 0.42;
   stroke: transparent;
   stroke-width: 1.1;
 }
@@ -2381,19 +2394,81 @@ mark {
   -webkit-user-select: none;
 }
 
+.pdf-color-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pdf-color-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pdf-color-trigger:hover,
+.pdf-color-trigger[aria-expanded="true"] {
+  background: var(--pdf-hover);
+}
+
+.pdf-color-trigger:focus-visible {
+  outline: 2px solid var(--pdf-accent);
+  outline-offset: 1px;
+}
+
+.pdf-color-dot {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid var(--pdf-swatch-border);
+  border-radius: 50%;
+}
+
+.pdf-color-popover {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  z-index: 12;
+  padding-bottom: 6px;
+}
+
+.pdf-color-popover.is-below {
+  top: 100%;
+  bottom: auto;
+  padding-top: 6px;
+  padding-bottom: 0;
+}
+
 .pdf-color-swatches {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--pdf-line);
+  border-radius: 7px;
+  background: var(--pdf-toolbar-bg);
+  box-shadow: var(--pdf-menu-shadow);
 }
 
 .pdf-color-swatch {
+  appearance: none;
+  -webkit-appearance: none;
   width: 16px;
   height: 16px;
   flex: none;
   padding: 0;
   border: 1.5px solid var(--pdf-swatch-border);
   border-radius: 50%;
+  cursor: pointer;
 }
 
 .pdf-color-swatch.is-active {
@@ -2494,7 +2569,13 @@ mark {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   padding: 10px;
+}
+
+.pdf-notes-body::-webkit-scrollbar {
+  display: none;
 }
 
 .pdf-notes-body .pdf-overlay-hint {

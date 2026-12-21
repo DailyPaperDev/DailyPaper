@@ -8,7 +8,14 @@ import { stagePlugin } from "@embedpdf/vue/stage";
 // Shared across viewer opens; <Viewer> borrows the engine and its kernel is torn down on close.
 const engine = localEngine();
 const plugins = [
-  stagePlugin({ zoomAlign: { x: "start", y: "start" } }),
+  stagePlugin({
+    zoomAlign: { x: "start", y: "start" },
+    responsive: [{
+      name: "compact",
+      when: { maxWidth: 600 },
+      settings: { padding: { top: 12, right: 20, bottom: 12, left: 12 } },
+    }],
+  }),
   renderPlugin(),
   interactionPlugin(),
   selectionPlugin(),
@@ -28,9 +35,13 @@ import type { StageCapability } from "@embedpdf/vue/stage";
 import {
   PDF_KIND_LABELS,
   PDF_MARK_COLORS,
+  annotationPageLabel,
+  annotationPages,
   annotationQuoteLabel,
+  annotationsForPage,
   quadCorners,
   quadNumbers,
+  withAlpha,
 } from "../../domain/pdfAnnotations";
 import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { iconSvg } from "../../domain";
@@ -47,15 +58,17 @@ import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
 import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
-import type { PdfAnnotation, PdfAnnotationKind } from "../../types/api";
+import type { PdfAnnotation, PdfAnnotationKind, PdfAnnotationPage } from "../../types/api";
 
 type MarkAction = PdfAnnotationKind | "note";
 
 interface SelectionPayload {
-  pageIndex: number;
-  quads: number[][];
+  pages: PdfAnnotationPage[];
   quote: string;
 }
+
+const MAX_QUOTE_LENGTH = 4000;
+const SCROLLBAR_MIN_THUMB = 36;
 
 const MARK_COLOR_KEY = "dailypaper.pdfMarkColor";
 
@@ -95,6 +108,15 @@ const url = computed(() => (paperId.value ? pdfFileUrl(paperId.value) : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
 const markColor = ref<string>(loadMarkColor());
+const activeMarkColor = computed(() => PDF_MARK_COLORS.find((item) => item.value === markColor.value) ?? PDF_MARK_COLORS[0]);
+const selectionPreviewColor = computed(() => withAlpha(markColor.value, 0.32));
+const overlayStyle = computed<Record<string, string>>(() => ({
+  "--epdf-text-selection": selectionPreviewColor.value,
+}));
+const colorPaletteOpen = ref(false);
+const colorPaletteBelow = ref(false);
+const colorPickerRef = ref<HTMLElement | null>(null);
+const colorTriggerRef = ref<HTMLButtonElement | null>(null);
 const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
 const creating = ref(false);
@@ -285,11 +307,40 @@ function focusNoteEditor(annotationId: string): void {
   card?.scrollIntoView({ block: "nearest" });
 }
 
-function focusAnnotation(annotation: PdfAnnotation, editNote = false): void {
+function annotationRevealRect(annotation: PdfAnnotation, pageIndex: number): { x: number; y: number; width: number; height: number } | null {
+  const pages = annotationPages(annotation);
+  const page = pages.find((entry) => entry.pageIndex === pageIndex) ?? pages[0];
+  if (!page) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const quad of page.quads) {
+    for (const [x, y] of quadCorners(quad)) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
+  return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
+function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?: number): void {
   selectedId.value = annotation.id;
   if (isNarrowScreen()) notesOpen.value = true;
   const stage = getStage();
-  stage?.goToPage(annotation.pageIndex);
+  const targetPage = pageIndex ?? annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex;
+  const rect = annotationRevealRect(annotation, targetPage);
+  if (stage) {
+    if (rect) {
+      stage.reveal(targetPage, { rect, align: { x: "center", y: "center" }, zoom: "keep", behavior: "smooth" });
+    } else {
+      stage.goToPage(targetPage);
+    }
+  }
   if (editNote) {
     notesOpen.value = true;
     void nextTick(() => focusNoteEditor(annotation.id));
@@ -324,6 +375,70 @@ function selectMarkColor(color: string): void {
   } catch {
     // ignore storage failures
   }
+}
+
+function positionColorPalette(): void {
+  const rect = colorTriggerRef.value?.getBoundingClientRect();
+  colorPaletteBelow.value = Boolean(rect && rect.top < 64);
+}
+
+function openColorPalette(): void {
+  positionColorPalette();
+  colorPaletteOpen.value = true;
+}
+
+function closeColorPalette(restoreFocus = false): void {
+  if (!colorPaletteOpen.value) return;
+  colorPaletteOpen.value = false;
+  if (restoreFocus) void nextTick(() => colorTriggerRef.value?.focus());
+}
+
+function onColorTriggerClick(event: MouseEvent): void {
+  if (event.detail === 0) {
+    if (colorPaletteOpen.value) colorPaletteOpen.value = false;
+    else openColorPalette();
+    return;
+  }
+  if (window.matchMedia("(hover: hover)").matches) {
+    openColorPalette();
+  } else if (colorPaletteOpen.value) {
+    colorPaletteOpen.value = false;
+  } else {
+    openColorPalette();
+  }
+}
+
+function onColorPickerPointerEnter(event: PointerEvent): void {
+  if (event.pointerType === "mouse") openColorPalette();
+}
+
+function onColorPickerPointerLeave(event: PointerEvent): void {
+  if (event.pointerType === "mouse") colorPaletteOpen.value = false;
+}
+
+function onColorPickerFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget;
+  if (next instanceof Node && colorPickerRef.value?.contains(next)) return;
+  colorPaletteOpen.value = false;
+}
+
+function onColorPickerKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !colorPaletteOpen.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeColorPalette(true);
+}
+
+function chooseMarkColor(color: string): void {
+  selectMarkColor(color);
+  closeColorPalette(true);
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!colorPaletteOpen.value) return;
+  const target = event.target;
+  if (target instanceof Node && colorPickerRef.value?.contains(target)) return;
+  colorPaletteOpen.value = false;
 }
 
 function toggleNotes(): void {
@@ -379,7 +494,7 @@ function applyPendingView(): void {
     stage.goToPage(index);
   } else if (wanted.annotationId) {
     const annotation = pdf.annotations.find((item) => item.id === wanted.annotationId);
-    if (annotation) stage.goToPage(annotation.pageIndex);
+    if (annotation) stage.goToPage(annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex);
   }
   window.requestAnimationFrame(refreshDocState);
 }
@@ -450,23 +565,34 @@ async function captureSelectionPayload(): Promise<SelectionPayload | null> {
   const selection = getSelection();
   if (!selection || !selection.hasSelection()) return null;
   const snapshot = selection.getSnapshot();
-  const pages = snapshot.pages.filter((entry) => entry.segments.length > 0);
-  if (!pages.length) return null;
-  if (pages.length > 1) {
-    ui.showToast("请先在同一页内选择文本", true);
-    return null;
+  const pages: PdfAnnotationPage[] = [];
+  const byPage = new Map<number, number[][]>();
+  for (const entry of snapshot.pages) {
+    if (!entry.segments.length) continue;
+    const pageIndex = kernel.documents.getPageIndex(entry.page, documentId.value);
+    if (pageIndex < 0) continue;
+    const quads = entry.segments
+      .map((segment) => quadNumbers(segment.quad))
+      .filter((quad) => quad.length === 8);
+    if (!quads.length) continue;
+    const existing = byPage.get(pageIndex);
+    if (existing) existing.push(...quads);
+    else {
+      const collected = [...quads];
+      byPage.set(pageIndex, collected);
+      pages.push({ pageIndex, quads: collected });
+    }
   }
-  const entry = pages[0];
-  const pageIndex = kernel.documents.getPageIndex(entry.page, documentId.value);
-  if (pageIndex < 0) return null;
-  const quads = entry.segments.map((segment) => quadNumbers(segment.quad));
+  pages.sort((left, right) => left.pageIndex - right.pageIndex);
+  if (!pages.length) return null;
   let quote = "";
   try {
     quote = (await selection.readText()).trim();
   } catch {
     quote = "";
   }
-  return { pageIndex, quads, quote };
+  if (quote.length > MAX_QUOTE_LENGTH) quote = quote.slice(0, MAX_QUOTE_LENGTH);
+  return { pages, quote };
 }
 
 function stashSelection(): void {
@@ -478,20 +604,20 @@ function stashSelection(): void {
 
 async function markSelection(action: MarkAction): Promise<void> {
   if (creating.value) return;
+  colorPaletteOpen.value = false;
+  creating.value = true;
   const pending = selectionStash;
   selectionStash = null;
-  const payload = await (pending ?? captureSelectionPayload());
-  if (!payload) return;
-  const target = activePaperId.value;
-  if (!target) return;
-  const kind: PdfAnnotationKind = action === "note" ? "highlight" : action;
-  creating.value = true;
   try {
+    const payload = await (pending ?? captureSelectionPayload());
+    if (!payload) return;
+    const target = activePaperId.value;
+    if (!target) return;
+    const kind: PdfAnnotationKind = action === "note" ? "highlight" : action;
     const created = await pdf.createAnnotation(target, {
-      pageIndex: payload.pageIndex,
+      pages: payload.pages,
       kind,
       color: markColor.value,
-      quads: payload.quads,
       quote: payload.quote,
       note: "",
     });
@@ -514,10 +640,6 @@ async function markSelection(action: MarkAction): Promise<void> {
   }
 }
 
-function pageAnnotations(pageIndex: number): PdfAnnotation[] {
-  return pdf.annotations.filter((item) => item.pageIndex === pageIndex);
-}
-
 function quadPolygon(quad: number[], pageContext: PageContextValue): string {
   return quadCorners(quad).map(([x, y]) => {
     const point = pageContext.transform.toPixels({ x, y });
@@ -532,9 +654,9 @@ interface MarkLine {
   y2: number;
 }
 
-function markLines(annotation: PdfAnnotation, pageContext: PageContextValue): MarkLine[] {
+function markLines(annotation: PdfAnnotation, quads: number[][], pageContext: PageContextValue): MarkLine[] {
   const lines: MarkLine[] = [];
-  for (const quad of annotation.quads) {
+  for (const quad of quads) {
     const corners = quadCorners(quad);
     if (corners.length !== 4) continue;
     const [upperLeft, upperRight, lowerRight, lowerLeft] = corners;
@@ -551,8 +673,8 @@ function markLines(annotation: PdfAnnotation, pageContext: PageContextValue): Ma
   return lines;
 }
 
-function noteBadgeTransform(annotation: PdfAnnotation, pageContext: PageContextValue): string {
-  const quad = annotation.quads[annotation.quads.length - 1] || [];
+function noteBadgeTransform(quads: number[][], pageContext: PageContextValue): string {
+  const quad = quads[quads.length - 1] || [];
   const corners = quadCorners(quad);
   if (corners.length !== 4) return "translate(0 0)";
   const upperRight = corners[1];
@@ -561,6 +683,7 @@ function noteBadgeTransform(annotation: PdfAnnotation, pageContext: PageContextV
 }
 
 watch(paperId, (id) => {
+  colorPaletteOpen.value = false;
   teardownViewerBinding();
   clearNoteState();
   selectedId.value = null;
@@ -605,7 +728,7 @@ watch(
     if (viewRestored && toolbar.ready && pendingView.page === null) {
       const stage = getStage();
       if (stage) {
-        stage.goToPage(found.pageIndex);
+        stage.goToPage(annotationPages(found)[0]?.pageIndex ?? found.pageIndex);
         window.requestAnimationFrame(refreshDocState);
       }
     }
@@ -659,12 +782,22 @@ watch(
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key === "Escape") close();
+  if (event.key !== "Escape") return;
+  if (colorPaletteOpen.value) {
+    event.preventDefault();
+    closeColorPalette(true);
+    return;
+  }
+  close();
 }
 
-onMounted(() => document.addEventListener("keydown", onKey));
+onMounted(() => {
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+});
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -673,7 +806,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pdf-overlay" id="pdf-viewer" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`">
+  <div class="pdf-overlay" id="pdf-viewer" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`" :style="overlayStyle">
     <div class="pdf-overlay-bar">
       <div class="pdf-overlay-heading">
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-close-btn" data-tooltip="返回" aria-label="返回" @click="close">
@@ -743,7 +876,14 @@ onBeforeUnmount(() => {
                 <div class="pdf-overlay-hint" id="pdf-loading">正在加载 PDF…</div>
               </template>
               <template #locked>
-                <div class="pdf-overlay-hint is-error" id="pdf-locked" role="alert">
+                <div v-if="nativeFallback" class="pdf-native-fallback">
+                  <div class="pdf-overlay-hint is-error" role="alert">
+                    PDF 已加密，当前为浏览器内置查看器。
+                    <button type="button" class="text-btn" @click="retryViewer">重试</button>
+                  </div>
+                  <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+                </div>
+                <div v-else class="pdf-overlay-hint is-error" id="pdf-locked" role="alert">
                   PDF 已加密，需要密码才能预览。
                   <button type="button" class="text-btn" id="pdf-native-fallback" @click="nativeFallback = true">使用兼容模式</button>
                 </div>
@@ -776,43 +916,43 @@ onBeforeUnmount(() => {
                     aria-label="PDF 标注"
                   >
                     <g
-                      v-for="annotation in pageAnnotations(pageContext.pageIndex)"
-                      :key="annotation.id"
+                      v-for="mark in annotationsForPage(pdf.annotations, pageContext.pageIndex)"
+                      :key="`${mark.annotation.id}-${pageContext.pageIndex}`"
                       class="pdf-mark"
-                      :class="{ 'is-selected': selectedId === annotation.id }"
-                      :data-annotation-id="annotation.id"
+                      :class="{ 'is-selected': selectedId === mark.annotation.id }"
+                      :data-annotation-id="mark.annotation.id"
                     >
-                      <template v-if="annotation.kind === 'highlight'">
+                      <template v-if="mark.annotation.kind === 'highlight'">
                         <polygon
-                          v-for="(quad, quadIndex) in annotation.quads"
+                          v-for="(quad, quadIndex) in mark.quads"
                           :key="quadIndex"
                           class="pdf-mark-highlight"
                           :points="quadPolygon(quad, pageContext)"
-                          :fill="annotation.color"
+                          :fill="mark.annotation.color"
                         />
                       </template>
                       <template v-else>
                         <line
-                          v-for="(line, lineIndex) in markLines(annotation, pageContext)"
+                          v-for="(line, lineIndex) in markLines(mark.annotation, mark.quads, pageContext)"
                           :key="lineIndex"
                           class="pdf-mark-line"
                           :x1="line.x1"
                           :y1="line.y1"
                           :x2="line.x2"
                           :y2="line.y2"
-                          :stroke="annotation.color"
+                          :stroke="mark.annotation.color"
                         />
                       </template>
                       <g
-                        v-if="annotation.note.trim()"
+                        v-if="mark.showNoteBadge"
                         class="pdf-mark-note-badge"
-                        :transform="noteBadgeTransform(annotation, pageContext)"
+                        :transform="noteBadgeTransform(mark.quads, pageContext)"
                         role="button"
                         tabindex="0"
-                        :aria-label="`查看第 ${annotation.pageIndex + 1} 页标注备注`"
+                        :aria-label="`查看${annotationPageLabel(mark.annotation)}标注备注`"
                         @pointerdown.stop
-                        @click.stop="focusAnnotation(annotation, true)"
-                        @keydown.enter.prevent="focusAnnotation(annotation, true)"
+                        @click.stop="focusAnnotation(mark.annotation, true, pageContext.pageIndex)"
+                        @keydown.enter.prevent="focusAnnotation(mark.annotation, true, pageContext.pageIndex)"
                       >
                         <title>查看备注</title>
                         <circle r="7.5" />
@@ -830,19 +970,45 @@ onBeforeUnmount(() => {
                       aria-label="标记所选文本"
                       @pointerdown="stashSelection"
                     >
-                      <div class="pdf-color-swatches" role="group" aria-label="标记颜色">
+                      <div
+                        ref="colorPickerRef"
+                        class="pdf-color-picker"
+                        @pointerenter="onColorPickerPointerEnter"
+                        @pointerleave="onColorPickerPointerLeave"
+                        @focusout="onColorPickerFocusOut"
+                        @keydown="onColorPickerKeydown"
+                      >
                         <button
-                          v-for="color in PDF_MARK_COLORS"
-                          :key="color.value"
+                          ref="colorTriggerRef"
                           type="button"
-                          class="pdf-color-swatch"
-                          :class="{ 'is-active': markColor === color.value }"
-                          :style="{ background: color.value }"
-                          :aria-label="`标记颜色：${color.name}`"
-                          :aria-pressed="markColor === color.value"
-                          :data-mark-color="color.value"
-                          @click="selectMarkColor(color.value)"
-                        ></button>
+                          class="pdf-color-trigger"
+                          id="pdf-mark-color-trigger"
+                          aria-haspopup="true"
+                          aria-controls="pdf-color-palette"
+                          :aria-expanded="colorPaletteOpen"
+                          :aria-label="`画笔颜色：${activeMarkColor.name}`"
+                          :data-active-color="markColor"
+                          @click.stop="onColorTriggerClick"
+                        >
+                          <span class="pdf-color-dot" :style="{ background: markColor }" aria-hidden="true"></span>
+                        </button>
+                        <div v-if="colorPaletteOpen" class="pdf-color-popover" :class="{ 'is-below': colorPaletteBelow }">
+                          <div class="pdf-color-swatches" id="pdf-color-palette" role="group" aria-label="画笔颜色">
+                            <button
+                              v-for="color in PDF_MARK_COLORS"
+                              :key="color.value"
+                              type="button"
+                              class="pdf-color-swatch"
+                              :class="{ 'is-active': markColor === color.value }"
+                              :style="{ background: color.value }"
+                              :data-tooltip="`画笔颜色：${color.name}`"
+                              :aria-label="`画笔颜色：${color.name}`"
+                              :aria-pressed="markColor === color.value"
+                              :data-mark-color="color.value"
+                              @click.stop="chooseMarkColor(color.value)"
+                            ></button>
+                          </div>
+                        </div>
                       </div>
                       <span class="pdf-selection-divider" aria-hidden="true"></span>
                       <button type="button" class="pdf-selection-btn" data-mark-action="highlight" data-tooltip="高亮" aria-label="高亮" :disabled="creating" @click="markSelection('highlight')">
@@ -860,8 +1026,8 @@ onBeforeUnmount(() => {
                     </div>
                   </SelectionMenu>
                   <SelectionHandles />
-                  <Scrollbar axis="y" :auto-hide="false" />
-                  <Scrollbar axis="x" :auto-hide="false" />
+                  <Scrollbar axis="y" :auto-hide="false" :min-thumb-size="SCROLLBAR_MIN_THUMB" />
+                  <Scrollbar axis="x" :auto-hide="false" :min-thumb-size="SCROLLBAR_MIN_THUMB" />
                 </template>
               </Stage>
             </DocumentGate>
@@ -892,7 +1058,7 @@ onBeforeUnmount(() => {
                 :data-annotation-id="annotation.id"
               >
                 <button type="button" class="pdf-note-card-head" @click="focusAnnotation(annotation)">
-                  <span class="pdf-note-page">第 {{ annotation.pageIndex + 1 }} 页</span>
+                  <span class="pdf-note-page">{{ annotationPageLabel(annotation) }}</span>
                   <span class="pdf-note-kind" :style="{ '--kind-color': annotation.color }">{{ PDF_KIND_LABELS[annotation.kind] }}</span>
                 </button>
                 <p class="pdf-note-quote">{{ annotationQuoteLabel(annotation) }}</p>
@@ -902,7 +1068,7 @@ onBeforeUnmount(() => {
                   :value="draftNotes[annotation.id] ?? annotation.note"
                   placeholder="备注…"
                   rows="3"
-                  :aria-label="`第 ${annotation.pageIndex + 1} 页标注备注`"
+                  :aria-label="`${annotationPageLabel(annotation)}标注备注`"
                   @input="onNoteInput(annotation, $event)"
                   @blur="flushNote(annotation)"
                 ></textarea>
