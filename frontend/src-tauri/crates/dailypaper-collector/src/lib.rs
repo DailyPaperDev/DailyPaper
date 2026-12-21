@@ -9,7 +9,9 @@ mod http;
 mod models;
 mod normalize;
 mod providers;
+mod service;
 mod text;
+mod time;
 
 #[cfg(test)]
 mod test_support;
@@ -22,4 +24,8 @@ pub use normalize::{
     require_abstract,
 };
 pub use providers::{CollectRequest, EuropePmcProvider, PubMedProvider};
+pub use service::{
+    CollectError, CollectOptions, CollectionWindow, RunReport, collect, deduplicate,
+    resolve_window, resolve_window_at,
+};
 pub use text::{clean_text, html_to_text};

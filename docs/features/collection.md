@@ -34,7 +34,8 @@
 - 每篇论文的来源元信息通过 `CollectedPaper::to_source_record(fetched_at)` 映射为 `PaperSourceRecord`，由 `dailypaper-storage` 的 `paper_sources` 表持久化（组合主键 `paper_id + source + source_id`，保存来源 URL、发表日期、期刊、ISSN、作者 JSON、关键词 JSON、扩展 JSON 与抓取时间）；支持同一论文多条来源记录，便于来源去重与溯源。
 - `config.rs` 解析 `config/collector.json` 并规范化关键词/期刊/ISSN/标签规则/来源开关与超时、重试、退避、限速、每来源上限和摘要最小长度；`http.rs` 提供异步 `reqwest` `HttpFetcher`：全局限速串行化请求开始时间、408/425/429/5xx 与网络错误按配置重试退避、4xx 状态错误不重试、PubMed POST 表单失败时仅对 HTTP 状态错误回退 GET、错误只输出安全分类/状态码。
 - `providers/` 实现 `EuropePmcProvider`（JSON 分页、结果合法性校验、按 ID 去重、长 ISSN 查询分批并发并按候选 ID 全局去重、部分批次失败保留其他批次并上报部分错误）与 `PubMedProvider`（ESearch JSON 取 PMID、EFetch XML 按 150 批量抓取、作者/关键词/ISSN/DOI/PMID/PMCID/日期解析、按 ISSN 解析已选期刊、证据不足记录直接丢弃）。两者均保留每篇论文的来源元信息（`source`、`source_id`、`source_url`、作者、ISSN、来源 ID 扩展字段）并映射为 `CollectedPaper`/`PaperSourceRecord`。默认离线单测使用本地 mock HTTP 服务，不访问真实网络。
-- 后续在同一 crate 内以独立模块/文件补充采集编排、进度、状态与调度；网络 I/O 不进入 CPU Rayon 线程池。
+- `service.rs`/`time.rs` 提供 Rust 采集编排：`resolve_window` 从显式参数、`latestRun` 与北京时间今日解析窗口并按 `windowDays` 回溯；`collect(config, storage, options)` 校验来源与窗口、按配置并发调用已启用 provider（单来源失败包装为 `ProviderReport.error` 而不影响其他来源）、合并本地 `existing_paper_keys` 与 `seen_keys` 做跨来源/既有数据去重、`apply=false` 时仅返回 dry-run 报告不写库，`apply=true` 时组装检查期刊计数与候选批次调用 `dailypaper-storage::apply_collection_batch` 事务入库，并返回与 Python 对齐的 `RunReport::as_dict` 字段；`RunReport` 保留新候选对象与来源报告供后续状态/进度/API 使用。
+- 后续在同一 crate 内以独立模块/文件补充采集进度、状态/暂存文件与调度；网络 I/O 不进入 CPU Rayon 线程池。
 
 ## 调度
 

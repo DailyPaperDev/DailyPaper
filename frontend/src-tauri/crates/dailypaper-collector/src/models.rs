@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use dailypaper_storage::PaperSourceRecord;
 
@@ -104,6 +104,17 @@ pub struct ProviderReport {
 impl ProviderReport {
     pub fn ok(&self) -> bool {
         self.error.is_none()
+    }
+
+    pub fn as_dict(&self) -> Value {
+        json!({
+            "source": self.source,
+            "ok": self.ok(),
+            "requests": self.requests,
+            "rawHits": self.raw_hits,
+            "newCandidates": self.candidates.len(),
+            "error": self.error,
+        })
     }
 }
 

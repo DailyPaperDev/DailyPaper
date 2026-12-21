@@ -12,9 +12,14 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+mod collection;
 mod legacy_import;
 mod paper_sources;
 
+pub use collection::{
+    CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
+    CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
+};
 pub use legacy_import::{
     ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
     LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
