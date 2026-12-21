@@ -1523,6 +1523,7 @@ dependencies = [
  "dailypaper-storage",
  "pdf4rag",
  "reqwest 0.13.5",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha1",

@@ -1,6 +1,6 @@
 # 前端架构与 UI 基线
 
-前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite；桌面外壳和 Cargo workspace 位于 `frontend/src-tauri/`。Tauri 模式在 WebView 中运行 Vue，服务层是业务调用边界。每个 Rust feature crate 先提供稳定 Rust API，再由 Tauri IPC adapter 调用；IPC command 不直接实现领域逻辑。轻量 bootstrap、采集服务（状态/触发/调度/期刊选择）、AI 设置/provider/翻译与 PDF 设置/下载/收藏夹查找/本地 PDF 字节/标注服务在 Tauri 通过 `desktop.ts` IPC 获取、浏览器模式继续使用 `/api/*` 兼容 API；其余尚未移植的业务 services 继续调用现有 `/api` 兼容 API，组件与 store 不直接调用 Tauri command。`PdfViewer.vue` 在 Tauri 下经 `services/pdf.ts` 的 `readLocalPdfBytes` 调用 `read_local_pdf` 取得 `ArrayBuffer`，生成受控 Blob URL 供 EmbedPDF 主路径、工具栏链接与兼容 iframe 使用并在切换/卸载时回收。
+前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite；桌面外壳和 Cargo workspace 位于 `frontend/src-tauri/`。Tauri 模式在 WebView 中运行 Vue，服务层是业务调用边界。每个 Rust feature crate 先提供稳定 Rust API，再由 Tauri IPC adapter 调用；IPC command 不直接实现领域逻辑。轻量 bootstrap、采集服务（状态/触发/调度/期刊选择）、AI 设置/provider/翻译/全文解读与 PDF 设置/下载/收藏夹查找/本地 PDF 字节/标注服务在 Tauri 通过 `desktop.ts` IPC 获取、浏览器模式继续使用 `/api/*` 兼容 API；其余尚未移植的业务 services 继续调用现有 `/api` 兼容 API，组件与 store 不直接调用 Tauri command。`PdfViewer.vue` 在 Tauri 下经 `services/pdf.ts` 的 `readLocalPdfBytes` 调用 `read_local_pdf` 取得 `ArrayBuffer`，生成受控 Blob URL 供 EmbedPDF 主路径、工具栏链接与兼容 iframe 使用并在切换/卸载时回收。
 
 ## 目录分层
 
@@ -9,7 +9,7 @@
 | `src/pages/` | 路由页面：页面级组合、页面专属标题/空状态/统计/表单、路由生命周期；`OnboardingPage.vue` 是应用级引导页 |
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
-| `src/services/` | `fetch` 与后端 API 操作函数及桌面 IPC adapter（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`desktop.ts` 封装 typed runtime-info/bootstrap/旧数据检查与导入 commands、`legacy-import-progress` 事件、采集状态/调度/触发/期刊、AI 设置/provider/翻译以及 PDF 设置/下载/收藏夹查找/本地 PDF 原始字节/标注 CRUD typed invoke；`collector.ts`/`favorites.ts`/`pdf.ts`/`translation.ts`/`aiproviders.ts`/`settings.ts` 按平台在 Tauri IPC 与 HTTP 间切换；`content.ts` 按运行环境选择 Tauri bootstrap 或 HTTP；`pdf.ts` 提供 `readLocalPdfBytes` 与 PDF 标注列表/创建/更新/删除） |
+| `src/services/` | `fetch` 与后端 API 操作函数及桌面 IPC adapter（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`desktop.ts` 封装 typed runtime-info/bootstrap/旧数据检查与导入 commands、`legacy-import-progress` 事件、采集状态/调度/触发/期刊、AI 设置/provider/翻译/全文解读以及 PDF 设置/下载/收藏夹查找/本地 PDF 原始字节/标注 CRUD typed invoke；`collector.ts`/`favorites.ts`/`pdf.ts`/`translation.ts`/`insights.ts`/`aiproviders.ts`/`settings.ts` 按平台在 Tauri IPC 与 HTTP 间切换；`content.ts` 按运行环境选择 Tauri bootstrap 或 HTTP；`pdf.ts` 提供 `readLocalPdfBytes` 与 PDF 标注列表/创建/更新/删除） |
 | `src/domain/` | 类型化纯逻辑与 DOM 辅助：URL 状态纯解析/校验（`urlState.ts`：安全 ID/日期/枚举/页码/缩放/长度与 token 上限）、推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序、跨页 `pages` 归一化/页码标签、按页取 quads 与 `withAlpha` 半透明色）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |

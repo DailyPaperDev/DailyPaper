@@ -44,7 +44,7 @@ Tauri 桌面壳通过 `app_data_dir()`/`app_log_dir()` 获取系统目录，`dai
 | --- | --- |
 | `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置、PDF 元数据与 PDF 标注/备注（`pdf_annotations`） |
 | `pdfs/` | 下载的开放获取 PDF（也作为 AI 方法/贡献解读的本地全文来源） |
-| `fulltext-cache/` | guttersnipe PDF 解析缓存：每篇论文目录含 `<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（PDF 指纹、解析器版本、图片清单；可重建，不写入数据库） |
+| `fulltext-cache/` | PDF 解析缓存：每篇论文目录（paperId SHA-1 前 24 位）含 `<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（schema/解析器及版本、PDF 大小与 mtime ns、Markdown 字符数、图片清单；Tauri 使用 `pdf4rag` 元数据并校验后复用，旧 `guttersnipe` 缓存视为失效后重建；可重建，不写入数据库） |
 | `config/collector.json` | 首次启动从 `config/collector.json` 复制的本地可编辑采集默认配置 |
 | `collector-state.json` | 采集历史与去重状态 |
 | `collector-journals.json` | 已选期刊过滤范围 |

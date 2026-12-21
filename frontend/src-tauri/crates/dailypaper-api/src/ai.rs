@@ -3,10 +3,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use dailypaper_ai::{AiErrorCategory, AiProviderConfig, AiProviderType, translate_abstract};
+use dailypaper_ai::{
+    AiErrorCategory, AiProviderConfig, AiProviderType, InsightField,
+    generate_insight as generate_ai_insight, translate_abstract,
+};
+use dailypaper_pdf::FullTextService;
 use dailypaper_storage::{
     AiFeatures, AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret,
-    AiProvidersState, DEFAULT_AI_MODEL, LegacyAiSettings, Storage,
+    AiProvidersState, DEFAULT_AI_MODEL, LegacyAiSettings, LocalPdfRecord, Storage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -367,5 +371,110 @@ pub async fn translate_paper(
         text: saved.abstract_zh,
         cached: false,
         model: saved.translation_model,
+    })
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub field: String,
+    pub text: String,
+    pub cached: bool,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_pdf: Option<LocalPdfRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[tauri::command]
+pub async fn interpret_paper(
+    storage: State<'_, Storage>,
+    fulltext: State<'_, Arc<FullTextService>>,
+    locks: State<'_, AiOperationLocks>,
+    paper_id: String,
+    field: Option<String>,
+) -> Result<InsightResponse, String> {
+    let paper_id = paper_id.trim().to_owned();
+    if paper_id.is_empty() {
+        return Err("paperId 必须是非空字符串".to_owned());
+    }
+    let field = field
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "method".to_owned());
+    let insight_field = match field.as_str() {
+        "method" => InsightField::Method,
+        "contribution" => InsightField::Contribution,
+        _ => return Err("field 只能是 method 或 contribution".to_owned()),
+    };
+    let features = storage
+        .ai_features()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !features.insights {
+        return Err("AI 总结与解读已在设置中关闭".to_owned());
+    }
+    let _guard = locks.acquire(&format!("{paper_id}:{field}")).await;
+    let Some(paper) = storage
+        .get_paper_insight_source(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("论文不存在".to_owned());
+    };
+    let existing = match insight_field {
+        InsightField::Method => paper.method.trim(),
+        InsightField::Contribution => paper.contribution.trim(),
+    };
+    if !existing.is_empty() {
+        return Ok(InsightResponse {
+            ok: true,
+            paper_id,
+            field,
+            text: existing.to_owned(),
+            cached: true,
+            model: paper.insight_model,
+            generated_at: None,
+            local_pdf: None,
+            source: None,
+        });
+    }
+    let Some(provider) = storage
+        .get_active_ai_provider()
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("请先在“设置”中配置启用的 provider 与 API Key".to_owned());
+    };
+    if provider.api_key.trim().is_empty() {
+        return Err("请先在“设置”中配置启用的 provider 与 API Key".to_owned());
+    }
+    let config = provider_config(&provider)?;
+    let source = fulltext
+        .load_full_text(&paper_id)
+        .await
+        .map_err(|error| error.message)?;
+    let generated = generate_ai_insight(&paper.title, &source.text, insight_field, &config)
+        .await
+        .map_err(|error| error.message)?;
+    let saved = storage
+        .set_generated_insight(&paper_id, &field, &generated, &provider.model)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(InsightResponse {
+        ok: true,
+        paper_id,
+        field,
+        text: saved.text,
+        cached: false,
+        model: saved.model,
+        generated_at: Some(saved.generated_at),
+        local_pdf: source.local_pdf,
+        source: Some(source.source),
     })
 }

@@ -57,7 +57,7 @@
   - 调用活动 provider 翻译英文摘要，成功后将译文、模型与时间写入 `Paper.abstractZh` / `translationModel` / `translatedAt`，返回 `cached: false` 与模型名。
   - 错误分类为安全消息（key、rate、connection、model 等），不暴露 provider 原始错误细节或 API Key。
 - 翻译提示要求准确完整、保留专业术语英文原名、不总结不添加信息，只输出译文正文。
-- Tauri 模式下 `services/translation.ts`、`services/settings.ts` 与 `services/aiproviders.ts` 切换到 typed IPC：`translate_paper` 在 Tauri 后端校验功能开关、按 `paperId:abstract` 串行化、读取论文摘要源与已缓存译文（缓存命中返回 `cached: true` 及模型，空缓存模型回落到默认模型）、调用当前默认 provider 的 `rig` 任务并写入 `abstract_zh`/`translation_model`/`translated_at`；错误文案与 Python 兼容（功能关闭、论文不存在、无英文摘要、未配置 provider/Key、无权限等）。AI provider 增删改/默认切换/连接测试与功能开关同样通过 `desktop.ts` typed invoke，公开响应不包含明文 Key；浏览器/尚未迁移的解读与推荐 AI 服务继续使用 `/api/*` 兼容路径。
+- Tauri 模式下 `services/translation.ts`、`services/settings.ts` 与 `services/aiproviders.ts` 切换到 typed IPC：`translate_paper` 在 Tauri 后端校验功能开关、按 `paperId:abstract` 串行化、读取论文摘要源与已缓存译文（缓存命中返回 `cached: true` 及模型，空缓存模型回落到默认模型）、调用当前默认 provider 的 `rig` 任务并写入 `abstract_zh`/`translation_model`/`translated_at`；错误文案与 Python 兼容（功能关闭、论文不存在、无英文摘要、未配置 provider/Key、无权限等）。AI provider 增删改/默认切换/连接测试与功能开关同样通过 `desktop.ts` typed invoke，公开响应不包含明文 Key；`services/insights.ts` 的全文方法/贡献解读也在 Tauri 下切换到 `interpret_paper`（功能开关、按论文/字段串行、缓存命中、全文获取、模型生成与写缓存语义与 Python 对齐）；尚未迁移的推荐 AI 服务继续使用 `/api/*` 兼容路径。
 
 ## AI 方法与贡献解读
 
@@ -79,7 +79,7 @@
   - 两者均要求仅依据论文全文、不推测原文未说明的细节、专业术语保留英文原词（必要时括号简注中文）、不要硬译/猜测/自问自答/输出思考过程，每个要点单独一行以 `- ` 开头。
 - 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。成功响应包含可选 `localPdf`（全文流程触发的本地 PDF 结果，供前端立即更新）和 `source`（`local_pdf` / `open_access_pdf` / `europepmc_xml`）。
 - 全文超出模型上下文长度时归类为安全错误，不会误报为模型名称问题；provider 原始错误细节不外泄。
-- **Rust/Tauri 迁移目标**：Rust 后端使用 `pdf4rag` 将本地 PDF 转为 Markdown，保留本段定义的本地优先、不发论文全文到视觉模型、缓存校验/原子替换、图片相对路径与全文不可得时拒绝生成等不变量。迁移完成前，当前 Python 实现仍使用 `guttersnipe`；`pdf4rag` 结果需用真实论文样本验收后才能替换，不得将其视为已上线行为。
+- **Rust/Tauri 实现**：Rust 后端使用 `pdf4rag` 将本地 PDF 转为 Markdown（`FullTextService`），保留本段定义的本地优先、不发论文全文到视觉模型、缓存校验/原子替换、图片相对路径与全文不可得时拒绝生成等不变量；`interpret_paper` IPC 已接入。当前 Python 兼容后端仍使用 `guttersnipe`；`pdf4rag` 与真实论文全文的质量/兼容性仍需继续用真实样本验收。
 - AI 生成的方法/贡献文本只作展示：`recommend.py` 对带生成时间戳的字段跳过特征提取与关键词匹配，生成过程不得改变推荐分数、特征数、提示或每日推荐快照顺序。
 - 当前页论文响应（`/api/pool`、`/api/recommendations`、`/api/favorites/page`）暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）；`GET /api/data` 仅返回轻量 bootstrap。
 
@@ -197,12 +197,12 @@
 
 ## Rust AI 能力（迁移中）
 
-- `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。storage crate 已提供 AI provider CRUD/legacy 迁移同步/脱敏、功能开关与译文/解读缓存 API；`translate_paper` IPC 已接入 Tauri 前端设置/翻译服务，`interpret` 后续接入全文加载后迁移。
+- `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。storage crate 已提供 AI provider CRUD/legacy 迁移同步/脱敏、功能开关与译文/解读缓存 API；`translate_paper` 与 `interpret_paper` IPC 已接入 Tauri 前端设置/翻译/解读服务（解读使用 `FullTextService` 全文、按论文/字段锁、功能开关门控与缓存）。推荐偏好 AI 的 IPC 后续接入。
 
 ## Rust PDF 能力（迁移中）
 
 - `frontend/src-tauri/crates/dailypaper-pdf/` 通过 `reqwest` 流式下载开放获取 PDF：仅允许安全 http(s) URL，最多 3 次重定向并在每次重定向校验目标 URL，12 秒超时，校验 Content-Type 与 `%PDF-` 文件头，无固定文件大小上限；写入目标同目录 `create_new` 临时文件后 `flush`/`sync_all` 并原子替换，失败清理临时文件且不破坏已有 PDF。
-- `parse_pdf_to_markdown` 使用 `pdf4rag` 将本地 PDF 解析为 Markdown（可选 `plain`/`include_blocks`），默认 `num_workers=1` 在进程内使用内嵌 PDFium 解析、`llm=None` 与 `image_summary=false`（不调用视觉 LLM/不外发论文内容）；输出 Markdown、图片资产目录与页数。PDFium 内嵌库会增大桌面包体积，正式打包前需在目标 OS 验证。Rust 已实现 OpenAlex/Unpaywall 开放获取查找（404 非 OA、失败安全文案）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/本地 PDF 校验读取、storage `LocalPdf`/开放获取缓存与 `pdf_annotations` CRUD（旧单页与跨页格式兼容、校验），并通过 `dailypaper-api` 暴露 PDF 设置/下载/收藏夹查找/本地 PDF 字节与标注 IPC，前端 `pdf.ts`/`favorites.ts`/`PdfViewer.vue` 已在 Tauri 下切换；全文解析缓存与 AI 解读编排仍待迁移。
+- `parse_pdf_to_markdown` 使用 `pdf4rag` 将本地 PDF 解析为 Markdown（可选 `plain`/`include_blocks`），默认 `num_workers=1` 在进程内使用内嵌 PDFium 解析、`llm=None` 与 `image_summary=false`（不调用视觉 LLM/不外发论文内容）；输出 Markdown、图片资产目录与页数。PDFium 内嵌库会增大桌面包体积，正式打包前需在目标 OS 验证。Rust 已实现 OpenAlex/Unpaywall 开放获取查找（404 非 OA、失败安全文案）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/本地 PDF 校验读取、storage `LocalPdf`/开放获取缓存与 `pdf_annotations` CRUD（旧单页与跨页格式兼容、校验），并通过 `dailypaper-api` 暴露 PDF 设置/下载/收藏夹查找/本地 PDF 字节与标注 IPC，前端 `pdf.ts`/`favorites.ts`/`PdfViewer.vue` 已在 Tauri 下切换。`FullTextService` 已实现本地/开放获取 PDF 的 `pdf4rag` 全文解析与 `fulltext-cache` 校验/原子缓存、Europe PMC JATS XML 正文回退，并经 `interpret_paper` 接入前端 `insights.ts`。
 
 ## 相关测试与验证
 

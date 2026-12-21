@@ -4,7 +4,7 @@ use dailypaper_collector::{
     BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
 };
 use dailypaper_paths::{DataDirectoryStore, PathInputs};
-use dailypaper_pdf::PdfService;
+use dailypaper_pdf::{FullTextService, PdfService};
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
 use std::path::PathBuf;
@@ -36,6 +36,7 @@ pub fn run() {
             dailypaper_api::set_default_ai_provider,
             dailypaper_api::test_ai_provider,
             dailypaper_api::translate_paper,
+            dailypaper_api::interpret_paper,
             dailypaper_api::get_pdf_settings,
             dailypaper_api::save_pdf_settings,
             dailypaper_api::download_paper_pdf,
@@ -84,6 +85,7 @@ pub fn run() {
                 collector_config,
             ));
             let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
+            let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
             let scheduler_manager = Arc::clone(&collector_manager);
             tauri::async_runtime::spawn(async move {
                 let _ = scheduler_manager.spawn_scheduler();
@@ -92,6 +94,7 @@ pub fn run() {
             app.manage(storage);
             app.manage(collector_manager);
             app.manage(pdf_service);
+            app.manage(fulltext_service);
             app.manage(dailypaper_api::AiOperationLocks::default());
             Ok(())
         })

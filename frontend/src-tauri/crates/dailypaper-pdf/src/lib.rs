@@ -4,6 +4,8 @@
 
 mod download;
 mod fulltext;
+mod fulltext_service;
+mod jats;
 mod local;
 mod lookup;
 mod service;
@@ -13,6 +15,11 @@ pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
 #[doc(hidden)]
 pub use download::{download_pdf_with_policy, redirect_allowed};
 pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
+pub use fulltext_service::{
+    CachedMarkdown, EuropePmcEndpoints, FULL_TEXT_UNAVAILABLE_MESSAGE, FullTextError,
+    FullTextResult, FullTextService, MIN_FULL_TEXT_CHARS,
+};
+pub use jats::extract_jats_text;
 pub use local::{
     AUTO_DOWNLOAD_SETTING, DEFAULT_AUTO_DOWNLOAD, is_safe_file_name, resolve_pdf_path,
     safe_file_name, validate_pdf_header,

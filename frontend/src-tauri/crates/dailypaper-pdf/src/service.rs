@@ -99,6 +99,14 @@ impl PdfService {
         &self.pdf_dir
     }
 
+    pub(crate) fn allows_url(&self, url: &str) -> bool {
+        if self.enforce_url_policy {
+            is_safe_url(url)
+        } else {
+            url.starts_with("http://") || url.starts_with("https://")
+        }
+    }
+
     async fn paper_lock(&self, paper_id: &str) -> OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self
@@ -313,12 +321,7 @@ impl PdfService {
                 "尚未找到开放获取 PDF，请先在收藏夹查找".to_owned(),
             ));
         };
-        let scheme_allowed = if self.enforce_url_policy {
-            is_safe_url(&url)
-        } else {
-            url.starts_with("http://") || url.starts_with("https://")
-        };
-        if !scheme_allowed {
+        if !self.allows_url(&url) {
             return Err(PdfServiceError::Validation(
                 "仅支持 http/https 的开放获取链接".to_owned(),
             ));

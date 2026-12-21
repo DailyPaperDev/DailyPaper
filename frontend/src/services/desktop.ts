@@ -10,6 +10,8 @@ import type {
   CollectorScheduleResponse,
   CollectorStatus,
   FavoritePdfResponse,
+  InsightField,
+  InsightResponse,
   PdfAnnotationCreate,
   PdfAnnotationDeleteResponse,
   PdfAnnotationMutationResponse,
@@ -260,4 +262,11 @@ export function deleteDesktopAnnotation(
   annotationId: string,
 ): Promise<PdfAnnotationDeleteResponse> {
   return invoke<PdfAnnotationDeleteResponse>("delete_annotation", { paperId, annotationId });
+}
+
+export function interpretDesktopPaper(
+  paperId: string,
+  field: InsightField,
+): Promise<InsightResponse> {
+  return invoke<InsightResponse>("interpret_paper", { paperId, field });
 }
