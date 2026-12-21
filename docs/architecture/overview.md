@@ -23,9 +23,9 @@ Vue 3 + Pinia ── typed Tauri IPC ──────────────�
 ## 边界与分层
 
 - **当前业务后端**（`src/dailypaper/`）：Python 3.12、FastAPI、SQLAlchemy 2、SQLite；只暴露 `/api/*`，不托管 HTML、静态资源或前端外壳。迁移期间继续服务尚未移植的功能。详见 [backend.md](backend.md) 与 [data.md](data.md)。
-- **桌面后端目标**（`frontend/src-tauri/`）：Tauri 2 + Rust Cargo workspace。已拆分 core/runtime/storage/paths crate；storage 提供 SQLx/SQLite API，paths 在 OS app-data 私有保存当前数据目录位置，首次启动写入默认路径，后续启动据此恢复；环境变量仍可显式覆盖。解析出的 data/db/PDF/config 路径通过 runtime info IPC 提供，但尚未打开数据库或接入 storage bootstrap IPC。后续按 recommendation/collector/AI/PDF/data-management 等功能拆分。各 crate 先实现并稳定其 Rust API，再由 application crate 编排，Tauri commands/events 只作为薄 IPC adapter。reqwest/tracing/rig/pdf4rag/Rayon 分配到相应功能 crate。迁移须保留当前业务和私有数据兼容。
+- **桌面后端目标**（`frontend/src-tauri/`）：Tauri 2 + Rust Cargo workspace。已拆分 core/runtime/storage/paths crate；storage 提供 SQLx/SQLite API，paths 在 OS app-data 私有保存当前数据目录位置，首次启动写入默认路径，后续启动据此恢复；环境变量仍可显式覆盖。Tauri 启动时校验并打开解析出的数据库，轻量 bootstrap 通过 typed IPC 提供给 Vue；其余业务 API 仍逐步迁移。后续按 recommendation/collector/AI/PDF/data-management 等功能拆分。各 crate 先实现并稳定其 Rust API，再由 application crate 编排，Tauri commands/events 只作为薄 IPC adapter。reqwest/tracing/rig/pdf4rag/Rayon 分配到相应功能 crate。迁移须保留当前业务和私有数据兼容。
 - **前端**（`frontend/`）：Vue 3 + TypeScript + Pinia + Vue Router + Vite，桌面版通过 Tauri WebView 运行。桌面路由使用 hash history；尚未迁移的业务服务暂时继续使用 HTTP compatibility path。详见 [frontend.md](frontend.md)。
-- **本地数据**：当前 Python backend 默认 `<project>/runtime/`；Tauri shell 在 OS app-data 保存数据目录位置并创建所选 data/log 目录，但 SQLite、PDF 和配置仍由现有后端管理，尚未迁移。最终数据切换必须显式校验并可回滚。
+- **本地数据**：当前 Python backend 默认 `<project>/runtime/`；Tauri shell 在 OS app-data 保存数据目录位置并创建所选 data/log 目录，启动时初始化/增量迁移 SQLite schema 并读取 bootstrap。论文、采集、推荐等业务仍由现有 Python 后端管理，尚未迁移。跨目录切换必须显式校验并可回滚。
 - **公开来源**：Europe PMC 与 PubMed 采集候选论文，经校验、去重后直接事务写入 SQLite。功能细节见 [collection.md](../features/collection.md)。
 - **AI 能力**：按需调用用户配置的 provider 进行摘要翻译、方法/贡献解读和可选的推荐偏好扩展；未配置或未启用时安全跳过/回退，API Key 仅保存在本地私有数据库。相关功能见 [paper-reading.md](../features/paper-reading.md) 与 [recommendations.md](../features/recommendations.md)。
 

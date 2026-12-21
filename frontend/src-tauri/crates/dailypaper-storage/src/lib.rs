@@ -463,6 +463,15 @@ mod tests {
         assert!(bootstrap.ai_features.recommendation);
         assert_eq!(bootstrap.signature.len(), 40);
         let payload = serde_json::to_value(bootstrap).expect("bootstrap should serialize");
+        assert!(payload["meta"].is_object());
+        assert!(payload["journals"]["core"].is_array());
+        assert!(payload["runs"].is_array());
+        assert_eq!(payload["db"]["engine"], "sqlite");
+        assert!(
+            payload["aiFeatures"]["translation"]
+                .as_bool()
+                .expect("AI feature should serialize as a boolean")
+        );
         assert!(payload.get("papers").is_none());
         assert_eq!(payload["summary"]["paperCount"], 0);
 

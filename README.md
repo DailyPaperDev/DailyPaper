@@ -4,14 +4,14 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 
 ## Architecture
 
-- **Desktop target:** Tauri 2 + Rust in `frontend/src-tauri/`, with Vue retained in the Tauri WebView and typed IPC for native commands. The Rust shell currently provides runtime information and tracing logs; business routes are migrating in stages.
+- **Desktop target:** Tauri 2 + Rust in `frontend/src-tauri/`, with Vue retained in the Tauri WebView and typed IPC for native commands. The Rust shell provides runtime information and SQLx bootstrap data; remaining business routes are migrating in stages.
 - **Current business backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. During migration, existing Vue services and HTTP `/api/*` routes remain the compatibility path until their Rust replacements are complete.
 - **Rust target stack:** feature crates will use `reqwest` for async HTTP, `rig` for AI provider features, `pdf4rag` for PDF-to-Markdown, `rayon` for CPU-bound parallel work, and `tracing` for diagnostics. Core/runtime/storage foundations are implemented; each business dependency is introduced with its feature API.
 - **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** the Python app defaults to `<project>/runtime/`; Tauri debug keeps that location for compatibility, while packaged Tauri defaults to `<app-data>/data`. Tauri stores the selected data-directory path in a private app-data `data-location.json` so startup can restore it; use `DAILYPAPER_DATA_DIR` to explicitly override.
 
-The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and OS app-data for logs plus the persistent data-directory pointer; database and feature migration are not yet complete.
+The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and OS app-data for logs plus the persistent data-directory pointer. Tauri initializes the selected SQLite database and serves its lightweight bootstrap over IPC; remaining business APIs are still migrating.
 
 ## Features
 

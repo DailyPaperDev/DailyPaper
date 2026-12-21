@@ -6,7 +6,7 @@
 
 - Tauri 在 OS app-data 中维护私有 `data-location.json`，保存当前绝对数据目录。首次启动选择 debug `runtime/` 或 release `<app-data>/data`，初始化目录并原子写入位置；后续启动先读该位置，再解析 SQLite/PDF/config 路径。
 - 显式 `DAILYPAPER_DATA_DIR` 优先于已保存位置，legacy `paths.json:dataDir` 仅在没有位置记录时作为兼容回退。损坏/不支持版本的位置记录会显式报错，不会静默切换到空数据库。
-- 位置记录不复制或迁移数据库/PDF，当前也不会由 Tauri 打开 SQLite。接入 storage 前仍需执行既有数据备份、校验、显式切换与回滚流程。
+- 位置记录不复制或迁移数据库/PDF。Tauri 启动时会在该位置初始化 SQLite schema，或对已有数据库运行完整性检查与只增量补表；不会重建/删除表。跨目录切换仍需执行既有数据备份、校验、显式切换与回滚流程。
 
 ## 本地备份
 

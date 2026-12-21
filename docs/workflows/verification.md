@@ -35,7 +35,7 @@ npm install
 npm run tauri:dev
 ```
 
-当前 Tauri 启动验证只覆盖桌面窗口、Rust IPC runtime-info 命令和桌面导航；应用业务仍需 Python API。打包产物在所有业务服务和数据迁移完成前不是可独立使用的发布版。Linux 构建验证需要系统 GTK/WebKitGTK 开发包；若环境缺少这些共享主机依赖，不要擅自安装，记录为验证阻塞并在具备依赖的 CI/开发机完成。
+当前 Tauri 启动验证覆盖桌面窗口、Rust IPC runtime-info/bootstrap 命令和桌面导航；除 bootstrap 外的应用业务仍需 Python API。打包产物在所有业务服务和数据迁移完成前不是可独立使用的发布版。Linux 构建验证需要系统 GTK/WebKitGTK 开发包；若环境缺少这些共享主机依赖，不要擅自安装，记录为验证阻塞并在具备依赖的 CI/开发机完成。
 
 `DAILYPAPER_DATA_DIR` 可指定本地数据目录（默认 `runtime/`）。恢复备份前必须先停止服务。若端口被其他服务占用，先确认进程命令行确实属于 DailyPaper 再停止，不要误杀其他服务。
 
@@ -54,6 +54,7 @@ npm run build
 - Rust 依赖变化需提交 `frontend/src-tauri/Cargo.toml` 与 `Cargo.lock`；至少运行 `cargo fmt --all -- --check`、`cargo test` 和 `cargo check`（使用 `cd frontend/src-tauri`）。Tauri 桌面发布前还需在目标 OS 完成构建与启动检查。
 - SQLite storage crate 可独立运行 `cargo test -p dailypaper-storage`，测试新库建表/默认元数据、既有数据重开、bootstrap/AI 开关与敏感配置裁剪、损坏库拒绝迁移。
 - Rust path resolver 可独立运行 `cargo test -p dailypaper-paths`，测试 legacy `paths.json`、app-data 位置记录的首次创建/后续恢复、环境变量优先级、空值、`~` 扩展、权限与错误配置；该 crate 不复制或移动用户数据。
+- 桌面 bootstrap 使用 `cargo test -p dailypaper-storage` 覆盖 bootstrap 序列化字段、快照一致性、AI 配置裁剪与数据完整性；Tauri command 是 storage API 的薄异步 IPC adapter。
 - 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。
 - Windows 上同样运行完整后端测试。POSIX 文件权限位断言（如新建数据库 `0600`）只在 POSIX 检查；Windows 使用 ACL。跨平台代码不得使用 Unix 专用的 `strftime` 标志（如 `%-m`/`%-d`），备份落盘对 `os.fsync` 使用可写句柄（Windows 只读句柄会报 `EBADF`）；恢复测试打开临时数据库后需释放/`dispose_engine` 再清理临时目录，避免 Windows 文件占用错误。
 - **纯文档改动**：至少运行 `git diff --check`，核对新增/修改的相对链接、文件路径、命令和任务索引是否指向真实存在的文件；不要求重复运行与改动无关的代码测试。

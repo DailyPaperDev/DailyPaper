@@ -66,7 +66,7 @@
 | `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；`src/lib.rs` 注册薄 IPC commands，feature crates 按功能提供独立稳定 API（迁移中） |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo IPC API |
-| `src-tauri/crates/dailypaper-storage/` | SQLx SQLite schema migration、完整性校验、私有文件权限、健康摘要与轻量 bootstrap API |
+| `src-tauri/crates/dailypaper-storage/` | SQLx SQLite 增量 migration、完整性校验、私有文件权限、健康摘要与 bootstrap API（由 Tauri IPC 暴露） |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、paths.json 与资源级路径优先级 API |
 | `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
@@ -93,7 +93,7 @@
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/theme.ts` | 全局 light/dark 主题偏好（system/light/dark）、系统偏好监听、持久化与 PDF 主题联动 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`）；`desktop.ts` typed Tauri runtime-info IPC |
+| `src/services/*.ts` | HTTP API 客户端与 Tauri IPC adapter（`content` 按平台取 bootstrap、`desktop` runtime/bootstrap、`http`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`） |
 | `src/domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、卡片展开/译文、PDF 视图、首次引导与设置面板；ID/枚举/长度校验） |
 | `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`pdfAnnotations`、`icons`、`tooltip`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型（含 `PdfAnnotation`/标注请求响应） |

@@ -10,7 +10,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。当前 Python
 - `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
 - `PdfAnnotation` 由 `Base.metadata.create_all` 在新旧数据库自动建表，不改既有表结构；表无回填需求。标注只存应用数据库，不改写 `pdfs/` 原文件；删除论文时由 SQLite 外键级联清理标注。数据库备份/恢复与显式迁移会随 SQLite 文件一起带走标注数据；`pdf_annotations` 不保存任何文件路径或 API Key。
 - 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
-- Rust `Storage::open` 先对已有 SQLite 文件运行 `PRAGMA integrity_check`，再应用只创建缺失表的增量 migration；不删除/重建表或移动既有数据。DB 文件 POSIX 权限收紧到 `0600`，Tauri app-data/log 目录权限为 `0700`。`dailypaper-paths` crate 已提供路径解析 API，兼容 `DAILYPAPER_DATA_DIR`、`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG`、旧 `paths.json` 与默认路径优先级，并在 app-data 中原子保存 `data-location.json`；当前尚未打开/迁移数据库，旧数据导入仍需独立实现。
+- Rust `Storage::open` 先对已有 SQLite 文件运行 `PRAGMA integrity_check`，再应用只创建缺失表的增量 migration；不删除/重建表或移动既有数据。Tauri 启动时打开所解析的数据库，首次启动创建默认 schema，已有库只做增量补表。DB 文件 POSIX 权限收紧到 `0600`，Tauri app-data/log 目录权限为 `0700`。`dailypaper-paths` crate 已提供路径解析 API，兼容 `DAILYPAPER_DATA_DIR`、`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG`、旧 `paths.json` 与默认路径优先级，并在 app-data 中原子保存 `data-location.json`；业务数据导入/迁移仍需独立实现。
 
 ## ORM 模型
 
@@ -37,7 +37,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。当前 Python
 
 默认数据目录为项目下 `runtime/`，可用 `DAILYPAPER_DATA_DIR` 指定。目录内容：
 
-Tauri 桌面壳通过 `app_data_dir()`/`app_log_dir()` 获取系统目录，`dailypaper-paths` 再解析当前 data/db/PDF/config 位置；debug 默认路径沿用项目 `runtime/`，release 默认 data/config 目录为 `<app-data>/data`，用户可通过既有环境变量或 `paths.json` 覆盖。runtime info IPC 目前只返回这些解析结果，不打开 SQLite；SQLite、PDF 仍由迁移中的 Python 后端使用其既有解析路径。接通 Rust storage 前必须提供显式导入、校验、备份和回滚流程，不能把已有用户数据静默复制或切换。
+Tauri 桌面壳通过 `app_data_dir()`/`app_log_dir()` 获取系统目录，`dailypaper-paths` 再解析当前 data/db/PDF/config 位置；debug 默认路径沿用项目 `runtime/`，release 默认 data/config 目录为 `<app-data>/data`，用户可通过既有环境变量或 `paths.json` 覆盖。runtime info IPC 返回解析结果；Tauri 启动时打开 SQLite、执行 integrity check 和增量 schema migration，并经 bootstrap IPC 读取轻量状态。SQLite、PDF 业务数据仍由迁移中的 Python 后端提供；跨目录切换仍须显式校验并可回滚。
 
 | 路径 | 用途 |
 | --- | --- |
