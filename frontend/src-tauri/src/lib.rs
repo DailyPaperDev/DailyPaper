@@ -148,7 +148,9 @@ pub fn run() {
             dailypaper_api::restore_feedback_archive,
             dailypaper_api::delete_feedback_archive,
             dailypaper_api::set_favorite,
-            dailypaper_api::save_favorite_note
+            dailypaper_api::save_favorite_note,
+            dailypaper_api::get_favorites_page,
+            dailypaper_api::list_favorites
         ])
         .setup(|app| {
             let handle = app.handle().clone();

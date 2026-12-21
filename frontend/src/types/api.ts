@@ -554,12 +554,17 @@ export interface LocalPdfsResponse {
   localPdfs: Record<string, LocalPdf>;
 }
 
+export interface FavoritesListResponse {
+  ok: boolean;
+  favorites: Favorite[];
+}
+
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;
   items: Paper[];
   ratings: Record<string, number>;
   ratingsLabels: Record<string, string>;
-  recommendation: RecommendationInfo;
+  recommendation?: RecommendationInfo;
   favorites: Favorite[];
   localPdfs: Record<string, LocalPdf>;
   totalFavorites: number;

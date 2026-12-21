@@ -1,4 +1,5 @@
 import type { PoolPageResponse, PoolSort } from "../types/api";
+import { hydrateDesktopFavorites } from "./favorites";
 import { request } from "./http";
 
 export interface PoolQuery {
@@ -11,7 +12,7 @@ export interface PoolQuery {
   pageSize: number;
 }
 
-export function fetchPoolPageApi(query: PoolQuery): Promise<PoolPageResponse> {
+export async function fetchPoolPageApi(query: PoolQuery): Promise<PoolPageResponse> {
   const params = new URLSearchParams();
   if (query.date) params.set("date", query.date);
   if (query.q) params.set("q", query.q);
@@ -20,5 +21,6 @@ export function fetchPoolPageApi(query: PoolQuery): Promise<PoolPageResponse> {
   if (query.sort) params.set("sort", query.sort);
   params.set("page", String(query.page));
   params.set("pageSize", String(query.pageSize));
-  return request<PoolPageResponse>(`/api/pool?${params.toString()}`);
+  const response = await request<PoolPageResponse>(`/api/pool?${params.toString()}`);
+  return hydrateDesktopFavorites(response);
 }

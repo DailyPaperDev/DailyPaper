@@ -4,6 +4,7 @@ import type {
   RecommendationPageResponse,
 } from "../types/api";
 import { saveDesktopRecommendationProfile } from "./desktop";
+import { hydrateDesktopFavorites } from "./favorites";
 import { request } from "./http";
 
 export interface RecommendationProfileInput {
@@ -28,7 +29,7 @@ export function saveRecommendationProfileApi(
   });
 }
 
-export function fetchRecommendationPageApi(options: {
+export async function fetchRecommendationPageApi(options: {
   date?: string | null;
   page: number;
   pageSize: number;
@@ -39,5 +40,6 @@ export function fetchRecommendationPageApi(options: {
   params.set("page", String(options.page));
   params.set("pageSize", String(options.pageSize));
   params.set("showHidden", options.showHidden ? "true" : "false");
-  return request<RecommendationPageResponse>(`/api/recommendations?${params.toString()}`);
+  const response = await request<RecommendationPageResponse>(`/api/recommendations?${params.toString()}`);
+  return hydrateDesktopFavorites(response);
 }

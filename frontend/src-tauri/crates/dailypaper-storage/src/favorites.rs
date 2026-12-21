@@ -194,7 +194,7 @@ impl Storage {
     }
 }
 
-fn rating_label(rating: i64) -> &'static str {
+pub(crate) fn rating_label(rating: i64) -> &'static str {
     match rating {
         1 => "不感兴趣",
         2 => "较少关注",

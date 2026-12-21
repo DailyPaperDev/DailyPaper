@@ -107,7 +107,7 @@
 - 收藏/笔记变更接口（Tauri 下经 `services/favorites.ts` 切换到 `set_favorite`/`save_favorite_note` IPC，存储层校验论文存在、默认“待精读”、笔记仅限已收藏与 10000 字符上限）只返回 `paperId` 与受影响 `favoriteRecord`（或 `favorite` 布尔值），前端更新缓存并调整收藏计数；在收藏夹页取消收藏后只重载当前页。PDF 查找/下载只返回链接、检查时间与 `localPdf`，不附带完整状态。
 - PDF 查找（`POST /api/favorites/pdf`）按 DOI 查找开放获取链接，结果缓存到 `Paper.pdfUrl`/`oaUrl`/`pdfCheckedAt`；已有缓存不重复外查。
 - 收藏后展开的 `FavoriteTools.vue` 不再重复 PDF 打开/远程 PDF 文本入口：主卡片 PDF 图标负责打开本地或远程 PDF；收藏工具仅在有远程 PDF 且无本地文件时显示下载图标（`download`），在没有可用 PDF 时显示查找/重新查找图标（`search`），复制提示词为 `copy` 图标，保存笔记为 `check` 图标并保留笔记输入框与明确 `aria-label`；AI 总结关闭时复制提示词图标同样隐藏。解读提示词复制保持既有模板与行为。
-- 桌面收藏页加载当前页后，`services/favorites.ts` 在 Tauri 下额外调用 `list_local_pdfs` IPC，用 Rust SQLite `local_pdfs` 中 status=`ready` 且 PDF 文件存在非空的记录替换当前页 `localPdfs`（HTTP 兼容响应仅含旧副本）；因此下载成功后即使切换左侧页签再返回收藏夹，下载/查找按钮也不会重新出现。下载完成仍由 `PdfService` 写库并返回 `localPdf`，重开数据库/应用后状态保持；缺失的 PDF 文件不会作为本地文件暴露。
+- 桌面收藏页在 Tauri 下直接改用 Rust `get_favorites_page` IPC（`fetchFavoritesPageApi` 不再读取 HTTP 兼容响应），由 storage 从同一 SQLite 读取收藏/评分/论文分页并处理 `showHidden`、隐藏计数与总数，再由 `PdfService::local_pdfs_state` 合并当前页 status=`ready` 且文件存在非空的 `localPdfs`；响应不携带 `recommendation` 以保留共享推荐状态，未显示推荐解释时不覆盖其他页面的推荐分数。论文池与每日推荐页在桌面下仍使用兼容 HTTP 页面响应时，会经 `list_favorites` IPC 叠加 Rust SQLite 全量收藏记录，确保收藏星标不因旧兼容响应回退。收藏切换成功后若收藏页已加载会在后台重新加载当前页（当前正在收藏页时等待完成），因此从其他页面收藏后再切到收藏页（KeepAlive 缓存）也能立即看到新条目，重开应用/数据库后收藏与下载状态保持；取消收藏、分页和隐藏评分筛选与 Python 兼容语义一致。缺失的 PDF 文件不会作为本地文件暴露。
 
 ## 桌面端外链与 PDF 多标签页
 

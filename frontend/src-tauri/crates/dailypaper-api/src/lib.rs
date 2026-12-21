@@ -25,7 +25,8 @@ pub use collector::{
     save_collector_journals, trigger_collect, update_collector_schedule,
 };
 pub use favorites::{
-    FavoriteNoteResponse, FavoriteToggleResponse, save_favorite_note, set_favorite,
+    FavoriteNoteResponse, FavoriteToggleResponse, FavoritesListResponse, FavoritesPageResponse,
+    get_favorites_page, list_favorites, save_favorite_note, set_favorite,
 };
 pub use feedback::{
     FeedbackArchiveDeleteResponse, FeedbackArchiveResponse, FeedbackArchivesResponse,

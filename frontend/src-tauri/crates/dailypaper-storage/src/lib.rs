@@ -18,6 +18,7 @@ mod annotations;
 mod backup;
 mod collection;
 mod favorites;
+mod favorites_page;
 mod feedback;
 mod legacy_import;
 mod migration;
@@ -43,6 +44,8 @@ pub use collection::{
     CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
 };
 pub use favorites::{FavoriteNoteResult, FavoriteRecord, FavoriteToggleResult};
+pub use favorites_page::FAVORITES_MAX_PAGE_SIZE;
+pub use favorites_page::FavoritesPage;
 pub use feedback::{
     FeedbackArchiveDeleteResult, FeedbackArchiveResult, FeedbackBulkResult, FeedbackClearResult,
     FeedbackRestoreResult, FeedbackSaveResult, RatingArchive, RatingArchiveStats,

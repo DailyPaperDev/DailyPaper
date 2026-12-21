@@ -148,15 +148,17 @@ export const useContentStore = defineStore("content", () => {
     }
     if (payload.ratingsLabels) ratingsLabels.value = payload.ratingsLabels;
     const info = payload.recommendation;
-    recommendation.hasSignal = Boolean(info?.hasSignal);
-    recommendation.stats = info?.stats || recommendation.stats;
-    recommendation.positiveTags = info?.positiveTags || [];
-    recommendation.negativeTags = info?.negativeTags || [];
-    recommendation.signals = info?.signals || recommendation.signals;
-    for (const id of idSet) delete recommendation.scores[id];
-    if (info?.scores) {
-      for (const [id, score] of Object.entries(info.scores)) {
-        if (idSet.has(id)) recommendation.scores[id] = score;
+    if (info) {
+      recommendation.hasSignal = Boolean(info.hasSignal);
+      recommendation.stats = info.stats || recommendation.stats;
+      recommendation.positiveTags = info.positiveTags || [];
+      recommendation.negativeTags = info.negativeTags || [];
+      recommendation.signals = info.signals || recommendation.signals;
+      for (const id of idSet) delete recommendation.scores[id];
+      if (info.scores) {
+        for (const [id, score] of Object.entries(info.scores)) {
+          if (idSet.has(id)) recommendation.scores[id] = score;
+        }
       }
     }
   }

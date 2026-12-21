@@ -11,6 +11,8 @@ import type {
   CollectorStatus,
   FavoriteMutationResponse,
   FavoritePdfResponse,
+  FavoritesListResponse,
+  FavoritesPageResponse,
   FeedbackMutationResponse,
   InsightField,
   InsightResponse,
@@ -112,6 +114,18 @@ export function openDesktopExternalUrl(url: string): Promise<void> {
 
 export function listDesktopLocalPdfs(): Promise<LocalPdfsResponse> {
   return invoke<LocalPdfsResponse>("list_local_pdfs");
+}
+
+export function getDesktopFavoritesPage(
+  page: number,
+  pageSize: number,
+  showHidden: boolean,
+): Promise<FavoritesPageResponse> {
+  return invoke<FavoritesPageResponse>("get_favorites_page", { page, pageSize, showHidden });
+}
+
+export function listDesktopFavorites(): Promise<FavoritesListResponse> {
+  return invoke<FavoritesListResponse>("list_favorites");
 }
 
 export function getDesktopBootstrap(): Promise<BootstrapData> {

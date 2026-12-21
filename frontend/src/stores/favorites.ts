@@ -83,8 +83,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
       content.applyFavoriteMutation(result);
       const delta = (result.favorite ? 1 : 0) - (wasFavorite ? 1 : 0);
       if (delta) content.adjustFavoriteCount(delta);
-      if (loaded.value && ui.currentPage === "favorites") {
-        await load();
+      if (loaded.value) {
+        if (ui.currentPage === "favorites") await load();
+        else void load();
       }
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
