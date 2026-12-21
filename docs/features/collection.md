@@ -32,7 +32,9 @@
 
 - `frontend/src-tauri/crates/dailypaper-collector/` 负责 Rust 版公开来源采集：`models` 定义 `CollectedPaper`/`PaperLink`/`TagRule`/`ProviderReport`，`text`/`normalize` 提供空白归一、HTML/JATS 标记清洗与实体解码、DOI/标题归一化、去重键、稳定 `pool-*` ID、日期解析、摘要最小长度和标签规则匹配，并与 Python 规范化行为保持一致（离线单测覆盖）。
 - 每篇论文的来源元信息通过 `CollectedPaper::to_source_record(fetched_at)` 映射为 `PaperSourceRecord`，由 `dailypaper-storage` 的 `paper_sources` 表持久化（组合主键 `paper_id + source + source_id`，保存来源 URL、发表日期、期刊、ISSN、作者 JSON、关键词 JSON、扩展 JSON 与抓取时间）；支持同一论文多条来源记录，便于来源去重与溯源。
-- 后续在同一 crate 内以独立模块/文件补充异步 `reqwest` 的 Europe PMC/PubMed providers、重试、进度与调度；网络 I/O 不进入 CPU Rayon 线程池。
+- `config.rs` 解析 `config/collector.json` 并规范化关键词/期刊/ISSN/标签规则/来源开关与超时、重试、退避、限速、每来源上限和摘要最小长度；`http.rs` 提供异步 `reqwest` `HttpFetcher`：全局限速串行化请求开始时间、408/425/429/5xx 与网络错误按配置重试退避、4xx 状态错误不重试、PubMed POST 表单失败时仅对 HTTP 状态错误回退 GET、错误只输出安全分类/状态码。
+- `providers/` 实现 `EuropePmcProvider`（JSON 分页、结果合法性校验、按 ID 去重、长 ISSN 查询分批并发并按候选 ID 全局去重、部分批次失败保留其他批次并上报部分错误）与 `PubMedProvider`（ESearch JSON 取 PMID、EFetch XML 按 150 批量抓取、作者/关键词/ISSN/DOI/PMID/PMCID/日期解析、按 ISSN 解析已选期刊、证据不足记录直接丢弃）。两者均保留每篇论文的来源元信息（`source`、`source_id`、`source_url`、作者、ISSN、来源 ID 扩展字段）并映射为 `CollectedPaper`/`PaperSourceRecord`。默认离线单测使用本地 mock HTTP 服务，不访问真实网络。
+- 后续在同一 crate 内以独立模块/文件补充采集编排、进度、状态与调度；网络 I/O 不进入 CPU Rayon 线程池。
 
 ## 调度
 

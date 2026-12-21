@@ -69,7 +69,7 @@
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API |
 | `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件权限、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护）与论文来源元信息 `paper_sources` 存取 API |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、paths.json 与资源级路径优先级 API |
-| `src-tauri/crates/dailypaper-collector/` | 公开来源采集领域 crate：采集模型、DOI/标题/日期/摘要与标签规范化去重（后续接 reqwest provider） |
+| `src-tauri/crates/dailypaper-collector/` | 公开来源采集 crate：配置解析、采集模型、DOI/标题/日期/摘要与标签规范化去重、reqwest 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider 与来源元信息映射 |
 | `src-tauri/crates/dailypaper-ai/` | AI 领域 crate：provider 类型/URL/字段校验、Key 掩码、安全错误分类与推荐偏好 JSON 解析（后续接 rig 调用） |
 | `src-tauri/crates/dailypaper-pdf/` | PDF 领域 crate：开放获取 URL 安全策略、文件命名/路径校验与 `%PDF-` 校验（后续接 reqwest 下载与 pdf4rag 解析） |
 | `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |

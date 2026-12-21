@@ -176,7 +176,7 @@ frontend/src-tauri/     Tauri desktop shell and Rust backend (migration in progr
     dailypaper-runtime/ OS data/log directories, tracing and runtime API
     dailypaper-storage/ All local data management: SQLx migrations, health/bootstrap APIs, verified legacy data import and paper source metadata (`paper_sources`)
     dailypaper-paths/   App-data data-location pointer and legacy/resource-path resolution API
-    dailypaper-collector/ Paper-source models, normalization/dedup helpers and source metadata mapping (providers pending)
+    dailypaper-collector/ Paper-source config/models, normalization/dedup, reqwest HTTP retry/rate-limit client, Europe PMC/PubMed async providers and source metadata mapping
     dailypaper-ai/      AI provider validation, safe error classification and recommendation suggestion parsing (rig calls pending)
     dailypaper-pdf/     Safe PDF URL policy, local file naming/path validation and PDF header checks (download/pdf4rag pending)
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)

@@ -9,7 +9,7 @@ Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 coll
 - `dailypaper-api` 是前端 IPC 薄适配层：Tauri 启动时打开解析出的数据库并经 `get_bootstrap` 提供与现有前端一致的数据形状，另有 `get_runtime_info`、`inspect_legacy_data`、`import_legacy_data`（进度通过 `legacy-import-progress` 事件发送）。
 - `dailypaper-ai` 负责 AI 能力：已提供 provider 类型/URL/字段校验、Key 掩码、安全错误分类与推荐偏好 JSON 解析，后续用 `rig` 实现 provider 调用与摘要翻译/解读/推荐偏好扩展。
 - `dailypaper-pdf` 负责 PDF 能力：已提供开放获取 URL 安全策略、稳定文件名/路径校验与 `%PDF-` 头校验，后续用 `reqwest` 下载并用 `pdf4rag` 解析全文。
-- `dailypaper-collector` 负责公开来源采集：已提供采集模型、DOI/标题/日期/摘要/标签规范化去重及 `CollectedPaper -> PaperSourceRecord` 映射（保留每篇论文来源元信息），后续用 `reqwest` 迁移 Europe PMC/PubMed、重试与调度。
+- `dailypaper-collector` 负责公开来源采集：配置解析（`CollectorConfig`，含期刊分组/ISSN/标签规则/来源开关与超时重试限速）、采集模型、DOI/标题/日期/摘要/标签规范化去重、`CollectedPaper -> PaperSourceRecord` 映射、基于异步 `reqwest` 的 `HttpFetcher`（限速、408/425/429/5xx 与网络错误重试、POST 表单 GET 回退）以及 `EuropePmcProvider`/`PubMedProvider`（Europe PMC JSON、PubMed ESearch/EFetch XML、`roxmltree` 解析、Europe PMC 长 ISSN 查询分批并发、作者/ISSN/来源 URL/PMID/PMCID 等元信息保留）。调度与数据库写入迁移后续完成。
 
 desktop shell 只装配状态并注册 `dailypaper-api` 命令；业务 API 仍按功能迁移，避免把业务库堆在 Tauri shell。
 
