@@ -305,10 +305,10 @@ pub async fn get_local_paths(paths: State<'_, DesktopPathState>) -> Result<Paths
 }
 
 #[tauri::command]
-pub fn get_path_migration_status(
+pub async fn get_path_migration_status(
     migration: State<'_, DataMigrationState>,
-) -> PathMigrationStatusResponse {
-    migration.status()
+) -> Result<PathMigrationStatusResponse, String> {
+    Ok(migration.status())
 }
 
 #[tauri::command]

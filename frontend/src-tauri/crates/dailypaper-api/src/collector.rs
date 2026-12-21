@@ -16,10 +16,10 @@ pub async fn get_collector_status(
 }
 
 #[tauri::command]
-pub fn get_collector_schedule(
+pub async fn get_collector_schedule(
     manager: State<'_, Arc<CollectorManager>>,
-) -> CollectorScheduleResponse {
-    manager.schedule_response()
+) -> Result<CollectorScheduleResponse, String> {
+    Ok(manager.schedule_response())
 }
 
 #[tauri::command]
@@ -36,7 +36,7 @@ pub async fn update_collector_schedule(
 }
 
 #[tauri::command]
-pub fn trigger_collect(
+pub async fn trigger_collect(
     manager: State<'_, Arc<CollectorManager>>,
     migration: State<'_, DataMigrationState>,
     apply: Option<bool>,
@@ -53,7 +53,7 @@ pub fn trigger_collect(
             return Err("source 只能是 pubmed 或 europepmc".to_owned());
         }
     }
-    let result = manager.trigger(apply.unwrap_or(true), source, None);
+    let result = manager.trigger(apply.unwrap_or(true), source, None).await;
     if result.ok {
         Ok(result)
     } else {

@@ -220,6 +220,10 @@ impl CollectorManager {
     }
 
     pub async fn status(&self) -> Result<CollectorStatus, StorageError> {
+        // Read the completion flag first: the worker stores `running = false`
+        // only after persisting the latest state, so a false snapshot followed
+        // by loading state cannot observe stale run metadata.
+        let running = self.running.load(Ordering::SeqCst);
         let saved = state::load_state(&self.storage).await;
         let health = self.storage.health().await?;
         let config = self.config();
@@ -246,7 +250,7 @@ impl CollectorManager {
         Ok(CollectorStatus {
             ok: true,
             enabled: schedule.enabled,
-            running: self.running.load(Ordering::SeqCst),
+            running,
             has_papers: health.paper_count > 0,
             paper_count: health.paper_count,
             scheduled_hour: schedule.scheduled_hour,
@@ -274,7 +278,7 @@ impl CollectorManager {
         Ok(self.schedule_status())
     }
 
-    pub fn trigger(
+    pub async fn trigger(
         self: &Arc<Self>,
         apply: bool,
         source: Option<String>,
@@ -348,7 +352,7 @@ impl CollectorManager {
             return None;
         }
         let slot = latest_due_slot(&times, now_seconds)?;
-        let result = self.trigger(true, None, None);
+        let result = self.trigger(true, None, None).await;
         if !result.ok {
             return None;
         }

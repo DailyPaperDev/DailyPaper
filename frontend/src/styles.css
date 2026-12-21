@@ -1753,9 +1753,14 @@ html[data-shell="desktop"] .sticky-bar .view-tabs {
   gap: 3px;
 }
 
+html[data-shell="desktop"][data-sidebar="collapsed"] {
+  --desktop-sidebar-width: 64px;
+}
+
 html[data-shell="desktop"] .sticky-bar .view-tab {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 9px;
   border: 0;
   border-left: 2px solid transparent;
@@ -1786,19 +1791,67 @@ html[data-shell="desktop"] .sticky-bar .view-tab:hover {
   background: var(--surface-hover);
 }
 
-html[data-shell="desktop"] .sticky-bar .view-tab.is-active {
-  border-left-color: var(--accent);
-  background: var(--accent-soft);
+html[data-shell="desktop"] .sticky-bar .view-tab.is-active,
+html[data-shell="desktop"] .sticky-bar .view-tab.is-active:hover {
+  border-left-color: transparent;
+  background: transparent;
   color: var(--accent-dark);
+  font-weight: 700;
 }
 
 html[data-shell="desktop"] .sticky-bar .view-tab.is-active .tab-icon {
-  color: var(--accent);
+  color: var(--accent-dark);
 }
 
-html[data-shell="desktop"] .sticky-bar .theme-toggle {
-  align-self: flex-end;
+html[data-shell="desktop"] .sidebar-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
   margin-top: auto;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+}
+
+html[data-shell="desktop"] .sidebar-collapse-btn:hover,
+html[data-shell="desktop"] .sidebar-collapse-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html[data-shell="desktop"] .sidebar-collapse-btn .icon-svg {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+html[data-shell="desktop"][data-sidebar="collapsed"] .sticky-bar-inner {
+  padding: 14px 8px 12px;
+}
+
+html[data-shell="desktop"][data-sidebar="collapsed"] .sticky-bar .view-tab {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+html[data-shell="desktop"][data-sidebar="collapsed"] .sticky-bar .view-tab .tab-label,
+html[data-shell="desktop"][data-sidebar="collapsed"] .sticky-bar .view-tab .tab-count,
+html[data-shell="desktop"][data-sidebar="collapsed"] .sidebar-collapse-label {
+  display: none;
+}
+
+html[data-shell="desktop"][data-sidebar="collapsed"] .sidebar-collapse-btn {
+  justify-content: center;
+  padding: 9px 0;
 }
 
 html[data-shell="desktop"] #app > main.page-width {

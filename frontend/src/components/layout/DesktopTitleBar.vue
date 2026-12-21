@@ -6,6 +6,7 @@ import { iconSvg } from "../../domain";
 import { useAppStore } from "../../stores/app";
 import { useCollectorStore } from "../../stores/collector";
 import { useOnboardingStore } from "../../stores/onboarding";
+import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
@@ -13,6 +14,7 @@ const router = useRouter();
 const app = useAppStore();
 const collector = useCollectorStore();
 const onboarding = useOnboardingStore();
+const theme = useThemeStore();
 const ui = useUiStore();
 const currentWindow = getCurrentWindow();
 
@@ -121,6 +123,16 @@ onBeforeUnmount(() => {
           <span :style="{ width: `${collector.percent}%` }"></span>
         </span>
         <span class="desktop-titlebar-progress-text">{{ collector.percent }}%</span>
+      </button>
+      <button
+        type="button"
+        class="desktop-titlebar-btn theme-toggle"
+        id="theme-toggle"
+        :data-tooltip="theme.resolved === 'dark' ? '浅色模式' : '深色模式'"
+        :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+        @click="theme.toggle()"
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
       </button>
       <button
         type="button"

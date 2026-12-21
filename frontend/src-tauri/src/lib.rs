@@ -10,6 +10,88 @@ use dailypaper_storage::Storage;
 use std::path::PathBuf;
 use tauri::Manager;
 
+async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
+    let app_data_dir = handle
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let log_dir = handle
+        .path()
+        .app_log_dir()
+        .map_err(|error| error.to_string())?;
+    let default_data_dir = if cfg!(debug_assertions) {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime")
+    } else {
+        app_data_dir.join("data")
+    };
+    let location_store = DataDirectoryStore::new(&app_data_dir);
+    let mut inputs = PathInputs::from_process(default_data_dir.clone(), default_data_dir)
+        .map_err(|error| error.to_string())?;
+    inputs.persisted_data_dir = location_store.load().map_err(|error| error.to_string())?;
+    let runtime_paths = RuntimePaths::from_inputs(&inputs).map_err(|error| error.to_string())?;
+    let resolved_paths = runtime_paths.current();
+    let data_dir = resolved_paths.data_dir.clone();
+    let database_path = resolved_paths.database_path.clone();
+    let pdf_dir = resolved_paths.pdf_dir.clone();
+    let runtime = RuntimeService::initialize(env!("CARGO_PKG_VERSION"), resolved_paths, log_dir)
+        .map_err(|error| error.to_string())?;
+    location_store
+        .save(&data_dir)
+        .map_err(|error| error.to_string())?;
+    let storage = Storage::open_with_data_dir(database_path, data_dir)
+        .await
+        .map_err(|error| error.to_string())?;
+    let collector_config = load_config(&storage).await.unwrap_or_else(|_| {
+        CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
+            .expect("bundled collector configuration should be valid")
+    });
+    let shared_storage = Arc::new(storage.clone());
+    let collector_manager = Arc::new(CollectorManager::new(
+        Arc::clone(&shared_storage),
+        collector_config,
+    ));
+    let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
+    let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
+    let desktop_paths = dailypaper_api::DesktopPathState::new(
+        runtime_paths,
+        location_store,
+        Arc::clone(&pdf_service),
+        Arc::clone(&collector_manager),
+    );
+    handle.manage(runtime);
+    handle.manage(storage);
+    handle.manage(collector_manager.clone());
+    handle.manage(pdf_service);
+    handle.manage(fulltext_service);
+    handle.manage(desktop_paths);
+    handle.manage(dailypaper_api::DataMigrationState::default());
+    handle.manage(dailypaper_api::AiOperationLocks::default());
+    let _ = collector_manager.spawn_scheduler();
+    Ok(())
+}
+
+fn create_main_window(handle: &tauri::AppHandle) -> Result<(), String> {
+    let config = handle
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .cloned()
+        .ok_or_else(|| "missing main window configuration".to_owned())?;
+    let window_handle = handle.clone();
+    handle
+        .run_on_main_thread(move || {
+            let result = tauri::WebviewWindowBuilder::from_config(&window_handle, &config)
+                .and_then(|builder| builder.build());
+            if let Err(error) = result {
+                eprintln!("failed to create DailyPaper window: {error}");
+                window_handle.exit(1);
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -67,64 +149,24 @@ pub fn run() {
             dailypaper_api::save_favorite_note
         ])
         .setup(|app| {
-            let app_data_dir = app.path().app_data_dir()?;
-            let log_dir = app.path().app_log_dir()?;
-            let default_data_dir = if cfg!(debug_assertions) {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime")
-            } else {
-                app_data_dir.join("data")
-            };
-            let location_store = DataDirectoryStore::new(&app_data_dir);
-            let mut inputs = PathInputs::from_process(default_data_dir.clone(), default_data_dir)
-                .map_err(std::io::Error::other)?;
-            inputs.persisted_data_dir = location_store.load().map_err(std::io::Error::other)?;
-            let runtime_paths =
-                RuntimePaths::from_inputs(&inputs).map_err(std::io::Error::other)?;
-            let resolved_paths = runtime_paths.current();
-            let data_dir = resolved_paths.data_dir.clone();
-            let database_path = resolved_paths.database_path.clone();
-            let pdf_dir = resolved_paths.pdf_dir.clone();
-            let runtime =
-                RuntimeService::initialize(env!("CARGO_PKG_VERSION"), resolved_paths, log_dir)
-                    .map_err(std::io::Error::other)?;
-            location_store
-                .save(&data_dir)
-                .map_err(std::io::Error::other)?;
-            let storage = tauri::async_runtime::block_on(Storage::open_with_data_dir(
-                database_path,
-                data_dir,
-            ))
-            .map_err(std::io::Error::other)?;
-            let collector_config = tauri::async_runtime::block_on(load_config(&storage))
-                .unwrap_or_else(|_| {
-                    CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
-                        .expect("bundled collector configuration should be valid")
-                });
-            let shared_storage = Arc::new(storage.clone());
-            let collector_manager = Arc::new(CollectorManager::new(
-                Arc::clone(&shared_storage),
-                collector_config,
-            ));
-            let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
-            let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
-            let desktop_paths = dailypaper_api::DesktopPathState::new(
-                runtime_paths,
-                location_store,
-                Arc::clone(&pdf_service),
-                Arc::clone(&collector_manager),
-            );
-            let scheduler_manager = Arc::clone(&collector_manager);
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let _ = scheduler_manager.spawn_scheduler();
+                match initialize_backend(&handle).await {
+                    Ok(()) => {
+                        if let Err(error) = create_main_window(&handle) {
+                            eprintln!("failed to create DailyPaper window: {error}");
+                            handle.exit(1);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("DailyPaper backend initialization failed: {error}");
+                        if let Err(window_error) = create_main_window(&handle) {
+                            eprintln!("failed to create DailyPaper window: {window_error}");
+                            handle.exit(1);
+                        }
+                    }
+                }
             });
-            app.manage(runtime);
-            app.manage(storage);
-            app.manage(collector_manager);
-            app.manage(pdf_service);
-            app.manage(fulltext_service);
-            app.manage(desktop_paths);
-            app.manage(dailypaper_api::DataMigrationState::default());
-            app.manage(dailypaper_api::AiOperationLocks::default());
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -63,9 +63,9 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；根 `Cargo.toml` 统一在 `[workspace.dependencies]` 声明所有成员/第三方依赖，成员 crate 通过 `workspace = true` 引用；`src/lib.rs` 仅装配应用、初始化 runtime/storage/paths/迁移与 `CollectorManager` 状态、启动调度轮询并注册 `dailypaper-api` 命令；`tauri.conf.json` 配置无原生边框窗口（`decorations: false`），`capabilities/default.json` 授予最小化/最大化切换/关闭/拖拽窗口权限 |
+| `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；根 `Cargo.toml` 统一在 `[workspace.dependencies]` 声明所有成员/第三方依赖，成员 crate 通过 `workspace = true` 引用；`src/lib.rs` 仅装配应用、在异步后端任务中初始化 runtime/storage/paths/迁移与 `CollectorManager` 状态后延迟创建主窗口、启动调度轮询并注册全部异步 `dailypaper-api` 命令；`tauri.conf.json` 配置无原生边框窗口（`decorations: false`），`capabilities/default.json` 授予最小化/最大化切换/关闭/拖拽窗口权限 |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
-| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、关键词聚合、收藏夹 Markdown 导出、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译/全文方法贡献解读、推荐偏好读取/保存与 AI 扩展、PDF 设置/下载/收藏夹查找/本地 PDF 字节读取与标注 CRUD、评分保存/批量/重置与档案列表/归档/恢复/删除、收藏切换与笔记保存，以及首次引导 `setup`（状态/空库切换/完成）与路径查询/在线迁移 `paths`（启动迁移/轮询进度/迁移中阻止采集）等 Tauri commands |
+| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、关键词聚合、收藏夹 Markdown 导出、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译/全文方法贡献解读、推荐偏好读取/保存与 AI 扩展、PDF 设置/下载/收藏夹查找/本地 PDF 字节读取与标注 CRUD、评分保存/批量/重置与档案列表/归档/恢复/删除、收藏切换与笔记保存，以及首次引导 `setup`（状态/空库切换/完成）与路径查询/在线迁移 `paths`（启动迁移/轮询进度/迁移中阻止采集）等全异步 Tauri commands（不占用 UI 主线程） |
 | `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API |
 | `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件与 data_dir 权限（`open_with_data_dir`/`swap_to` 共享热切换状态，失败保留原库）、受控相对路径私有 JSON/文本原子读写（路径穿越/绝对路径/符号链接防护）、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护）、论文来源元信息 `paper_sources` 存取 API，采集批次事务写入（run/期刊/候选论文/关键词关联/来源元信息/meta）与去重键读取，以及 AI provider CRUD/默认切换/legacy Key 同步与掩码、AI 功能开关、摘要译文与解读缓存读写、推荐偏好关键词/描述校验与 AI 扩展/错误字段读写（派生字段保存时清空、旧 JSON 容错）、PDF 自动下载开关/开放获取链接缓存/本地 PDF 元数据，PDF 标注 page-space quads CRUD、旧单页与跨页 version 2 格式编解码兼容和校验；管理 `meta` 引导状态（`onboarding_meta`/`complete_onboarding`/`has_user_data`），显式数据目录迁移 `migrate_data_dir*`（`VACUUM INTO` 快照、表计数校验、PDF SHA-1 校验、配置复制、暂存原子安装与失败清理），评分保存/批量导入/重置归档、评分档案列表/恢复（启用前自动归档）/删除，收藏切换与笔记保存、收藏列表/收藏夹 Markdown 导出，以及论文/洞察字段读取、规范化关键词聚合计数，以及 `create_backup`/`inspect_backup`/`restore_backup` 校验型 ZIP 备份（WAL 一致数据库快照、递归 PDF 文件、manifest 大小/SHA-256 校验、数据库完整性与必需表检查、显式覆盖回滚备份、dry-run 与失败恢复原目标） |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、`paths.json` 配置读写与 `PathsDescription`、资源级路径优先级 API，以及可按初始输入解析并在显式切换后更新的 `RuntimePaths` |
@@ -81,7 +81,7 @@
 | `src/pages/PaperPoolPage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页，同步日期与筛选 URL） |
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页（展开面板/provider 编辑同步 URL） |
-| `src/components/layout/AppTabs.vue`, `DesktopTitleBar.vue`, `ToastHost.vue` | 浏览器顶部页签/Tauri 桌面侧栏（导航图标）、Tauri 自绘标题栏（拖动/双击最大化、检查更新、采集进度胶囊、最小化/最大化还原/关闭）与 toast、全局 light/dark 图标切换 |
+| `src/components/layout/AppTabs.vue`, `DesktopTitleBar.vue`, `ToastHost.vue` | 浏览器顶部页签（含 light/dark 切换）/Tauri 桌面侧栏（导航图标、可折叠为 64px 图标栏并本地持久化、选中项仅高亮文字）、Tauri 自绘标题栏（拖动/双击最大化、light/dark 切换、检查更新、采集进度胶囊、最小化/最大化还原/关闭）与 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
 | `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏（隐藏原生滚动条、点击定位标记）与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL；Tauri 下经 `read_local_pdf` 获取 ArrayBuffer 并生成/回收 Blob URL 供查看器、工具栏与兼容 iframe 使用 |

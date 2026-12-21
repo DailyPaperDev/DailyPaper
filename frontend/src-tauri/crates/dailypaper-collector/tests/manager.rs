@@ -70,11 +70,13 @@ async fn manual_trigger_applies_collection_and_exposes_report_and_progress() {
         epmc_config(&server.base_url, &["06:00"]),
     ));
 
-    let started = manager.trigger(
-        true,
-        Some("europepmc".to_owned()),
-        Some(vec!["Nature".to_owned()]),
-    );
+    let started = manager
+        .trigger(
+            true,
+            Some("europepmc".to_owned()),
+            Some(vec!["Nature".to_owned()]),
+        )
+        .await;
     assert!(started.ok);
     assert!(started.running);
     assert!(started.error.is_none());
@@ -136,7 +138,9 @@ async fn scheduled_tick_triggers_once_per_slot_and_reports_errors() {
         bad_storage.clone(),
         epmc_config(&bad_server.base_url, &["06:00"]),
     ));
-    let failed = bad_manager.trigger(false, Some("pubmed".to_owned()), None);
+    let failed = bad_manager
+        .trigger(false, Some("pubmed".to_owned()), None)
+        .await;
     assert!(failed.ok);
     let status = wait_until_idle(&bad_manager).await;
     assert_eq!(
