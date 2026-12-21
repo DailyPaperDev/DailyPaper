@@ -1,0 +1,155 @@
+mod support;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use dailypaper_collector::{CollectorConfig, CollectorManager, CollectorStatus};
+use dailypaper_storage::Storage;
+use serde_json::json;
+use support::{MockResponse, MockServer};
+use tempfile::tempdir;
+
+const NOON_SHANGHAI_2026_12_22: i64 = 1_797_912_000;
+const ABSTRACT: &str = "A sufficiently long abstract describing genome sequencing methods and results for manager tests.";
+
+fn epmc_config(base_url: &str, times: &[&str]) -> CollectorConfig {
+    CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "journals": {"core": ["Nature"], "extended": []},
+            "journalIssns": {"Nature": ["0028-0836"]},
+            "sources": {
+                "europepmc": {"enabled": true, "baseUrl": format!("{base_url}/search")},
+                "pubmed": {"enabled": false}
+            },
+            "schedule": {"enabled": true, "times": times}
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+fn epmc_response() -> MockResponse {
+    MockResponse::json(
+        200,
+        json!({"resultList": {"result": [{
+            "id": "PPR-MGR",
+            "source": "PPR",
+            "title": "Managed collection paper",
+            "doi": "10.1000/manager",
+            "journalTitle": "Nature",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": ABSTRACT
+        }]}})
+        .to_string(),
+    )
+}
+
+async fn wait_until_idle(manager: &Arc<CollectorManager>) -> CollectorStatus {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = manager.status().await.unwrap();
+        if !status.running {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "collection did not finish in time"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn manual_trigger_applies_collection_and_exposes_report_and_progress() {
+    let server = MockServer::start(vec![epmc_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage.clone(),
+        epmc_config(&server.base_url, &["06:00"]),
+    ));
+
+    let started = manager.trigger(
+        true,
+        Some("europepmc".to_owned()),
+        Some(vec!["Nature".to_owned()]),
+    );
+    assert!(started.ok);
+    assert!(started.running);
+    assert!(started.error.is_none());
+    assert_eq!(started.message.as_deref(), Some("采集任务已启动"));
+
+    let status = wait_until_idle(&manager).await;
+    assert_eq!(status.paper_count, 1);
+    assert!(status.has_papers);
+    let report = status.last_report.expect("report should be recorded");
+    assert_eq!(report["dryRun"], json!(false));
+    assert_eq!(report["newCount"], json!(1));
+    assert_eq!(report["applied"], json!(1));
+    let progress = status.progress.expect("progress should be recorded");
+    assert!(!progress.active);
+    assert_eq!(progress.stage, "done");
+    assert_eq!(progress.percent, 100);
+    assert_eq!(progress.sources.len(), 1);
+    assert_eq!(progress.sources[0].source, "europepmc");
+    assert_eq!(progress.sources[0].status, "done");
+    assert_eq!(progress.message, "采集完成：新增 1 篇候选，已入池");
+    assert!(status.last_run_at.is_some());
+    assert!(status.last_error.is_none());
+    assert_eq!(storage.existing_paper_keys().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn scheduled_tick_triggers_once_per_slot_and_reports_errors() {
+    let server = MockServer::start(vec![epmc_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage.clone(),
+        epmc_config(&server.base_url, &["00:00"]),
+    ));
+
+    let tick = manager
+        .tick(NOON_SHANGHAI_2026_12_22)
+        .await
+        .expect("scheduled slot should be due");
+    assert!(tick.ok);
+    let status = wait_until_idle(&manager).await;
+    assert_eq!(
+        status
+            .last_report
+            .as_ref()
+            .and_then(|report| report["applied"].as_u64()),
+        Some(1)
+    );
+    assert!(manager.tick(NOON_SHANGHAI_2026_12_22).await.is_none());
+
+    let bad_server = MockServer::start(Vec::new()).await;
+    let bad_temp = tempdir().unwrap();
+    let bad_storage = Arc::new(
+        Storage::open(bad_temp.path().join("radar.db"))
+            .await
+            .unwrap(),
+    );
+    let bad_manager = Arc::new(CollectorManager::new(
+        bad_storage.clone(),
+        epmc_config(&bad_server.base_url, &["06:00"]),
+    ));
+    let failed = bad_manager.trigger(false, Some("pubmed".to_owned()), None);
+    assert!(failed.ok);
+    let status = wait_until_idle(&bad_manager).await;
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("来源未在配置中启用：pubmed")
+    );
+    let progress = status.progress.expect("progress should record failure");
+    assert!(!progress.active);
+    assert_eq!(progress.stage, "failed");
+    assert_eq!(progress.message, "来源未在配置中启用：pubmed");
+    let saved = dailypaper_collector::load_state(&bad_storage).await;
+    assert_eq!(
+        saved.last_error.as_deref(),
+        Some("来源未在配置中启用：pubmed")
+    );
+}

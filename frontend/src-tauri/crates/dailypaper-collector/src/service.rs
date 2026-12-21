@@ -16,8 +16,9 @@ use crate::{
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
     normalize::dedup_keys,
+    progress::CollectionProgress,
     providers::{CollectRequest, EuropePmcProvider, PubMedProvider},
-    time,
+    state, time,
 };
 
 const KNOWN_SOURCES: [&str; 2] = ["europepmc", "pubmed"];
@@ -95,6 +96,37 @@ impl RunReport {
             "stagingPath": self.staging_path,
         })
     }
+
+    pub fn staging_payload(&self) -> Value {
+        let mut payload = self.as_dict();
+        if let Some(object) = payload.as_object_mut() {
+            object.insert(
+                "candidates".to_owned(),
+                Value::Array(self.new_candidates.iter().map(staged_candidate).collect()),
+            );
+        }
+        payload
+    }
+}
+
+fn staged_candidate(paper: &CollectedPaper) -> Value {
+    let mut entry = json!({
+        "id": paper.id,
+        "published": paper.published,
+        "journal": paper.journal,
+        "journalGroup": paper.journal_group,
+        "title": paper.title,
+        "doi": paper.doi,
+        "abstract": paper.abstract_text,
+        "tags": paper.tags,
+    });
+    if !paper.short_title.is_empty() {
+        entry["shortTitle"] = json!(paper.short_title);
+    }
+    if !paper.collected_date.is_empty() {
+        entry["collectedDate"] = json!(paper.collected_date);
+    }
+    entry
 }
 
 fn non_empty(value: Option<&str>) -> Option<&str> {
@@ -167,6 +199,15 @@ pub async fn collect(
     storage: &Storage,
     options: &CollectOptions,
 ) -> Result<RunReport, CollectError> {
+    collect_with_progress(config, storage, options, None).await
+}
+
+pub async fn collect_with_progress(
+    config: &CollectorConfig,
+    storage: &Storage,
+    options: &CollectOptions,
+    progress: Option<&CollectionProgress>,
+) -> Result<RunReport, CollectError> {
     let started_at = time::utc_now();
     let requested_source = non_empty(options.source.as_deref());
     if let Some(source) = requested_source {
@@ -206,6 +247,12 @@ pub async fn collect(
         }
         enabled
     };
+    if let Some(progress) = progress {
+        progress.set_sources(selected.iter().map(|name| (*name).to_owned()));
+        for name in &selected {
+            progress.begin_source(name);
+        }
+    }
     let fetcher = HttpFetcher::from_config(&selected_config)?;
     let request = CollectRequest {
         since: window.since.clone(),
@@ -233,11 +280,18 @@ pub async fn collect(
         }
     };
 
+    if let Some(progress) = progress {
+        for report in &reports {
+            progress.finish_source(report);
+        }
+        progress.set_stage("deduplicating", "正在去重并核对已有论文…", Some(90));
+    }
     let raw_hits = reports
         .iter()
         .fold(0u32, |total, report| total.saturating_add(report.raw_hits));
+    let mut saved_state = state::load_state(storage).await;
     let mut existing = BTreeSet::new();
-    for key in &options.seen_keys {
+    for key in saved_state.seen_keys.iter().chain(options.seen_keys.iter()) {
         if !key.trim().is_empty() {
             existing.insert(key.clone());
         }
@@ -266,8 +320,13 @@ pub async fn collect(
         staging_path: String::new(),
         started_at,
     };
+    let staging = report.staging_payload();
+    report.staging_path = state::write_staging(storage, &staging).await?;
 
     if options.apply {
+        if let Some(progress) = progress {
+            progress.set_stage("saving", "正在写入本地论文库…", Some(96));
+        }
         let checked_journals = checked_journals(&selected_config, &report.new_candidates);
         let candidates = report
             .new_candidates
@@ -295,6 +354,29 @@ pub async fn collect(
         };
         let outcome = storage.apply_collection_batch(&batch).await?;
         report.applied = outcome.applied;
+        let mut applied_keys = Vec::new();
+        for paper in &report.new_candidates {
+            let mut keys = dedup_keys(&paper.doi, &paper.title);
+            keys.sort();
+            applied_keys.extend(keys);
+        }
+        state::merge_seen_keys(&mut saved_state, applied_keys);
+    }
+    saved_state.last_run_at = Some(time::utc_now());
+    saved_state.runs.insert(0, report.as_dict());
+    saved_state.runs.truncate(20);
+    saved_state.last_error = None;
+    state::save_state(storage, &saved_state).await?;
+    if let Some(progress) = progress {
+        progress.complete(&format!(
+            "采集完成：新增 {} 篇候选{}",
+            report.new_candidates.len(),
+            if options.apply {
+                "，已入池"
+            } else {
+                "（预览）"
+            }
+        ));
     }
     Ok(report)
 }

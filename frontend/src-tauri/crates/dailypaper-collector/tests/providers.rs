@@ -27,6 +27,7 @@ fn config() -> CollectorConfig {
                 base_url: String::new(),
             },
         )]),
+        schedule: Default::default(),
         timeout_seconds: 5,
         retries: 1,
         backoff_seconds: 0.0,

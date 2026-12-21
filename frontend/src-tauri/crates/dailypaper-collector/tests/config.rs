@@ -73,3 +73,63 @@ fn parses_bundled_default_config() {
     assert_eq!(config.max_per_source, 25);
     assert_eq!(config.window_days, 7);
 }
+
+#[test]
+fn normalizes_and_falls_back_for_schedule_configuration() {
+    use dailypaper_collector::{CollectorConfig, normalize_schedule_times};
+    use serde_json::json;
+
+    let config = CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "sources": {"pubmed": {"enabled": true}},
+            "schedule": {"enabled": false, "times": ["7:05", "06:00", "06:00", " 23:59 "]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(config.schedule.enabled, false);
+    assert_eq!(config.schedule.times, vec!["06:00", "07:05", "23:59"]);
+    assert_eq!(config.schedule.hour, 6);
+    assert_eq!(config.scheduled_hour(), 6);
+    assert_eq!(config.schedule_times(), vec!["06:00", "07:05", "23:59"]);
+    assert!(!config.schedule_enabled());
+
+    let fallback = CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "sources": {"pubmed": {"enabled": true}},
+            "schedule": {"enabled": false, "times": ["25:00"], "hour": "9"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(fallback.schedule.times, vec!["09:00"]);
+    assert_eq!(fallback.schedule.hour, 9);
+    assert!(!fallback.schedule.enabled);
+
+    let clamped = CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "sources": {"pubmed": {"enabled": true}},
+            "schedule": {"times": [], "hour": 99}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(clamped.schedule.times, vec!["23:00"]);
+    assert!(clamped.schedule_enabled());
+
+    assert_eq!(
+        normalize_schedule_times(&["6:05".to_owned(), "06:05".to_owned()]).unwrap(),
+        vec!["06:05"]
+    );
+    assert!(normalize_schedule_times(&[]).is_err());
+    assert!(normalize_schedule_times(&["24:00".to_owned()]).is_err());
+    assert!(normalize_schedule_times(&["12:60".to_owned()]).is_err());
+    assert!(normalize_schedule_times(&["ab:cd".to_owned()]).is_err());
+    let too_many = (0..13)
+        .map(|hour| format!("{hour:02}:00"))
+        .collect::<Vec<_>>();
+    assert!(normalize_schedule_times(&too_many).is_err());
+}

@@ -5,27 +5,47 @@
 //! network I/O is isolated in `http` and `providers`.
 
 mod config;
+mod config_store;
 mod http;
 mod models;
 mod normalize;
+mod progress;
 mod providers;
+mod scheduler;
 mod service;
+mod state;
 mod text;
 pub mod time;
 
-pub use config::{CollectorConfig, ConfigError, JournalGroups, SourceConfig};
+pub use config::{
+    CollectorConfig, CollectorSchedule, ConfigError, JournalGroups, MAX_SCHEDULE_TIMES,
+    SourceConfig, normalize_schedule_times,
+};
+pub use config_store::{
+    BUNDLED_COLLECTOR_CONFIG, USER_CONFIG_PATH, ensure_user_config, load_config,
+    save_schedule_config,
+};
 pub use http::{CollectorHttpError, HttpFetcher, HttpOptions};
 pub use models::{CollectedPaper, PaperLink, ProviderReport, TagRule};
 pub use normalize::{
     auto_tags, dedup_keys, make_paper_id, normalize_doi, normalize_title, parse_date,
     require_abstract,
 };
+pub use progress::{CollectionProgress, ProgressSnapshot, SourceProgress};
 pub use providers::{
     CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider, build_candidate,
     extra_object, parse_pubmed_date_parts, resolve_journal,
 };
+pub use scheduler::{
+    CollectorManager, CollectorScheduleStatus, CollectorStatus, SchedulerError, TriggerResult,
+    is_due, latest_due_slot, next_run_at, schedule_state,
+};
 pub use service::{
-    CollectError, CollectOptions, CollectionWindow, RunReport, collect, deduplicate,
-    resolve_window, resolve_window_at,
+    CollectError, CollectOptions, CollectionWindow, RunReport, collect, collect_with_progress,
+    deduplicate, resolve_window, resolve_window_at,
+};
+pub use state::{
+    CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, load_journal_selection, load_state,
+    merge_seen_keys, save_journal_selection, save_state, write_staging,
 };
 pub use text::{clean_text, html_to_text};

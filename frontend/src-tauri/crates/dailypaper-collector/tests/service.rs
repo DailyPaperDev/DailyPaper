@@ -49,6 +49,7 @@ fn config(epmc_url: &str, pubmed_url: &str) -> CollectorConfig {
             keywords: vec!["nanopore".to_owned()],
         }],
         sources,
+        schedule: Default::default(),
         timeout_seconds: 5,
         retries: 0,
         backoff_seconds: 0.0,
@@ -210,7 +211,7 @@ async fn collects_from_both_providers_deduplicates_and_persists_sources() {
     assert_eq!(report.skipped_late, 0);
     assert_eq!(report.new_candidates.len(), 3);
     assert_eq!(report.applied, 3);
-    assert_eq!(report.staging_path, "");
+    assert!(report.staging_path.ends_with("collector/latest.json"));
     assert!(!report.started_at.is_empty());
 
     let dict = report.as_dict();

@@ -15,6 +15,7 @@ use sqlx::{
 mod collection;
 mod legacy_import;
 mod paper_sources;
+mod private_files;
 
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
@@ -150,19 +151,38 @@ pub struct StorageHealth {
 pub struct Storage {
     pool: SqlitePool,
     path: PathBuf,
+    data_dir: PathBuf,
+}
+
+fn resolve_absolute_path(path: &Path) -> Result<PathBuf, StorageError> {
+    if path.as_os_str().is_empty() {
+        return Err(StorageError::InvalidPath);
+    }
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
 }
 
 impl Storage {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
-        let path = path.as_ref();
-        if path.as_os_str().is_empty() {
-            return Err(StorageError::InvalidPath);
-        }
-        let absolute_path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            std::env::current_dir()?.join(path)
-        };
+        let absolute_path = resolve_absolute_path(path.as_ref())?;
+        let data_dir = absolute_path
+            .parent()
+            .ok_or(StorageError::InvalidPath)?
+            .to_path_buf();
+        Self::open_with_data_dir(&absolute_path, data_dir).await
+    }
+
+    pub async fn open_with_data_dir(
+        path: impl AsRef<Path>,
+        data_dir: impl AsRef<Path>,
+    ) -> Result<Self, StorageError> {
+        let absolute_path = resolve_absolute_path(path.as_ref())?;
+        let data_dir = resolve_absolute_path(data_dir.as_ref())?;
+        tokio::fs::create_dir_all(&data_dir).await?;
+        set_private_directory_permissions(&data_dir)?;
         if let Some(parent) = absolute_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -194,6 +214,7 @@ impl Storage {
         Ok(Self {
             pool,
             path: absolute_path,
+            data_dir,
         })
     }
 

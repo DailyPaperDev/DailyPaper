@@ -34,8 +34,11 @@ pub fn run() {
             location_store
                 .save(&data_dir)
                 .map_err(std::io::Error::other)?;
-            let storage = tauri::async_runtime::block_on(Storage::open(database_path))
-                .map_err(std::io::Error::other)?;
+            let storage = tauri::async_runtime::block_on(Storage::open_with_data_dir(
+                database_path,
+                data_dir,
+            ))
+            .map_err(std::io::Error::other)?;
             app.manage(runtime);
             app.manage(storage);
             Ok(())

@@ -30,6 +30,7 @@ fn config(base_url: &str) -> CollectorConfig {
                 base_url: base_url.to_owned(),
             },
         )]),
+        schedule: Default::default(),
         timeout_seconds: 5,
         retries: 0,
         backoff_seconds: 0.0,

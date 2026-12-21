@@ -84,6 +84,105 @@ pub fn format_timestamp(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+pub fn now_seconds() -> i64 {
+    system_now_seconds()
+}
+
+pub(crate) fn parse_schedule_minutes(value: &str) -> Option<u32> {
+    let (hour_text, minute_text) = value.split_once(':')?;
+    if hour_text.is_empty()
+        || hour_text.len() > 2
+        || minute_text.len() != 2
+        || !hour_text.bytes().all(|byte| byte.is_ascii_digit())
+        || !minute_text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let hour: u32 = hour_text.parse().ok()?;
+    let minute: u32 = minute_text.parse().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(hour * 60 + minute)
+}
+
+pub fn parse_timestamp_seconds(value: &str) -> Option<i64> {
+    let text = value.trim();
+    if text.len() < 19 || text.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let (year, month, day) = parse_date(&text[..10])?;
+    let rest = &text[11..];
+    let offset_index = rest
+        .find(|character| matches!(character, 'Z' | 'z' | '+' | '-'))
+        .unwrap_or(rest.len());
+    let mut time_part = &rest[..offset_index];
+    let offset_part = &rest[offset_index..];
+    if let Some(dot) = time_part.find('.') {
+        let fraction = &time_part[dot + 1..];
+        if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        time_part = &time_part[..dot];
+    }
+    if time_part.len() != 8 || time_part.as_bytes()[2] != b':' || time_part.as_bytes()[5] != b':' {
+        return None;
+    }
+    let hour: i64 = time_part[0..2].parse().ok()?;
+    let minute: i64 = time_part[3..5].parse().ok()?;
+    let second: i64 = time_part[6..8].parse().ok()?;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let offset_seconds: i64 = if offset_part.is_empty() || offset_part == "Z" || offset_part == "z"
+    {
+        0
+    } else {
+        let sign = if offset_part.starts_with('+') { 1 } else { -1 };
+        let digits = &offset_part[1..];
+        let (offset_hour, offset_minute) = if digits.len() == 5 && digits.as_bytes()[2] == b':' {
+            (
+                digits[0..2].parse::<i64>().ok()?,
+                digits[3..5].parse::<i64>().ok()?,
+            )
+        } else if digits.len() == 4 {
+            (
+                digits[0..2].parse::<i64>().ok()?,
+                digits[2..4].parse::<i64>().ok()?,
+            )
+        } else {
+            return None;
+        };
+        if offset_hour > 23 || offset_minute > 59 {
+            return None;
+        }
+        sign * (offset_hour * 3_600 + offset_minute * 60)
+    };
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset_seconds)
+}
+
+pub fn shanghai_date(seconds: i64) -> String {
+    let local = seconds + 8 * 3_600;
+    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+pub fn shanghai_minute_of_day(seconds: i64) -> u32 {
+    let local_seconds = (seconds + 8 * 3_600).rem_euclid(86_400);
+    ((local_seconds / 3_600) * 60 + (local_seconds % 3_600) / 60) as u32
+}
+
+pub fn shanghai_iso(seconds: i64) -> String {
+    let local = seconds + 8 * 3_600;
+    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
+    let seconds_of_day = local.rem_euclid(86_400);
+    let hour = seconds_of_day / 3_600;
+    let minute = (seconds_of_day % 3_600) / 60;
+    let second = seconds_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}+08:00")
+}
+
 pub fn utc_now() -> String {
     format_timestamp(system_now_seconds())
 }

@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
-use crate::models::TagRule;
+use crate::{models::TagRule, time::parse_schedule_minutes};
 
 const DEFAULT_EUROPEPMC_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_PUBMED_URL: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
 const DEFAULT_USER_AGENT: &str = "DailyPaper-collector";
+pub const MAX_SCHEDULE_TIMES: usize = 12;
 
 fn default_timeout_seconds() -> u64 {
     15
@@ -44,6 +46,131 @@ fn default_user_agent() -> String {
 #[error("{0}")]
 pub struct ConfigError(pub String);
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectorSchedule {
+    pub enabled: bool,
+    pub times: Vec<String>,
+    pub hour: u32,
+}
+
+impl Default for CollectorSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            times: Vec::new(),
+            hour: 6,
+        }
+    }
+}
+
+impl CollectorSchedule {
+    fn legacy_times(&self) -> Vec<String> {
+        vec![format!("{:02}:00", self.hour.min(23))]
+    }
+
+    pub fn resolved(&self) -> Self {
+        let times = if self.times.is_empty() {
+            self.legacy_times()
+        } else {
+            normalize_schedule_times(&self.times).unwrap_or_else(|_| self.legacy_times())
+        };
+        let hour = times
+            .first()
+            .and_then(|value| parse_schedule_minutes(value))
+            .map(|minutes| minutes / 60)
+            .unwrap_or(6);
+        Self {
+            enabled: self.enabled,
+            times,
+            hour,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CollectorSchedule {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        let Some(object) = value.as_object() else {
+            return Ok(Self::default());
+        };
+        let enabled = object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let legacy_hour = parse_schedule_hour(object.get("hour"));
+        let mut raw_times = Vec::new();
+        let mut valid_times = false;
+        if let Some(values) = object.get("times").and_then(Value::as_array) {
+            if !values.is_empty() {
+                let all_strings = values.iter().all(Value::is_string);
+                if all_strings {
+                    raw_times = values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|value| value.trim().to_owned())
+                        .collect();
+                    valid_times = true;
+                }
+            }
+        }
+        let times = if valid_times {
+            normalize_schedule_times(&raw_times)
+                .unwrap_or_else(|_| vec![format!("{legacy_hour:02}:00")])
+        } else {
+            vec![format!("{legacy_hour:02}:00")]
+        };
+        let hour = times
+            .first()
+            .and_then(|value| parse_schedule_minutes(value))
+            .map(|minutes| minutes / 60)
+            .unwrap_or(legacy_hour);
+        Ok(Self {
+            enabled,
+            times,
+            hour,
+        })
+    }
+}
+
+fn parse_schedule_hour(value: Option<&Value>) -> u32 {
+    let Some(value) = value else {
+        return 6;
+    };
+    let parsed = if let Some(number) = value.as_i64() {
+        Some(number)
+    } else if let Some(number) = value.as_u64() {
+        Some(number.min(i64::MAX as u64) as i64)
+    } else if let Some(number) = value.as_f64() {
+        number.is_finite().then(|| number.trunc() as i64)
+    } else if let Some(text) = value.as_str() {
+        text.trim().parse::<i64>().ok()
+    } else {
+        None
+    };
+    parsed.map(|hour| hour.clamp(0, 23) as u32).unwrap_or(6)
+}
+
+pub fn normalize_schedule_times(values: &[String]) -> Result<Vec<String>, ConfigError> {
+    let mut normalized = BTreeSet::new();
+    for raw in values {
+        let text = raw.trim();
+        let minutes = parse_schedule_minutes(text)
+            .ok_or_else(|| ConfigError("采集时间格式必须为 HH:MM（24 小时制）".to_owned()))?;
+        normalized.insert(format!("{:02}:{:02}", minutes / 60, minutes % 60));
+    }
+    if normalized.is_empty() {
+        return Err(ConfigError("至少需要设置一个采集时间".to_owned()));
+    }
+    if normalized.len() > MAX_SCHEDULE_TIMES {
+        return Err(ConfigError(format!("采集时间最多 {MAX_SCHEDULE_TIMES} 个")));
+    }
+    Ok(normalized.into_iter().collect())
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct JournalGroups {
     #[serde(default)]
@@ -74,6 +201,8 @@ pub struct CollectorConfig {
     pub tag_rules: Vec<TagRule>,
     #[serde(default)]
     pub sources: BTreeMap<String, SourceConfig>,
+    #[serde(default)]
+    pub schedule: CollectorSchedule,
     #[serde(default = "default_timeout_seconds")]
     pub timeout_seconds: u64,
     #[serde(default = "default_retries")]
@@ -98,6 +227,10 @@ impl CollectorConfig {
     pub fn from_json_str(text: &str) -> Result<Self, ConfigError> {
         let value: serde_json::Value = serde_json::from_str(text)
             .map_err(|_| ConfigError("collector 配置必须是合法 JSON".to_owned()))?;
+        Self::from_value(value)
+    }
+
+    pub fn from_value(value: serde_json::Value) -> Result<Self, ConfigError> {
         if !value.is_object() {
             return Err(ConfigError("collector 配置必须是 JSON 对象".to_owned()));
         }
@@ -142,6 +275,19 @@ impl CollectorConfig {
         self.min_abstract_chars = self.min_abstract_chars.max(1);
         self.backoff_seconds = self.backoff_seconds.max(0.0);
         self.rate_limit_seconds = self.rate_limit_seconds.max(0.0);
+        self.schedule = self.schedule.resolved();
+    }
+
+    pub fn schedule_times(&self) -> Vec<String> {
+        self.schedule.resolved().times
+    }
+
+    pub fn schedule_enabled(&self) -> bool {
+        self.schedule.enabled
+    }
+
+    pub fn scheduled_hour(&self) -> u32 {
+        self.schedule.resolved().hour
     }
 
     pub fn all_journals(&self) -> Vec<String> {
