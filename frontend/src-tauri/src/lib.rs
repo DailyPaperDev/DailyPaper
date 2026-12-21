@@ -97,6 +97,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             dailypaper_api::get_runtime_info,
+            dailypaper_api::open_external_url,
             dailypaper_api::get_bootstrap,
             dailypaper_api::get_keywords,
             dailypaper_api::export_favorites_markdown,
@@ -128,6 +129,7 @@ pub fn run() {
             dailypaper_api::download_paper_pdf,
             dailypaper_api::find_favorite_pdf,
             dailypaper_api::read_local_pdf,
+            dailypaper_api::list_local_pdfs,
             dailypaper_api::list_annotations,
             dailypaper_api::create_annotation,
             dailypaper_api::update_annotation,

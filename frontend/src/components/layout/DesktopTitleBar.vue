@@ -5,7 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 import { iconSvg } from "../../domain";
 import { useAppStore } from "../../stores/app";
 import { useCollectorStore } from "../../stores/collector";
-import { useOnboardingStore } from "../../stores/onboarding";
+import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
 
@@ -13,21 +13,23 @@ const route = useRoute();
 const router = useRouter();
 const app = useAppStore();
 const collector = useCollectorStore();
-const onboarding = useOnboardingStore();
+const content = useContentStore();
 const theme = useThemeStore();
 const ui = useUiStore();
 const currentWindow = getCurrentWindow();
 
-const pageLabels: Record<string, string> = {
-  recommend: "每日推荐",
-  favorites: "收藏夹",
-  daily: "论文池",
-  preferences: "偏好",
-  settings: "设置",
-};
-const pageLabel = computed(() => (
-  onboarding.active ? "首次设置" : pageLabels[String(route.name || "")] || "每日推荐"
-));
+interface PdfTabView {
+  id: string;
+  title: string;
+  tooltip: string;
+}
+
+const pdfTabs = computed<PdfTabView[]>(() => ui.pdfTabIds.map((paperId) => {
+  const paper = content.paperById(paperId);
+  const fullTitle = paper?.title?.trim() || paperId;
+  const title = paper?.shortTitle?.trim() || fullTitle;
+  return { id: paperId, title, tooltip: fullTitle };
+}));
 const checking = ref(false);
 const maximized = ref(false);
 let unlistenResize: (() => void) | undefined;
@@ -104,10 +106,41 @@ onBeforeUnmount(() => {
   >
     <div class="desktop-titlebar-brand" data-tauri-drag-region>
       <img class="desktop-titlebar-logo" src="/favicon.svg" alt="" draggable="false" data-tauri-drag-region>
-      <span class="desktop-titlebar-app" data-tauri-drag-region>DailyPaper</span>
-      <span class="desktop-titlebar-sep" aria-hidden="true">/</span>
-      <span class="desktop-titlebar-page" data-tauri-drag-region>{{ pageLabel }}</span>
     </div>
+    <nav
+      v-if="pdfTabs.length"
+      class="desktop-pdf-tabs"
+      aria-label="打开的 PDF 标签页"
+    >
+      <div
+        v-for="tab in pdfTabs"
+        :key="tab.id"
+        class="desktop-pdf-tab"
+        :class="{ 'is-active': ui.pdfViewerId === tab.id }"
+        :data-pdf-tab="tab.id"
+      >
+        <button
+          type="button"
+          class="desktop-pdf-tab-main"
+          :data-tooltip="tab.tooltip"
+          :aria-label="`切换到 ${tab.title}`"
+          :aria-current="ui.pdfViewerId === tab.id ? 'page' : undefined"
+          @click="ui.activatePdfTab(tab.id)"
+        >
+          <span class="icon-svg desktop-pdf-tab-icon" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+          <span class="desktop-pdf-tab-title">{{ tab.title }}</span>
+        </button>
+        <button
+          type="button"
+          class="desktop-pdf-tab-close"
+          :data-tooltip="`关闭 ${tab.title}`"
+          :aria-label="`关闭 ${tab.title}`"
+          @click="ui.closePdfTab(tab.id)"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+        </button>
+      </div>
+    </nav>
     <div class="desktop-titlebar-drag" data-tauri-drag-region></div>
     <div class="desktop-titlebar-actions">
       <button

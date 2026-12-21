@@ -5,6 +5,9 @@ use dailypaper_paths::ResolvedPaths;
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
+mod external;
+pub use external::{ExternalUrl, open_external_url};
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInfo {

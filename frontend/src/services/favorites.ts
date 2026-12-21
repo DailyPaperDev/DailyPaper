@@ -7,6 +7,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import {
   exportDesktopFavoritesMarkdown,
   findDesktopFavoritePdf,
+  listDesktopLocalPdfs,
   saveDesktopFavoriteNote,
   setDesktopFavorite,
 } from "./desktop";
@@ -36,7 +37,7 @@ export function lookupFavoritePdfApi(paperId: string): Promise<FavoritePdfRespon
   });
 }
 
-export function fetchFavoritesPageApi(options: {
+export async function fetchFavoritesPageApi(options: {
   page: number;
   pageSize: number;
   showHidden: boolean;
@@ -45,7 +46,21 @@ export function fetchFavoritesPageApi(options: {
   params.set("page", String(options.page));
   params.set("pageSize", String(options.pageSize));
   params.set("showHidden", options.showHidden ? "true" : "false");
-  return request<FavoritesPageResponse>(`/api/favorites/page?${params.toString()}`);
+  const response = await request<FavoritesPageResponse>(`/api/favorites/page?${params.toString()}`);
+  if (!isTauri()) return response;
+  // 本地 PDF 下载记录由 Rust SQLite 权威维护，避免兼容 HTTP 页面响应覆盖刚下载的状态。
+  try {
+    const desktop = await listDesktopLocalPdfs();
+    const localPdfs = { ...response.localPdfs };
+    for (const paper of response.items) {
+      delete localPdfs[paper.id];
+      const record = desktop.localPdfs[paper.id];
+      if (record) localPdfs[paper.id] = record;
+    }
+    return { ...response, localPdfs };
+  } catch {
+    return response;
+  }
 }
 
 export async function exportFavoritesMarkdownApi(): Promise<string> {

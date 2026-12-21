@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
 import DesktopTitleBar from "./components/layout/DesktopTitleBar.vue";
@@ -9,6 +9,7 @@ const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewe
 import { iconSvg } from "./domain";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useUrlStateSync } from "./composables/useUrlStateSync";
+import { openDesktopExternalUrl } from "./services/desktop";
 import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
 import { useCollectorStore } from "./stores/collector";
@@ -28,10 +29,34 @@ useUrlStateSync();
 
 const showBackToTop = ref(false);
 let backToTopTicking = false;
+const pdfOpen = computed(() => Boolean(ui.pdfViewerId) && ui.pdfViewerVisible);
+let desktopExternalLinkHandler: ((event: MouseEvent) => void) | undefined;
+
+function onDesktopExternalLink(event: MouseEvent): void {
+  if (event.defaultPrevented) return;
+  if (event.type === "click" ? event.button !== 0 : event.button !== 1) return;
+  const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
+  if (!(target instanceof HTMLAnchorElement)) return;
+  const href = target.getAttribute("href");
+  if (!href) return;
+  let url: URL;
+  try {
+    url = new URL(href, window.location.href);
+  } catch {
+    return;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return;
+  const isExternal = target.target === "_blank" || url.origin !== window.location.origin;
+  if (!isExternal) return;
+  event.preventDefault();
+  void openDesktopExternalUrl(url.href).catch((error) => {
+    ui.showToast(`无法打开链接：${error instanceof Error ? error.message : String(error)}`, true);
+  });
+}
 
 function updateBackToTop(): void {
   backToTopTicking = false;
-  if (ui.pdfViewerId) {
+  if (pdfOpen.value) {
     showBackToTop.value = false;
     return;
   }
@@ -53,14 +78,14 @@ function scrollToTop(): void {
   showBackToTop.value = false;
 }
 
-watch(() => [route.fullPath, ui.pdfViewerId], async () => {
+watch(() => [route.fullPath, ui.pdfViewerId, ui.pdfViewerVisible], async () => {
   await nextTick();
   scheduleBackToTopUpdate();
 });
 
 let pdfBackgroundScrollY = 0;
 watch(
-  () => Boolean(ui.pdfViewerId),
+  pdfOpen,
   (open, wasOpen) => {
     if (open) {
       pdfBackgroundScrollY = window.scrollY || document.documentElement.scrollTop || 0;
@@ -79,6 +104,11 @@ watch(
 );
 
 onMounted(async () => {
+  if (desktopShell) {
+    desktopExternalLinkHandler = onDesktopExternalLink;
+    window.addEventListener("click", desktopExternalLinkHandler, true);
+    window.addEventListener("auxclick", desktopExternalLinkHandler, true);
+  }
   window.addEventListener("scroll", scheduleBackToTopUpdate, { passive: true });
   window.addEventListener("resize", scheduleBackToTopUpdate);
   await app.init();
@@ -86,6 +116,10 @@ onMounted(async () => {
   scheduleBackToTopUpdate();
 });
 onBeforeUnmount(() => {
+  if (desktopExternalLinkHandler) {
+    window.removeEventListener("click", desktopExternalLinkHandler, true);
+    window.removeEventListener("auxclick", desktopExternalLinkHandler, true);
+  }
   window.removeEventListener("scroll", scheduleBackToTopUpdate);
   window.removeEventListener("resize", scheduleBackToTopUpdate);
   document.documentElement.classList.remove("pdf-viewer-open");
@@ -138,7 +172,7 @@ function reload(): void {
       </main>
     </template>
     <button
-      v-if="showBackToTop && !ui.pdfViewerId"
+      v-if="showBackToTop && !pdfOpen"
       type="button"
       class="back-to-top"
       data-action="back-to-top"
@@ -152,7 +186,7 @@ function reload(): void {
     <Suspense>
       <PdfViewer v-if="ui.pdfViewerId" />
       <template #fallback>
-        <div v-if="ui.pdfViewerId" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
+        <div v-if="pdfOpen" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
           <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
         </div>
       </template>

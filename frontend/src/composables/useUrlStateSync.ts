@@ -150,9 +150,9 @@ export function useUrlStateSync(): void {
   function applyPdfFromRoute(): void {
     const id = parsePdfPaperId(route.query);
     if (id) {
-      if (ui.pdfViewerId !== id) ui.openPdfViewer(id);
+      if (ui.pdfViewerId !== id || !ui.pdfViewerVisible) ui.openPdfViewer(id);
     } else {
-      if (ui.pdfViewerId) ui.closePdfViewer();
+      if (ui.pdfViewerVisible) ui.closePdfViewer();
       clearInvalidPdfParams();
     }
   }
@@ -161,11 +161,11 @@ export function useUrlStateSync(): void {
     for (const key of PDF_QUERY_KEYS) delete query[key];
   }
 
-  watch(() => ui.pdfViewerId, (id) => {
+  watch(() => [ui.pdfViewerId, ui.pdfViewerVisible] as const, ([id, visible]) => {
     void pdfWriter.write((current) => {
-      if (ui.pdfViewerId !== id) return null;
+      if (ui.pdfViewerId !== id || ui.pdfViewerVisible !== visible) return null;
       const query: Record<string, unknown> = { ...current.query };
-      if (id) {
+      if (id && visible) {
         if (parsePdfPaperId(current.query) !== id) removePdfParams(query);
         query.pdf = id;
       } else {

@@ -14,6 +14,7 @@ import type {
   FeedbackMutationResponse,
   InsightField,
   InsightResponse,
+  LocalPdfsResponse,
   PdfAnnotationCreate,
   PdfAnnotationDeleteResponse,
   PdfAnnotationMutationResponse,
@@ -103,6 +104,14 @@ export const LEGACY_IMPORT_PROGRESS_EVENT = "legacy-import-progress";
 
 export function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo> {
   return invoke<DesktopRuntimeInfo>("get_runtime_info");
+}
+
+export function openDesktopExternalUrl(url: string): Promise<void> {
+  return invoke<{ ok: boolean }>("open_external_url", { url }).then(() => undefined);
+}
+
+export function listDesktopLocalPdfs(): Promise<LocalPdfsResponse> {
+  return invoke<LocalPdfsResponse>("list_local_pdfs");
 }
 
 export function getDesktopBootstrap(): Promise<BootstrapData> {

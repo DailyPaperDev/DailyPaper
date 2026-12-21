@@ -745,7 +745,9 @@ watch(
     pendingAnnotationId = null;
     const found = pdf.annotations.find((item) => item.id === wanted);
     if (!found) {
-      if (parsePdfAnnotationId(route.query) === wanted) void urlWriter.patch({ pdfAnnotation: null });
+      if (ui.pdfViewerVisible && parsePdfAnnotationId(route.query) === wanted) {
+        void urlWriter.patch({ pdfAnnotation: null });
+      }
       return;
     }
     selectedId.value = found.id;
@@ -771,7 +773,7 @@ watch(
     route.query.pdf,
   ],
   () => {
-    if (!toolbar.ready || !activePaperId.value) return;
+    if (!ui.pdfViewerVisible || !toolbar.ready || !activePaperId.value) return;
     const targetId = activePaperId.value;
     if (ui.pdfViewerId !== targetId) return;
     const snapshot = {
@@ -806,7 +808,7 @@ watch(
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
 function onKey(event: KeyboardEvent): void {
-  if (event.key !== "Escape") return;
+  if (!ui.pdfViewerVisible || event.key !== "Escape") return;
   if (colorPaletteOpen.value) {
     event.preventDefault();
     closeColorPalette(true);
@@ -814,6 +816,12 @@ function onKey(event: KeyboardEvent): void {
   }
   close();
 }
+
+watch(() => ui.pdfViewerVisible, (visible) => {
+  if (visible) return;
+  flushAllNotes();
+  colorPaletteOpen.value = false;
+});
 
 onMounted(() => {
   document.addEventListener("keydown", onKey);
@@ -831,7 +839,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pdf-overlay" id="pdf-viewer" role="dialog" aria-modal="true" :aria-label="`PDF 查看器：${title}`" :style="overlayStyle">
+  <div
+    class="pdf-overlay"
+    :class="{ 'is-hidden': !ui.pdfViewerVisible }"
+    id="pdf-viewer"
+    role="dialog"
+    aria-modal="true"
+    :aria-hidden="ui.pdfViewerVisible ? undefined : 'true'"
+    :aria-label="`PDF 查看器：${title}`"
+    :style="overlayStyle"
+  >
     <div class="pdf-overlay-bar">
       <div class="pdf-overlay-heading">
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-close-btn" data-tooltip="返回" aria-label="返回" @click="close">

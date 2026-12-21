@@ -65,26 +65,26 @@
 | --- | --- |
 | `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；根 `Cargo.toml` 统一在 `[workspace.dependencies]` 声明所有成员/第三方依赖，成员 crate 通过 `workspace = true` 引用；`src/lib.rs` 仅装配应用、在异步后端任务中初始化 runtime/storage/paths/迁移与 `CollectorManager` 状态后延迟创建主窗口、启动调度轮询并注册全部异步 `dailypaper-api` 命令；`tauri.conf.json` 配置无原生边框窗口（`decorations: false`），`capabilities/default.json` 授予最小化/最大化切换/关闭/拖拽窗口权限 |
 | `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
-| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、关键词聚合、收藏夹 Markdown 导出、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译/全文方法贡献解读、推荐偏好读取/保存与 AI 扩展、PDF 设置/下载/收藏夹查找/本地 PDF 字节读取与标注 CRUD、评分保存/批量/重置与档案列表/归档/恢复/删除、收藏切换与笔记保存，以及首次引导 `setup`（状态/空库切换/完成）与路径查询/在线迁移 `paths`（启动迁移/轮询进度/迁移中阻止采集）等全异步 Tauri commands（不占用 UI 主线程） |
-| `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API |
+| `src-tauri/crates/dailypaper-api/` | 前端 IPC 薄适配层：runtime info、bootstrap、关键词聚合、收藏夹 Markdown 导出、旧数据检查与导入（含进度事件），、采集状态/触发/调度读写/期刊选择/历史，以及 AI 功能开关/provider 设置/连接测试/摘要翻译/全文方法贡献解读、推荐偏好读取/保存与 AI 扩展、PDF 设置/下载/收藏夹查找/本地 PDF 字节读取与标注 CRUD、评分保存/批量/重置与档案列表/归档/恢复/删除、收藏切换与笔记保存，外链系统浏览器打开 `open_external_url`、本地 PDF 状态 `list_local_pdfs`，以及首次引导 `setup`（状态/空库切换/完成）与路径查询/在线迁移 `paths`（启动迁移/轮询进度/迁移中阻止采集）等全异步 Tauri commands（不占用 UI 主线程） |
+| `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、解析路径/log 目录创建、tracing 与 RuntimeInfo API、`ExternalUrl` 安全校验与 `open_external_url` 系统浏览器启动（`open` crate） |
 | `src-tauri/crates/dailypaper-storage/` | 全部本地数据管理：SQLx SQLite 增量 migration、完整性校验、私有文件与 data_dir 权限（`open_with_data_dir`/`swap_to` 共享热切换状态，失败保留原库）、受控相对路径私有 JSON/文本原子读写（路径穿越/绝对路径/符号链接防护）、健康摘要与 bootstrap API、显式旧数据目录导入（数据库快照/PDF/本地配置、暂存校验、失败回滚与源目录保护）、论文来源元信息 `paper_sources` 存取 API，采集批次事务写入（run/期刊/候选论文/关键词关联/来源元信息/meta）与去重键读取，以及 AI provider CRUD/默认切换/legacy Key 同步与掩码、AI 功能开关、摘要译文与解读缓存读写、推荐偏好关键词/描述校验与 AI 扩展/错误字段读写（派生字段保存时清空、旧 JSON 容错）、PDF 自动下载开关/开放获取链接缓存/本地 PDF 元数据，PDF 标注 page-space quads CRUD、旧单页与跨页 version 2 格式编解码兼容和校验；管理 `meta` 引导状态（`onboarding_meta`/`complete_onboarding`/`has_user_data`），显式数据目录迁移 `migrate_data_dir*`（`VACUUM INTO` 快照、表计数校验、PDF SHA-1 校验、配置复制、暂存原子安装与失败清理），评分保存/批量导入/重置归档、评分档案列表/恢复（启用前自动归档）/删除，收藏切换与笔记保存、收藏列表/收藏夹 Markdown 导出，以及论文/洞察字段读取、规范化关键词聚合计数，以及 `create_backup`/`inspect_backup`/`restore_backup` 校验型 ZIP 备份（WAL 一致数据库快照、递归 PDF 文件、manifest 大小/SHA-256 校验、数据库完整性与必需表检查、显式覆盖回滚备份、dry-run 与失败恢复原目标） |
 | `src-tauri/crates/dailypaper-paths/` | Rust 本地数据目录解析、app-data 位置指针持久化、`paths.json` 配置读写与 `PathsDescription`、资源级路径优先级 API，以及可按初始输入解析并在显式切换后更新的 `RuntimePaths` |
 | `src-tauri/crates/dailypaper-collector/` | 公开来源采集 crate：配置解析与调度时间规范化、基于 storage 私有文件的用户配置/状态/暂存/期刊选择持久化、采集模型与规范化去重、reqwest 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider、来源元信息映射、窗口解析/去重/并发编排/dry-run/批量入库 `service`、线程安全进度快照 `progress`，以及基于 Asia/Shanghai 多时间点的调度计算与 `CollectorManager`（单任务锁、手动/定时触发、状态查询与调度更新）、期刊选择校验/保存与历史摘要 |
 | `src-tauri/crates/dailypaper-ai/` | AI 能力 crate：provider 类型/URL/字段校验、Key 掩码、安全错误分类、推荐偏好 JSON 解析，以及基于 `rig` 的 Responses/Anthropic/Gemini 调用与摘要翻译、全文方法/贡献解读、推荐偏好扩展任务 |
-| `src-tauri/crates/dailypaper-pdf/` | PDF 能力 crate：开放获取 URL 安全策略、文件命名/路径校验、`%PDF-` 校验、流式 `reqwest` 下载（重定向/类型/超时/原子落盘）、OpenAlex/Unpaywall 开放获取查找（含 404 非 OA 与安全失败）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/已校验本地 PDF 路径与字节读取、`FullTextService` 全文编排（本地/开放获取 PDF 经 `pdf4rag` 解析并校验 `fulltext-cache` Markdown/图片/meta 缓存或回退 Europe PMC JATS XML 正文），以及 `pdf4rag` 单进程全文 Markdown 解析 |
+| `src-tauri/crates/dailypaper-pdf/` | PDF 能力 crate：开放获取 URL 安全策略、文件命名/路径校验、`%PDF-` 校验、流式 `reqwest` 下载（重定向/类型/超时/原子落盘）、OpenAlex/Unpaywall 开放获取查找（含 404 非 OA 与安全失败）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/已校验本地 PDF 路径与字节读取/`local_pdfs_state` 数据库+文件过滤、`FullTextService` 全文编排（本地/开放获取 PDF 经 `pdf4rag` 解析并校验 `fulltext-cache` Markdown/图片/meta 缓存或回退 Europe PMC JATS XML 正文），以及 `pdf4rag` 单进程全文 Markdown 解析 |
 | `src-tauri/icons/` | 桌面应用图标集（PNG/ICO/ICNS 与 Windows Store 标志，由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成） |
 | `src-tauri/crates/*/tests/` | 各 Rust crate 的 crate 级集成测试目录：按模块拆分为独立测试文件（如 `collection.rs`/`service.rs`/`download.rs`），本地 mock HTTP 等共享支持放在 `tests/support/mod.rs`，不在 `src/` 子目录内散放 `tests.rs` |
-| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
+| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、订阅 Tauri 外链点击打开系统浏览器、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组（日期/分页同步 URL） |
 | `src/pages/FavoritesPage.vue` | 收藏夹页（分页同步 URL） |
 | `src/pages/PaperPoolPage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页，同步日期与筛选 URL） |
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页（展开面板/provider 编辑同步 URL） |
-| `src/components/layout/AppTabs.vue`, `DesktopTitleBar.vue`, `ToastHost.vue` | 浏览器顶部页签（含 light/dark 切换）/Tauri 桌面侧栏（导航图标、可折叠为 64px 图标栏并本地持久化、选中项仅高亮文字）、Tauri 自绘标题栏（拖动/双击最大化、light/dark 切换、检查更新、采集进度胶囊、最小化/最大化还原/关闭）与 toast |
+| `src/components/layout/AppTabs.vue`, `DesktopTitleBar.vue`, `ToastHost.vue` | 浏览器顶部页签（含 light/dark 切换）/Tauri 桌面侧栏（导航图标、可折叠为 64px 图标栏并本地持久化、选中项仅高亮文字，切换页面时隐藏 PDF 覆盖层但保留标签）、Tauri 自绘标题栏（仅应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签切换/关闭且仅文字高亮、light/dark 切换、检查更新、采集进度胶囊、最小化/最大化还原/关闭）与 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
-| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏（隐藏原生滚动条、点击定位标记）与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL；Tauri 下经 `read_local_pdf` 获取 ArrayBuffer 并生成/回收 Blob URL 供查看器、工具栏与兼容 iframe 使用 |
+| `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器（页面切换隐藏时保持挂载与阅读状态、关闭最后一个标签才卸载）：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏（隐藏原生滚动条、点击定位标记）与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL；Tauri 下经 `read_local_pdf` 获取 ArrayBuffer 并生成/回收 Blob URL 供查看器、工具栏与兼容 iframe 使用 |
 | `src/components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选（写回 store，由页面同步 URL）与关键词聚合条 |
 | `src/stores/app.ts` | 应用初始化与定时同步 |
 | `src/stores/pool.ts` | 论文池日期/关键词/搜索/期刊/排序与分页状态（复用 `usePagedRequest`，路由同步） |
@@ -98,8 +98,8 @@
 | `src/stores/recommendation.ts` | 每日推荐快照与完成态顺序冻结 |
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/theme.ts` | 全局 light/dark 主题偏好（system/light/dark）、系统偏好监听、持久化与 PDF 主题联动 |
-| `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端与 Tauri IPC adapter（`content` 按平台取 bootstrap、`desktop` runtime/bootstrap、旧数据导入、collector 与 AI provider/features/translation typed invoke、`http`、`daily`、`feedback`、`pool`、`recommendation`（偏好保存 Tauri IPC 切换，推荐分页仍 HTTP）、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 设置/下载/收藏夹查找/本地 PDF 字节读取（Tauri raw IPC 返回 `ArrayBuffer`）与标注 CRUD，`favorites.ts` 的开放获取 PDF 查找与 `insights.ts` 的全文解读在 Tauri 下切换 IPC、`paths`/`setup` 在 Tauri 下切换路径查询/在线迁移与首次引导 IPC、`feedback`/`favorites` 在 Tauri 下切换评分/归档与收藏/笔记/收藏夹导出 IPC；`settings`） |
+| `src/stores/ui.ts` | toast、隐藏显示、当前页、PDF 覆盖可见状态（`pdfViewerVisible` 与活动 `pdfViewerId` 分离，隐藏不卸载查看器）与多标签列表（打开去重/激活/关闭切换相邻标签/隐藏覆盖层保留标签） |
+| `src/services/*.ts` | HTTP API 客户端与 Tauri IPC adapter（`content` 按平台取 bootstrap、`desktop` runtime/bootstrap、外链打开、本地 PDF 状态、旧数据导入、collector 与 AI provider/features/translation typed invoke、`http`、`daily`、`feedback`、`pool`、`recommendation`（偏好保存 Tauri IPC 切换，推荐分页仍 HTTP）、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 设置/下载/收藏夹查找/本地 PDF 字节读取（Tauri raw IPC 返回 `ArrayBuffer`）与标注 CRUD，`favorites.ts` 的开放获取 PDF 查找、收藏页本地 PDF 状态 `list_local_pdfs` 合并与 `insights.ts` 的全文解读在 Tauri 下切换 IPC、`paths`/`setup` 在 Tauri 下切换路径查询/在线迁移与首次引导 IPC、`feedback`/`favorites` 在 Tauri 下切换评分/归档与收藏/笔记/收藏夹导出 IPC；`settings`） |
 | `src/domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、卡片展开/译文、PDF 视图、首次引导与设置面板；ID/枚举/长度校验） |
 | `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`pdfAnnotations`、`icons`、`tooltip`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型（含 `PdfAnnotation`/标注请求响应） |

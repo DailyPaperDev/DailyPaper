@@ -549,6 +549,11 @@ export interface PoolPageResponse extends PageInfo {
   localPdfs: Record<string, LocalPdf>;
 }
 
+export interface LocalPdfsResponse {
+  ok: boolean;
+  localPdfs: Record<string, LocalPdf>;
+}
+
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;
   items: Paper[];

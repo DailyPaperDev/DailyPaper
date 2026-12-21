@@ -1579,7 +1579,7 @@ html[data-shell="desktop"] .desktop-titlebar {
 html[data-shell="desktop"] .desktop-titlebar-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex: none;
   min-width: 0;
   pointer-events: none;
 }
@@ -1592,32 +1592,128 @@ html[data-shell="desktop"] .desktop-titlebar-logo {
   border-radius: 4px;
 }
 
-html[data-shell="desktop"] .desktop-titlebar-app {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 720;
-  letter-spacing: -0.01em;
+html[data-shell="desktop"] .desktop-titlebar-drag {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 16px;
 }
 
-html[data-shell="desktop"] .desktop-titlebar-sep {
-  color: var(--line-strong);
-  font-size: 12px;
+/* 自绘标题栏中的桌面 PDF 多标签页（Chrome 风格） */
+html[data-shell="desktop"] .desktop-pdf-tabs {
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  flex: 0 1 auto;
+  gap: 2px;
+  width: min(38vw, 480px);
+  min-width: 0;
+  margin-left: 10px;
+  padding-top: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 
-html[data-shell="desktop"] .desktop-titlebar-page {
-  max-width: 180px;
-  overflow: hidden;
+html[data-shell="desktop"] .desktop-pdf-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 64px;
+  max-width: 140px;
+  height: 32px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 560;
+  transition: color 0.12s ease;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab:hover {
+  color: var(--ink);
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab.is-active {
+  background: transparent;
+  color: var(--ink);
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab.is-active .desktop-pdf-tab-title {
+  color: var(--accent-dark);
+  font-weight: 720;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-main:focus-visible,
+html[data-shell="desktop"] .desktop-pdf-tab-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: #d24b43;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-title {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-html[data-shell="desktop"] .desktop-titlebar-drag {
-  flex: 1 1 auto;
-  align-self: stretch;
-  min-width: 24px;
+html[data-shell="desktop"] .desktop-pdf-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab:hover .desktop-pdf-tab-close,
+html[data-shell="desktop"] .desktop-pdf-tab.is-active .desktop-pdf-tab-close,
+html[data-shell="desktop"] .desktop-pdf-tab-close:focus-visible {
+  opacity: 1;
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-close:hover,
+html[data-shell="desktop"] .desktop-pdf-tab-close:focus-visible {
+  background: transparent;
+  color: var(--ink);
+}
+
+html[data-shell="desktop"] .desktop-pdf-tab-close .icon-svg {
+  width: 12px;
+  height: 12px;
 }
 
 html[data-shell="desktop"] .desktop-titlebar-actions {
@@ -1881,7 +1977,7 @@ html[data-shell="desktop"] .onboarding-panel {
 }
 
 html[data-shell="desktop"] .pdf-overlay {
-  inset: var(--desktop-titlebar-height) 0 0 0;
+  inset: var(--desktop-titlebar-height) 0 0 var(--desktop-sidebar-width);
 }
 
 html[data-shell="desktop"] .back-to-top {
@@ -2300,6 +2396,11 @@ html.pdf-viewer-open body::-webkit-scrollbar {
   flex-direction: column;
   background: var(--bg);
   overscroll-behavior: contain;
+}
+
+.pdf-overlay.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .pdf-overlay-bar {

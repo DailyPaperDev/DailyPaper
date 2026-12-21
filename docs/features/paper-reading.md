@@ -107,6 +107,14 @@
 - 收藏/笔记变更接口（Tauri 下经 `services/favorites.ts` 切换到 `set_favorite`/`save_favorite_note` IPC，存储层校验论文存在、默认“待精读”、笔记仅限已收藏与 10000 字符上限）只返回 `paperId` 与受影响 `favoriteRecord`（或 `favorite` 布尔值），前端更新缓存并调整收藏计数；在收藏夹页取消收藏后只重载当前页。PDF 查找/下载只返回链接、检查时间与 `localPdf`，不附带完整状态。
 - PDF 查找（`POST /api/favorites/pdf`）按 DOI 查找开放获取链接，结果缓存到 `Paper.pdfUrl`/`oaUrl`/`pdfCheckedAt`；已有缓存不重复外查。
 - 收藏后展开的 `FavoriteTools.vue` 不再重复 PDF 打开/远程 PDF 文本入口：主卡片 PDF 图标负责打开本地或远程 PDF；收藏工具仅在有远程 PDF 且无本地文件时显示下载图标（`download`），在没有可用 PDF 时显示查找/重新查找图标（`search`），复制提示词为 `copy` 图标，保存笔记为 `check` 图标并保留笔记输入框与明确 `aria-label`；AI 总结关闭时复制提示词图标同样隐藏。解读提示词复制保持既有模板与行为。
+- 桌面收藏页加载当前页后，`services/favorites.ts` 在 Tauri 下额外调用 `list_local_pdfs` IPC，用 Rust SQLite `local_pdfs` 中 status=`ready` 且 PDF 文件存在非空的记录替换当前页 `localPdfs`（HTTP 兼容响应仅含旧副本）；因此下载成功后即使切换左侧页签再返回收藏夹，下载/查找按钮也不会重新出现。下载完成仍由 `PdfService` 写库并返回 `localPdf`，重开数据库/应用后状态保持；缺失的 PDF 文件不会作为本地文件暴露。
+
+## 桌面端外链与 PDF 多标签页
+
+- 仅在 Tauri 桌面模式（`document.documentElement.dataset.shell === "desktop"`）启用：
+  - `App.vue` 在捕获阶段监听左键 `click` 与中键 `auxclick`，命中 `a[href]` 且目标为 HTTP(S)、具有 `target="_blank"` 或跨源时阻止 WebView 默认跳转，经 `services/desktop.ts` 调用 `open_external_url` IPC 使用系统默认浏览器打开（DOI、远程开放获取 PDF、资源链接、资源分组面板、补充材料等 `<a>` 均覆盖；`blob:`/下载/站内相对链接不拦截）。后端 `ExternalUrl::parse` 只接受无凭据的 `http`/`https` 绝对 URL、拒绝控制字符与超长输入；`open` crate 以 detached 方式启动系统浏览器，失败显示安全 toast 文案；浏览器模式保持原链接行为。
+  - 标题栏 `DesktopTitleBar.vue` 在品牌与窗口操作按钮之间渲染 Chrome 风格 PDF 标签栏：`ui.pdfTabIds` 记录已打开 PDF，`ui.openPdfViewer` 新增/复用标签并激活，点击标签切换 `ui.pdfViewerId`（标题优先 `shortTitle`，完整标题作 tooltip），标签关闭按钮调用 `ui.closePdfTab` 移除当前/非当前标签；关闭当前标签时优先切换到相邻标签，最后一个关闭后关闭覆盖层。多标签打开时标签宽度随数量自适应收缩（最小 64px，超出可横向滚动），选中/悬停标签只做文字高亮与字重变化，无背景色块或顶部色条；标题栏本身只保留应用图标，不显示 DailyPaper 或当前页面名称。
+  - PDF 覆盖层在桌面下从标题栏下方、侧栏右侧开始，保留侧栏可操作；点击左侧侧栏会隐藏覆盖层但保留已打开 PDF 标签与已挂载的 `PdfViewer` 实例（用 `visibility: hidden`/`pointer-events: none` 隐藏而非卸载），返回页面后可继续打开其他 PDF 形成多标签。阅读器左上返回按钮与 `Escape` 仅隐藏覆盖层（标签仍保留在标题栏，点击标签可重新打开），标签 X 才关闭标签；重新显示同一 PDF 标签时保留之前的页码、缩放、侧栏/标注选中与阅读位置，不重建 PDF 引擎/不重新读取 PDF，隐藏时清理 URL `pdf*` 参数，重新显示时写回 `pdf=<paperId>` 并由查看器恢复当前视图参数；切换标签加载对应本地 PDF/标注并同步 URL `pdf=<paperId>`。关闭最后一个标签才卸载查看器并回收 Blob URL。浏览器模式不渲染多标签栏。
 
 ## 论文池与列表展示
 

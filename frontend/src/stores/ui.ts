@@ -30,6 +30,8 @@ export const useUiStore = defineStore("ui", () => {
   const showHidden = ref(false);
   const currentPage = ref("recommend");
   const pdfViewerId = ref<string | null>(null);
+  const pdfViewerVisible = ref(false);
+  const pdfTabIds = ref<string[]>([]);
   const pageSize = ref<number>(loadPageSize());
   let toastTimer: number | undefined;
 
@@ -44,11 +46,37 @@ export const useUiStore = defineStore("ui", () => {
   }
 
   function openPdfViewer(paperId: string): void {
+    if (!pdfTabIds.value.includes(paperId)) {
+      pdfTabIds.value = [...pdfTabIds.value, paperId];
+    }
     pdfViewerId.value = paperId;
+    pdfViewerVisible.value = true;
+  }
+
+  function activatePdfTab(paperId: string): void {
+    if (!pdfTabIds.value.includes(paperId)) return;
+    pdfViewerId.value = paperId;
+    pdfViewerVisible.value = true;
+  }
+
+  function closePdfTab(paperId: string): void {
+    const index = pdfTabIds.value.indexOf(paperId);
+    if (index < 0) return;
+    const remaining = pdfTabIds.value.filter((id) => id !== paperId);
+    pdfTabIds.value = remaining;
+    if (pdfViewerId.value === paperId) {
+      if (remaining.length) {
+        pdfViewerId.value = remaining[Math.min(index, remaining.length - 1)];
+      } else {
+        pdfViewerId.value = null;
+        pdfViewerVisible.value = false;
+      }
+    }
   }
 
   function closePdfViewer(): void {
-    pdfViewerId.value = null;
+    // 隐藏覆盖层但保留活动 PDF 与查看器实例，切换页面返回后不重新加载。
+    pdfViewerVisible.value = false;
   }
 
   function setPageSize(value: number): void {
@@ -62,9 +90,13 @@ export const useUiStore = defineStore("ui", () => {
     showHidden,
     currentPage,
     pdfViewerId,
+    pdfViewerVisible,
+    pdfTabIds,
     pageSize,
     showToast,
     openPdfViewer,
+    activatePdfTab,
+    closePdfTab,
     closePdfViewer,
     setPageSize,
   };

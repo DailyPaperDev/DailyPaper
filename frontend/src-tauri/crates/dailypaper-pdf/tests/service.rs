@@ -336,3 +336,42 @@ async fn reads_only_valid_existing_local_pdf_bytes() {
         Err(PdfServiceError::NotFound(message)) if message == "本地还没有这篇论文的 PDF"
     ));
 }
+
+#[tokio::test]
+async fn ready_local_pdf_state_persists_in_database_across_reopen() {
+    let (temp, storage, pdf_dir) = setup().await;
+    let server = MockServer::start(vec![MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let url = format!("{}/paper.pdf", server.base_url);
+    let service = PdfService::new_with_policy(storage.clone(), &pdf_dir, false);
+    service
+        .ensure_download("paper-1", &url, false)
+        .await
+        .unwrap();
+    drop(service);
+    drop(storage);
+
+    let reopened = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let service = PdfService::new_with_policy(reopened.clone(), &pdf_dir, false);
+    let state = service.local_pdfs_state().await.unwrap();
+    let ready = state
+        .get("paper-1")
+        .expect("ready PDF should survive reopen");
+    assert_eq!(ready.status, "ready");
+    assert_eq!(ready.file_name, safe_file_name("paper-1"));
+    assert_eq!(ready.size_bytes, PDF_BODY.len() as i64);
+    assert_eq!(
+        reopened
+            .local_pdf_record("paper-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        "ready"
+    );
+
+    std::fs::remove_file(pdf_dir.join(safe_file_name("paper-1"))).unwrap();
+    assert!(
+        service.local_pdfs_state().await.unwrap().is_empty(),
+        "missing PDF files must not be exposed as downloadable local PDFs"
+    );
+}

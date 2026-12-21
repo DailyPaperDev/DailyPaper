@@ -1,6 +1,6 @@
 # 前端架构与 UI 基线
 
-前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite；桌面外壳和 Cargo workspace 位于 `frontend/src-tauri/`。Tauri 模式在 WebView 中运行 Vue，服务层是业务调用边界。每个 Rust feature crate 先提供稳定 Rust API，再由 Tauri IPC adapter 调用；IPC command 不直接实现领域逻辑。轻量 bootstrap、首次引导（状态/空库数据目录切换/完成）、路径查询与在线迁移、评分/档案与收藏/笔记变更、采集服务（状态/触发/调度/期刊选择）、AI 设置/provider/翻译/全文解读/推荐偏好保存与 PDF 设置/下载/收藏夹查找/本地 PDF 字节/标注服务在 Tauri 通过 `desktop.ts` IPC 获取、浏览器模式继续使用 `/api/*` 兼容 API；其余尚未移植的业务 services 继续调用现有 `/api` 兼容 API，组件与 store 不直接调用 Tauri command。`PdfViewer.vue` 在 Tauri 下经 `services/pdf.ts` 的 `readLocalPdfBytes` 调用 `read_local_pdf` 取得 `ArrayBuffer`，生成受控 Blob URL 供 EmbedPDF 主路径、工具栏链接与兼容 iframe 使用并在切换/卸载时回收。
+前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite；桌面外壳和 Cargo workspace 位于 `frontend/src-tauri/`。Tauri 模式在 WebView 中运行 Vue，服务层是业务调用边界。每个 Rust feature crate 先提供稳定 Rust API，再由 Tauri IPC adapter 调用；IPC command 不直接实现领域逻辑。轻量 bootstrap、首次引导（状态/空库数据目录切换/完成）、路径查询与在线迁移、评分/档案与收藏/笔记变更、采集服务（状态/触发/调度/期刊选择）、AI 设置/provider/翻译/全文解读/推荐偏好保存、PDF 设置/下载/收藏夹查找/本地 PDF 状态与字节/标注服务、以及系统浏览器打开外链在 Tauri 通过 `desktop.ts` IPC 获取、浏览器模式继续使用 `/api/*` 兼容 API；其余尚未移植的业务 services 继续调用现有 `/api` 兼容 API，组件与 store 不直接调用 Tauri command。`PdfViewer.vue` 在 Tauri 下经 `services/pdf.ts` 的 `readLocalPdfBytes` 调用 `read_local_pdf` 取得 `ArrayBuffer`，生成受控 Blob URL 供 EmbedPDF 主路径、工具栏链接与兼容 iframe 使用并在切换/卸载时回收。
 
 ## 目录分层
 
@@ -9,7 +9,7 @@
 | `src/pages/` | 路由页面：页面级组合、页面专属标题/空状态/统计/表单、路由生命周期；`OnboardingPage.vue` 是应用级引导页 |
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
-| `src/services/` | `fetch` 与后端 API 操作函数及桌面 IPC adapter（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`desktop.ts` 封装 typed runtime-info/bootstrap/旧数据检查与导入 commands、`legacy-import-progress` 事件、评分/档案与收藏/笔记变更、采集状态/调度/触发/期刊、AI 设置/provider/翻译/全文解读/推荐偏好保存以及 PDF 设置/下载/收藏夹查找/本地 PDF 原始字节/标注 CRUD typed invoke；`feedback.ts`/`favorites.ts`/`collector.ts`/`pdf.ts`/`translation.ts`/`insights.ts`/`recommendation.ts`（仅偏好保存）/`aiproviders.ts`/`settings.ts` 按平台在 Tauri IPC 与 HTTP 间切换；`content.ts` 按运行环境选择 Tauri bootstrap 或 HTTP；`setup.ts`/`paths.ts` 在 Tauri 下切换首次引导与路径/迁移 IPC；`pdf.ts` 提供 `readLocalPdfBytes` 与 PDF 标注列表/创建/更新/删除） |
+| `src/services/` | `fetch` 与后端 API 操作函数及桌面 IPC adapter（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`desktop.ts` 封装 typed runtime-info/bootstrap/旧数据检查与导入 commands、`open_external_url` 外链打开与 `list_local_pdfs` 本地 PDF 状态读取、`legacy-import-progress` 事件、评分/档案与收藏/笔记变更、采集状态/调度/触发/期刊、AI 设置/provider/翻译/全文解读/推荐偏好保存以及 PDF 设置/下载/收藏夹查找/本地 PDF 原始字节/标注 CRUD typed invoke；`feedback.ts`/`favorites.ts`/`collector.ts`/`pdf.ts`/`translation.ts`/`insights.ts`/`recommendation.ts`（仅偏好保存）/`aiproviders.ts`/`settings.ts` 按平台在 Tauri IPC 与 HTTP 间切换（`favorites.ts` 的收藏页在 Tauri 下用 `list_local_pdfs` 覆盖合并当前页本地 PDF 状态）；`content.ts` 按运行环境选择 Tauri bootstrap 或 HTTP；`setup.ts`/`paths.ts` 在 Tauri 下切换首次引导与路径/迁移 IPC；`pdf.ts` 提供 `readLocalPdfBytes` 与 PDF 标注列表/创建/更新/删除） |
 | `src/domain/` | 类型化纯逻辑与 DOM 辅助：URL 状态纯解析/校验（`urlState.ts`：安全 ID/日期/枚举/页码/缩放/长度与 token 上限）、推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序、跨页 `pages` 归一化/页码标签、按页取 quads 与 `withAlpha` 半透明色）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
@@ -77,7 +77,7 @@
 
 ## 路由与页签
 
-浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面模式使用无原生边框窗口（`tauri.conf.json` `decorations: false`）与 `DesktopTitleBar.vue` 自绘 40px 标题栏：品牌/当前页面（引导中显示“首次设置”）、可拖拽区域（`data-tauri-drag-region`，双击最大化/还原）、light/dark 切换（`#theme-toggle`）、检查更新（`#desktop-check-updates`）、采集运行时的进度胶囊（`#desktop-collector-progress`，点击跳转设置）以及最小化/最大化还原/关闭窗口按钮（`#desktop-window-*`，关闭时采集运行中需确认）；标题栏在引导页、加载与致命错误页及 PDF 覆盖层上方保持可用，PDF 覆盖层从标题栏下方开始。桌面导航在标题栏下方的固定侧边栏显示（带 lucide 图标，可经底部 `#sidebar-collapse-toggle` 折叠为 64px 图标栏并持久化 `dailypaper.desktopSidebarCollapsed`，`html[data-sidebar]` 驱动布局；选中项仅文字加粗着色、无背景，折叠时图标居中并带 tooltip/aria-label）；主题切换按钮在 Tauri 下位于自绘标题栏 `#theme-toggle`，浏览器模式保留在顶部页签；主内容区使用更宽桌面画布；应用图标（PNG/ICO/ICNS 与 Windows Store 标志）由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成到 `frontend/src-tauri/icons/`。浏览器模式不渲染自绘标题栏，继续使用原顶部页签与 940px 画布。迁移完成前，除 runtime-info/bootstrap 外的筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
+浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面模式使用无原生边框窗口（`tauri.conf.json` `decorations: false`）与 `DesktopTitleBar.vue` 自绘 40px 标题栏：仅显示应用图标（不显示 DailyPaper 文字、当前页面名称或点击侧栏后的页面标题）、可拖拽区域（`data-tauri-drag-region`，双击最大化/还原）、Chrome 风格 PDF 多标签栏（`ui.pdfTabIds` 维护打开的本地 PDF，点击切换/关闭，复用 `ui.pdfViewerId` 与 URL `pdf` 状态，多标签自动收缩宽度，选中仅文字高亮无背景色块/顶部色条）、light/dark 切换（`#theme-toggle`）、检查更新（`#desktop-check-updates`）、采集运行时的进度胶囊（`#desktop-collector-progress`，点击跳转设置）以及最小化/最大化还原/关闭窗口按钮（`#desktop-window-*`，关闭时采集运行中需确认）；标题栏在引导页、加载与致命错误页及 PDF 覆盖层上方保持可用，PDF 覆盖层从标题栏下方及侧栏右侧开始（桌面保留侧栏可见，切换侧栏页面只隐藏覆盖层并保留已挂载查看器实例与 PDF 标签，重新点击标签不重载 PDF、保留页码/缩放/侧栏等状态）。桌面导航在标题栏下方的固定侧边栏显示（带 lucide 图标，可经底部 `#sidebar-collapse-toggle` 折叠为 64px 图标栏并持久化 `dailypaper.desktopSidebarCollapsed`，`html[data-sidebar]` 驱动布局；选中项仅文字加粗着色、无背景，折叠时图标居中并带 tooltip/aria-label）；主题切换按钮在 Tauri 下位于自绘标题栏 `#theme-toggle`，浏览器模式保留在顶部页签；桌面 `App.vue` 捕获外链 `<a>` 点击并调用 `open_external_url` IPC 打开系统默认浏览器（浏览器模式保留默认链接行为）；`ui.pdfViewerVisible` 区分覆盖层显示与活动 PDF（`ui.pdfViewerId`），隐藏时不卸载查看器，PDF URL 参数只在可见时写入；主内容区使用更宽桌面画布；应用图标（PNG/ICO/ICNS 与 Windows Store 标志）由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成到 `frontend/src-tauri/icons/`。浏览器模式不渲染自绘标题栏，继续使用原顶部页签与 940px 画布。迁移完成前，除 runtime-info/bootstrap 外的筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
 
 当前页签和路由是 UI 基线的一部分，必须保留：
 
@@ -90,7 +90,7 @@
 | `/settings` | `SettingsPage.vue` | 论文采集、AI 功能开关与 provider、本地数据设置 |
 | `/YYYY-MM-DD/` | 重定向 | 旧链接重定向到 `/daily/YYYY-MM-DD` |
 | 应用级 | `OnboardingPage.vue` | 首次引导不新增路由，由 `App.vue` 按状态渲染 |
-| 覆盖层 | `PdfViewer.vue` | 本地 PDF 查看器由 `ui.pdfViewerId` 控制，不新增路由、不改变页签 |
+| 覆盖层 | `PdfViewer.vue` | 本地 PDF 查看器由 `ui.pdfViewerId` 控制，打开的多个 PDF 由桌面标题栏 `ui.pdfTabIds` 标签切换，不新增路由、不改变页签 |
 
 ## UI 视觉基线
 

@@ -5,11 +5,13 @@ import { useRoute, useRouter } from "vue-router";
 import { iconSvg, type IconName } from "../../domain";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
+import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
 const content = useContentStore();
 const theme = useThemeStore();
+const ui = useUiStore();
 const desktopShell = isTauri();
 const favoriteCount = computed(() => content.favoriteCount);
 const SIDEBAR_STORAGE_KEY = "dailypaper.desktopSidebarCollapsed";
@@ -57,6 +59,7 @@ const tabs: Array<{ id: string; label: string; icon: IconName }> = [
 ];
 
 function go(name: string): void {
+  if (desktopShell && ui.pdfViewerId) ui.closePdfViewer();
   if (route.name !== name) void router.push({ name });
 }
 </script>
