@@ -1,23 +1,18 @@
 use dailypaper_paths::{DataDirectoryStore, PathInputs};
-use dailypaper_runtime::{RuntimeContext, RuntimeInfo, RuntimeService};
-use dailypaper_storage::{BootstrapData, Storage};
+use dailypaper_runtime::RuntimeService;
+use dailypaper_storage::Storage;
 use std::path::PathBuf;
-use tauri::{Manager, State};
-
-#[tauri::command]
-fn get_runtime_info(runtime: State<'_, RuntimeContext>) -> RuntimeInfo {
-    runtime.info().clone()
-}
-
-#[tauri::command]
-async fn get_bootstrap(storage: State<'_, Storage>) -> Result<BootstrapData, String> {
-    storage.bootstrap().await.map_err(|error| error.to_string())
-}
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_runtime_info, get_bootstrap])
+        .invoke_handler(tauri::generate_handler![
+            dailypaper_api::get_runtime_info,
+            dailypaper_api::get_bootstrap,
+            dailypaper_api::inspect_legacy_data,
+            dailypaper_api::import_legacy_data
+        ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             let log_dir = app.path().app_log_dir()?;

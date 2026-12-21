@@ -28,6 +28,12 @@
 - `GET /api/collect/status` 暴露运行状态、进度快照、来源状态、最近运行/错误和调度信息。
 - 前端全局顶部横幅、首次引导页、推荐页空状态与设置页显示阶段、百分比、来源进度条和失败来源；单来源失败只显示对应错误。
 
+## Rust 采集 crate（迁移中）
+
+- `frontend/src-tauri/crates/dailypaper-collector/` 负责 Rust 版公开来源采集：`models` 定义 `CollectedPaper`/`PaperLink`/`TagRule`/`ProviderReport`，`text`/`normalize` 提供空白归一、HTML/JATS 标记清洗与实体解码、DOI/标题归一化、去重键、稳定 `pool-*` ID、日期解析、摘要最小长度和标签规则匹配，并与 Python 规范化行为保持一致（离线单测覆盖）。
+- 每篇论文的来源元信息通过 `CollectedPaper::to_source_record(fetched_at)` 映射为 `PaperSourceRecord`，由 `dailypaper-storage` 的 `paper_sources` 表持久化（组合主键 `paper_id + source + source_id`，保存来源 URL、发表日期、期刊、ISSN、作者 JSON、关键词 JSON、扩展 JSON 与抓取时间）；支持同一论文多条来源记录，便于来源去重与溯源。
+- 后续在同一 crate 内以独立模块/文件补充异步 `reqwest` 的 Europe PMC/PubMed providers、重试、进度与调度；网络 I/O 不进入 CPU Rayon 线程池。
+
 ## 调度
 
 - `config/collector.json` 提供公开采集默认值（关键词、期刊、窗口、限制、调度等）；首次 `serve` 复制到 `<data-dir>/config/collector.json`，用户本地修改不回写仓库。

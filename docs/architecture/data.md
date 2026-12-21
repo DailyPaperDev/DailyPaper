@@ -10,7 +10,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。当前 Python
 - `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
 - `PdfAnnotation` 由 `Base.metadata.create_all` 在新旧数据库自动建表，不改既有表结构；表无回填需求。标注只存应用数据库，不改写 `pdfs/` 原文件；删除论文时由 SQLite 外键级联清理标注。数据库备份/恢复与显式迁移会随 SQLite 文件一起带走标注数据；`pdf_annotations` 不保存任何文件路径或 API Key。
 - 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
-- Rust `Storage::open` 先对已有 SQLite 文件运行 `PRAGMA integrity_check`，再应用只创建缺失表的增量 migration；不删除/重建表或移动既有数据。Tauri 启动时打开所解析的数据库，首次启动创建默认 schema，已有库只做增量补表。DB 文件 POSIX 权限收紧到 `0600`，Tauri app-data/log 目录权限为 `0700`。`dailypaper-paths` crate 已提供路径解析 API，兼容 `DAILYPAPER_DATA_DIR`、`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG`、旧 `paths.json` 与默认路径优先级，并在 app-data 中原子保存 `data-location.json`。`dailypaper-storage` 负责旧数据目录的显式导入：`inspect_legacy_data` 只读汇总数据库表计数、PDF 数量/字节与本地配置文件；`import_legacy_data` / `import_legacy_data_with_progress` 先校验源/目标不重叠、目标为空或不存在，在 `<target>.importing` 暂存目录中通过 `VACUUM INTO` 生成 WAL 一致的数据库快照（源目录无旁路副作用）、运行完整性与增量 schema 检查、保留既有表计数并记录新增表，再流式复制并校验 `%PDF-` 文件与 `config/collector.json`、`collector-journals.json`、`collector-state.json`（跳过可重建的 `fulltext-cache/` 与 `logs/`），生成目标 `paths.json` 后原子安装；失败清理暂存并保持目标原状，源目录不改动。
+- Rust `Storage::open` 先对已有 SQLite 文件运行 `PRAGMA integrity_check`，再应用只创建缺失表的增量 migration；不删除/重建表或移动既有数据。Tauri 启动时打开所解析的数据库，首次启动创建默认 schema，已有库只做增量补表。DB 文件 POSIX 权限收紧到 `0600`，Tauri app-data/log 目录权限为 `0700`。`dailypaper-paths` crate 已提供路径解析 API，兼容 `DAILYPAPER_DATA_DIR`、`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG`、旧 `paths.json` 与默认路径优先级，并在 app-data 中原子保存 `data-location.json`。`dailypaper-storage` 同时以 0002 增量 migration 新增 `paper_sources` 表（`CREATE TABLE IF NOT EXISTS`，旧库与既有数据不改动），承接 collector 的每篇论文来源元信息。`dailypaper-storage` 负责旧数据目录的显式导入：`inspect_legacy_data` 只读汇总数据库表计数、PDF 数量/字节与本地配置文件；`import_legacy_data` / `import_legacy_data_with_progress` 先校验源/目标不重叠、目标为空或不存在，在 `<target>.importing` 暂存目录中通过 `VACUUM INTO` 生成 WAL 一致的数据库快照（源目录无旁路副作用）、运行完整性与增量 schema 检查、保留既有表计数并记录新增表，再流式复制并校验 `%PDF-` 文件与 `config/collector.json`、`collector-journals.json`、`collector-state.json`（跳过可重建的 `fulltext-cache/` 与 `logs/`），生成目标 `paths.json` 后原子安装；失败清理暂存并保持目标原状，源目录不改动。
 
 ## ORM 模型
 
@@ -32,6 +32,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。当前 Python
 | `AppSetting` | 兼容设置、PDF 自动下载与 `ai_features` JSON（AI 功能开关）等选项 |
 | `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
 | `PdfAnnotation` | PDF 标注与备注（独立于原 PDF）：`paper_id` 外键级联删除、0 基 `page_index`（跨页标注存首页索引）、`kind`（`highlight`/`underline`/`strikeout`）、`#rrggbb` `color`、page-space 选区 `quads_json`（单页旧格式为 quad 数组 `[[...]]`，每个 quad 8 个角点坐标；跨页格式为版本化 JSON `{"version":2,"pages":[{"pageIndex":0,"quads":[[...]]},...]}`，读取时兼容两种格式并过滤非法页）、`quote`、`prefix`/`suffix`、`note` 与创建/更新时间；`paper_id` 索引 |
+| `paper_sources`（Rust storage migration 0002） | 每篇论文在各公开来源的来源元信息：组合主键 `(paper_id, source, source_id)`，`paper_id` 外键级联删除，`source_url`、`published`、`journal`、`issn`、`authors_json`、`keywords_json`、`extra_json` 与 `fetched_at`；索引 `(source, source_id)` 用于来源去重/反查；`Storage` 提供 `upsert_paper_source`、`paper_sources` 与 `find_paper_by_source` API，数据仅存 SQLite |
 
 ## 运行时数据目录
 

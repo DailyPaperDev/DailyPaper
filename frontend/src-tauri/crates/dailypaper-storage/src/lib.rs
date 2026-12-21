@@ -13,11 +13,13 @@ use sqlx::{
 };
 
 mod legacy_import;
+mod paper_sources;
 
 pub use legacy_import::{
     ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
     LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
 };
+pub use paper_sources::PaperSourceRecord;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -35,6 +37,8 @@ pub enum StorageError {
     Filesystem(#[from] std::io::Error),
     #[error("database contains invalid structured data")]
     InvalidStoredData(#[from] serde_json::Error),
+    #[error("record contains invalid fields")]
+    InvalidRecord,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

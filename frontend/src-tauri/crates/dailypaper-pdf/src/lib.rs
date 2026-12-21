@@ -1,0 +1,54 @@
+//! Local PDF capability: safe open-access URL policy, local file naming/path
+//! validation and PDF header checks. Network download and full-text parsing
+//! (`reqwest`/`pdf4rag`) are added as separate modules.
+
+mod local;
+mod url_policy;
+
+pub use local::{
+    AUTO_DOWNLOAD_SETTING, DEFAULT_AUTO_DOWNLOAD, is_safe_file_name, resolve_pdf_path,
+    safe_file_name, validate_pdf_header,
+};
+pub use url_policy::{MAX_REDIRECTS, MAX_URL_LENGTH, is_safe_url};
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PdfErrorCategory {
+    Url,
+    Redirect,
+    ContentType,
+    Content,
+    Timeout,
+    Io,
+    Path,
+    NotFound,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfError {
+    pub message: String,
+    pub category: PdfErrorCategory,
+}
+
+impl PdfError {
+    pub fn new(message: impl Into<String>, category: PdfErrorCategory) -> Self {
+        Self {
+            message: message.into(),
+            category,
+        }
+    }
+}
+
+impl fmt::Display for PdfError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PdfError {}

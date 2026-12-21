@@ -2,7 +2,16 @@
 
 当前业务后端位于 `src/dailypaper/`，使用 Python 3.12、FastAPI、SQLAlchemy 2 和 SQLite，仅提供 `/api/*` API。`frontend/src-tauri/` 是 Tauri 2/Rust 桌面后端基础；迁移按功能分批完成前，Python API 仍是未迁移功能的兼容服务，不得提前移除。
 
-Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 collector/network，`rig` 属于 AI，`pdf4rag` 属于 PDF/fulltext，`rayon` 属于 CPU 密集型处理，`tracing` 属于 runtime/application。每个 feature crate 先稳定并测试自己的 Rust API，再由 application crate 编排，最后以薄 Tauri command/event 暴露给 Vue。网络 I/O 不放入 Rayon 阻塞线程池；PDF parser 的 worker 数要与 Rayon 并行度协调，避免线程过量。当前 workspace 已落地 `dailypaper-core`、`dailypaper-runtime`、`dailypaper-storage` 与 `dailypaper-paths`；`dailypaper-storage` 负责全部本地数据管理：使用 SQLx/SQLite 校验已有库完整性、只增量创建缺失 schema，提供健康摘要、轻量 bootstrap API 与显式旧数据目录导入（数据库快照、PDF 与本地配置暂存校验、失败回滚、不覆盖非空目标且不改动源目录）；Tauri 启动时打开解析出的数据库并经 `get_bootstrap` IPC 提供与现有前端一致的数据形状。paths crate 在 OS app-data 原子保存私有 `data-location.json`，首次启动记录解析出的默认目录，后续启动优先读取该位置，并允许显式环境变量覆盖。业务 API 仍按功能迁移，避免把业务库堆在 Tauri shell。
+Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 collector/network，`rig` 属于 AI，`pdf4rag` 属于 PDF/fulltext，`rayon` 属于 CPU 密集型处理，`tracing` 属于 runtime/application。每个 feature crate 先稳定并测试自己的 Rust API，再由 application crate 编排，最后以薄 Tauri command/event 暴露给 Vue。网络 I/O 不放入 Rayon 阻塞线程池；PDF parser 的 worker 数要与 Rayon 并行度协调，避免线程过量。当前 workspace 已落地 `dailypaper-core`、`dailypaper-runtime`、`dailypaper-storage`、`dailypaper-paths`、`dailypaper-api`、`dailypaper-ai`、`dailypaper-pdf` 与 `dailypaper-collector`。
+
+- `dailypaper-storage` 负责全部本地数据管理：使用 SQLx/SQLite 校验已有库完整性、保持旧表只增量创建缺失 schema（含 0002 `paper_sources` 每篇论文来源元信息表及 upsert/list/find API），提供健康摘要、轻量 bootstrap API 与显式旧数据目录导入（数据库快照、PDF 与本地配置暂存校验、失败回滚、不覆盖非空目标且不改动源目录）。
+- `dailypaper-paths` 在 OS app-data 原子保存私有 `data-location.json`，首次启动记录解析出的默认目录，后续启动优先读取该位置，并允许显式环境变量覆盖。
+- `dailypaper-api` 是前端 IPC 薄适配层：Tauri 启动时打开解析出的数据库并经 `get_bootstrap` 提供与现有前端一致的数据形状，另有 `get_runtime_info`、`inspect_legacy_data`、`import_legacy_data`（进度通过 `legacy-import-progress` 事件发送）。
+- `dailypaper-ai` 负责 AI 能力：已提供 provider 类型/URL/字段校验、Key 掩码、安全错误分类与推荐偏好 JSON 解析，后续用 `rig` 实现 provider 调用与摘要翻译/解读/推荐偏好扩展。
+- `dailypaper-pdf` 负责 PDF 能力：已提供开放获取 URL 安全策略、稳定文件名/路径校验与 `%PDF-` 头校验，后续用 `reqwest` 下载并用 `pdf4rag` 解析全文。
+- `dailypaper-collector` 负责公开来源采集：已提供采集模型、DOI/标题/日期/摘要/标签规范化去重及 `CollectedPaper -> PaperSourceRecord` 映射（保留每篇论文来源元信息），后续用 `reqwest` 迁移 Europe PMC/PubMed、重试与调度。
+
+desktop shell 只装配状态并注册 `dailypaper-api` 命令；业务 API 仍按功能迁移，避免把业务库堆在 Tauri shell。
 
 ## 共同约束
 

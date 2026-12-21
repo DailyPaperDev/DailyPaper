@@ -526,6 +526,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "dailypaper-ai"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "dailypaper-api"
+version = "0.4.0"
+dependencies = [
+ "dailypaper-runtime",
+ "dailypaper-storage",
+ "tauri",
+]
+
+[[package]]
+name = "dailypaper-collector"
+version = "0.4.0"
+dependencies = [
+ "dailypaper-storage",
+ "serde",
+ "serde_json",
+ "sha1",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "dailypaper-core"
 version = "0.4.0"
 dependencies = [
@@ -540,6 +569,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dailypaper-pdf"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "sha1",
+ "url",
 ]
 
 [[package]]
@@ -572,6 +610,7 @@ dependencies = [
 name = "dailypaper-tauri"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-api",
  "dailypaper-paths",
  "dailypaper-runtime",
  "dailypaper-storage",
