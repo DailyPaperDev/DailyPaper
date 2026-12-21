@@ -846,6 +846,7 @@ onBeforeUnmount(() => {
     role="dialog"
     aria-modal="true"
     :aria-hidden="ui.pdfViewerVisible ? undefined : 'true'"
+    :inert="ui.pdfViewerVisible ? undefined : true"
     :aria-label="`PDF 查看器：${title}`"
     :style="overlayStyle"
   >

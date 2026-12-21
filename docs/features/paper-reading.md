@@ -113,8 +113,8 @@
 
 - 仅在 Tauri 桌面模式（`document.documentElement.dataset.shell === "desktop"`）启用：
   - `App.vue` 在捕获阶段监听左键 `click` 与中键 `auxclick`，命中 `a[href]` 且目标为 HTTP(S)、具有 `target="_blank"` 或跨源时阻止 WebView 默认跳转，经 `services/desktop.ts` 调用 `open_external_url` IPC 使用系统默认浏览器打开（DOI、远程开放获取 PDF、资源链接、资源分组面板、补充材料等 `<a>` 均覆盖；`blob:`/下载/站内相对链接不拦截）。后端 `ExternalUrl::parse` 只接受无凭据的 `http`/`https` 绝对 URL、拒绝控制字符与超长输入；`open` crate 以 detached 方式启动系统浏览器，失败显示安全 toast 文案；浏览器模式保持原链接行为。
-  - 标题栏 `DesktopTitleBar.vue` 在品牌与窗口操作按钮之间渲染 Chrome 风格 PDF 标签栏：`ui.pdfTabIds` 记录已打开 PDF，`ui.openPdfViewer` 新增/复用标签并激活，点击标签切换 `ui.pdfViewerId`（标题优先 `shortTitle`，完整标题作 tooltip），标签关闭按钮调用 `ui.closePdfTab` 移除当前/非当前标签；关闭当前标签时优先切换到相邻标签，最后一个关闭后关闭覆盖层。多标签打开时标签宽度随数量自适应收缩（最小 64px，超出可横向滚动），选中/悬停标签只做文字高亮与字重变化，无背景色块或顶部色条；标题栏本身只保留应用图标，不显示 DailyPaper 或当前页面名称。
-  - PDF 覆盖层在桌面下从标题栏下方、侧栏右侧开始，保留侧栏可操作；点击左侧侧栏会隐藏覆盖层但保留已打开 PDF 标签与已挂载的 `PdfViewer` 实例（用 `visibility: hidden`/`pointer-events: none` 隐藏而非卸载），返回页面后可继续打开其他 PDF 形成多标签。阅读器左上返回按钮与 `Escape` 仅隐藏覆盖层（标签仍保留在标题栏，点击标签可重新打开），标签 X 才关闭标签；重新显示同一 PDF 标签时保留之前的页码、缩放、侧栏/标注选中与阅读位置，不重建 PDF 引擎/不重新读取 PDF，隐藏时清理 URL `pdf*` 参数，重新显示时写回 `pdf=<paperId>` 并由查看器恢复当前视图参数；切换标签加载对应本地 PDF/标注并同步 URL `pdf=<paperId>`。关闭最后一个标签才卸载查看器并回收 Blob URL。浏览器模式不渲染多标签栏。
+  - 标题栏 `DesktopTitleBar.vue` 在品牌与窗口操作按钮之间渲染 Chrome 风格 PDF 标签栏：`ui.pdfTabIds` 记录已打开 PDF，`ui.openPdfViewer` 新增/复用标签并激活，点击标签切换 `ui.pdfViewerId`（标题优先 `shortTitle`，完整标题作 tooltip），标签关闭按钮调用 `ui.closePdfTab` 移除当前/非当前标签；关闭当前标签时优先切换到相邻标签，最后一个关闭后关闭覆盖层。多标签打开时标签宽度随数量自适应收缩（最小 64px，超出可横向滚动），静态选中标签仅文字高亮与字重变化、无背景色块或顶部色条，鼠标悬停/键盘聚焦标签时显示 `--surface-hover` 背景反馈；标题栏本身只保留应用图标，不显示 DailyPaper 或当前页面名称。
+  - PDF 覆盖层在桌面下从标题栏下方、侧栏右侧开始，保留侧栏可操作；点击左侧侧栏会隐藏覆盖层但保留已打开 PDF 标签与已挂载的 `PdfViewer` 实例（用 `opacity: 0`/`visibility: hidden`/`z-index: -1`/禁用指针与 `inert` 隐藏而非卸载，避免子层 visibility 覆盖导致 PDF 残留覆盖页面），返回页面后可继续打开其他 PDF 形成多标签。阅读器左上返回按钮与 `Escape` 仅隐藏覆盖层（标签仍保留在标题栏，点击标签可重新打开），标签 X 才关闭标签；重新显示同一 PDF 标签时保留之前的页码、缩放、侧栏/标注选中与阅读位置，不重建 PDF 引擎/不重新读取 PDF，隐藏时清理 URL `pdf*` 参数，重新显示时写回 `pdf=<paperId>` 并由查看器恢复当前视图参数；切换标签加载对应本地 PDF/标注并同步 URL `pdf=<paperId>`。关闭最后一个标签才卸载查看器并回收 Blob URL。浏览器模式不渲染多标签栏。
 
 ## 论文池与列表展示
 

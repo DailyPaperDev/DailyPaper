@@ -1632,7 +1632,9 @@ html[data-shell="desktop"] .desktop-pdf-tab {
   transition: color 0.12s ease;
 }
 
-html[data-shell="desktop"] .desktop-pdf-tab:hover {
+html[data-shell="desktop"] .desktop-pdf-tab:hover,
+html[data-shell="desktop"] .desktop-pdf-tab:focus-within {
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
@@ -2399,8 +2401,14 @@ html.pdf-viewer-open body::-webkit-scrollbar {
 }
 
 .pdf-overlay.is-hidden {
+  z-index: -1;
   visibility: hidden;
+  opacity: 0;
   pointer-events: none;
+}
+
+.pdf-overlay.is-hidden * {
+  pointer-events: none !important;
 }
 
 .pdf-overlay-bar {
