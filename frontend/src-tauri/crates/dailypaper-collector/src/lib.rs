@@ -7,6 +7,7 @@
 mod config;
 mod config_store;
 mod http;
+mod journal_selection;
 mod models;
 mod normalize;
 mod progress;
@@ -26,6 +27,9 @@ pub use config_store::{
     save_schedule_config,
 };
 pub use http::{CollectorHttpError, HttpFetcher, HttpOptions};
+pub use journal_selection::{
+    CollectorJournalGroups, CollectorJournals, JournalSelectionError, get_journals, save_journals,
+};
 pub use models::{CollectedPaper, PaperLink, ProviderReport, TagRule};
 pub use normalize::{
     auto_tags, dedup_keys, make_paper_id, normalize_doi, normalize_title, parse_date,
@@ -37,15 +41,16 @@ pub use providers::{
     extra_object, parse_pubmed_date_parts, resolve_journal,
 };
 pub use scheduler::{
-    CollectorManager, CollectorScheduleStatus, CollectorStatus, SchedulerError, TriggerResult,
-    is_due, latest_due_slot, next_run_at, schedule_state,
+    CollectorManager, CollectorScheduleResponse, CollectorScheduleStatus, CollectorStatus,
+    SchedulerError, TriggerResult, is_due, latest_due_slot, next_run_at, schedule_state,
 };
 pub use service::{
     CollectError, CollectOptions, CollectionWindow, RunReport, collect, collect_with_progress,
     deduplicate, resolve_window, resolve_window_at,
 };
 pub use state::{
-    CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, load_journal_selection, load_state,
-    merge_seen_keys, save_journal_selection, save_state, write_staging,
+    CollectorHistory, CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, history,
+    load_journal_selection, load_state, merge_seen_keys, save_journal_selection, save_state,
+    write_staging,
 };
 pub use text::{clean_text, html_to_text};

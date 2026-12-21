@@ -38,6 +38,7 @@
 - `config_store.rs`/`state.rs` 通过 `dailypaper-storage` 的私有文件 API 读取 bundled 默认配置或用户 `config/collector.json`，`ensure_user_config` 首次复制默认值，`save_schedule_config` 只更新 `schedule.times/hour/enabled` 并保留其他配置与未知字段；状态文件 `collector-state.json`（`version`/`lastRunAt`/`runs`/`seenKeys`/`lastError`，最多保留 20 条运行摘要与 20000 个已见键）、期刊选择 `collector-journals.json` 与暂存 `collector/latest.json`（包含报告摘要与候选列表）均通过 storage 原子写入；损坏状态/期刊选择文件按缺失/`None` 回退。
 - `collect()` 现同时写入暂存文件、合并 state 中的 `seenKeys` 去重、在 apply 后把新候选去重键并入 state，并记录 `lastRunAt`/`runs`/清空 `lastError`；`collect_with_progress` 额外发送来源开始/完成、去重/写入阶段与完成/失败进度。`progress.rs` 提供线程安全 `CollectionProgress`/`ProgressSnapshot`/`SourceProgress`（总体阶段、百分比、来源状态、原始命中、候选与错误）。
 - `scheduler.rs` 按北京时间（UTC+8）计算多时间点最近到期槽位、下一次运行时间（`+08:00` ISO）与 `lastRunAt`/已触发槽位去重；`CollectorManager` 提供 `status`、`update_schedule`、带单任务锁的异步 `trigger`（已运行时返回安全冲突结果）、`tick` 定时检查（每槽位每天只触发一次）与 `spawn_scheduler` 30 秒轮询任务，并暴露最近报告、错误与进度；网络 I/O 不进入 CPU Rayon 线程池。
+- `journal_selection.rs` 在配置的全部期刊与已保存选择间过滤未知项，保存时去除空白/重复并校验未知期刊与 200 个上限；`collector-state` 历史与状态通过 `history`/Manager 方法可读。Rust 采集 IPC 已暴露给 Tauri：`get_collector_status`、`get_collector_schedule`、`update_collector_schedule`、`trigger_collect`（校验来源并映射运行冲突错误）、`get_collector_journals`、`save_collector_journals`、`get_collector_history`，前端 `services/collector.ts` 在 Tauri 下改走 typed IPC、浏览器兼容模式继续走 `/api/collect/*`。
 
 ## 调度
 

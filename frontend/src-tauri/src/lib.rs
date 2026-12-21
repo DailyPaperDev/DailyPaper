@@ -1,3 +1,8 @@
+use std::sync::Arc;
+
+use dailypaper_collector::{
+    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
+};
 use dailypaper_paths::{DataDirectoryStore, PathInputs};
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
@@ -11,7 +16,14 @@ pub fn run() {
             dailypaper_api::get_runtime_info,
             dailypaper_api::get_bootstrap,
             dailypaper_api::inspect_legacy_data,
-            dailypaper_api::import_legacy_data
+            dailypaper_api::import_legacy_data,
+            dailypaper_api::get_collector_status,
+            dailypaper_api::get_collector_schedule,
+            dailypaper_api::update_collector_schedule,
+            dailypaper_api::trigger_collect,
+            dailypaper_api::get_collector_journals,
+            dailypaper_api::save_collector_journals,
+            dailypaper_api::get_collector_history
         ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
@@ -39,8 +51,22 @@ pub fn run() {
                 data_dir,
             ))
             .map_err(std::io::Error::other)?;
+            let collector_config = tauri::async_runtime::block_on(load_config(&storage))
+                .unwrap_or_else(|_| {
+                    CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
+                        .expect("bundled collector configuration should be valid")
+                });
+            let collector_manager = Arc::new(CollectorManager::new(
+                Arc::new(storage.clone()),
+                collector_config,
+            ));
+            let scheduler_manager = Arc::clone(&collector_manager);
+            tauri::async_runtime::spawn(async move {
+                let _ = scheduler_manager.spawn_scheduler();
+            });
             app.manage(runtime);
             app.manage(storage);
+            app.manage(collector_manager);
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -1471,6 +1471,7 @@ dependencies = [
 name = "dailypaper-api"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-collector",
  "dailypaper-runtime",
  "dailypaper-storage",
  "tauri",
@@ -1555,6 +1556,7 @@ name = "dailypaper-tauri"
 version = "0.4.0"
 dependencies = [
  "dailypaper-api",
+ "dailypaper-collector",
  "dailypaper-paths",
  "dailypaper-runtime",
  "dailypaper-storage",

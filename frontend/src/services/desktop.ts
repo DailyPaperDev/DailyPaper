@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { BootstrapData } from "../types/api";
+import type {
+  BootstrapData,
+  CollectorJournalsResponse,
+  CollectorScheduleResponse,
+  CollectorStatus,
+} from "../types/api";
 
 export interface DesktopRuntimeInfo {
   version: string;
@@ -8,6 +13,18 @@ export interface DesktopRuntimeInfo {
   databasePath: string;
   pdfDir: string;
   configPath: string;
+}
+
+export interface DesktopCollectorTriggerResult {
+  ok: boolean;
+  running: boolean;
+  message?: string;
+}
+
+export interface DesktopCollectorHistory {
+  ok: boolean;
+  runs: unknown[];
+  lastRunAt: string | null;
 }
 
 export interface LegacyDataSummary {
@@ -74,4 +91,40 @@ export function onLegacyImportProgress(
   return listen<LegacyImportProgress>(LEGACY_IMPORT_PROGRESS_EVENT, (event) => {
     handler(event.payload);
   });
+}
+
+export function getDesktopCollectorStatus(): Promise<CollectorStatus> {
+  return invoke<CollectorStatus>("get_collector_status");
+}
+
+export function getDesktopCollectorSchedule(): Promise<CollectorScheduleResponse> {
+  return invoke<CollectorScheduleResponse>("get_collector_schedule");
+}
+
+export function saveDesktopCollectorSchedule(
+  times: string[],
+  enabled: boolean | null,
+): Promise<CollectorScheduleResponse> {
+  return invoke<CollectorScheduleResponse>("update_collector_schedule", { times, enabled });
+}
+
+export function triggerDesktopCollect(
+  apply: boolean,
+  source: string | null = null,
+): Promise<DesktopCollectorTriggerResult> {
+  return invoke<DesktopCollectorTriggerResult>("trigger_collect", { apply, source });
+}
+
+export function getDesktopCollectorJournals(): Promise<CollectorJournalsResponse> {
+  return invoke<CollectorJournalsResponse>("get_collector_journals");
+}
+
+export function saveDesktopCollectorJournals(
+  journals: string[],
+): Promise<CollectorJournalsResponse> {
+  return invoke<CollectorJournalsResponse>("save_collector_journals", { journals });
+}
+
+export function getDesktopCollectorHistory(): Promise<DesktopCollectorHistory> {
+  return invoke<DesktopCollectorHistory>("get_collector_history");
 }

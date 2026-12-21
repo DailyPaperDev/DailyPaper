@@ -30,6 +30,7 @@ tauri-build = { version = "2.8.1" }
 [dependencies]
 tauri = { version = "2.13.1" }
 dailypaper-api = { path = "crates/dailypaper-api" }
+dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-paths = { path = "crates/dailypaper-paths" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }

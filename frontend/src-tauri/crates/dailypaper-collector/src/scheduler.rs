@@ -17,9 +17,11 @@ use serde_json::Value;
 use crate::{
     config::{CollectorConfig, ConfigError},
     config_store,
+    journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
     progress::{CollectionProgress, ProgressSnapshot},
     service::{CollectOptions, collect_with_progress},
-    state, time,
+    state::{self, CollectorHistory},
+    time,
 };
 
 const POLL_INTERVAL_SECONDS: u64 = 30;
@@ -32,6 +34,14 @@ pub struct CollectorScheduleStatus {
     pub times: Vec<String>,
     pub scheduled_hour: u32,
     pub next_run_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectorScheduleResponse {
+    pub ok: bool,
+    #[serde(flatten)]
+    pub schedule: CollectorScheduleStatus,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -172,6 +182,32 @@ impl CollectorManager {
             .clone()
     }
 
+    pub fn schedule_status(&self) -> CollectorScheduleStatus {
+        schedule_state(&self.config(), time::now_seconds())
+    }
+
+    pub fn schedule_response(&self) -> CollectorScheduleResponse {
+        CollectorScheduleResponse {
+            ok: true,
+            schedule: self.schedule_status(),
+        }
+    }
+
+    pub async fn journals(&self) -> CollectorJournals {
+        get_journals(&self.storage, &self.config()).await
+    }
+
+    pub async fn save_journals(
+        &self,
+        journals: &[String],
+    ) -> Result<CollectorJournals, JournalSelectionError> {
+        save_journals(&self.storage, &self.config(), journals).await
+    }
+
+    pub async fn history(&self) -> CollectorHistory {
+        state::history(&self.storage).await
+    }
+
     pub async fn status(&self) -> Result<CollectorStatus, StorageError> {
         let saved = state::load_state(&self.storage).await;
         let health = self.storage.health().await?;
@@ -224,7 +260,7 @@ impl CollectorManager {
             .config
             .write()
             .expect("collector config lock should not be poisoned") = config;
-        Ok(schedule_state(&self.config(), time::now_seconds()))
+        Ok(self.schedule_status())
     }
 
     pub fn trigger(

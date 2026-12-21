@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
+dailypaper-collector = { path = "../dailypaper-collector" }
 dailypaper-runtime = { path = "../dailypaper-runtime" }
 dailypaper-storage = { path = "../dailypaper-storage" }
 tauri = { version = "2.13.1" }
