@@ -28,6 +28,7 @@ function writeRoute(): void {
 }
 
 function syncFromRoute(force = false): void {
+  if (route.name !== "favorites") return;
   const state = parseListRouteState(route.query, PAGE_SIZE_OPTIONS);
   const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
   if (pageSizeChanged) ui.setPageSize(state.pageSize!);
@@ -44,7 +45,7 @@ function syncFromRoute(force = false): void {
 }
 
 watch(() => route.fullPath, () => {
-  if (writer.isWriting()) return;
+  if (route.name !== "favorites" || writer.isWriting()) return;
   syncFromRoute();
 });
 watch(() => [favorites.page, ui.pageSize], () => {

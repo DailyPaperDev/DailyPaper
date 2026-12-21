@@ -32,6 +32,7 @@ function writeRoute(): void {
 }
 
 function syncFromRoute(force = false): void {
+  if (route.name !== "recommend") return;
   const state = parseRecommendRouteState(route.query, PAGE_SIZE_OPTIONS);
   const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
   if (pageSizeChanged) ui.setPageSize(state.pageSize!);
@@ -50,7 +51,7 @@ function syncFromRoute(force = false): void {
 }
 
 watch(() => route.fullPath, () => {
-  if (writer.isWriting()) return;
+  if (route.name !== "recommend" || writer.isWriting()) return;
   syncFromRoute();
 });
 watch(() => [recommendation.dailyDate, recommendation.page, ui.pageSize], () => {

@@ -168,7 +168,11 @@ function reload(): void {
         </div>
       </div>
       <main class="page-width">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <keep-alive>
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
       </main>
     </template>
     <button

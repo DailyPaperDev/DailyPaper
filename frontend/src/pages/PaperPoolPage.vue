@@ -41,6 +41,7 @@ function writeRoute(): void {
 }
 
 function syncFromRoute(): void {
+  if (route.name !== "daily") return;
   const state = parsePoolRouteState(route.params.date, route.query, PAGE_SIZE_OPTIONS);
   const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
   if (pageSizeChanged) ui.setPageSize(state.pageSize!);
@@ -62,7 +63,7 @@ function onPageSizeChange(event: Event): void {
 }
 
 watch(() => route.fullPath, () => {
-  if (writer.isWriting()) return;
+  if (route.name !== "daily" || writer.isWriting()) return;
   syncFromRoute();
 });
 watch(() => [pool.date, pool.query, pool.keyword, pool.journal, pool.sort, pool.page, ui.pageSize], () => {

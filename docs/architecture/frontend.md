@@ -79,6 +79,8 @@
 
 浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面模式使用无原生边框窗口（`tauri.conf.json` `decorations: false`）与 `DesktopTitleBar.vue` 自绘 40px 标题栏：仅显示应用图标（不显示 DailyPaper 文字、当前页面名称或点击侧栏后的页面标题）、可拖拽区域（`data-tauri-drag-region`，双击最大化/还原）、Chrome 风格 PDF 多标签栏（`ui.pdfTabIds` 维护打开的本地 PDF，点击切换/关闭，复用 `ui.pdfViewerId` 与 URL `pdf` 状态，多标签自动收缩宽度，静态选中仅文字高亮无背景色块/顶部色条，悬停/聚焦显示背景反馈）、light/dark 切换（`#theme-toggle`）、检查更新（`#desktop-check-updates`）、采集运行时的进度胶囊（`#desktop-collector-progress`，点击跳转设置）以及最小化/最大化还原/关闭窗口按钮（`#desktop-window-*`，关闭时采集运行中需确认）；标题栏在引导页、加载与致命错误页及 PDF 覆盖层上方保持可用，PDF 覆盖层从标题栏下方及侧栏右侧开始（桌面保留侧栏可见，切换侧栏页面只隐藏覆盖层并保留已挂载查看器实例与 PDF 标签（opacity/visibility/z-index/指针禁用与 inert，确保渲染层不残留覆盖页面），重新点击标签不重载 PDF、保留页码/缩放/侧栏等状态）。桌面导航在标题栏下方的固定侧边栏显示（带 lucide 图标，可经底部 `#sidebar-collapse-toggle` 折叠为 64px 图标栏并持久化 `dailypaper.desktopSidebarCollapsed`，`html[data-sidebar]` 驱动布局；选中项仅文字加粗着色、无背景，折叠时图标居中并带 tooltip/aria-label）；主题切换按钮在 Tauri 下位于自绘标题栏 `#theme-toggle`，浏览器模式保留在顶部页签；桌面 `App.vue` 捕获外链 `<a>` 点击并调用 `open_external_url` IPC 打开系统默认浏览器（浏览器模式保留默认链接行为）；`ui.pdfViewerVisible` 区分覆盖层显示与活动 PDF（`ui.pdfViewerId`），隐藏时不卸载查看器，PDF URL 参数只在可见时写入；主内容区使用更宽桌面画布；应用图标（PNG/ICO/ICNS 与 Windows Store 标志）由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成到 `frontend/src-tauri/icons/`。浏览器模式不渲染自绘标题栏，继续使用原顶部页签与 940px 画布。迁移完成前，除 runtime-info/bootstrap 外的筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
 
+`App.vue` 的 `<router-view>` 使用 `<keep-alive>` 缓存全部页面组件（每日推荐、收藏夹、论文池、偏好、设置），切换左侧页签时不卸载/重建页面 DOM、不丢失页面内状态与已加载列表；各页面的路由 watcher 仅在 `route.name` 与自身匹配时响应，并在写回 URL 时继续校验当前路由，避免缓存页面在后台响应其他页面的路由变化或发起多余请求。
+
 当前页签和路由是 UI 基线的一部分，必须保留：
 
 | 路由 | 页面 | 说明 |

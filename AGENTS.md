@@ -74,7 +74,7 @@
 | `src-tauri/crates/dailypaper-pdf/` | PDF 能力 crate：开放获取 URL 安全策略、文件命名/路径校验、`%PDF-` 校验、流式 `reqwest` 下载（重定向/类型/超时/原子落盘）、OpenAlex/Unpaywall 开放获取查找（含 404 非 OA 与安全失败）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/已校验本地 PDF 路径与字节读取/`local_pdfs_state` 数据库+文件过滤、`FullTextService` 全文编排（本地/开放获取 PDF 经 `pdf4rag` 解析并校验 `fulltext-cache` Markdown/图片/meta 缓存或回退 Europe PMC JATS XML 正文），以及 `pdf4rag` 单进程全文 Markdown 解析 |
 | `src-tauri/icons/` | 桌面应用图标集（PNG/ICO/ICNS 与 Windows Store 标志，由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成） |
 | `src-tauri/crates/*/tests/` | 各 Rust crate 的 crate 级集成测试目录：按模块拆分为独立测试文件（如 `collection.rs`/`service.rs`/`download.rs`），本地 mock HTTP 等共享支持放在 `tests/support/mod.rs`，不在 `src/` 子目录内散放 `tests.rs` |
-| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、订阅 Tauri 外链点击打开系统浏览器、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
+| `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、订阅 Tauri 外链点击打开系统浏览器、引导门控、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组（日期/分页同步 URL） |
 | `src/pages/FavoritesPage.vue` | 收藏夹页（分页同步 URL） |

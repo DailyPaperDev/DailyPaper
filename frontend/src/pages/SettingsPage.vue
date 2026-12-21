@@ -87,6 +87,7 @@ function initScheduleDraft(): void {
 }
 
 function applyUrlState(): void {
+  if (route.name !== "settings") return;
   const state = parseSettingsRouteState(route.query);
   if (showJournals.value !== state.journals) showJournals.value = state.journals;
 
@@ -145,7 +146,7 @@ watch(
 );
 
 watch(() => route.fullPath, () => {
-  if (!urlHydrated || writer.isWriting()) return;
+  if (route.name !== "settings" || !urlHydrated || writer.isWriting()) return;
   applyUrlState();
 });
 
