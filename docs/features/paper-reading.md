@@ -198,6 +198,11 @@
 
 - `frontend/src-tauri/crates/dailypaper-ai/` 通过 `rig` 调用用户配置的 OpenAI-compatible（Responses）、Anthropic 与 Gemini provider：`complete` 统一构建请求并按 provider 路由；`translate_abstract`、`generate_insight`、`analyze_recommendation_profile` 保留现有提示词、温度（0.1/0.1/0.2）、输入前置校验与安全错误分类（401/403→Key、上下文超限→Length、404/model→Model、429/rate/quota→Rate、超时/连接→Connection、其他→Unknown，绝不回显原始异常或 API Key）。`AiProviderConfig` 的 Debug 与序列化均不暴露 Key；离线 mock HTTP 验证 rig Responses 调用成功、401 与连接失败。
 
+## Rust PDF 能力（迁移中）
+
+- `frontend/src-tauri/crates/dailypaper-pdf/` 通过 `reqwest` 流式下载开放获取 PDF：仅允许安全 http(s) URL，最多 3 次重定向并在每次重定向校验目标 URL，12 秒超时，校验 Content-Type 与 `%PDF-` 文件头，无固定文件大小上限；写入目标同目录 `create_new` 临时文件后 `flush`/`sync_all` 并原子替换，失败清理临时文件且不破坏已有 PDF。
+- `parse_pdf_to_markdown` 使用 `pdf4rag` 将本地 PDF 解析为 Markdown（可选 `plain`/`include_blocks`），默认 `num_workers=1` 在进程内使用内嵌 PDFium 解析、`llm=None` 与 `image_summary=false`（不调用视觉 LLM/不外发论文内容）；输出 Markdown、图片资产目录与页数。PDFium 内嵌库会增大桌面包体积，正式打包前需在目标 OS 验证；PDF 查找/下载编排、标注与全文缓存兼容仍待迁移。
+
 ## 相关测试与验证
 
 - `tests/test_keyword_aggregation.py`：规范化关键词回填与幂等、标签变更/NFKC/大小写/重复清理、`/api/keywords` 聚合计数、`/api/pool?keyword=` 组合筛选与未知/超长关键词。

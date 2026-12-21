@@ -1,10 +1,17 @@
 //! Local PDF capability: safe open-access URL policy, local file naming/path
-//! validation and PDF header checks. Network download and full-text parsing
-//! (`reqwest`/`pdf4rag`) are added as separate modules.
+//! validation, PDF header checks, async `reqwest` download and `pdf4rag`
+//! full-text Markdown parsing.
 
+mod download;
+mod fulltext;
 mod local;
 mod url_policy;
 
+#[cfg(test)]
+mod test_support;
+
+pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
+pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
 pub use local::{
     AUTO_DOWNLOAD_SETTING, DEFAULT_AUTO_DOWNLOAD, is_safe_file_name, resolve_pdf_path,
     safe_file_name, validate_pdf_header,
@@ -26,6 +33,7 @@ pub enum PdfErrorCategory {
     Io,
     Path,
     NotFound,
+    Parse,
     Unknown,
 }
 
