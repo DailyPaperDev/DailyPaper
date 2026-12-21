@@ -21,13 +21,13 @@ const MAX_PRIVATE_PATH_LEN: usize = 256;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Storage {
-    pub fn data_dir(&self) -> &Path {
-        &self.data_dir
+    pub fn data_dir(&self) -> PathBuf {
+        self.current_state().data_dir
     }
 
     pub fn private_file_path(&self, relative_path: &str) -> Result<PathBuf, StorageError> {
         let relative = validate_relative_private_path(relative_path)?;
-        Ok(self.data_dir.join(relative))
+        Ok(self.data_dir().join(relative))
     }
 
     pub async fn read_private_text(

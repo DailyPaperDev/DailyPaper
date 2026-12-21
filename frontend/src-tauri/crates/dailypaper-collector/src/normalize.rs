@@ -74,7 +74,10 @@ pub fn make_paper_id(doi: &str, title: &str, _source: &str, source_id: &str) -> 
     } else {
         normalize_title(title)
     };
-    let digest = format!("{:x}", Sha1::digest(seed.as_bytes()));
+    let digest = Sha1::digest(seed.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     format!("pool-{}", &digest[..12])
 }
 

@@ -31,7 +31,7 @@ pub const CACHE_SCHEMA_VERSION: u32 = 1;
 pub const MIN_FULL_TEXT_CHARS: usize = 200;
 pub const FETCH_TIMEOUT_SECONDS: u64 = 20;
 const FULLTEXT_PARSER: &str = "pdf4rag";
-const FULLTEXT_PARSER_VERSION: &str = "0.4.0";
+const FULLTEXT_PARSER_VERSION: &str = "0.5.1";
 const USER_AGENT: &str = "DailyPaper/0.5.0 (full-text retrieval)";
 const DEFAULT_EUROPE_PMC_SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_EUROPE_PMC_XML: &str =
@@ -194,7 +194,10 @@ impl FullTextService {
     }
 
     pub fn cache_dir_for(&self, paper_id: &str) -> PathBuf {
-        let digest = format!("{:x}", Sha1::digest(paper_id.as_bytes()));
+        let digest = Sha1::digest(paper_id.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         self.cache_root.join(&digest[..24])
     }
 

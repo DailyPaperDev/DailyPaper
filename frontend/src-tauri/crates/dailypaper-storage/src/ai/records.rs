@@ -71,10 +71,11 @@ async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, Sto
 
 impl Storage {
     pub async fn ai_features(&self) -> Result<AiFeatures, StorageError> {
+        let pool = self.pool();
         let raw: Option<String> =
             sqlx::query_scalar("SELECT value FROM app_settings WHERE key = ?")
                 .bind(AI_FEATURES_KEY)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&pool)
                 .await?;
         Ok(parse_ai_features(raw.as_deref()))
     }
@@ -83,6 +84,7 @@ impl Storage {
         &self,
         values: &serde_json::Map<String, Value>,
     ) -> Result<AiFeatures, AiFeaturesUpdateError> {
+        let pool = self.pool();
         let mut updates = Vec::new();
         for (key, value) in values {
             if !matches!(key.as_str(), "translation" | "insights" | "recommendation") {
@@ -97,7 +99,7 @@ impl Storage {
             };
             updates.push((key.clone(), enabled));
         }
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let raw: Option<String> =
             sqlx::query_scalar("SELECT value FROM app_settings WHERE key = ?")
                 .bind(AI_FEATURES_KEY)
@@ -129,11 +131,12 @@ impl Storage {
         &self,
         paper_id: &str,
     ) -> Result<Option<PaperAbstractSource>, StorageError> {
+        let pool = self.pool();
         let row = sqlx::query(
             "SELECT id, abstract, abstract_zh, translation_model FROM papers WHERE id = ?",
         )
         .bind(paper_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -158,11 +161,12 @@ impl Storage {
         text: &str,
         model: &str,
     ) -> Result<PaperTranslationRecord, StorageError> {
+        let pool = self.pool();
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err(StorageError::InvalidValue("译文不能为空".to_owned()));
         }
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
             .bind(paper_id)
             .fetch_optional(&mut *transaction)
@@ -196,13 +200,14 @@ impl Storage {
         &self,
         paper_id: &str,
     ) -> Result<Option<PaperInsightSource>, StorageError> {
+        let pool = self.pool();
         let row = sqlx::query(
             "SELECT p.id, p.title, p.method, p.contribution, i.model AS insight_model \
              FROM papers p LEFT JOIN paper_insights i ON i.paper_id = p.id \
              WHERE p.id = ?",
         )
         .bind(paper_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -225,6 +230,7 @@ impl Storage {
         text: &str,
         model: &str,
     ) -> Result<GeneratedInsightRecord, StorageError> {
+        let pool = self.pool();
         if !matches!(field, "method" | "contribution") {
             return Err(StorageError::InvalidValue("不支持的解读字段".to_owned()));
         }
@@ -232,7 +238,7 @@ impl Storage {
         if trimmed.is_empty() {
             return Err(StorageError::InvalidValue("生成内容不能为空".to_owned()));
         }
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
             .bind(paper_id)
             .fetch_optional(&mut *transaction)

@@ -342,7 +342,8 @@ impl Storage {
         &self,
         paper_id: &str,
     ) -> Result<Vec<PdfAnnotation>, AnnotationError> {
-        let mut connection = self.pool.acquire().await?;
+        let pool = self.pool();
+        let mut connection = pool.acquire().await?;
         ensure_paper(&mut connection, paper_id).await?;
         let rows = sqlx::query(
             "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
@@ -364,6 +365,7 @@ impl Storage {
         paper_id: &str,
         payload: &Value,
     ) -> Result<PdfAnnotation, AnnotationError> {
+        let pool = self.pool();
         let Some(object) = payload.as_object() else {
             return Err(validation("标注内容必须是对象"));
         };
@@ -381,7 +383,7 @@ impl Storage {
         let note = clean_text(object.get("note"), "", "note", MAX_NOTE, true)?;
         let quads_json = encode_pages(&pages)?;
 
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         ensure_paper(&mut transaction, paper_id).await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         let id: String = sqlx::query_scalar("SELECT lower(hex(randomblob(16)))")
@@ -430,10 +432,11 @@ impl Storage {
         annotation_id: &str,
         payload: &Value,
     ) -> Result<PdfAnnotation, AnnotationError> {
+        let pool = self.pool();
         let Some(object) = payload.as_object() else {
             return Err(validation("标注内容必须是对象"));
         };
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let row = sqlx::query(
             "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
              note, created_at, updated_at FROM pdf_annotations WHERE id = ? AND paper_id = ?",
@@ -469,7 +472,8 @@ impl Storage {
         paper_id: &str,
         annotation_id: &str,
     ) -> Result<String, AnnotationError> {
-        let mut transaction = self.pool.begin().await?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
         let result = sqlx::query("DELETE FROM pdf_annotations WHERE id = ? AND paper_id = ?")
             .bind(annotation_id)
             .bind(paper_id)

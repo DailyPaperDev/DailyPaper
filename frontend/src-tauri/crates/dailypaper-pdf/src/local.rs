@@ -9,7 +9,10 @@ pub const DEFAULT_AUTO_DOWNLOAD: bool = true;
 
 /// Derive a stable, path-safe file name from a paper id.
 pub fn safe_file_name(paper_id: &str) -> String {
-    let digest = format!("{:x}", Sha1::digest(paper_id.as_bytes()));
+    let digest = Sha1::digest(paper_id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     format!("{}.pdf", &digest[..24])
 }
 

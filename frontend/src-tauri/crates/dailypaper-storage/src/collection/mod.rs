@@ -86,16 +86,18 @@ pub struct CollectionApplyReport {
 
 impl Storage {
     pub async fn meta_value(&self, key: &str) -> Result<Option<String>, StorageError> {
+        let pool = self.pool();
         let value: Option<String> = sqlx::query_scalar("SELECT value FROM meta WHERE key = ?")
             .bind(key)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&pool)
             .await?;
         Ok(value)
     }
 
     pub async fn existing_paper_keys(&self) -> Result<Vec<PaperKeyRecord>, StorageError> {
+        let pool = self.pool();
         let rows = sqlx::query("SELECT doi, title FROM papers ORDER BY position ASC, id ASC")
-            .fetch_all(&self.pool)
+            .fetch_all(&pool)
             .await?;
         rows.into_iter()
             .map(|row| {
@@ -111,8 +113,9 @@ impl Storage {
         &self,
         batch: &CollectionBatch,
     ) -> Result<CollectionApplyReport, StorageError> {
+        let pool = self.pool();
         validate_batch(batch)?;
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let run_created = ensure_run(&mut transaction, batch).await?;
         let mut existing_journals: BTreeSet<String> =
             sqlx::query_scalar("SELECT name FROM journals")

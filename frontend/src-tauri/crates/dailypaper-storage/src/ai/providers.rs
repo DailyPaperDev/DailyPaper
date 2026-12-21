@@ -268,7 +268,8 @@ async fn sync_legacy_key(connection: &mut SqliteConnection) -> Result<(), Storag
 
 impl Storage {
     pub async fn migrate_legacy_ai_provider(&self) -> Result<bool, StorageError> {
-        let mut transaction = self.pool.begin().await?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
         let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM ai_providers LIMIT 1")
             .fetch_optional(&mut *transaction)
             .await?;
@@ -302,12 +303,13 @@ impl Storage {
     }
 
     pub async fn list_ai_providers(&self) -> Result<AiProvidersState, StorageError> {
+        let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
         let rows = sqlx::query(
             "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
              created_at, updated_at FROM ai_providers ORDER BY created_at ASC, rowid ASC",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&pool)
         .await?;
         let providers = rows
             .iter()
@@ -325,13 +327,14 @@ impl Storage {
     }
 
     pub async fn get_active_ai_provider(&self) -> Result<Option<AiProviderSecret>, StorageError> {
+        let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
         let row = sqlx::query(
             "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
              created_at, updated_at FROM ai_providers WHERE is_default = 1 \
              ORDER BY created_at ASC, rowid ASC LIMIT 1",
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         row.as_ref()
             .map(row_from_query)
@@ -343,8 +346,9 @@ impl Storage {
         &self,
         provider_id: &str,
     ) -> Result<AiProviderSecret, StorageError> {
+        let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
-        let mut connection = self.pool.acquire().await?;
+        let mut connection = pool.acquire().await?;
         let row = load_provider_row(&mut connection, provider_id)
             .await?
             .ok_or_else(|| invalid("provider 不存在"))?;
@@ -373,6 +377,7 @@ impl Storage {
         &self,
         input: AiProviderPatch,
     ) -> Result<AiProviderPublic, StorageError> {
+        let pool = self.pool();
         let name = validate_field(input.name.as_deref().unwrap_or_default(), "名称", true)?;
         let kind = validate_provider_type(
             input
@@ -389,7 +394,7 @@ impl Storage {
         )?;
         let mut is_default = input.is_default.unwrap_or(false);
 
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         if is_default {
             sqlx::query("UPDATE ai_providers SET is_default = 0")
                 .execute(&mut *transaction)
@@ -441,7 +446,8 @@ impl Storage {
         provider_id: &str,
         input: AiProviderPatch,
     ) -> Result<AiProviderPublic, StorageError> {
-        let mut transaction = self.pool.begin().await?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
         let mut row = load_provider_row(&mut transaction, provider_id)
             .await?
             .ok_or_else(|| invalid("provider 不存在"))?;
@@ -496,8 +502,9 @@ impl Storage {
         &self,
         provider_id: &str,
     ) -> Result<AiProvidersState, StorageError> {
+        let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         if load_provider_row(&mut transaction, provider_id)
             .await?
             .is_none()
@@ -520,8 +527,9 @@ impl Storage {
         &self,
         provider_id: &str,
     ) -> Result<AiProvidersState, StorageError> {
+        let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let row = load_provider_row(&mut transaction, provider_id)
             .await?
             .ok_or_else(|| invalid("provider 不存在"))?;

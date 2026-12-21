@@ -192,13 +192,14 @@ fn profile_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<RecommendationProfi
 
 impl Storage {
     pub async fn recommendation_profile(&self) -> Result<RecommendationProfile, StorageError> {
+        let pool = self.pool();
         let row = sqlx::query(
             "SELECT keywords_json, description, ai_enabled, ai_keywords_json, ai_summary, \
              ai_model, ai_updated_at, ai_error, updated_at \
              FROM recommendation_profile WHERE id = ?",
         )
         .bind(PROFILE_ID)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         match row {
             Some(row) => profile_from_row(&row),
@@ -212,10 +213,11 @@ impl Storage {
         description: &str,
         ai_enabled: bool,
     ) -> Result<RecommendationProfile, StorageError> {
+        let pool = self.pool();
         let (cleaned, description, enabled) =
             validate_profile_input(keywords, description, ai_enabled)?;
         let keywords_json = serde_json::to_string(&cleaned)?;
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         sqlx::query(
             "INSERT INTO recommendation_profile \
@@ -246,12 +248,13 @@ impl Storage {
         summary: &str,
         model: &str,
     ) -> Result<RecommendationProfile, StorageError> {
+        let pool = self.pool();
         let keywords = clean_profile_keywords(ai_keywords);
         let keywords_json = serde_json::to_string(&keywords)?;
         let summary = truncate_chars(summary.trim(), MAX_AI_SUMMARY_LENGTH);
         let model = truncate_chars(model.trim(), MAX_AI_MODEL_LENGTH);
         let model = if model.is_empty() { None } else { Some(model) };
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         sqlx::query("INSERT OR IGNORE INTO recommendation_profile (id) VALUES (?)")
             .bind(PROFILE_ID)
@@ -277,6 +280,7 @@ impl Storage {
         &self,
         message: &str,
     ) -> Result<RecommendationProfile, StorageError> {
+        let pool = self.pool();
         let trimmed = message.trim();
         let safe_message = if trimmed.is_empty() {
             "AI 解析失败"
@@ -284,7 +288,7 @@ impl Storage {
             trimmed
         };
         let safe_message = truncate_chars(safe_message, MAX_AI_ERROR_LENGTH);
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         sqlx::query("INSERT OR IGNORE INTO recommendation_profile (id) VALUES (?)")
             .bind(PROFILE_ID)

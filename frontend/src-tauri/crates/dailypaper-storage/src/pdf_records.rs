@@ -93,10 +93,11 @@ fn local_pdf_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<LocalPdfRecord, S
 
 impl Storage {
     pub async fn pdf_auto_download_enabled(&self) -> Result<bool, StorageError> {
+        let pool = self.pool();
         let value: Option<String> =
             sqlx::query_scalar("SELECT value FROM app_settings WHERE key = ?")
                 .bind(AUTO_DOWNLOAD_SETTING)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&pool)
                 .await?;
         Ok(match value {
             None => true,
@@ -105,6 +106,7 @@ impl Storage {
     }
 
     pub async fn set_pdf_auto_download(&self, enabled: bool) -> Result<bool, StorageError> {
+        let pool = self.pool();
         let value = if enabled { "true" } else { "false" };
         sqlx::query(
             "INSERT INTO app_settings (key, value) VALUES (?, ?) \
@@ -112,7 +114,7 @@ impl Storage {
         )
         .bind(AUTO_DOWNLOAD_SETTING)
         .bind(value)
-        .execute(&self.pool)
+        .execute(&pool)
         .await?;
         Ok(enabled)
     }
@@ -121,6 +123,7 @@ impl Storage {
         &self,
         update: LocalPdfUpdate,
     ) -> Result<LocalPdfRecord, StorageError> {
+        let pool = self.pool();
         if !matches!(update.status.as_str(), "ready" | "failed") {
             return Err(invalid("本地 PDF 状态无效"));
         }
@@ -130,7 +133,7 @@ impl Storage {
         if update.size_bytes < 0 {
             return Err(invalid("PDF 大小不能为负数"));
         }
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = pool.begin().await?;
         ensure_paper(&mut transaction, &update.paper_id).await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         sqlx::query(
@@ -167,32 +170,35 @@ impl Storage {
         &self,
         paper_id: &str,
     ) -> Result<Option<LocalPdfRecord>, StorageError> {
+        let pool = self.pool();
         let row = sqlx::query(
             "SELECT paper_id, file_name, source_url, downloaded_at, size_bytes, status, error \
              FROM local_pdfs WHERE paper_id = ?",
         )
         .bind(paper_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         row.as_ref().map(local_pdf_from_row).transpose()
     }
 
     pub async fn local_pdf_records(&self) -> Result<Vec<LocalPdfRecord>, StorageError> {
+        let pool = self.pool();
         let rows = sqlx::query(
             "SELECT paper_id, file_name, source_url, downloaded_at, size_bytes, status, error \
              FROM local_pdfs ORDER BY downloaded_at ASC, paper_id ASC",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&pool)
         .await?;
         rows.iter().map(local_pdf_from_row).collect()
     }
 
     pub async fn paper_pdf_info(&self, paper_id: &str) -> Result<PaperPdfInfo, StorageError> {
+        let pool = self.pool();
         let row = sqlx::query(
             "SELECT id, title, doi, pdf_url, oa_url, pdf_checked_at FROM papers WHERE id = ?",
         )
         .bind(paper_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&pool)
         .await?;
         let Some(row) = row else {
             return Err(unknown_paper(paper_id));
@@ -213,7 +219,8 @@ impl Storage {
         pdf_url: Option<&str>,
         oa_url: Option<&str>,
     ) -> Result<PaperPdfCache, StorageError> {
-        let mut transaction = self.pool.begin().await?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
         ensure_paper(&mut transaction, paper_id).await?;
         let now = sqlite_utc_now(&mut transaction).await?;
         sqlx::query("UPDATE papers SET pdf_url = ?, oa_url = ?, pdf_checked_at = ? WHERE id = ?")

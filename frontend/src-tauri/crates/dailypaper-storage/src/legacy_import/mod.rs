@@ -394,7 +394,7 @@ async fn snapshot_database(source: &Path, destination: &Path) -> Result<(), Impo
     };
     let mut connection = SqliteConnection::connect_with(&options).await?;
     let escaped = destination_text.replace('\'', "''");
-    sqlx::query(&format!("VACUUM INTO '{escaped}'"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM INTO '{escaped}'")))
         .execute(&mut connection)
         .await?;
     connection.close().await?;
@@ -415,9 +415,11 @@ async fn read_table_counts(database: &Path) -> Result<BTreeMap<String, i64>, Imp
     let mut counts = BTreeMap::new();
     for name in names {
         let quoted = name.replace('"', "\"\"");
-        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM \"{quoted}\""))
-            .fetch_one(&mut connection)
-            .await?;
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM \"{quoted}\"",
+        )))
+        .fetch_one(&mut connection)
+        .await?;
         counts.insert(name, count);
     }
     connection.close().await?;

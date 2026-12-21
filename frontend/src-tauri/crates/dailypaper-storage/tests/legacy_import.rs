@@ -302,7 +302,7 @@ async fn migrates_older_schema_adds_missing_tables_without_losing_rows() {
             "keywords",
             "_sqlx_migrations",
         ] {
-            sqlx::query(&format!("DROP TABLE {table}"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {table}")))
                 .execute(&pool)
                 .await
                 .unwrap();

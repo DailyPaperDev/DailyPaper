@@ -9,14 +9,14 @@ rust-version = "1.95"
 
 [workspace]
 members = [
-    "crates/dailypaper-core",
-    "crates/dailypaper-runtime",
-    "crates/dailypaper-storage",
-    "crates/dailypaper-paths",
-    "crates/dailypaper-api",
-    "crates/dailypaper-ai",
-    "crates/dailypaper-collector",
-    "crates/dailypaper-pdf",
+  "crates/dailypaper-core",
+  "crates/dailypaper-runtime",
+  "crates/dailypaper-storage",
+  "crates/dailypaper-paths",
+  "crates/dailypaper-api",
+  "crates/dailypaper-ai",
+  "crates/dailypaper-collector",
+  "crates/dailypaper-pdf",
 ]
 resolver = "3"
 
@@ -29,24 +29,45 @@ dailypaper-paths = { path = "crates/dailypaper-paths" }
 dailypaper-pdf = { path = "crates/dailypaper-pdf" }
 dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }
-pdf4rag = "0.4.0"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form", "charset"] }
-rig = { version = "0.44.0", default-features = false, features = ["reqwest", "rustls"] }
-roxmltree = "0.21"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha1 = "0.10"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
+pdf4rag = "0.5.1"
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "rustls",
+  "json",
+  "form",
+  "charset",
+] }
+rig = { version = "0.47.2", default-features = false, features = [
+  "reqwest",
+  "rustls",
+] }
+roxmltree = "0.21.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "runtime-tokio",
+  "sqlite",
+  "migrate",
+  "macros",
+] }
 tauri = "2.13.1"
 tauri-build = "2.8.1"
-tempfile = "3.20"
-thiserror = "2.0"
-tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-tracing = "0.1"
-tracing-appender = "0.2"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-unicode-normalization = "0.1"
-url = "2"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.55.0", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
+url = "2.5.9"
 
 [lib]
 name = "dailypaper_tauri_lib"

@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -163,9 +164,31 @@ pub struct StorageHealth {
 
 #[derive(Clone)]
 pub struct Storage {
+    state: Arc<RwLock<StorageState>>,
+}
+
+#[derive(Clone)]
+struct StorageState {
     pool: SqlitePool,
     path: PathBuf,
     data_dir: PathBuf,
+}
+
+impl Storage {
+    fn current_state(&self) -> StorageState {
+        self.state
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn pool(&self) -> SqlitePool {
+        self.current_state().pool
+    }
+
+    fn database_path(&self) -> PathBuf {
+        self.current_state().path
+    }
 }
 
 fn resolve_absolute_path(path: &Path) -> Result<PathBuf, StorageError> {
@@ -193,8 +216,15 @@ impl Storage {
         path: impl AsRef<Path>,
         data_dir: impl AsRef<Path>,
     ) -> Result<Self, StorageError> {
-        let absolute_path = resolve_absolute_path(path.as_ref())?;
-        let data_dir = resolve_absolute_path(data_dir.as_ref())?;
+        let state = Self::connect(path.as_ref(), data_dir.as_ref()).await?;
+        Ok(Self {
+            state: Arc::new(RwLock::new(state)),
+        })
+    }
+
+    async fn connect(path: &Path, data_dir: &Path) -> Result<StorageState, StorageError> {
+        let absolute_path = resolve_absolute_path(path)?;
+        let data_dir = resolve_absolute_path(data_dir)?;
         tokio::fs::create_dir_all(&data_dir).await?;
         set_private_directory_permissions(&data_dir)?;
         if let Some(parent) = absolute_path.parent() {
@@ -225,19 +255,40 @@ impl Storage {
 
         MIGRATOR.run(&pool).await?;
         set_private_file_permissions(&absolute_path)?;
-        Ok(Self {
+        Ok(StorageState {
             pool,
             path: absolute_path,
             data_dir,
         })
     }
 
+    /// Replace the active database pool and data directory after opening and
+    /// validating the new database. Existing clones of `Storage` observe the
+    /// switch; the previous pool is closed after the swap.
+    pub async fn swap_to(
+        &self,
+        path: impl AsRef<Path>,
+        data_dir: impl AsRef<Path>,
+    ) -> Result<(), StorageError> {
+        let new_state = Self::connect(path.as_ref(), data_dir.as_ref()).await?;
+        let previous = {
+            let mut guard = self
+                .state
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            std::mem::replace(&mut *guard, new_state)
+        };
+        previous.pool.close().await;
+        Ok(())
+    }
+
     pub async fn health(&self) -> Result<StorageHealth, StorageError> {
+        let pool = self.pool();
         let paper_count = sqlx::query_scalar("SELECT COUNT(*) FROM papers")
-            .fetch_one(&self.pool)
+            .fetch_one(&pool)
             .await?;
         let run_count = sqlx::query_scalar("SELECT COUNT(*) FROM runs")
-            .fetch_one(&self.pool)
+            .fetch_one(&pool)
             .await?;
         Ok(StorageHealth {
             paper_count,
@@ -246,7 +297,8 @@ impl Storage {
     }
 
     pub async fn bootstrap(&self) -> Result<BootstrapData, StorageError> {
-        let mut transaction = self.pool.begin().await?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
         let mut meta = BTreeMap::new();
         for row in sqlx::query("SELECT key, value FROM meta")
             .fetch_all(&mut *transaction)
@@ -329,7 +381,7 @@ impl Storage {
         let signature =
             Self::bootstrap_signature(&mut transaction, &meta, ai_configured, &ai_features).await?;
         let daily_count = paper_count - pool_only_count;
-        let path = self.path.to_string_lossy().into_owned();
+        let path = self.database_path().to_string_lossy().into_owned();
 
         transaction.commit().await?;
         Ok(BootstrapData {
@@ -429,11 +481,15 @@ impl Storage {
             ai_features.insights,
             ai_features.recommendation
         ]))?;
-        Ok(format!("{:x}", Sha1::digest(raw)))
+        Ok(Sha1::digest(raw)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>())
     }
 
     pub async fn close(&self) {
-        self.pool.close().await;
+        let pool = self.pool();
+        pool.close().await;
     }
 }
 
