@@ -51,6 +51,3 @@ fn is_public_ipv6(ip: Ipv6Addr) -> bool {
         || first & 0xfe00 == 0xfc00
         || first & 0xffc0 == 0xfe80)
 }
-
-#[cfg(test)]
-mod tests;

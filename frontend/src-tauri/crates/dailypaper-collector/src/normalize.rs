@@ -169,6 +169,3 @@ pub fn require_abstract(value: &str, minimum: usize) -> String {
         String::new()
     }
 }
-
-#[cfg(test)]
-mod tests;

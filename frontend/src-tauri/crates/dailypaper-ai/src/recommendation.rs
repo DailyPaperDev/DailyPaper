@@ -94,6 +94,3 @@ pub fn parse_recommendation_suggestion(text: &str) -> Result<RecommendationSugge
 fn format_error() -> AiError {
     AiError::new(AiErrorCategory::Format, "AI 返回的推荐关键词格式无法解析")
 }
-
-#[cfg(test)]
-mod tests;

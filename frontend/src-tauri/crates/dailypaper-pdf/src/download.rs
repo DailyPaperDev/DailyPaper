@@ -37,7 +37,7 @@ pub async fn download_pdf(url: &str, destination: &Path) -> Result<DownloadedPdf
     download_pdf_with_policy(url, destination, true).await
 }
 
-pub(crate) async fn download_pdf_with_policy(
+pub async fn download_pdf_with_policy(
     url: &str,
     destination: &Path,
     enforce_url_policy: bool,
@@ -112,7 +112,7 @@ fn build_client(enforce_url_policy: bool) -> Result<Client, PdfError> {
         .map_err(|_| PdfError::new("下载失败，请稍后重试", PdfErrorCategory::Unknown))
 }
 
-fn redirect_allowed(previous_len: usize, next_url: &str, enforce_url_policy: bool) -> bool {
+pub fn redirect_allowed(previous_len: usize, next_url: &str, enforce_url_policy: bool) -> bool {
     previous_len <= MAX_REDIRECTS as usize && (!enforce_url_policy || is_safe_url(next_url))
 }
 
@@ -225,6 +225,3 @@ fn set_private_file_permissions(path: &Path) -> Result<(), PdfError> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

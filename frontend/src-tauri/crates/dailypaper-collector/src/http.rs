@@ -242,6 +242,3 @@ fn append_query(url: &str, query: &[(String, String)]) -> Result<String, Collect
     );
     Ok(parsed.to_string())
 }
-
-#[cfg(test)]
-mod tests;

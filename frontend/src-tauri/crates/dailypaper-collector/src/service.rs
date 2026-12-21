@@ -358,6 +358,3 @@ fn to_storage_candidate(paper: &CollectedPaper) -> CollectionCandidate {
         extra: paper.extra.clone(),
     }
 }
-
-#[cfg(test)]
-mod tests;

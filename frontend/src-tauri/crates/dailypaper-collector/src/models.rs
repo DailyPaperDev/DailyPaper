@@ -117,6 +117,3 @@ impl ProviderReport {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

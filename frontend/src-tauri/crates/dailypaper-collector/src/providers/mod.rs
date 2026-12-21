@@ -11,7 +11,7 @@ mod europepmc;
 mod pubmed;
 
 pub use europepmc::EuropePmcProvider;
-pub use pubmed::PubMedProvider;
+pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
 
 pub const MAX_SINGLE_QUERY_URL: usize = 1100;
 pub const DEFAULT_FALLBACK_TAG: &str = "基因组分析";
@@ -24,7 +24,7 @@ pub struct CollectRequest {
     pub collected_date: String,
 }
 
-pub(crate) struct CandidateInput {
+pub struct CandidateInput {
     pub title: String,
     pub doi: String,
     pub journal: String,
@@ -38,7 +38,7 @@ pub(crate) struct CandidateInput {
     pub extra: Value,
 }
 
-pub(crate) fn resolve_journal(config: &CollectorConfig, journal: &str, issns: &[String]) -> String {
+pub fn resolve_journal(config: &CollectorConfig, journal: &str, issns: &[String]) -> String {
     let cleaned = clean_text(journal);
     if !cleaned.is_empty() && config.tracked_journals().contains_key(&cleaned) {
         return cleaned;
@@ -49,7 +49,7 @@ pub(crate) fn resolve_journal(config: &CollectorConfig, journal: &str, issns: &[
     cleaned
 }
 
-pub(crate) fn build_candidate(
+pub fn build_candidate(
     config: &CollectorConfig,
     source: &str,
     input: CandidateInput,
@@ -98,7 +98,7 @@ pub(crate) fn build_candidate(
     })
 }
 
-pub(crate) fn extra_object(entries: &[(&str, Value)]) -> Value {
+pub fn extra_object(entries: &[(&str, Value)]) -> Value {
     let mut object = Map::new();
     for (key, value) in entries {
         let keep = match value {
@@ -119,6 +119,3 @@ pub(crate) fn push_unique_issn(values: &mut Vec<String>, raw: &str) {
         values.push(cleaned);
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -9,9 +9,6 @@ mod provider;
 mod recommendation;
 mod tasks;
 
-#[cfg(test)]
-mod test_support;
-
 pub use client::{AiProviderConfig, complete};
 pub use errors::{
     AiError, AiErrorCategory, classify_provider_error, empty_output_error, missing_input_error,

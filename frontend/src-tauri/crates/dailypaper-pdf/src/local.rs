@@ -34,6 +34,3 @@ pub fn resolve_pdf_path(pdf_dir: &Path, file_name: &str) -> Result<PathBuf, PdfE
 pub fn validate_pdf_header(bytes: &[u8]) -> bool {
     bytes.starts_with(b"%PDF-")
 }
-
-#[cfg(test)]
-mod tests;

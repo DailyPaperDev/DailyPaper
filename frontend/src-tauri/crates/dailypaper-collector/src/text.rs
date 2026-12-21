@@ -166,6 +166,3 @@ fn is_block_tag(name: &str) -> bool {
             | "ul"
     )
 }
-
-#[cfg(test)]
-mod tests;

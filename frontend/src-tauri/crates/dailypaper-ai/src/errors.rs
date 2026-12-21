@@ -106,6 +106,3 @@ pub fn classify_provider_error(error_name: &str, error_message: &str, service: &
         format!("{service}服务暂时不可用，请稍后重试"),
     )
 }
-
-#[cfg(test)]
-mod tests;

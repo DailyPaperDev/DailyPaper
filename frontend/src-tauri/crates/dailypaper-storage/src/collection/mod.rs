@@ -411,6 +411,3 @@ async fn sync_paper_keywords(
     .await?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

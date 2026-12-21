@@ -106,6 +106,3 @@ pub async fn analyze_recommendation_profile(
     .await?;
     parse_recommendation_suggestion(&reply)
 }
-
-#[cfg(test)]
-mod tests;

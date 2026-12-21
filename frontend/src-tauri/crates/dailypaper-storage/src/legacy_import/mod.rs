@@ -599,6 +599,3 @@ async fn install_staging(staging: &Path, target: &Path) -> Result<(), ImportErro
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

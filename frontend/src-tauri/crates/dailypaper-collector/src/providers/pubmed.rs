@@ -430,7 +430,7 @@ fn parse_pubmed_date_node(node: roxmltree::Node<'_, '_>) -> String {
     parse_pubmed_date_parts(&year, &month, &day, &medline)
 }
 
-pub(crate) fn parse_pubmed_date_parts(year: &str, month: &str, day: &str, medline: &str) -> String {
+pub fn parse_pubmed_date_parts(year: &str, month: &str, day: &str, medline: &str) -> String {
     if !year.is_empty() && !month.is_empty() {
         let month_number = month.parse::<u32>().ok().or_else(|| {
             match &month[..month.len().min(3)].to_ascii_lowercase()[..] {
@@ -470,6 +470,3 @@ pub(crate) fn parse_pubmed_date_parts(year: &str, month: &str, day: &str, medlin
         year.to_owned()
     }
 }
-
-#[cfg(test)]
-mod tests;

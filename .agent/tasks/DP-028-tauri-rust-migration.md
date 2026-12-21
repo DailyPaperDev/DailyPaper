@@ -53,6 +53,7 @@ claimed_at: 2026-12-21
 
 - Tauri 开发环境可运行 Vue UI 和 Rust runtime-info command；现有页面业务暂时仍要求 Python API，直到对应 Rust command 完成迁移。
 - IPC adapter 有类型化输入/输出和明确错误呈现；组件/store 不直接散布 command invoke。
+- Rust 测试统一放在各 crate 的 `tests/` 目录并按模块拆分文件，mock HTTP 等共享支持位于 `tests/support/mod.rs`；离线集成测试覆盖 runtime/storage/paths/collector/ai/pdf API。
 - runtime 与 storage crate API 有独立单元测试；Tauri IPC command 只映射 runtime API，不包含 crate 外的运行时业务副作用。storage bootstrap 在数据路径兼容后再暴露 IPC；后续各 feature crate 在自身 API/测试稳定后再暴露对应 IPC。
 - 各 feature crate 按职责添加 reqwest、rig、pdf4rag 与 Rayon；CPU 并行与异步网络 I/O 分工清晰。
 - 窗口使用桌面尺寸/布局基线；关键页面无明显横向溢出，键盘焦点可见，系统对话框能力有清晰接入点。

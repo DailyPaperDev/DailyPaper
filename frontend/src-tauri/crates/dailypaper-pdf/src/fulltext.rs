@@ -68,6 +68,3 @@ pub fn parse_pdf_to_markdown(
 fn map_parse_error(_error: pdf4rag::Error) -> PdfError {
     PdfError::new("PDF 全文解析失败", PdfErrorCategory::Parse)
 }
-
-#[cfg(test)]
-mod tests;

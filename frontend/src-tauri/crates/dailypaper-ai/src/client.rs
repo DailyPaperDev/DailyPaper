@@ -141,6 +141,3 @@ fn map_rig_error(error: &ProviderError, service: &str) -> AiError {
         _ => classify_provider_error("ProviderError", &error.to_string(), service),
     }
 }
-
-#[cfg(test)]
-mod tests;

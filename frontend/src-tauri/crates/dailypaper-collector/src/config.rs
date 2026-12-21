@@ -245,6 +245,3 @@ fn normalize_list(values: Vec<String>) -> Vec<String> {
         .filter(|value| !value.is_empty())
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

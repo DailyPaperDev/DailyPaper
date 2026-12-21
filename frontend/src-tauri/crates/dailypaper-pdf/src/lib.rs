@@ -7,10 +7,9 @@ mod fulltext;
 mod local;
 mod url_policy;
 
-#[cfg(test)]
-mod test_support;
-
 pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
+#[doc(hidden)]
+pub use download::{download_pdf_with_policy, redirect_allowed};
 pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
 pub use local::{
     AUTO_DOWNLOAD_SETTING, DEFAULT_AUTO_DOWNLOAD, is_safe_file_name, resolve_pdf_path,

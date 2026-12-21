@@ -118,6 +118,3 @@ impl Storage {
         Ok(paper_id)
     }
 }
-
-#[cfg(test)]
-mod tests;

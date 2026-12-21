@@ -32,7 +32,7 @@ impl EuropePmcProvider {
         Self { config, fetcher }
     }
 
-    fn build_query(&self, since: &str, until: &str, issn_expr: &str) -> String {
+    pub fn build_query(&self, since: &str, until: &str, issn_expr: &str) -> String {
         let mut parts = vec![format!("FIRST_PDATE:[{since} TO {until}]")];
         if !self.config.keywords.is_empty() {
             let terms = self
@@ -50,7 +50,7 @@ impl EuropePmcProvider {
         parts.join(" AND ")
     }
 
-    fn search_url(
+    pub fn search_url(
         &self,
         query: &str,
         page: u32,
@@ -467,6 +467,3 @@ fn parse_keywords(value: &Value) -> Vec<String> {
         _ => Vec::new(),
     }
 }
-
-#[cfg(test)]
-mod tests;

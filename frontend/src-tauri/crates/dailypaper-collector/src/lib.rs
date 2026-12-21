@@ -11,10 +11,7 @@ mod normalize;
 mod providers;
 mod service;
 mod text;
-mod time;
-
-#[cfg(test)]
-mod test_support;
+pub mod time;
 
 pub use config::{CollectorConfig, ConfigError, JournalGroups, SourceConfig};
 pub use http::{CollectorHttpError, HttpFetcher, HttpOptions};
@@ -23,7 +20,10 @@ pub use normalize::{
     auto_tags, dedup_keys, make_paper_id, normalize_doi, normalize_title, parse_date,
     require_abstract,
 };
-pub use providers::{CollectRequest, EuropePmcProvider, PubMedProvider};
+pub use providers::{
+    CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider, build_candidate,
+    extra_object, parse_pubmed_date_parts, resolve_journal,
+};
 pub use service::{
     CollectError, CollectOptions, CollectionWindow, RunReport, collect, deduplicate,
     resolve_window, resolve_window_at,

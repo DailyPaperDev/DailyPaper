@@ -72,6 +72,7 @@
 | `src-tauri/crates/dailypaper-collector/` | 公开来源采集 crate：配置解析、采集模型、DOI/标题/日期/摘要与标签规范化去重、reqwest 重试/限速 HTTP 客户端、Europe PMC/PubMed 异步 provider、来源元信息映射，以及采集窗口解析、去重、并发编排、dry-run 与经 storage 批量入库的 `service` |
 | `src-tauri/crates/dailypaper-ai/` | AI 能力 crate：provider 类型/URL/字段校验、Key 掩码、安全错误分类、推荐偏好 JSON 解析，以及基于 `rig` 的 Responses/Anthropic/Gemini 调用与摘要翻译、全文方法/贡献解读、推荐偏好扩展任务 |
 | `src-tauri/crates/dailypaper-pdf/` | PDF 能力 crate：开放获取 URL 安全策略、文件命名/路径校验、`%PDF-` 校验、流式 `reqwest` 下载（重定向/类型/超时/原子落盘）与 `pdf4rag` 单进程全文 Markdown 解析 |
+| `src-tauri/crates/*/tests/` | 各 Rust crate 的 crate 级集成测试目录：按模块拆分为独立测试文件（如 `collection.rs`/`service.rs`/`download.rs`），本地 mock HTTP 等共享支持放在 `tests/support/mod.rs`，不在 `src/` 子目录内散放 `tests.rs` |
 | `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组（日期/分页同步 URL） |

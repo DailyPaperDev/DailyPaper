@@ -97,6 +97,3 @@ pub fn validate_field(value: &str, label: &str, required: bool) -> Result<String
     }
     Ok(text.to_owned())
 }
-
-#[cfg(test)]
-mod tests;

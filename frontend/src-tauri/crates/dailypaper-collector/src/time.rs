@@ -63,19 +63,18 @@ fn parse_date(value: &str) -> Option<(i64, u32, u32)> {
     Some((year, month, day))
 }
 
-#[cfg(test)]
-pub(crate) fn is_valid_date(value: &str) -> bool {
+pub fn is_valid_date(value: &str) -> bool {
     parse_date(value).is_some()
 }
 
-pub(crate) fn shift_date(value: &str, delta_days: i64) -> Option<String> {
+pub fn shift_date(value: &str, delta_days: i64) -> Option<String> {
     let (year, month, day) = parse_date(value)?;
     let days = days_from_civil(year, month, day) + delta_days;
     let (year, month, day) = civil_from_days(days);
     Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
-fn format_timestamp(seconds: i64) -> String {
+pub fn format_timestamp(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     let seconds_of_day = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
@@ -85,48 +84,14 @@ fn format_timestamp(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-pub(crate) fn utc_now() -> String {
+pub fn utc_now() -> String {
     format_timestamp(system_now_seconds())
 }
 
-pub(crate) fn shanghai_today() -> String {
+pub fn shanghai_today() -> String {
     // Asia/Shanghai has a fixed UTC+8 offset without daylight saving time.
     let seconds = system_now_seconds() + 8 * 3_600;
     let days = seconds.div_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_and_shifts_iso_dates_across_leap_years() {
-        assert!(is_valid_date("2026-12-21"));
-        assert!(is_valid_date("2024-02-29"));
-        assert!(!is_valid_date("2023-02-29"));
-        assert!(!is_valid_date("2026-13-01"));
-        assert!(!is_valid_date("2026-1-01"));
-        assert!(!is_valid_date("not-a-date"));
-        assert_eq!(shift_date("2026-01-03", -7).as_deref(), Some("2025-12-27"));
-        assert_eq!(shift_date("2024-03-01", -1).as_deref(), Some("2024-02-29"));
-        assert_eq!(shift_date("2026-12-21", 0).as_deref(), Some("2026-12-21"));
-        assert_eq!(shift_date("bad", -1), None);
-    }
-
-    #[test]
-    fn formats_known_timestamps_and_shanghai_dates() {
-        assert_eq!(format_timestamp(0), "1970-01-01T00:00:00Z");
-        assert_eq!(format_timestamp(1_766_281_599), "2025-12-21T01:46:39Z");
-        assert_eq!(
-            shift_date(&format_timestamp(1_766_281_599)[..10], -20).as_deref(),
-            Some("2025-12-01")
-        );
-        let now = utc_now();
-        assert!(is_valid_date(&now[..10]));
-        assert!(now.ends_with('Z'));
-        let today = shanghai_today();
-        assert!(is_valid_date(&today));
-    }
 }
