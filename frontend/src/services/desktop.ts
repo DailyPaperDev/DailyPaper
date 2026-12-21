@@ -9,7 +9,9 @@ import type {
   CollectorJournalsResponse,
   CollectorScheduleResponse,
   CollectorStatus,
+  FavoriteMutationResponse,
   FavoritePdfResponse,
+  FeedbackMutationResponse,
   InsightField,
   InsightResponse,
   PdfAnnotationCreate,
@@ -233,6 +235,43 @@ export function downloadDesktopPaperPdf(
 
 export function findDesktopFavoritePdf(paperId: string): Promise<FavoritePdfResponse> {
   return invoke<FavoritePdfResponse>("find_favorite_pdf", { paperId });
+}
+
+export function setDesktopFavorite(
+  paperId: string,
+  favorite: boolean,
+): Promise<FavoriteMutationResponse> {
+  return invoke<FavoriteMutationResponse>("set_favorite", { paperId, favorite });
+}
+
+export function saveDesktopFavoriteNote(
+  paperId: string,
+  note: string,
+): Promise<FavoriteMutationResponse> {
+  return invoke<FavoriteMutationResponse>("save_favorite_note", { paperId, note });
+}
+
+export function saveDesktopFeedback(
+  paperId: string,
+  rating: number | null,
+): Promise<FeedbackMutationResponse> {
+  return invoke<FeedbackMutationResponse>("save_feedback", { paperId, rating });
+}
+
+export function archiveDesktopFeedback(label?: string): Promise<FeedbackMutationResponse> {
+  return invoke<FeedbackMutationResponse>("archive_feedback", { label: label ?? null });
+}
+
+export function restoreDesktopFeedbackArchive(
+  archiveId: string,
+): Promise<FeedbackMutationResponse> {
+  return invoke<FeedbackMutationResponse>("restore_feedback_archive", { archiveId });
+}
+
+export function deleteDesktopFeedbackArchive(
+  archiveId: string,
+): Promise<FeedbackMutationResponse> {
+  return invoke<FeedbackMutationResponse>("delete_feedback_archive", { archiveId });
 }
 
 export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {

@@ -53,7 +53,16 @@ pub fn run() {
             dailypaper_api::complete_onboarding,
             dailypaper_api::get_local_paths,
             dailypaper_api::migrate_data_dir,
-            dailypaper_api::get_path_migration_status
+            dailypaper_api::get_path_migration_status,
+            dailypaper_api::save_feedback,
+            dailypaper_api::save_feedback_bulk,
+            dailypaper_api::reset_feedback,
+            dailypaper_api::list_feedback_archives,
+            dailypaper_api::archive_feedback,
+            dailypaper_api::restore_feedback_archive,
+            dailypaper_api::delete_feedback_archive,
+            dailypaper_api::set_favorite,
+            dailypaper_api::save_favorite_note
         ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;

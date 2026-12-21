@@ -4,10 +4,15 @@ import type {
   FavoritesPageResponse,
 } from "../types/api";
 import { isTauri } from "@tauri-apps/api/core";
-import { findDesktopFavoritePdf } from "./desktop";
+import {
+  findDesktopFavoritePdf,
+  saveDesktopFavoriteNote,
+  setDesktopFavorite,
+} from "./desktop";
 import { request } from "./http";
 
 export function setFavoriteApi(paperId: string, favorite: boolean): Promise<FavoriteMutationResponse> {
+  if (isTauri()) return setDesktopFavorite(paperId, favorite);
   return request<FavoriteMutationResponse>("/api/favorites", {
     method: "POST",
     body: JSON.stringify({ paperId, favorite }),
@@ -15,6 +20,7 @@ export function setFavoriteApi(paperId: string, favorite: boolean): Promise<Favo
 }
 
 export function saveFavoriteNoteApi(paperId: string, note: string): Promise<FavoriteMutationResponse> {
+  if (isTauri()) return saveDesktopFavoriteNote(paperId, note);
   return request<FavoriteMutationResponse>("/api/favorites/note", {
     method: "POST",
     body: JSON.stringify({ paperId, note }),

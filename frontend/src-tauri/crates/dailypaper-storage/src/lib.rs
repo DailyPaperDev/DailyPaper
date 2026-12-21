@@ -17,6 +17,8 @@ mod ai;
 mod annotations;
 mod backup;
 mod collection;
+mod favorites;
+mod feedback;
 mod legacy_import;
 mod migration;
 mod onboarding;
@@ -38,6 +40,11 @@ pub use backup::{
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
     CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
+};
+pub use favorites::{FavoriteNoteResult, FavoriteRecord, FavoriteToggleResult};
+pub use feedback::{
+    FeedbackArchiveDeleteResult, FeedbackArchiveResult, FeedbackBulkResult, FeedbackClearResult,
+    FeedbackRestoreResult, FeedbackSaveResult, RatingArchive, RatingArchiveStats,
 };
 pub use legacy_import::{
     ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,

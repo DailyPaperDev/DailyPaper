@@ -63,7 +63,7 @@
 - **启用 AI 且已配置活动 provider**：`POST /api/recommendation/profile` 调用 `ai.analyze_recommendation_profile`，要求模型返回 JSON `{"keywords": [...], "summary": "..."}`；解析后去重、截断并保存。响应只返回 `aiStatus` 摘要，不回显 API Key。
 - **AI 调用失败**：保存原始关键词/描述与 `aiError`，清除不完整的派生词，返回 HTTP 200 且 `aiStatus.fallback: true`；前端提示“AI 解析失败，当前使用关键词匹配”，推荐严格回退到本地关键词/描述匹配。
 - 保存偏好时若 `aiEnabled` 为 false，会清除旧 AI 派生字段，避免过期词继续生效。
-- 偏好页在 AI 功能开关开启且 provider 可用时显示 AI 开关/解析结果；不可用时禁用 AI 开关并提供“去设置 AI”链接；全局开关关闭时整行隐藏并按本地关键词/描述模式保存。`aiConfigured` 与 `aiFeatures` 包含在轻量 bootstrap/状态签名中，轮询/聚焦/返回偏好页时同步。Tauri 模式下设置页的 AI 功能开关读写经 `get_ai_features`/`save_ai_features` IPC 持久化到 storage；推荐偏好保存与 AI 扩展在 Tauri 下经 `save_recommendation_profile` IPC 调用 Rust 存储与 AI 任务（校验/派生字段清空/安全回退语义与 Python 对齐）；推荐评分/页面接口仍走临时 HTTP 兼容路径，后续迁移。
+- 偏好页在 AI 功能开关开启且 provider 可用时显示 AI 开关/解析结果；不可用时禁用 AI 开关并提供“去设置 AI”链接；全局开关关闭时整行隐藏并按本地关键词/描述模式保存。`aiConfigured` 与 `aiFeatures` 包含在轻量 bootstrap/状态签名中，轮询/聚焦/返回偏好页时同步。Tauri 模式下设置页的 AI 功能开关读写经 `get_ai_features`/`save_ai_features` IPC 持久化到 storage；推荐偏好保存与 AI 扩展在 Tauri 下经 `save_recommendation_profile` IPC 调用 Rust 存储与 AI 任务（校验/派生字段清空/安全回退语义与 Python 对齐）；评分保存与评分档案（归档/恢复/删除）在 Tauri 下经 `services/feedback.ts` 切换到 `save_feedback`/`archive_feedback`/`restore_feedback_archive`/`delete_feedback_archive` IPC，存储层保持手动/重置/自动归档、启用前自动归档当前评分与安全校验语义；推荐/偏好页面数据接口仍走临时 HTTP 兼容路径，后续迁移。
 - 响应与日志不得泄露 API Key；AI 提示词只包含用户填写的关键词/描述。
 
 ## 评分归档与重新启用
@@ -108,6 +108,7 @@
 ## 相关测试与验证
 
 - `tests/test_daily_recommendations.py`：日期快照、幂等、完成态、API 与状态保留。
+- Rust `crates/dailypaper-storage/tests/feedback.rs`：评分保存/更新/取消与非法输入、批量导入跳过无效、归档/列表/恢复（启用前自动归档）/过滤已删除论文/重置与删除。
 - `tests/test_recommendation_v2.py`：多信号维度/理由、负向反馈、关键词/描述/AI 条件、探索多样性、冷启动、AI 回复解析与失败回退、归档/恢复/重置/删除、偏好驱动快照重建与完成态冻结、瘦身响应。
 - `tests/test_page_data.py`：轻量 bootstrap/签名、推荐页分页与完成态分组、完整论文池（含 `poolOnly` 与 1 档）分页/按天/期刊/搜索/发表时间等排序、推荐候选来自论文池、收藏夹分页、偏好紧凑数据、非法分页校验、旧端点 404 与瘦身响应。
 - `tests/test_ai_feature_toggles.py`：推荐偏好 AI 开关关闭时拒绝 AI 保存、推荐信号回退本地关键词匹配且偏好档案保留。
