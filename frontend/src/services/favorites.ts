@@ -3,6 +3,8 @@ import type {
   FavoritePdfResponse,
   FavoritesPageResponse,
 } from "../types/api";
+import { isTauri } from "@tauri-apps/api/core";
+import { findDesktopFavoritePdf } from "./desktop";
 import { request } from "./http";
 
 export function setFavoriteApi(paperId: string, favorite: boolean): Promise<FavoriteMutationResponse> {
@@ -20,6 +22,7 @@ export function saveFavoriteNoteApi(paperId: string, note: string): Promise<Favo
 }
 
 export function lookupFavoritePdfApi(paperId: string): Promise<FavoritePdfResponse> {
+  if (isTauri()) return findDesktopFavoritePdf(paperId);
   return request<FavoritePdfResponse>("/api/favorites/pdf", {
     method: "POST",
     body: JSON.stringify({ paperId }),

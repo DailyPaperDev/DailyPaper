@@ -6,6 +6,7 @@
 mod ai;
 mod collector;
 mod import;
+mod pdf;
 mod runtime;
 mod storage;
 
@@ -19,5 +20,9 @@ pub use collector::{
     save_collector_journals, trigger_collect, update_collector_schedule,
 };
 pub use import::{import_legacy_data, inspect_legacy_data};
+pub use pdf::{
+    create_annotation, delete_annotation, download_paper_pdf, find_favorite_pdf, get_pdf_settings,
+    list_annotations, read_local_pdf, save_pdf_settings, update_annotation,
+};
 pub use runtime::get_runtime_info;
 pub use storage::get_bootstrap;

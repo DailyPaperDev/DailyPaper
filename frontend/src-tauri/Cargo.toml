@@ -33,4 +33,5 @@ dailypaper-api = { path = "crates/dailypaper-api" }
 dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-paths = { path = "crates/dailypaper-paths" }
+dailypaper-pdf = { path = "crates/dailypaper-pdf" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }

@@ -1473,6 +1473,7 @@ version = "0.4.0"
 dependencies = [
  "dailypaper-ai",
  "dailypaper-collector",
+ "dailypaper-pdf",
  "dailypaper-runtime",
  "dailypaper-storage",
  "serde",
@@ -1519,11 +1520,14 @@ dependencies = [
 name = "dailypaper-pdf"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-storage",
  "pdf4rag",
  "reqwest 0.13.5",
  "serde",
+ "serde_json",
  "sha1",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "url",
 ]
@@ -1563,6 +1567,7 @@ dependencies = [
  "dailypaper-api",
  "dailypaper-collector",
  "dailypaper-paths",
+ "dailypaper-pdf",
  "dailypaper-runtime",
  "dailypaper-storage",
  "tauri",

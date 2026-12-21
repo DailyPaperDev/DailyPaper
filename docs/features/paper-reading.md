@@ -139,7 +139,7 @@
 - `POST /api/papers/{paperId}/pdf/download` 下载/重试本地 PDF；`GET /api/papers/{paperId}/pdf` 与 `HEAD` 受控返回已校验本地 PDF；`GET/POST /api/pdf/settings` 读写自动下载开关。
 - 前端阅读器位于 `App.vue` 覆盖层 `PdfViewer.vue`（`ui.pdfViewerId` 控制，不新增路由、不改变页签），通过 `defineAsyncComponent` + `<Suspense>` 懒加载；加载占位为 `#pdf-loader`。关闭后回到原列表，不因下载或打开 PDF 而重排或跳动；无本地 PDF 时仍回退到开放获取链接。
 - PDF URL 视图状态：打开本地 PDF 后写入 `pdf=<paperId>`；页码（1 基）、缩放百分比、适合宽度、备注侧栏开合与选中标注分别同步 `pdfPage`、`pdfZoom`、`pdfFit=1`、`pdfNotes=0/1`、`pdfAnnotation`（覆盖层仍不新增路由）。刷新或深链时重新打开同一 PDF，文档就绪后一次性恢复页码/缩放或适合宽度，标注加载后恢复选中标注并跳转其页（标注不存在则移除 `pdfAnnotation`）；窄屏未指定 `pdfNotes` 时默认关闭侧栏并规范化为 `pdfNotes=0`。关闭（按钮或 `Escape`）清理全部 `pdf*` 参数并保留底层列表查询参数；无效 `pdf`/越界页码/缩放值被忽略并清理，PDF 纸面保持白底原色。
-- 渲染/文本选择使用 `@embedpdf/engine` + `@embedpdf/vue` headless 插件（版本精确锁定，Apache-2.0；底层 PDFium WASM 运行在 Web Worker）：`stagePlugin`、`renderPlugin`/`RenderLayer`、`interactionPlugin`、`selectionPlugin`/`SelectionLayer`/`SelectionMenu`/`SelectionHandles` 与 `Scrollbar`。WASM、字体与 worker 均由 Vite 构建到本地静态资源，运行时零外部 CDN 请求；`Viewer` 以 `/api/papers/{id}/pdf` 字节打开 PDF，原文件不被改写。
+- 渲染/文本选择使用 `@embedpdf/engine` + `@embedpdf/vue` headless 插件（版本精确锁定，Apache-2.0；底层 PDFium WASM 运行在 Web Worker）：`stagePlugin`、`renderPlugin`/`RenderLayer`、`interactionPlugin`、`selectionPlugin`/`SelectionLayer`/`SelectionMenu`/`SelectionHandles` 与 `Scrollbar`。WASM、字体与 worker 均由 Vite 构建到本地静态资源，运行时零外部 CDN 请求；`Viewer` 在浏览器兼容模式以 `/api/papers/{id}/pdf` 字节打开 PDF，在 Tauri 下经 `read_local_pdf` IPC 获取 `ArrayBuffer` 并生成 Blob URL（工具栏与兼容 iframe 复用，切换/关闭时回收），原文件不被改写。
 - 清晰渲染：`RenderLayer` 整页底图不超过 640 设备像素，超过后由 512 设备像素瓦片按可见区域覆盖并重绘，高倍缩放不拉伸底图；缩放以左上角（`zoomAlign: {x:'start', y:'start'}`）保持当前阅读位置，连续滚动、上一页/下一页、适应宽度与 100% 基准。横向/纵向 `Scrollbar` 可拖动，宽页面缩放后不丢失左列。
 - 触摸仲裁使用 Stage 手势：单指平移/滚动、双指捏合缩放、轻点、长按选择单词（进入文本选择）；鼠标拖选文本；双击/三击选择词/行由 selection 插件处理。缩放/滚动后标注坐标随 `page.transform.toPixels` 实时重算。
 - 顶部工具栏只保留图标按钮（`#pdf-close-btn`、`#pdf-prev-page`/`#pdf-next-page`、`#pdf-zoom-out`/`#pdf-zoom-in`、`#pdf-fit-width`、`#pdf-theme-toggle`、`#pdf-notes-toggle`、`#pdf-new-window`、`#pdf-download-link`），每个按钮用 `data-tooltip` + `aria-label` 提供操作名；页码状态 `#pdf-page-status` 为 `当前页 / 总页数`，缩放显示 `#pdf-zoom-level` 百分比。无原生 `title`，无冗余说明文字。
@@ -202,7 +202,7 @@
 ## Rust PDF 能力（迁移中）
 
 - `frontend/src-tauri/crates/dailypaper-pdf/` 通过 `reqwest` 流式下载开放获取 PDF：仅允许安全 http(s) URL，最多 3 次重定向并在每次重定向校验目标 URL，12 秒超时，校验 Content-Type 与 `%PDF-` 文件头，无固定文件大小上限；写入目标同目录 `create_new` 临时文件后 `flush`/`sync_all` 并原子替换，失败清理临时文件且不破坏已有 PDF。
-- `parse_pdf_to_markdown` 使用 `pdf4rag` 将本地 PDF 解析为 Markdown（可选 `plain`/`include_blocks`），默认 `num_workers=1` 在进程内使用内嵌 PDFium 解析、`llm=None` 与 `image_summary=false`（不调用视觉 LLM/不外发论文内容）；输出 Markdown、图片资产目录与页数。PDFium 内嵌库会增大桌面包体积，正式打包前需在目标 OS 验证；PDF 查找/下载编排、标注与全文缓存兼容仍待迁移。
+- `parse_pdf_to_markdown` 使用 `pdf4rag` 将本地 PDF 解析为 Markdown（可选 `plain`/`include_blocks`），默认 `num_workers=1` 在进程内使用内嵌 PDFium 解析、`llm=None` 与 `image_summary=false`（不调用视觉 LLM/不外发论文内容）；输出 Markdown、图片资产目录与页数。PDFium 内嵌库会增大桌面包体积，正式打包前需在目标 OS 验证。Rust 已实现 OpenAlex/Unpaywall 开放获取查找（404 非 OA、失败安全文案）、`PdfService` 每论文异步锁/幂等下载/收藏夹查找缓存与自动下载/本地 PDF 校验读取、storage `LocalPdf`/开放获取缓存与 `pdf_annotations` CRUD（旧单页与跨页格式兼容、校验），并通过 `dailypaper-api` 暴露 PDF 设置/下载/收藏夹查找/本地 PDF 字节与标注 IPC，前端 `pdf.ts`/`favorites.ts`/`PdfViewer.vue` 已在 Tauri 下切换；全文解析缓存与 AI 解读编排仍待迁移。
 
 ## 相关测试与验证
 

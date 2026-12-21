@@ -4,6 +4,7 @@ use dailypaper_collector::{
     BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
 };
 use dailypaper_paths::{DataDirectoryStore, PathInputs};
+use dailypaper_pdf::PdfService;
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
 use std::path::PathBuf;
@@ -34,7 +35,16 @@ pub fn run() {
             dailypaper_api::delete_ai_provider,
             dailypaper_api::set_default_ai_provider,
             dailypaper_api::test_ai_provider,
-            dailypaper_api::translate_paper
+            dailypaper_api::translate_paper,
+            dailypaper_api::get_pdf_settings,
+            dailypaper_api::save_pdf_settings,
+            dailypaper_api::download_paper_pdf,
+            dailypaper_api::find_favorite_pdf,
+            dailypaper_api::read_local_pdf,
+            dailypaper_api::list_annotations,
+            dailypaper_api::create_annotation,
+            dailypaper_api::update_annotation,
+            dailypaper_api::delete_annotation
         ])
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
@@ -51,6 +61,7 @@ pub fn run() {
             let resolved_paths = inputs.resolve().map_err(std::io::Error::other)?;
             let data_dir = resolved_paths.data_dir.clone();
             let database_path = resolved_paths.database_path.clone();
+            let pdf_dir = resolved_paths.pdf_dir.clone();
             let runtime =
                 RuntimeService::initialize(env!("CARGO_PKG_VERSION"), resolved_paths, log_dir)
                     .map_err(std::io::Error::other)?;
@@ -67,10 +78,12 @@ pub fn run() {
                     CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
                         .expect("bundled collector configuration should be valid")
                 });
+            let shared_storage = Arc::new(storage.clone());
             let collector_manager = Arc::new(CollectorManager::new(
-                Arc::new(storage.clone()),
+                Arc::clone(&shared_storage),
                 collector_config,
             ));
+            let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
             let scheduler_manager = Arc::clone(&collector_manager);
             tauri::async_runtime::spawn(async move {
                 let _ = scheduler_manager.spawn_scheduler();
@@ -78,6 +91,7 @@ pub fn run() {
             app.manage(runtime);
             app.manage(storage);
             app.manage(collector_manager);
+            app.manage(pdf_service);
             app.manage(dailypaper_api::AiOperationLocks::default());
             Ok(())
         })

@@ -53,7 +53,8 @@ import {
   parsePdfPaperId,
   parsePdfZoomPercent,
 } from "../../domain/urlState";
-import { pdfFileUrl } from "../../services/pdf";
+import { isTauri } from "@tauri-apps/api/core";
+import { pdfFileUrl, readLocalPdfBytes } from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
 import { useThemeStore } from "../../stores/theme";
@@ -104,7 +105,11 @@ const activePaperId = ref<string | null>(null);
 const documentId = computed(() => (activePaperId.value ? `dailypaper-${activePaperId.value}` : "dailypaper"));
 const paper = computed(() => paperId.value ? content.paperById(paperId.value) : null);
 const title = computed(() => paper.value?.shortTitle || paper.value?.title || "本地 PDF");
-const url = computed(() => (paperId.value ? pdfFileUrl(paperId.value) : ""));
+const desktopPdfBlobUrl = ref("");
+const url = computed(() => {
+  if (!paperId.value) return "";
+  return isTauri() ? desktopPdfBlobUrl.value : pdfFileUrl(paperId.value);
+});
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
 const markColor = ref<string>(loadMarkColor());
@@ -177,20 +182,38 @@ const canNextPage = computed(() => toolbar.ready && page.value + 1 < toolbar.pag
 
 const initialDocuments = [{ source: loadPdfSource }];
 
+function clearDesktopPdfBlobUrl(): void {
+  if (desktopPdfBlobUrl.value) {
+    URL.revokeObjectURL(desktopPdfBlobUrl.value);
+    desktopPdfBlobUrl.value = "";
+  }
+}
+
+function setDesktopPdfBlobUrl(bytes: Uint8Array): void {
+  clearDesktopPdfBlobUrl();
+  if (!isTauri()) return;
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  desktopPdfBlobUrl.value = URL.createObjectURL(new Blob([buffer], { type: "application/pdf" }));
+}
+
 async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
   loadFailure.value = "";
   const id = activePaperId.value;
   if (!id) throw new Error("没有可打开的论文");
   try {
-    const response = await fetch(pdfFileUrl(id), { signal, cache: "no-store" });
-    if (!response.ok) {
-      if (response.status === 404) throw new Error("本地 PDF 不存在，可先下载开放获取 PDF");
-      throw new Error(`加载 PDF 失败（HTTP ${response.status}）`);
+    const bytes = await readLocalPdfBytes(id, signal);
+    if (signal.aborted) {
+      const error = new Error("Aborted");
+      error.name = "AbortError";
+      throw error;
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength < 5 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") {
       throw new Error("本地文件不是有效 PDF");
     }
+    setDesktopPdfBlobUrl(bytes);
     return { kind: "bytes", id: documentId.value, bytes };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -683,6 +706,7 @@ function noteBadgeTransform(quads: number[][], pageContext: PageContextValue): s
 }
 
 watch(paperId, (id) => {
+  clearDesktopPdfBlobUrl();
   colorPaletteOpen.value = false;
   teardownViewerBinding();
   clearNoteState();
@@ -801,6 +825,7 @@ onBeforeUnmount(() => {
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
+  clearDesktopPdfBlobUrl();
   if (activePaperId.value) pdf.clearAnnotations(activePaperId.value);
 });
 </script>
@@ -841,10 +866,10 @@ onBeforeUnmount(() => {
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
           <span v-if="pdf.annotations.length" class="pdf-tool-badge">{{ pdf.annotations.length }}</span>
         </button>
-        <a :href="url" target="_blank" rel="noopener noreferrer" class="pdf-tool-link pdf-icon-btn" id="pdf-new-window" data-tooltip="新窗口打开" aria-label="新窗口打开">
+        <a :href="url || undefined" target="_blank" rel="noopener noreferrer" class="pdf-tool-link pdf-icon-btn" id="pdf-new-window" data-tooltip="新窗口打开" aria-label="新窗口打开" @click="!url && $event.preventDefault()">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
         </a>
-        <a :href="url" :download="fileName" class="pdf-tool-link pdf-icon-btn" id="pdf-download-link" data-tooltip="下载 PDF" aria-label="下载 PDF">
+        <a :href="url || undefined" :download="fileName" class="pdf-tool-link pdf-icon-btn" id="pdf-download-link" data-tooltip="下载 PDF" aria-label="下载 PDF" @click="!url && $event.preventDefault()">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
         </a>
       </div>
@@ -868,7 +893,7 @@ onBeforeUnmount(() => {
                   PDFium 渲染引擎启动失败，已切换为浏览器内置查看器：{{ errorText(error) }}
                   <button type="button" class="text-btn" @click="retryViewer">重试引擎</button>
                 </div>
-                <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+                <iframe :src="url || undefined" class="pdf-frame" :title="`PDF：${title}`"></iframe>
               </div>
             </template>
             <DocumentGate>
@@ -881,7 +906,7 @@ onBeforeUnmount(() => {
                     PDF 已加密，当前为浏览器内置查看器。
                     <button type="button" class="text-btn" @click="retryViewer">重试</button>
                   </div>
-                  <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+                  <iframe :src="url || undefined" class="pdf-frame" :title="`PDF：${title}`"></iframe>
                 </div>
                 <div v-else class="pdf-overlay-hint is-error" id="pdf-locked" role="alert">
                   PDF 已加密，需要密码才能预览。
@@ -894,7 +919,7 @@ onBeforeUnmount(() => {
                     PDFium 打开失败，当前为浏览器内置查看器：{{ loadFailure || failedDoc.error?.message || "未知错误" }}
                     <button type="button" class="text-btn" @click="retryViewer">重试</button>
                   </div>
-                  <iframe :src="url" class="pdf-frame" :title="`PDF：${title}`"></iframe>
+                  <iframe :src="url || undefined" class="pdf-frame" :title="`PDF：${title}`"></iframe>
                 </div>
                 <div v-else class="pdf-overlay-hint is-error" id="pdf-error" role="alert">
                   {{ loadFailure || failedDoc.error?.message || "本地 PDF 加载失败" }}

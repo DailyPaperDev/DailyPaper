@@ -5,6 +5,8 @@
 mod download;
 mod fulltext;
 mod local;
+mod lookup;
+mod service;
 mod url_policy;
 
 pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
@@ -14,6 +16,12 @@ pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
 pub use local::{
     AUTO_DOWNLOAD_SETTING, DEFAULT_AUTO_DOWNLOAD, is_safe_file_name, resolve_pdf_path,
     safe_file_name, validate_pdf_header,
+};
+pub use lookup::{
+    OpenAccessEndpoints, OpenAccessLookup, lookup_open_access, lookup_open_access_with_endpoints,
+};
+pub use service::{
+    DownloadResponse, EnsureDownloadResult, FavoritePdfResponse, PdfService, PdfServiceError,
 };
 pub use url_policy::{MAX_REDIRECTS, MAX_URL_LENGTH, is_safe_url};
 

@@ -16,6 +16,14 @@ pub struct MockResponse {
 }
 
 impl MockResponse {
+    pub fn json(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            content_type: "application/json",
+            body: body.into().into_bytes(),
+        }
+    }
+
     pub fn pdf(status: u16, body: impl Into<Vec<u8>>) -> Self {
         Self {
             status,

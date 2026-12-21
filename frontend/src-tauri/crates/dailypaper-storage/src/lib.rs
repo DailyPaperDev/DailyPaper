@@ -13,9 +13,11 @@ use sqlx::{
 };
 
 mod ai;
+mod annotations;
 mod collection;
 mod legacy_import;
 mod paper_sources;
+mod pdf_records;
 mod private_files;
 
 pub use ai::{
@@ -23,6 +25,7 @@ pub use ai::{
     DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, GeneratedInsightRecord, LEGACY_AI_PROVIDER_NAME,
     LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTranslationRecord,
 };
+pub use annotations::{AnnotationError, AnnotationPage, PdfAnnotation};
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
     CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
@@ -32,6 +35,7 @@ pub use legacy_import::{
     LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
 };
 pub use paper_sources::PaperSourceRecord;
+pub use pdf_records::{LocalPdfRecord, LocalPdfUpdate, PaperPdfCache, PaperPdfInfo};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 

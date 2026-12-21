@@ -9,6 +9,13 @@ import type {
   CollectorJournalsResponse,
   CollectorScheduleResponse,
   CollectorStatus,
+  FavoritePdfResponse,
+  PdfAnnotationCreate,
+  PdfAnnotationDeleteResponse,
+  PdfAnnotationMutationResponse,
+  PdfAnnotationsResponse,
+  PdfDownloadResponse,
+  PdfSettingsResponse,
   ProviderTestResult,
   TranslationResponse,
 } from "../types/api";
@@ -200,4 +207,57 @@ export function translateDesktopPaper(
   field: string,
 ): Promise<TranslationResponse> {
   return invoke<TranslationResponse>("translate_paper", { paperId, field });
+}
+
+export function getDesktopPdfSettings(): Promise<PdfSettingsResponse> {
+  return invoke<PdfSettingsResponse>("get_pdf_settings");
+}
+
+export function saveDesktopPdfSettings(autoDownload: boolean): Promise<PdfSettingsResponse> {
+  return invoke<PdfSettingsResponse>("save_pdf_settings", { autoDownload });
+}
+
+export function downloadDesktopPaperPdf(
+  paperId: string,
+  url: string | null = null,
+): Promise<PdfDownloadResponse> {
+  return invoke<PdfDownloadResponse>("download_paper_pdf", { paperId, url });
+}
+
+export function findDesktopFavoritePdf(paperId: string): Promise<FavoritePdfResponse> {
+  return invoke<FavoritePdfResponse>("find_favorite_pdf", { paperId });
+}
+
+export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("read_local_pdf", { paperId });
+}
+
+export function listDesktopAnnotations(paperId: string): Promise<PdfAnnotationsResponse> {
+  return invoke<PdfAnnotationsResponse>("list_annotations", { paperId });
+}
+
+export function createDesktopAnnotation(
+  paperId: string,
+  payload: PdfAnnotationCreate,
+): Promise<PdfAnnotationMutationResponse> {
+  return invoke<PdfAnnotationMutationResponse>("create_annotation", { paperId, payload });
+}
+
+export function updateDesktopAnnotation(
+  paperId: string,
+  annotationId: string,
+  payload: { note?: string; color?: string },
+): Promise<PdfAnnotationMutationResponse> {
+  return invoke<PdfAnnotationMutationResponse>("update_annotation", {
+    paperId,
+    annotationId,
+    payload,
+  });
+}
+
+export function deleteDesktopAnnotation(
+  paperId: string,
+  annotationId: string,
+): Promise<PdfAnnotationDeleteResponse> {
+  return invoke<PdfAnnotationDeleteResponse>("delete_annotation", { paperId, annotationId });
 }
