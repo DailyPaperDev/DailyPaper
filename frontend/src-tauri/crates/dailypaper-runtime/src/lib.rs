@@ -34,6 +34,8 @@ impl RuntimeService {
         let log_dir = log_dir.as_ref();
         fs::create_dir_all(data_dir)?;
         fs::create_dir_all(log_dir)?;
+        set_private_directory_permissions(data_dir)?;
+        set_private_directory_permissions(log_dir)?;
 
         let file_appender = tracing_appender::rolling::daily(log_dir, "dailypaper.log");
         let (writer, guard) = tracing_appender::non_blocking(file_appender);
@@ -56,6 +58,19 @@ impl RuntimeService {
     }
 }
 
+#[cfg(unix)]
+fn set_private_directory_permissions(path: &Path) -> AppResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_private_directory_permissions(_path: &Path) -> AppResult<()> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::tempdir;
@@ -75,5 +90,27 @@ mod tests {
         assert_eq!(runtime.info().data_dir, data_dir.to_string_lossy());
         assert!(data_dir.is_dir());
         assert!(log_dir.is_dir());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            assert_eq!(
+                std::fs::metadata(&data_dir)
+                    .expect("data directory should exist")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&log_dir)
+                    .expect("log directory should exist")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+        }
     }
 }

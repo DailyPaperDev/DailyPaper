@@ -34,7 +34,7 @@ claimed_at: 2026-12-21
 ## 实施阶段
 
 1. **桌面基础层（当前阶段）**：建立 Cargo workspace、公共错误类型、runtime 功能 crate 与稳定 runtime API；接入现有 Vue 构建；Tauri shell 通过薄 IPC command 调用 runtime API；确立 tracing、配置与数据目录约定并完成桌面窗口/导航适配。
-2. **数据与核心领域**：Rust SQLite/schema 初始化、路径解析、bootstrap、论文池、收藏、评分、推荐、偏好、onboarding 与设置；保持 API 既有数据语义和分页行为。
+2. **数据与核心领域**：storage crate 已提供 SQLx/SQLite 增量 schema、完整性检查、健康摘要和轻量 bootstrap API；后续实现旧路径解析/导入、Tauri bootstrap IPC、论文池、收藏、评分、推荐、偏好、onboarding 与设置，保持 API 既有数据语义和分页行为。
 3. **采集与 AI**：先在 collector/network crate 实现稳定 provider/collector APIs，再接入 Tauri commands/events；以 reqwest 迁移 Europe PMC/PubMed、重试、调度。先在 AI crate 基于 rig 实现 provider service APIs 并测试，再经应用层和 IPC 暴露摘要翻译、方法/贡献解读和推荐偏好 AI；保留 provider 配置/endpoint 能力、安全错误分类及功能开关。
 4. **PDF 与数据管理**：在 PDF crate 实现 PDF 查找/下载与 `pdf4rag` 全文解析 API，在存储/API crate 实现标注；各自稳定测试通过后再接入 IPC。备份/恢复和路径迁移遵循同样的独立 API → facade → IPC 顺序，保留失败回滚、进度事件和既有 SQLite/PDF 数据。
 5. **桌面体验与退役旧栈**：适配原生文件/目录选择、系统数据目录、路由/可恢复状态、键盘与窗口行为；验证目标 OS 打包后，逐步移除 FastAPI/uvicorn、Web CORS/代理和不再需要的 Python 业务依赖。
@@ -46,14 +46,14 @@ claimed_at: 2026-12-21
 - Tauri 2 桌面壳与 Rust 项目基础。
 - Vue 保持现有组件/store/service 分层，新增 IPC adapter，避免页面直接耦合 Tauri command。
 - 通过 IPC 暴露桌面运行时信息；所有业务 API 在对应 Rust command 完成迁移前继续由现有 Python 服务提供。
-- runtime 独立 crate 提供稳定可测 API，Tauri IPC 仅做适配；记录后续 feature crates 对 reqwest、rig、pdf4rag 与 Rayon 的归属。
+- runtime 与 storage 独立 crates 提供稳定可测 API；runtime API 经薄 Tauri IPC 暴露，storage bootstrap 暂不接入 IPC，直到数据库路径解析/旧数据选择完成，避免误连空库；记录后续 feature crates 对 reqwest、rig、pdf4rag 与 Rayon 的归属。
 - 不在本阶段重写所有 Python 业务模块，也不删除旧 Web/Python 启动方式；它们是功能逐步迁移期间的临时兼容路径，全部迁移后再移除。
 
 ## 验收标准
 
 - Tauri 开发环境可运行 Vue UI 和 Rust runtime-info command；现有页面业务暂时仍要求 Python API，直到对应 Rust command 完成迁移。
 - IPC adapter 有类型化输入/输出和明确错误呈现；组件/store 不直接散布 command invoke。
-- runtime crate API 有独立单元测试；Tauri IPC command 只映射 runtime API，不包含 crate 外的运行时业务副作用。后续各 feature crate 在自身 API/测试稳定后再暴露对应 IPC。
+- runtime 与 storage crate API 有独立单元测试；Tauri IPC command 只映射 runtime API，不包含 crate 外的运行时业务副作用。storage bootstrap 在数据路径兼容后再暴露 IPC；后续各 feature crate 在自身 API/测试稳定后再暴露对应 IPC。
 - 各 feature crate 按职责添加 reqwest、rig、pdf4rag 与 Rayon；CPU 并行与异步网络 I/O 分工清晰。
 - 窗口使用桌面尺寸/布局基线；关键页面无明显横向溢出，键盘焦点可见，系统对话框能力有清晰接入点。
 - Linux/macOS/Windows 的构建依赖和无法验证的平台明确记录；本机至少完成 Rust 测试、前端 typecheck/build 与 Tauri 启动验证。

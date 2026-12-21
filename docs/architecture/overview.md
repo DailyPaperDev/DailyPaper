@@ -23,7 +23,7 @@ Vue 3 + Pinia ── typed Tauri IPC ──────────────�
 ## 边界与分层
 
 - **当前业务后端**（`src/dailypaper/`）：Python 3.12、FastAPI、SQLAlchemy 2、SQLite；只暴露 `/api/*`，不托管 HTML、静态资源或前端外壳。迁移期间继续服务尚未移植的功能。详见 [backend.md](backend.md) 与 [data.md](data.md)。
-- **桌面后端目标**（`frontend/src-tauri/`）：Tauri 2 + Rust Cargo workspace。按 core/runtime/storage/recommendation/collector/AI/PDF/data-management 等功能划分独立 crates；各 crate 先实现并稳定其 Rust API，再由 application crate 编排，Tauri commands/events 只作为薄 IPC adapter。reqwest/tracing/rig/pdf4rag/Rayon 分配到相应功能 crate。迁移须保留当前业务和私有数据兼容。
+- **桌面后端目标**（`frontend/src-tauri/`）：Tauri 2 + Rust Cargo workspace。已拆分 core/runtime/storage crate；后续按 recommendation/collector/AI/PDF/data-management 等功能拆分。各 crate 先实现并稳定其 Rust API，再由 application crate 编排，Tauri commands/events 只作为薄 IPC adapter。reqwest/tracing/rig/pdf4rag/Rayon 分配到相应功能 crate。迁移须保留当前业务和私有数据兼容。
 - **前端**（`frontend/`）：Vue 3 + TypeScript + Pinia + Vue Router + Vite，桌面版通过 Tauri WebView 运行。桌面路由使用 hash history；尚未迁移的业务服务暂时继续使用 HTTP compatibility path。详见 [frontend.md](frontend.md)。
 - **本地数据**：当前 Python backend 默认 `<project>/runtime/`；Tauri shell 已创建 OS app-data/log 目录，但 SQLite、PDF 和配置仍由现有后端管理，尚未迁移。最终数据切换必须显式校验并可回滚。
 - **公开来源**：Europe PMC 与 PubMed 采集候选论文，经校验、去重后直接事务写入 SQLite。功能细节见 [collection.md](../features/collection.md)。

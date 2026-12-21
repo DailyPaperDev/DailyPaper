@@ -11,6 +11,7 @@ rust-version = "1.95"
 members = [
     "crates/dailypaper-core",
     "crates/dailypaper-runtime",
+    "crates/dailypaper-storage",
 ]
 resolver = "3"
 

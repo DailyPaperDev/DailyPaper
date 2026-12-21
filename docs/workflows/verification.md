@@ -52,6 +52,7 @@ npm run build
 
 - 依赖变化后同步 `pyproject.toml`、`uv.lock` 并运行 `uv sync --locked`。
 - Rust 依赖变化需提交 `frontend/src-tauri/Cargo.toml` 与 `Cargo.lock`；至少运行 `cargo fmt --all -- --check`、`cargo test` 和 `cargo check`（使用 `cd frontend/src-tauri`）。Tauri 桌面发布前还需在目标 OS 完成构建与启动检查。
+- SQLite storage crate 可独立运行 `cargo test -p dailypaper-storage`，测试新库建表/默认元数据、既有数据重开、bootstrap/AI 开关与敏感配置裁剪、损坏库拒绝迁移。
 - 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。
 - Windows 上同样运行完整后端测试。POSIX 文件权限位断言（如新建数据库 `0600`）只在 POSIX 检查；Windows 使用 ACL。跨平台代码不得使用 Unix 专用的 `strftime` 标志（如 `%-m`/`%-d`），备份落盘对 `os.fsync` 使用可写句柄（Windows 只读句柄会报 `EBADF`）；恢复测试打开临时数据库后需释放/`dispose_engine` 再清理临时目录，避免 Windows 文件占用错误。
 - **纯文档改动**：至少运行 `git diff --check`，核对新增/修改的相对链接、文件路径、命令和任务索引是否指向真实存在的文件；不要求重复运行与改动无关的代码测试。

@@ -6,7 +6,7 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 
 - **Desktop target:** Tauri 2 + Rust in `frontend/src-tauri/`, with Vue retained in the Tauri WebView and typed IPC for native commands. The Rust shell currently provides runtime information and tracing logs; business routes are migrating in stages.
 - **Current business backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. During migration, existing Vue services and HTTP `/api/*` routes remain the compatibility path until their Rust replacements are complete.
-- **Rust target stack:** feature crates will use `reqwest` for async HTTP, `rig` for AI provider features, `pdf4rag` for PDF-to-Markdown, `rayon` for CPU-bound parallel work, and `tracing` for diagnostics. Only the core/runtime crates are implemented so far; each dependency is introduced with its feature API.
+- **Rust target stack:** feature crates will use `reqwest` for async HTTP, `rig` for AI provider features, `pdf4rag` for PDF-to-Markdown, `rayon` for CPU-bound parallel work, and `tracing` for diagnostics. Core/runtime/storage foundations are implemented; each business dependency is introduced with its feature API.
 - **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
@@ -168,6 +168,10 @@ frontend/src/
   domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry, URL state parsing)
   composables/          Document title, shared server-pagination, URL query writers and global URL state sync
 frontend/src-tauri/     Tauri desktop shell and Rust backend (migration in progress)
+  crates/
+    dailypaper-core/    Shared Rust errors and domain types
+    dailypaper-runtime/ OS data/log directories, tracing and runtime API
+    dailypaper-storage/ SQLx SQLite migrations, health and bootstrap APIs
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)

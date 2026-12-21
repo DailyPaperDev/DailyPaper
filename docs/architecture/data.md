@@ -2,7 +2,7 @@
 
 ## SQLite 与 ORM
 
-SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据库读写必须使用 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；业务模块使用 ORM 查询/映射实体，禁止拼接 SQL 字符串。
+SQLite 数据库是论文与读者状态的唯一运行时来源。当前 Python 后端的数据库读写使用 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；业务模块使用 ORM 查询/映射实体，禁止拼接 SQL 字符串。Tauri/Rust 迁移中的 `dailypaper-storage` crate 使用 SQLx/SQLite，管理独立版本化的 schema migrations 与稳定存储 API；该 crate 不复用 Python 内部实现。
 
 - SQLite 连接启用外键与 WAL 日志模式。
 - `init_db` 在首次启动时创建全部当前 ORM 表并写入安全默认元数据；已有记录保持不变。
@@ -10,6 +10,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 - `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
 - `PdfAnnotation` 由 `Base.metadata.create_all` 在新旧数据库自动建表，不改既有表结构；表无回填需求。标注只存应用数据库，不改写 `pdfs/` 原文件；删除论文时由 SQLite 外键级联清理标注。数据库备份/恢复与显式迁移会随 SQLite 文件一起带走标注数据；`pdf_annotations` 不保存任何文件路径或 API Key。
 - 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
+- Rust `Storage::open` 先对已有 SQLite 文件运行 `PRAGMA integrity_check`，再应用只创建缺失表的增量 migration；不删除/重建表或移动既有数据。DB 文件 POSIX 权限收紧到 `0600`，Tauri app-data/log 目录权限为 `0700`；具体路径解析与旧数据导入仍需后续独立实现。
 
 ## ORM 模型
 
