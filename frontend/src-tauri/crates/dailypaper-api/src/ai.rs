@@ -144,7 +144,7 @@ pub struct TranslationResponse {
     pub model: String,
 }
 
-fn provider_config(secret: &AiProviderSecret) -> Result<AiProviderConfig, String> {
+pub(crate) fn provider_config(secret: &AiProviderSecret) -> Result<AiProviderConfig, String> {
     let provider_type =
         AiProviderType::parse(&secret.provider_type).map_err(|error| error.message)?;
     Ok(AiProviderConfig::new(

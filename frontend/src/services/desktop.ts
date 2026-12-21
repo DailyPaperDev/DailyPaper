@@ -18,6 +18,7 @@ import type {
   PdfAnnotationsResponse,
   PdfDownloadResponse,
   PdfSettingsResponse,
+  ProfileSaveResponse,
   ProviderTestResult,
   TranslationResponse,
 } from "../types/api";
@@ -269,4 +270,16 @@ export function interpretDesktopPaper(
   field: InsightField,
 ): Promise<InsightResponse> {
   return invoke<InsightResponse>("interpret_paper", { paperId, field });
+}
+
+export function saveDesktopRecommendationProfile(
+  keywords: string[],
+  description: string,
+  aiEnabled: boolean,
+): Promise<ProfileSaveResponse> {
+  return invoke<ProfileSaveResponse>("save_recommendation_profile", {
+    keywords,
+    description,
+    aiEnabled,
+  });
 }

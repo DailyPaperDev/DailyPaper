@@ -37,6 +37,8 @@ pub fn run() {
             dailypaper_api::test_ai_provider,
             dailypaper_api::translate_paper,
             dailypaper_api::interpret_paper,
+            dailypaper_api::get_recommendation_profile,
+            dailypaper_api::save_recommendation_profile,
             dailypaper_api::get_pdf_settings,
             dailypaper_api::save_pdf_settings,
             dailypaper_api::download_paper_pdf,

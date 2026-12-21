@@ -1,7 +1,9 @@
+import { isTauri } from "@tauri-apps/api/core";
 import type {
   ProfileSaveResponse,
   RecommendationPageResponse,
 } from "../types/api";
+import { saveDesktopRecommendationProfile } from "./desktop";
 import { request } from "./http";
 
 export interface RecommendationProfileInput {
@@ -13,6 +15,13 @@ export interface RecommendationProfileInput {
 export function saveRecommendationProfileApi(
   payload: RecommendationProfileInput,
 ): Promise<ProfileSaveResponse> {
+  if (isTauri()) {
+    return saveDesktopRecommendationProfile(
+      payload.keywords,
+      payload.description,
+      payload.aiEnabled,
+    );
+  }
   return request<ProfileSaveResponse>("/api/recommendation/profile", {
     method: "POST",
     body: JSON.stringify(payload),

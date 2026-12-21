@@ -19,6 +19,7 @@ mod legacy_import;
 mod paper_sources;
 mod pdf_records;
 mod private_files;
+mod recommendation_profile;
 
 pub use ai::{
     AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret, AiProvidersState,
@@ -36,6 +37,7 @@ pub use legacy_import::{
 };
 pub use paper_sources::PaperSourceRecord;
 pub use pdf_records::{LocalPdfRecord, LocalPdfUpdate, PaperPdfCache, PaperPdfInfo};
+pub use recommendation_profile::RecommendationProfile;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
