@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { iconSvg } from "../../domain";
+import { iconSvg, type IconName } from "../../domain";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
 
@@ -10,12 +10,12 @@ const router = useRouter();
 const content = useContentStore();
 const theme = useThemeStore();
 const favoriteCount = computed(() => content.favoriteCount);
-const tabs = [
-  { id: "recommend", label: "每日推荐" },
-  { id: "favorites", label: "收藏夹" },
-  { id: "daily", label: "论文池" },
-  { id: "preferences", label: "偏好" },
-  { id: "settings", label: "设置" },
+const tabs: Array<{ id: string; label: string; icon: IconName }> = [
+  { id: "recommend", label: "每日推荐", icon: "sparkles" },
+  { id: "favorites", label: "收藏夹", icon: "star" },
+  { id: "daily", label: "论文池", icon: "library" },
+  { id: "preferences", label: "偏好", icon: "sliders-horizontal" },
+  { id: "settings", label: "设置", icon: "settings" },
 ];
 
 function go(name: string): void {
@@ -38,7 +38,8 @@ function go(name: string): void {
           :aria-current="route.name === tab.id ? 'page' : 'false'"
           @click="go(tab.id)"
         >
-          {{ tab.label }}<span v-if="tab.id === 'favorites'" class="tab-count" id="favorites-count">{{ favoriteCount ? ` ${favoriteCount}` : "" }}</span>
+          <span class="tab-icon icon-svg" aria-hidden="true" v-html="iconSvg(tab.icon)"></span>
+          <span class="tab-label">{{ tab.label }}</span><span v-if="tab.id === 'favorites'" class="tab-count" id="favorites-count">{{ favoriteCount ? ` ${favoriteCount}` : "" }}</span>
         </button>
       </nav>
       <button

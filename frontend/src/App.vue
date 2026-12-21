@@ -2,7 +2,9 @@
 import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
+import DesktopTitleBar from "./components/layout/DesktopTitleBar.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
+import { isTauri } from "@tauri-apps/api/core";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
@@ -15,6 +17,7 @@ import { useThemeStore } from "./stores/theme";
 import { useUiStore } from "./stores/ui";
 
 const route = useRoute();
+const desktopShell = isTauri();
 const app = useAppStore();
 const ui = useUiStore();
 const onboarding = useOnboardingStore();
@@ -94,11 +97,19 @@ function reload(): void {
 </script>
 
 <template>
+  <DesktopTitleBar v-if="desktopShell" />
   <div v-if="app.fatalError" class="page-width">
     <div id="app-state" role="alert">
-      <strong>无法连接本地论文日报服务。</strong><br>
-      {{ app.fatalError }}<br>
-      请确认本地服务正在运行：后端执行 <code>uv run dailypaper serve</code>，前端执行 <code>npm run dev</code>；或使用项目根目录的 <code>start.sh</code> / <code>start.cmd</code>。
+      <template v-if="desktopShell">
+        <strong>桌面后端启动失败。</strong><br>
+        {{ app.fatalError }}<br>
+        请重新启动 DailyPaper，或检查本地数据目录与日志。
+      </template>
+      <template v-else>
+        <strong>无法连接本地论文日报服务。</strong><br>
+        {{ app.fatalError }}<br>
+        请确认本地服务正在运行：后端执行 <code>uv run dailypaper serve</code>，前端执行 <code>npm run dev</code>；或使用项目根目录的 <code>start.sh</code> / <code>start.cmd</code>。
+      </template>
       <br><button type="button" class="text-btn" id="retry-button" @click="reload">重新加载</button>
     </div>
   </div>
@@ -147,5 +158,5 @@ function reload(): void {
       </template>
     </Suspense>
   </template>
-  <div v-else class="page-width app-loading">正在连接本地论文日报服务…</div>
+  <div v-else class="page-width app-loading">{{ desktopShell ? "正在启动桌面后端…" : "正在连接本地论文日报服务…" }}</div>
 </template>

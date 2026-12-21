@@ -11,7 +11,7 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** the Python app defaults to `<project>/runtime/`; Tauri debug keeps that location for compatibility, while packaged Tauri defaults to `<app-data>/data`. Tauri stores the selected data-directory path in a private app-data `data-location.json` so startup can restore it; use `DAILYPAPER_DATA_DIR` to explicitly override.
 
-The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and OS app-data for logs plus the persistent data-directory pointer. Tauri initializes the selected SQLite database and serves its lightweight bootstrap, first-run setup/path migration, rating/archive and favorite/note mutations plus favorites Markdown export, collector, AI settings/translation/full-text insights/recommendation-profile save and PDF/annotation operations over IPC; remaining business APIs are still migrating.
+The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a custom frameless titlebar (drag/double-click maximize, update check, collector progress pill and window controls), a desktop navigation rail, and OS app-data for logs plus the persistent data-directory pointer; application icons are generated from `frontend/public/favicon.svg`. Tauri initializes the selected SQLite database and serves its lightweight bootstrap, first-run setup/path migration, rating/archive and favorite/note mutations plus favorites Markdown export, collector, AI settings/translation/full-text insights/recommendation-profile save and PDF/annotation operations over IPC; remaining business APIs are still migrating.
 
 ## Features
 
@@ -72,7 +72,7 @@ npm install
 npm run tauri:dev
 ```
 
-This currently exercises the native window, Rust IPC runtime-info command and desktop navigation; existing business features still use the Python API in development. The packaged Tauri shell is **not yet a standalone replacement** until all business services and data migration are ported to Rust.
+This currently exercises the frameless custom titlebar, native window controls, Rust IPC runtime-info command and desktop sidebar navigation; existing business features still use the Python API in development. The packaged Tauri shell is **not yet a standalone replacement** until all business services and data migration are ported to Rust.
 
 ### Start scripts
 

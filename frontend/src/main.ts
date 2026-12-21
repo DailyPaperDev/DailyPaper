@@ -5,29 +5,25 @@ import App from "./App.vue";
 import { router } from "./router";
 import { initTooltipLayer } from "./domain/tooltip";
 import { getDesktopRuntimeInfo } from "./services/desktop";
+import { useAppStore } from "./stores/app";
 import "./styles.css";
 
 async function start(): Promise<void> {
+  let desktopError = "";
   if (isTauri()) {
     document.documentElement.dataset.shell = "desktop";
     try {
       await getDesktopRuntimeInfo();
     } catch (error) {
-      const root = document.querySelector("#app");
-      if (root) {
-        const message = document.createElement("div");
-        message.className = "app-bootstrap-error";
-        message.setAttribute("role", "alert");
-        message.textContent = `桌面后端启动失败：${error instanceof Error ? error.message : String(error)}`;
-        root.replaceChildren(message);
-      }
-      return;
+      desktopError = `桌面后端启动失败：${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
   initTooltipLayer();
+  const pinia = createPinia();
+  if (desktopError) useAppStore(pinia).fatalError = desktopError;
   const app = createApp(App);
-  app.use(createPinia());
+  app.use(pinia);
   app.use(router);
   app.mount("#app");
 }

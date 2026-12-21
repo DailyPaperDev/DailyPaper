@@ -77,7 +77,7 @@
 
 ## 路由与页签
 
-浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面导航在侧边栏显示，浏览器模式继续使用原顶部页签。迁移完成前，除 runtime-info/bootstrap 外的筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
+浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面模式使用无原生边框窗口（`tauri.conf.json` `decorations: false`）与 `DesktopTitleBar.vue` 自绘 40px 标题栏：品牌/当前页面（引导中显示“首次设置”）、可拖拽区域（`data-tauri-drag-region`，双击最大化/还原）、检查更新（`#desktop-check-updates`）、采集运行时的进度胶囊（`#desktop-collector-progress`，点击跳转设置）以及最小化/最大化还原/关闭窗口按钮（`#desktop-window-*`，关闭时采集运行中需确认）；标题栏在引导页、加载与致命错误页及 PDF 覆盖层上方保持可用，PDF 覆盖层从标题栏下方开始。桌面导航在标题栏下方的固定侧边栏显示（带 lucide 图标），主内容区使用更宽桌面画布；应用图标（PNG/ICO/ICNS 与 Windows Store 标志）由 `frontend/public/favicon.svg` 通过 `npm run tauri -- icon public/favicon.svg` 生成到 `frontend/src-tauri/icons/`。浏览器模式不渲染自绘标题栏，继续使用原顶部页签与 940px 画布。迁移完成前，除 runtime-info/bootstrap 外的筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
 
 当前页签和路由是 UI 基线的一部分，必须保留：
 

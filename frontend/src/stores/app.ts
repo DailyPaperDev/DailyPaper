@@ -23,7 +23,7 @@ export const useAppStore = defineStore("app", () => {
   let pollingStarted = false;
 
   async function init(): Promise<void> {
-    if (initialized.value) return;
+    if (initialized.value || fatalError.value) return;
     initialized.value = true;
     try {
       const fresh = await fetchAppData();
