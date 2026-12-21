@@ -18,7 +18,7 @@
    - [collection.md](features/collection.md)：公开来源采集、并发与重试、来源隔离、进度与多时间点定时调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider 配置、采集时间编辑、在线数据目录迁移与引导/面板 URL 参数。
    - [data-management.md](features/data-management.md)：本地备份/恢复、显式迁移与运行时配置安全。
-4. **任务层 `.agent/tasks/`**：任务文件与索引，记录待开发/开发中的工作、认领状态和验证结果；不代替长期文档。
+4. **任务层 `.agent/tasks/`**：任务文件与索引，记录待开发/开发中的工作、认领状态和验证结果（当前至 `DP-028`）；不代替长期文档。
 5. `docs/architecture.md` 保留为旧链接的兼容跳转页，具体内容已拆分到 `docs/architecture/`。
 
 ## 每次开发后必须更新对应文档

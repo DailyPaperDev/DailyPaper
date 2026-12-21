@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory } from "vue-router";
+import { isTauri } from "@tauri-apps/api/core";
+import { createRouter, createWebHashHistory, createWebHistory } from "vue-router";
 import type { RouteRecordRaw } from "vue-router";
 import { useUiStore } from "../stores/ui";
 
@@ -17,7 +18,7 @@ const routes: RouteRecordRaw[] = [
 ];
 
 export const router = createRouter({
-  history: createWebHistory(),
+  history: isTauri() ? createWebHashHistory() : createWebHistory(),
   routes,
   scrollBehavior: () => ({ top: 0 }),
 });

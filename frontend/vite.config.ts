@@ -8,11 +8,13 @@ const proxy = {
     changeOrigin: true,
   },
 };
+const host = process.env.TAURI_DEV_HOST || "127.0.0.1";
 
 export default defineConfig({
+  clearScreen: false,
   plugins: [vue()],
   server: {
-    host: "127.0.0.1",
+    host,
     port: 5173,
     strictPort: true,
     proxy,

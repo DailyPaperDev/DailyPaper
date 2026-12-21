@@ -63,6 +63,9 @@
 
 | 路径 | 职责 |
 | --- | --- |
+| `src-tauri/` | Tauri 2 桌面壳与 Rust workspace；`src/lib.rs` 注册薄 IPC commands，feature crates 按功能提供独立稳定 API（迁移中） |
+| `src-tauri/crates/dailypaper-core/` | Rust workspace 共享错误与核心领域类型 |
+| `src-tauri/crates/dailypaper-runtime/` | 桌面运行时初始化、app-data/log 目录创建、tracing 与稳定 RuntimeService API |
 | `src/App.vue` | 应用初始化、全局主题与 URL 状态同步、引导门控、页签壳、全局进度、路由视图、PDF 覆盖层与背景滚动锁、回到顶部按钮 |
 | `src/pages/OnboardingPage.vue` | 首次启动居中引导页（步骤与采集重放同步 URL） |
 | `src/pages/RecommendPage.vue` | 每日推荐页与日期选择/分组（日期/分页同步 URL） |
@@ -70,7 +73,7 @@
 | `src/pages/PaperPoolPage.vue` | 论文池页（完整论文、按天/期刊筛选、排序与分页，同步日期与筛选 URL） |
 | `src/pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `src/pages/SettingsPage.vue` | 论文采集、AI 翻译与本地数据设置页（展开面板/provider 编辑同步 URL） |
-| `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 顶部页签、全局 light/dark 图标切换与 toast |
+| `src/components/layout/AppTabs.vue`, `ToastHost.vue` | 浏览器顶部页签/Tauri 桌面侧栏、全局 light/dark 图标切换与 toast |
 | `src/components/paper/PaperCard.vue` | 统一论文卡片（推荐解释、多行字段、关键词聚合点击、图标 tooltip/按类型高亮/同类型链接分组面板、评分折叠展开、收藏） |
 | `src/components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词与笔记保存） |
 | `src/components/paper/PdfViewer.vue` | 本地 PDF 覆盖层查看器：EmbedPDF/PDFium WASM 渲染、文本选区标记（高亮/下划线/删除线）与单色点画笔调色板/选区预览、跨页选区保存/按页绘制/备注徽标、备注侧栏（隐藏原生滚动条、点击定位标记）与自动保存、自定义缩放瓦片与滚动条、锁定 PDF 兼容 iframe 降级、跟随全局 light/dark 主题、页码/缩放/侧栏/标注选中同步与恢复 URL |
@@ -88,18 +91,18 @@
 | `src/stores/settings.ts` | AI provider 设置与待续操作恢复 |
 | `src/stores/theme.ts` | 全局 light/dark 主题偏好（system/light/dark）、系统偏好监听、持久化与 PDF 主题联动 |
 | `src/stores/ui.ts` | toast、隐藏显示、当前页与 PDF 覆盖状态 |
-| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`） |
+| `src/services/*.ts` | HTTP API 客户端（`http`、`content`、`daily`、`feedback`、`pool`、`recommendation`、`preferences`、`insights`、`translation`、`aiproviders`、`collector`、`favorites`、`pdf` 含 PDF 标注 CRUD、`paths`、`settings`、`setup`）；`desktop.ts` typed Tauri runtime-info IPC |
 | `src/domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、卡片展开/译文、PDF 视图、首次引导与设置面板；ID/枚举/长度校验） |
 | `src/domain/*.ts` | 纯逻辑与 DOM 辅助（`fit`、`format`、`dom`、`constants`、`prompt`、`providers`、`insights`、`pdfAnnotations`、`icons`、`tooltip`、`index`） |
 | `src/types/api.ts` | API 数据模型 TypeScript 类型（含 `PdfAnnotation`/标注请求响应） |
-| `src/router/index.ts` | 路由表与旧日期链接重定向 |
+| `src/router/index.ts` | 路由表、旧日期链接重定向；浏览器 web history 与 Tauri hash history |
 | `src/composables/useDocumentTitle.ts` | 页面标题同步 |
 | `src/composables/usePagedRequest.ts` | 服务端分页状态共享逻辑（竞态保护、页码收敛、翻页与每页数量） |
 | `src/composables/useUrlQuery.ts` | 查询参数不可变补丁、当前路由目标构造、串行 `router.replace` 队列与 `useRouteWriter` |
 | `src/composables/useUrlStateSync.ts` | 跨页面 URL 状态同步：隐藏论文、卡片展开/中文译文、PDF 打开与视图、首次引导步骤/重放 |
 | `src/styles.css` | 唯一样式来源、语义颜色变量与浅/深主题基线 |
-| `src/main.ts`, `src/env.d.ts`, `index.html` | 前端入口、类型声明、初始主题同步脚本与 HTML 壳 |
-| `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` | 前端依赖、类型检查与构建配置 |
+| `src/main.ts`, `src/env.d.ts`, `index.html` | 前端入口、Tauri runtime IPC 启动检查、类型声明、初始主题同步脚本与 HTML 壳 |
+| `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` | 前端依赖、Tauri/Vite 开发入口、类型检查与构建配置 |
 
 ## 配置、脚本、测试与数据索引
 

@@ -1,6 +1,6 @@
 # 前端架构与 UI 基线
 
-前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite。前端通过 `/api` 与只读/操作 API 交互，不直接访问 SQLite。
+前端位于 `frontend/`，使用 Vue 3 + TypeScript + Pinia + Vue Router + Vite；桌面外壳和 Cargo workspace 位于 `frontend/src-tauri/`。Tauri 模式在 WebView 中运行 Vue，服务层是业务调用边界。每个 Rust feature crate 先提供稳定 Rust API，再由 Tauri IPC adapter 调用；IPC command 不直接实现领域逻辑。迁移期间尚未移植的业务 services 继续调用现有 `/api` 兼容 API；组件与 store 不直接调用 Tauri command。
 
 ## 目录分层
 
@@ -9,7 +9,7 @@
 | `src/pages/` | 路由页面：页面级组合、页面专属标题/空状态/统计/表单、路由生命周期；`OnboardingPage.vue` 是应用级引导页 |
 | `src/components/` | 可复用且有独立职责的较大 UI 单元 |
 | `src/stores/` | Pinia 状态与跨页面业务操作 |
-| `src/services/` | `fetch` 与后端 API 操作函数（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`pdf.ts` 含标注列表/创建/更新/删除） |
+| `src/services/` | `fetch` 与后端 API 操作函数及桌面 IPC adapter（`http.ts` 读取后端 `error` 或 `detail` 安全文案；`desktop.ts` 只封装 typed Tauri runtime-info command；`pdf.ts` 含标注列表/创建/更新/删除） |
 | `src/domain/` | 类型化纯逻辑与 DOM 辅助：URL 状态纯解析/校验（`urlState.ts`：安全 ID/日期/枚举/页码/缩放/长度与 token 上限）、推荐匹配解释（`fit.ts`）、搜索 token 解析与高亮（`format.ts`）、提示词、provider 预设、解读要点解析、锚点工具、PDF 标注领域助手（`pdfAnnotations.ts`：标注配色/类型标签/quote 摘要/quad 数值转换与排序、跨页 `pages` 归一化/页码标签、按页取 quads 与 `withAlpha` 半透明色）、内联图标与资源识别（`icons.ts`：Lucide ISC、Simple Icons CC0、Academicons Zenodo OFL、Font Awesome Kaggle CC BY 4.0、MDI PDF Apache 2.0，无运行时 CDN；缺失品牌/附件使用 `附`/`数`/`链` 单字徽标；`file-pdf` + 每类高亮色；阅读器使用同一套 Lucide 线性图标）、委托式 tooltip 层（`tooltip.ts`：读取 `data-tooltip`，固定定位在目标上方并夹紧视口，不拦截指针；上方空间不足时自动改为目标下方）（列表顺序/筛选由服务端页面接口权威计算） |
 | `src/types/` | API 数据模型 TypeScript 类型 |
 | `src/router/` | 路由表与导航 |
@@ -76,6 +76,8 @@
 - URL 视图同步：打开时 `ui.openPdfViewer(paperId)` 经全局同步写入 `pdf=<paperId>`；`PdfViewer.vue` 监听 `StageToken` 状态（`page`/`zoomLevel`/`zoomMode`/`notesOpen`/`selectedId`）并写入 `pdfPage`（1 基，仅 >1）、`pdfFit=1` 或非 100% 的 `pdfZoom`、`pdfNotes=0/1` 与 `pdfAnnotation`。文档 ready 后由 `applyPendingView()` 按 URL 一次性调用 `stage.fitWidth()`/`stage.zoomTo()`/`stage.goToPage()`；标注加载后恢复选中标注（不存在则移除 `pdfAnnotation`），窄屏未指定 `pdfNotes` 时默认关闭并写入 `pdfNotes=0`。关闭按钮或 `Escape` 清理全部 `pdf*` 参数并保留原列表查询（如 `q`），无效/越界值被忽略或规范化。
 
 ## 路由与页签
+
+浏览器模式沿用 web history；Tauri 桌面模式使用 hash history，确保 WebView 静态资源路由刷新可恢复。桌面导航在侧边栏显示，浏览器模式继续使用原顶部页签。迁移完成前，筛选/业务请求仍使用当前服务层 HTTP 兼容路径，不能把这些接口误认为已替换为 IPC。
 
 当前页签和路由是 UI 基线的一部分，必须保留：
 

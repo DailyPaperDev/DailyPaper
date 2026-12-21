@@ -4,12 +4,14 @@ DailyPaper is a local-first paper recommendation and reading tracker for computa
 
 ## Architecture
 
-- **Backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. The backend exposes `/api/*` only.
+- **Desktop target:** Tauri 2 + Rust in `frontend/src-tauri/`, with Vue retained in the Tauri WebView and typed IPC for native commands. The Rust shell currently provides runtime information and tracing logs; business routes are migrating in stages.
+- **Current business backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. During migration, existing Vue services and HTTP `/api/*` routes remain the compatibility path until their Rust replacements are complete.
+- **Rust target stack:** feature crates will use `reqwest` for async HTTP, `rig` for AI provider features, `pdf4rag` for PDF-to-Markdown, `rayon` for CPU-bound parallel work, and `tracing` for diagnostics. Only the core/runtime crates are implemented so far; each dependency is introduced with its feature API.
 - **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
 - **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
 - **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
 
-The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backend never serves HTML or frontend build output.
+The Vite development server proxies `/api` to `http://127.0.0.1:8765` for the current Python backend. The backend never serves HTML or frontend build output. The Tauri shell uses hash-based in-app routing, a desktop navigation rail, and the OS app-data/log directory; database and feature migration are not yet complete.
 
 ## Features
 
@@ -39,7 +41,7 @@ The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backe
 
 ## Quick start
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js and npm.
+Requirements for the current web workflow: Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js and npm. The Tauri desktop shell additionally requires Rust 1.95+ and the native build dependencies listed in [verification.md](docs/workflows/verification.md).
 
 ```sh
 uv sync
@@ -55,6 +57,22 @@ npm run dev
 ```
 
 Open `http://127.0.0.1:5173/`. The first backend launch creates the data directory, database schema, and default application metadata. A fresh installation opens a short onboarding flow: choose the local data directory, select journals, optionally configure an AI provider/key, then collect the first papers. No AI key or preloaded files are required; collection can also be started from **每日推荐**.
+
+### Tauri desktop shell (migration in progress)
+
+Run the existing Python API in one terminal, then launch the Vue UI inside Tauri in another:
+
+```sh
+uv run dailypaper serve
+```
+
+```sh
+cd frontend
+npm install
+npm run tauri:dev
+```
+
+This currently exercises the native window, Rust IPC runtime-info command and desktop navigation; existing business features still use the Python API in development. The packaged Tauri shell is **not yet a standalone replacement** until all business services and data migration are ported to Rust.
 
 ### Start scripts
 
@@ -82,7 +100,7 @@ The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before start
 | --- | --- |
 | `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings, PDF metadata and PDF annotations/notes (`pdf_annotations`) |
 | `pdfs/` | Downloaded open-access PDFs |
-| `fulltext-cache/` | Reusable guttersnipe parse cache: per-paper Markdown, extracted PNG images and metadata (`meta.json`) |
+| `fulltext-cache/` | Current Python backend's reusable guttersnipe parse cache: per-paper Markdown, extracted PNG images and metadata (`meta.json`); the Rust target uses `pdf4rag` and will preserve/validate cache behavior |
 | `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
 | `collector-state.json` | Collection history and de-duplication state |
 | `collector-journals.json` | The selected journal filter |
@@ -149,6 +167,7 @@ frontend/src/
   services/             API clients
   domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry, URL state parsing)
   composables/          Document title, shared server-pagination, URL query writers and global URL state sync
+frontend/src-tauri/     Tauri desktop shell and Rust backend (migration in progress)
 tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
 docs/                   Layered workflows, architecture and feature documentation
 config/collector.json   Public collection defaults (not a paper corpus)

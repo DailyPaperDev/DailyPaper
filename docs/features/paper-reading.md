@@ -78,6 +78,7 @@
   - 两者均要求仅依据论文全文、不推测原文未说明的细节、专业术语保留英文原词（必要时括号简注中文）、不要硬译/猜测/自问自答/输出思考过程，每个要点单独一行以 `- ` 开头。
 - 成功结果写入 `Paper.method` 或 `Paper.contribution`；`PaperInsight` 保存 `methodGeneratedAt` / `contributionGeneratedAt` / `insightModel`（同一论文共用 `insightModel`）。生成失败不写入空内容。成功响应包含可选 `localPdf`（全文流程触发的本地 PDF 结果，供前端立即更新）和 `source`（`local_pdf` / `open_access_pdf` / `europepmc_xml`）。
 - 全文超出模型上下文长度时归类为安全错误，不会误报为模型名称问题；provider 原始错误细节不外泄。
+- **Rust/Tauri 迁移目标**：Rust 后端使用 `pdf4rag` 将本地 PDF 转为 Markdown，保留本段定义的本地优先、不发论文全文到视觉模型、缓存校验/原子替换、图片相对路径与全文不可得时拒绝生成等不变量。迁移完成前，当前 Python 实现仍使用 `guttersnipe`；`pdf4rag` 结果需用真实论文样本验收后才能替换，不得将其视为已上线行为。
 - AI 生成的方法/贡献文本只作展示：`recommend.py` 对带生成时间戳的字段跳过特征提取与关键词匹配，生成过程不得改变推荐分数、特征数、提示或每日推荐快照顺序。
 - 当前页论文响应（`/api/pool`、`/api/recommendations`、`/api/favorites/page`）暴露 `methodGeneratedAt`、`contributionGeneratedAt`、`insightModel`（以及可选 `supplementaryUrl`）；`GET /api/data` 仅返回轻量 bootstrap。
 

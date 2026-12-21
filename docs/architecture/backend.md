@@ -1,6 +1,8 @@
 # 后端架构
 
-后端位于 `src/dailypaper/`，使用 Python 3.12、FastAPI、SQLAlchemy 2 和 SQLite，仅提供 `/api/*` API。
+当前业务后端位于 `src/dailypaper/`，使用 Python 3.12、FastAPI、SQLAlchemy 2 和 SQLite，仅提供 `/api/*` API。`frontend/src-tauri/` 是 Tauri 2/Rust 桌面后端基础；迁移按功能分批完成前，Python API 仍是未迁移功能的兼容服务，不得提前移除。
+
+Rust 目标栈按 Cargo workspace 的功能 crate 分配：`reqwest` 属于 collector/network，`rig` 属于 AI，`pdf4rag` 属于 PDF/fulltext，`rayon` 属于 CPU 密集型处理，`tracing` 属于 runtime/application。每个 feature crate 先稳定并测试自己的 Rust API，再由 application crate 编排，最后以薄 Tauri command/event 暴露给 Vue。网络 I/O 不放入 Rayon 阻塞线程池；PDF parser 的 worker 数要与 Rayon 并行度协调，避免线程过量。当前 workspace 已落地 `dailypaper-core` 与 `dailypaper-runtime`；后续依赖随对应 feature crate 一起引入，避免把业务库堆在 Tauri shell。
 
 ## 共同约束
 

@@ -36,6 +36,8 @@ SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据�
 
 默认数据目录为项目下 `runtime/`，可用 `DAILYPAPER_DATA_DIR` 指定。目录内容：
 
+Tauri 桌面壳通过 `app_data_dir()` 创建系统级应用数据目录，并通过 `app_log_dir()` 存放 tracing 日志。当前这两个目录只用于桌面运行时信息/诊断；SQLite、PDF、配置仍由迁移中的 Python 后端使用既有 `runtime/` 或用户配置路径。迁移数据库前必须提供显式导入、校验、备份和回滚流程，不能把已有用户数据静默复制或切换。
+
 | 路径 | 用途 |
 | --- | --- |
 | `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置、PDF 元数据与 PDF 标注/备注（`pdf_annotations`） |

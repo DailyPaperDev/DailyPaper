@@ -1,0 +1,15 @@
+[package]
+name = "dailypaper-runtime"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+dailypaper-core = { path = "../dailypaper-core" }
+serde = { version = "1.0", features = ["derive"] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3.20"

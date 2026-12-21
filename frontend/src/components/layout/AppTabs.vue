@@ -26,6 +26,7 @@ function go(name: string): void {
 <template>
   <div class="sticky-bar" id="sticky-bar">
     <div class="page-width sticky-bar-inner">
+      <div class="desktop-app-brand" aria-label="DailyPaper">DailyPaper</div>
       <nav class="view-tabs" aria-label="主要视图">
         <button
           v-for="tab in tabs"

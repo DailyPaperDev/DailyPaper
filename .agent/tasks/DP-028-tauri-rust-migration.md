@@ -23,19 +23,20 @@ claimed_at: 2026-12-21
 
 ## 技术约束
 
-- Tauri 2 + Vue 3，使用 Tauri IPC commands/events；不保留本机 HTTP API 作为桌面应用的必需后端。
-- Rust 网络 I/O 使用异步 `reqwest`；AI 能力基于 `rig`；日志与诊断使用 `tracing`。
-- PDF 到 Markdown 使用 `pdf4rag` crate；用真实论文 PDF 验证解析结果、缓存兼容和跨平台打包。
-- Rayon 用于 CPU 密集型任务的多线程处理；网络请求使用 async，不在线程池中阻塞；避免与 PDF 解析器内部 worker 形成过量嵌套并行。
+- Tauri 2 + Vue 3，使用 Tauri IPC commands/events；Tauri crate 只做参数校验/序列化和调用应用层 API，不承载领域业务逻辑。
+- Rust 使用 Cargo workspace 按功能拆 crates；每个 crate 先提供稳定、可单独测试的 Rust API，再由 application/facade 组合，并由 Tauri IPC 转发给前端。
+- 采集/网络功能 crate 使用异步 `reqwest`；AI 功能 crate 使用 `rig`；runtime/application crate 使用 `tracing`。
+- PDF 功能 crate 使用 `pdf4rag` 做 PDF 到 Markdown；用真实论文 PDF 验证解析结果、缓存兼容和跨平台打包。
+- CPU 密集型功能 crate 使用 Rayon；网络请求使用 async，不在线程池中阻塞；避免与 PDF 解析器内部 worker 形成过量嵌套并行。
 - SQLite 延续现有 schema 和用户数据，不以删除/重建数据库解决迁移问题。
 - API Key、笔记、评分和论文全文等本地私有数据不写入日志、URL、测试夹具或仓库。
 
 ## 实施阶段
 
-1. **桌面基础层（当前阶段）**：搭建 Tauri/Rust 项目，接入现有 Vue 构建；实现 typed IPC/service 边界与最小健康/初始化命令；确立 Rust 错误、tracing 日志、配置与数据目录的约定；完成桌面窗口及基本导航适配。
+1. **桌面基础层（当前阶段）**：建立 Cargo workspace、公共错误类型、runtime 功能 crate 与稳定 runtime API；接入现有 Vue 构建；Tauri shell 通过薄 IPC command 调用 runtime API；确立 tracing、配置与数据目录约定并完成桌面窗口/导航适配。
 2. **数据与核心领域**：Rust SQLite/schema 初始化、路径解析、bootstrap、论文池、收藏、评分、推荐、偏好、onboarding 与设置；保持 API 既有数据语义和分页行为。
-3. **采集与 AI**：以 reqwest 迁移 Europe PMC/PubMed、重试、调度及 provider 请求；以 rig 实现摘要翻译、方法/贡献解读和推荐偏好 AI；保留 provider 配置/endpoint 能力、安全错误分类及功能开关。
-4. **PDF 与数据管理**：迁移 PDF 查找/下载、标注 CRUD、`pdf4rag` 全文解析/缓存、备份/恢复和路径迁移；保留失败回滚、进度事件和既有 SQLite/PDF 数据。
+3. **采集与 AI**：先在 collector/network crate 实现稳定 provider/collector APIs，再接入 Tauri commands/events；以 reqwest 迁移 Europe PMC/PubMed、重试、调度。先在 AI crate 基于 rig 实现 provider service APIs 并测试，再经应用层和 IPC 暴露摘要翻译、方法/贡献解读和推荐偏好 AI；保留 provider 配置/endpoint 能力、安全错误分类及功能开关。
+4. **PDF 与数据管理**：在 PDF crate 实现 PDF 查找/下载与 `pdf4rag` 全文解析 API，在存储/API crate 实现标注；各自稳定测试通过后再接入 IPC。备份/恢复和路径迁移遵循同样的独立 API → facade → IPC 顺序，保留失败回滚、进度事件和既有 SQLite/PDF 数据。
 5. **桌面体验与退役旧栈**：适配原生文件/目录选择、系统数据目录、路由/可恢复状态、键盘与窗口行为；验证目标 OS 打包后，逐步移除 FastAPI/uvicorn、Web CORS/代理和不再需要的 Python 业务依赖。
 
 每阶段拆为可独立审查和验证的 PR；未完成的阶段应继续建立后续任务，不以本任务的 Tauri shell 成功启动作为全量迁移完成。
@@ -44,15 +45,16 @@ claimed_at: 2026-12-21
 
 - Tauri 2 桌面壳与 Rust 项目基础。
 - Vue 保持现有组件/store/service 分层，新增 IPC adapter，避免页面直接耦合 Tauri command。
-- 最小健康状态/bootstrap command 和 command error 约定。
-- 记录目标依赖职责与可验证的后续迁移顺序。
-- 不在本阶段重写所有 Python 业务模块，也不删除旧 Web/Python 启动方式；移除工作需待功能迁移完成后单独验收。
+- 通过 IPC 暴露桌面运行时信息；所有业务 API 在对应 Rust command 完成迁移前继续由现有 Python 服务提供。
+- runtime 独立 crate 提供稳定可测 API，Tauri IPC 仅做适配；记录后续 feature crates 对 reqwest、rig、pdf4rag 与 Rayon 的归属。
+- 不在本阶段重写所有 Python 业务模块，也不删除旧 Web/Python 启动方式；它们是功能逐步迁移期间的临时兼容路径，全部迁移后再移除。
 
 ## 验收标准
 
-- Tauri 开发环境可运行 Vue UI 和 Rust command，不要求启动 Python API 或 HTTP 服务。
+- Tauri 开发环境可运行 Vue UI 和 Rust runtime-info command；现有页面业务暂时仍要求 Python API，直到对应 Rust command 完成迁移。
 - IPC adapter 有类型化输入/输出和明确错误呈现；组件/store 不直接散布 command invoke。
-- Rust 后端配置并按职责采用 reqwest、tracing、rig、pdf4rag 与 Rayon；CPU 并行与异步网络 I/O 分工清晰。
+- runtime crate API 有独立单元测试；Tauri IPC command 只映射 runtime API，不包含 crate 外的运行时业务副作用。后续各 feature crate 在自身 API/测试稳定后再暴露对应 IPC。
+- 各 feature crate 按职责添加 reqwest、rig、pdf4rag 与 Rayon；CPU 并行与异步网络 I/O 分工清晰。
 - 窗口使用桌面尺寸/布局基线；关键页面无明显横向溢出，键盘焦点可见，系统对话框能力有清晰接入点。
 - Linux/macOS/Windows 的构建依赖和无法验证的平台明确记录；本机至少完成 Rust 测试、前端 typecheck/build 与 Tauri 启动验证。
 - 同步更新 README、架构/验证文档和 AGENTS 文件索引；不提交运行时数据、API Key、PDF 或缓存。

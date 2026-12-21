@@ -2,7 +2,7 @@
 
 ## 启动服务
 
-要求 Python 3.12、`uv`、Node.js 与 npm。首次使用先同步依赖：
+当前 Web/Python 工作流要求 Python 3.12、`uv`、Node.js 与 npm。Tauri 桌面开发另需 Rust 1.95+、Cargo、系统 WebView 构建依赖（Linux GTK 3/WebKitGTK 4.1 与 librsvg 开发包；Windows WebView2；macOS Xcode command line tools）。首次使用先同步依赖：
 
 ```sh
 uv sync --locked
@@ -23,6 +23,20 @@ npm run dev
 
 后端默认 `http://127.0.0.1:8765`（仅 `/api/*`），前端默认 `http://127.0.0.1:5173`，Vite 将 `/api` 代理到后端。也可使用根目录脚本：Linux `./start.sh`，Windows `start.cmd` 或 `scripts/start.ps1` / `scripts/stop.ps1`。脚本会检查健康状态；`DAILYPAPER_NO_BROWSER=1` 可跳过自动打开浏览器。
 
+Tauri 桌面壳迁移开发（当前业务 API 尚由 Python 提供）：
+
+```sh
+# Terminal 1
+uv run dailypaper serve
+
+# Terminal 2
+cd frontend
+npm install
+npm run tauri:dev
+```
+
+当前 Tauri 启动验证只覆盖桌面窗口、Rust IPC runtime-info 命令和桌面导航；应用业务仍需 Python API。打包产物在所有业务服务和数据迁移完成前不是可独立使用的发布版。Linux 构建验证需要系统 GTK/WebKitGTK 开发包；若环境缺少这些共享主机依赖，不要擅自安装，记录为验证阻塞并在具备依赖的 CI/开发机完成。
+
 `DAILYPAPER_DATA_DIR` 可指定本地数据目录（默认 `runtime/`）。恢复备份前必须先停止服务。若端口被其他服务占用，先确认进程命令行确实属于 DailyPaper 再停止，不要误杀其他服务。
 
 ## 提交前验证
@@ -37,6 +51,7 @@ npm run build
 ```
 
 - 依赖变化后同步 `pyproject.toml`、`uv.lock` 并运行 `uv sync --locked`。
+- Rust 依赖变化需提交 `frontend/src-tauri/Cargo.toml` 与 `Cargo.lock`；至少运行 `cargo fmt --all -- --check`、`cargo test` 和 `cargo check`（使用 `cd frontend/src-tauri`）。Tauri 桌面发布前还需在目标 OS 完成构建与启动检查。
 - 可先运行相关测试模块快速迭代，但 PR 合并前运行完整测试。
 - Windows 上同样运行完整后端测试。POSIX 文件权限位断言（如新建数据库 `0600`）只在 POSIX 检查；Windows 使用 ACL。跨平台代码不得使用 Unix 专用的 `strftime` 标志（如 `%-m`/`%-d`），备份落盘对 `os.fsync` 使用可写句柄（Windows 只读句柄会报 `EBADF`）；恢复测试打开临时数据库后需释放/`dispose_engine` 再清理临时目录，避免 Windows 文件占用错误。
 - **纯文档改动**：至少运行 `git diff --check`，核对新增/修改的相对链接、文件路径、命令和任务索引是否指向真实存在的文件；不要求重复运行与改动无关的代码测试。
