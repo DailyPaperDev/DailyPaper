@@ -23,7 +23,7 @@
 | `docs/features/collection.md` | 公开来源采集、并发重试、来源隔离、进度与定时调度 |
 | `docs/features/onboarding-settings.md` | 首次启动引导、精简设置、AI provider、采集时间编辑与在线数据目录迁移 |
 | `docs/features/data-management.md` | 本地备份/恢复、显式迁移与环境变量 |
-| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-027` 等任务文件记录范围、状态与验证结果） |
+| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-028` 等任务文件记录范围、状态与验证结果） |
 
 ## 后端文件索引（`src/dailypaper/`）
 
