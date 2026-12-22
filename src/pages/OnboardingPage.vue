@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { sourceLabel } from "../domain";
+import { errorMessage, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import {
   PROVIDER_OPTIONS,
@@ -9,6 +9,7 @@ import {
   type ProviderType,
 } from "../domain/providers";
 import type { ProviderInput } from "../services/aiproviders";
+import { pickDirectory } from "../services/system";
 import { useCollectorStore } from "../stores/collector";
 import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
@@ -97,6 +98,19 @@ onMounted(async () => {
   ]);
   hydrateProvider();
 });
+
+async function pickDataDir(): Promise<void> {
+  onboarding.lastError = "";
+  try {
+    const picked = await pickDirectory(
+      dataDirInput.value.trim() || onboarding.status?.dataDir,
+      "选择 DailyPaper 数据目录",
+    );
+    if (picked) dataDirInput.value = picked;
+  } catch (error) {
+    onboarding.lastError = `无法打开文件夹选择器：${errorMessage(error)}`;
+  }
+}
 
 async function submitDataDir(): Promise<void> {
   onboarding.lastError = "";
@@ -220,12 +234,17 @@ function failureText(): string {
           <input
             v-model="dataDirInput"
             type="text"
+            readonly
             spellcheck="false"
             autocomplete="off"
-            placeholder="更换数据目录（可选）"
+            placeholder="点击下方按钮选择数据目录（可选）"
           >
         </label>
-        <div class="onboarding-actions is-single">
+        <div class="onboarding-actions">
+          <button type="button" class="text-btn" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">
+            选择文件夹
+          </button>
+          <span class="settings-spacer"></span>
           <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitDataDir">
             {{ onboarding.saving ? "检查中…" : "继续" }}
           </button>

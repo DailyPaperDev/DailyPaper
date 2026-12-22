@@ -41,7 +41,7 @@
 - URL 视图同步：`pdf` 论文 ID、页码、缩放百分比、适合宽度、备注侧栏、选中标注 ID 与分离窗口初始阅读锚点分数 `pdfAnchorX`/`pdfAnchorY`（0–1，仅有效值生效）；刷新/深链恢复，关闭/Escape 清理 `pdf*` 参数并保留底层列表参数。
 - 标题栏 PDF 多标签：打开多个 PDF 自动缩短标签宽度；选中标签仅文字高亮、无背景色块或顶部色条；hover 背景反馈；点击切换，X 关闭当前标签切换到相邻标签，关闭最后一个才卸载阅读器；点击左侧栏切换页面隐藏覆盖层但保留标签与阅读器实例及阅读状态。
 - 精简工具栏与快捷键：
-  - 工具栏控件抽取为 `PdfToolbarControls.vue`：仅保留上一页/下一页、缩小/缩放百分比/放大、适应宽度、标注与备注、分离/还原切换；不再提供独立的主题（复用全局标题栏）、全屏、下载或独立窗口关闭按钮。
+  - 工具栏控件抽取为 `PdfToolbarControls.vue`：仅保留上一页/下一页、缩小/缩放百分比/放大、标注与备注、分离/还原切换（已移除适应宽度按钮）；不再提供独立的主题（复用全局标题栏）、全屏、下载或独立窗口关闭按钮。
   - 键盘快捷键（焦点在备注输入框/输入控件时不拦截）：`PageUp` / `←` 上一页，`PageDown` / `→` 下一页，`↑` / `↓` 平滑上下滚动（约 120px），`+` / `=` 放大，`-` / `_` 缩小，`0` 适应宽度，`F11` 切换全屏，`Escape` 退出全屏（主覆盖层普通模式下再按返回并关闭覆盖层）；工具按钮 tooltip 标注对应快捷键。
 - 独立 PDF 窗口（`pages/PdfWindowPage.vue`）：
   - 工具栏的 `#pdf-window-toggle` 按钮复用为“分离到独立窗口 / 还原到主窗口”切换，不再分别占用两个按钮；主窗口分离时先完整 flush 备注，再由 `open_pdf_window` IPC 创建 `pdf-*` 独立窗口并从主窗口标签中移除该 PDF（保留其它标签/底层页面状态）。
@@ -53,3 +53,15 @@
   - 仅通过 `F11` 在普通/独立窗口切换 Tauri 全屏（移除工具栏全屏按钮）；进入后主窗口隐藏自绘标题栏与侧栏、PDF 覆盖层铺满视口；独立窗口隐藏标题栏并在全屏空闲后自动收起，鼠标移到窗口顶部、聚焦标题栏控件时重新显示（标题栏即控件面板）。
   - 主覆盖层全屏时其 PDF 工具栏浮于文档上方并在空闲后自动隐藏，鼠标移到顶部或聚焦工具栏时重新显示；标注/备注侧栏与阅读状态保持。
   - `Escape` 优先退出全屏（不关闭 PDF）；独立窗口普通模式下 Escape 不关闭窗口（使用标题栏关闭按钮），主覆盖层普通模式下 Escape 返回并隐藏覆盖层；退出全屏/关闭覆盖层/卸载时恢复应用 chrome 与布局。
+
+
+## DP-031：PDF 页面缩略图、页码输入与工具栏精简
+
+- 工具栏 `PdfToolbarControls.vue` 移除 `#pdf-fit-width`（适应宽度/宽屏显示）按钮、`fit-width` 事件与 `zoomMode` prop；内部 `fitWidth()`、快捷键 `0` 与 URL `pdfFit` 仍保留兼容。
+- `PdfViewer.vue` 在 `.pdf-reader-shell` 左侧新增页面缩略图侧栏 `#pdf-thumbnails-panel`：
+  - 通过 `kernel.tryCapability(RenderToken, documentId)` 获取 `RenderCapability`，以最多 2 个 worker 顺序调用 `renderThumbnail(pageIndex)`，用 `PageImageHandle.objectUrl()` 生成缩略图 URL，并在切换论文/重试/卸载或会话递增时 `revoke()` 旧 URL；单页渲染失败保留占位页码。
+  - 缩略图可点击跳转页面，当前页高亮并随当前页滚动到可视区域；默认宽 180px、最小 96px、最大 360px，右边缘拖拽手柄 `#pdf-thumbnails-resizer` 调整宽度；拖拽到小于 96px 自动隐藏（`v-show`），隐藏后最左侧 `#pdf-thumbnails-reveal` 细条可向右拖出（双击恢复/展开）；宽度写入 `localStorage`（`dailypaper.pdfThumbnailWidth`），当前会话保留隐藏状态。
+  - 主覆盖层与独立窗口共用缩略图/标注侧栏布局；窄屏（≤720px）隐藏缩略图控件。
+- 新增 `PdfPageInput.vue` 替换主覆盖层与独立窗口的只读页码：显示可输入页码 + `/ 总页数`，Enter/失焦提交并夹取到 `1..pageCount`，非法值恢复当前页，Escape 恢复并停止冒泡（不关闭 PDF/退出全屏），焦点时全选；页码变化经 `goToPage(n - 1)` 驱动及 URL 同步。
+- 数据目录选择：引导页与设置页不再提供手动路径输入，改为只读路径展示 + “选择文件夹”按钮，通过 `tauri-plugin-dialog` 的 `open({ directory: true, multiple: false })` 选择绝对路径。
+- 验证记录：`npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline` 全部通过。

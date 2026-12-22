@@ -47,8 +47,9 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 - 统一论文卡片、关键词点击聚合、资源图标分组/提示、评分折叠与重选、按需中文摘要翻译、基于全文的方法/贡献 AI 解读。
 - 收藏夹、笔记、收藏页分页、桌面端 Rust SQLite 收藏状态与本地 PDF 持久化、Markdown 导出。
 - 收藏论文自动获取 PDF：收藏后后台按 bioRxiv `.full.pdf` / Nature 文章 PDF 固定 URL → 已有缓存链接 → OpenAlex/Unpaywall 强刷新顺序尝试下载并校验 PDF 头；自动最多尝试 3 次并持久化尝试状态，3 次失败后在收藏工具行显示可反复点击的重试按钮；取消收藏停止任务，启动时恢复未完成收藏任务，手动重试忽略旧缓存。
-- PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态；支持将 PDF 分离到极简自绘标题栏独立窗口（标题栏显示省略号截断的 PDF 文件名 + 页数，集成精简 PDF 控件，无标签/检查更新/下载与全屏按钮）、按当前页码/缩放/阅读位置/备注面板还原回主窗口；支持键盘快捷键（PageUp/PageDown 或左右方向键翻页、上下方向键滚动、+/- 缩放、0 适应宽度），以及仅通过 F11 切换的全屏沉浸阅读（隐藏标题栏/侧栏、工具栏自动隐藏并可在顶部/聚焦唤起、Escape 退出全屏）。
-- 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移。
+- PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态；支持将 PDF 分离到极简自绘标题栏独立窗口（标题栏显示省略号截断的 PDF 文件名 + 页数，集成精简 PDF 控件，无标签/检查更新/下载与全屏按钮）、按当前页码/缩放/阅读位置/备注面板还原回主窗口；支持键盘快捷键（PageUp/PageDown 或左右方向键翻页、上下方向键滚动、+/- 缩放、0 适应宽度；工具栏已移除适应宽度按钮）；PDF 左侧提供页面缩略图侧栏（点击跳页、当前页高亮、拖拽调宽、缩到阈值自动隐藏并可从左边缘拖出），页码支持输入数字跳转；以及仅通过 F11 切换的全屏沉浸阅读（隐藏标题栏/侧栏、工具栏自动隐藏并可在顶部/聚焦唤起、Escape 退出全屏）。
+- 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发数可配置、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移（系统文件夹选择器）。
+- 设置页两栏分类布局（应用/外观/论文采集/AI/数据/推荐）：检查更新、开机自启、最小化到托盘、GitHub 入口、更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发与来源、期刊与时间、AI 设置、数据目录选择与迁移、推荐偏好与评分档案；配置中心位于 `dailypaper-core`，持久化于 `config/app.json`。
 - AI provider 支持 OpenAI-compatible / Anthropic / Gemini；OpenCode Go（`opencode.ai`）自动通过 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，AI 请求随系统代理开关实时恢复连接。
 - 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、采集进度、窗口控制）、可折叠侧栏、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
 - 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；设置页“检查更新”也可手动触发。
@@ -109,7 +110,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 
 - debug 构建默认数据目录为仓库 `runtime/`；发布构建默认使用操作系统 app-data 下的 `data/`。
 - 当前数据目录位置保存在操作系统 app-data 的私有 `data-location.json`，后续启动据此恢复；在线迁移在设置页/引导中执行，迁移旧数据前校验并保留回滚备份。
-- `DAILYPAPER_DATA_DIR` 可显式指定数据目录；`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG` 可覆盖单个路径资源；`DAILYPAPER_COLLECTOR_CONFIG` 可指定采集配置 JSON；`DAILYPAPER_COLLECTOR_EMAIL` 可提供公开采集联系邮箱。
+- `DAILYPAPER_DATA_DIR` 可显式指定数据目录；`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG` 可覆盖单个路径资源；`DAILYPAPER_COLLECTOR_CONFIG` 可指定采集配置 JSON；`DAILYPAPER_COLLECTOR_EMAIL` 可提供公开采集联系邮箱。数据目录选择在界面中使用系统文件夹选择器，不要求手动输入路径。
 - 环境变量显式覆盖存在时不执行空库切换/在线目录迁移，请先移除覆盖。
 
 | 路径 | 用途 |
@@ -117,7 +118,8 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 | `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、收藏 PDF 自动尝试状态、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
 | `pdfs/` | 下载的开放获取 PDF 文件 |
 | `fulltext-cache/` | `pdf4rag` 全文 Markdown/图片与校验元数据 |
-| `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改） |
+| `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改，含来源开关与并发数） |
+| `config/app.json` | 配置中心持久化（应用/外观/采集偏好；损坏或非法值回退默认） |
 | `collector-state.json` | 采集历史与去重状态 |
 | `collector-journals.json` | 已选期刊范围 |
 | `paths.json` | 可选的显式路径配置 |

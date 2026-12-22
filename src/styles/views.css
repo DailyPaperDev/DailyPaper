@@ -379,7 +379,7 @@ mark {
   border-radius: 4px;
   background: var(--input-bg);
   color: var(--body);
-  font-family: var(--sans);
+  font-family: var(--app-font-family, var(--sans));
   font-size: 12.8px;
   line-height: 1.75;
   resize: vertical;

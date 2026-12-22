@@ -61,10 +61,12 @@ sqlx = { version = "0.9.1", default-features = false, features = [
   "migrate",
   "macros",
 ] }
-tauri = "2.13.1"
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png"] }
 tauri-build = "2.8.1"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-autostart = "2.7.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = [
@@ -95,6 +97,7 @@ tauri = { workspace = true }
 serde_json = { workspace = true }
 dailypaper-api = { workspace = true }
 dailypaper-collector = { workspace = true }
+dailypaper-core = { workspace = true }
 dailypaper-net = { workspace = true }
 dailypaper-runtime = { workspace = true }
 dailypaper-paths = { workspace = true }
@@ -102,3 +105,5 @@ dailypaper-pdf = { workspace = true }
 dailypaper-storage = { workspace = true }
 tauri-plugin-process = { workspace = true }
 tauri-plugin-updater = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-autostart = { workspace = true }

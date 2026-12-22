@@ -273,7 +273,11 @@ export function parseOnboardingCollectionStarted(query: UrlQuery): boolean {
   return queryFlag(query, "collect");
 }
 
+export const SETTINGS_SECTIONS = ["app", "appearance", "collector", "ai", "data", "recommend"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export interface SettingsRouteState {
+  section: SettingsSection;
   journals: boolean;
   schedule: boolean;
   paths: boolean;
@@ -282,12 +286,22 @@ export interface SettingsRouteState {
   tech: boolean;
 }
 
+function parseSettingsSection(query: UrlQuery): SettingsSection {
+  const raw = queryValue(query, "section").trim();
+  if ((SETTINGS_SECTIONS as readonly string[]).includes(raw)) return raw as SettingsSection;
+  if (queryFlag(query, "paths") || queryFlag(query, "tech")) return "data";
+  if (queryValue(query, "provider").trim() || queryFlag(query, "advanced")) return "ai";
+  if (queryFlag(query, "journals") || queryFlag(query, "schedule")) return "collector";
+  return "app";
+}
+
 export function parseSettingsRouteState(query: UrlQuery): SettingsRouteState {
   const rawProvider = queryValue(query, "provider").trim();
   const provider = rawProvider === "new" || ID_PATTERN.test(rawProvider)
     ? rawProvider
     : null;
   return {
+    section: parseSettingsSection(query),
     journals: queryFlag(query, "journals"),
     schedule: queryFlag(query, "schedule"),
     paths: queryFlag(query, "paths"),

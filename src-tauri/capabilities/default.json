@@ -14,6 +14,9 @@
     "core:window:allow-set-focus",
     "core:window:allow-set-fullscreen",
     "updater:default",
-    "process:default"
+    "process:default",
+    "core:window:allow-hide",
+    "dialog:allow-open",
+    "autostart:default"
   ]
 }

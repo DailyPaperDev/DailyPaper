@@ -3,19 +3,23 @@ import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { iconSvg, readStorage, writeStorage, type IconName } from "../../domain";
 import { useAppStore } from "../../stores/app";
+import { useConfigStore } from "../../stores/config";
 import { useContentStore } from "../../stores/content";
 import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
 const app = useAppStore();
+const config = useConfigStore();
 const content = useContentStore();
 const ui = useUiStore();
 const favoriteCount = computed(() => content.favoriteCount);
 const SIDEBAR_STORAGE_KEY = "dailypaper.desktopSidebarCollapsed";
 
 function initialSidebarCollapsed(): boolean {
-  return readStorage(SIDEBAR_STORAGE_KEY) === "1";
+  const stored = readStorage(SIDEBAR_STORAGE_KEY);
+  if (stored === "1" || stored === "0") return stored === "1";
+  return config.config.appearance.sidebarCollapsedByDefault;
 }
 
 const sidebarCollapsed = ref(initialSidebarCollapsed());

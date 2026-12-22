@@ -28,7 +28,8 @@ import { useRoute } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
 import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
-import { RenderLayer } from "@embedpdf/vue/render";
+import { RenderLayer, RenderToken, type RenderCapability } from "@embedpdf/vue/render";
+import PdfPageInput from "./PdfPageInput.vue";
 import PdfToolbarControls from "./PdfToolbarControls.vue";
 import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
 import type { SelectionCapability } from "@embedpdf/vue/selection";
@@ -50,7 +51,7 @@ import {
 import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { usePdfMarkColor } from "../../composables/usePdfMarkColor";
 import { usePdfNotes } from "../../composables/usePdfNotes";
-import { errorMessage, iconSvg } from "../../domain";
+import { errorMessage, iconSvg, readStorage, writeStorage } from "../../domain";
 import {
   parsePdfAnchorX,
   parsePdfAnchorY,
@@ -82,6 +83,12 @@ interface SelectionPayload {
 
 const MAX_QUOTE_LENGTH = 4000;
 const SCROLLBAR_MIN_THUMB = 36;
+const THUMBNAIL_STORAGE_KEY = "dailypaper.pdfThumbnailWidth";
+const THUMBNAIL_DEFAULT_WIDTH = 180;
+const THUMBNAIL_MIN_WIDTH = 96;
+const THUMBNAIL_MAX_WIDTH = 360;
+const THUMBNAIL_HIDE_THRESHOLD = THUMBNAIL_MIN_WIDTH;
+const THUMBNAIL_WORKERS = 2;
 
 const props = withDefaults(defineProps<{ standalone?: boolean }>(), { standalone: false });
 const currentWindow = getCurrentWindow();
@@ -167,6 +174,122 @@ const toolbar = reactive({
   zoomLevel: 1,
   zoomMode: "",
 });
+
+const shellRef = ref<HTMLElement | null>(null);
+const thumbnailsListRef = ref<HTMLElement | null>(null);
+const thumbnails = ref<Record<number, string>>({});
+const thumbnailsHidden = ref(false);
+const thumbnailWidth = ref(initialThumbnailWidth());
+let thumbnailSession = 0;
+let thumbnailRevokers: Array<() => void> = [];
+let thumbnailResizeDragging = false;
+
+function initialThumbnailWidth(): number {
+  const stored = Number(readStorage(THUMBNAIL_STORAGE_KEY));
+  if (Number.isFinite(stored) && stored > 0) {
+    return Math.min(THUMBNAIL_MAX_WIDTH, Math.max(THUMBNAIL_MIN_WIDTH, Math.round(stored)));
+  }
+  return THUMBNAIL_DEFAULT_WIDTH;
+}
+
+function clearThumbnails(): void {
+  thumbnailSession += 1;
+  for (const revoke of thumbnailRevokers) {
+    try {
+      revoke();
+    } catch {
+      // Revoking an already released object URL is harmless.
+    }
+  }
+  thumbnailRevokers = [];
+  thumbnails.value = {};
+}
+
+async function generateThumbnails(): Promise<void> {
+  clearThumbnails();
+  const session = thumbnailSession;
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return;
+  let render: RenderCapability | null = null;
+  try {
+    render = kernel.tryCapability(RenderToken, documentId.value);
+  } catch {
+    return;
+  }
+  if (!render) return;
+  const renderCap = render;
+  const total = toolbar.pageCount;
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (session === thumbnailSession) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= total) return;
+      try {
+        const image = await renderCap.renderThumbnail(index);
+        const object = await image.objectUrl();
+        if (session !== thumbnailSession) {
+          object.revoke();
+          return;
+        }
+        thumbnailRevokers.push(() => object.revoke());
+        thumbnails.value = { ...thumbnails.value, [index]: object.url };
+      } catch {
+        // Keep placeholders for pages that cannot be rendered.
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(THUMBNAIL_WORKERS, total) }, () => worker()),
+  );
+}
+
+function startThumbnailResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  thumbnailResizeDragging = true;
+  document.documentElement.classList.add("pdf-thumbnail-resizing");
+  window.addEventListener("pointermove", onThumbnailResizeMove);
+  window.addEventListener("pointerup", stopThumbnailResize);
+  window.addEventListener("pointercancel", stopThumbnailResize);
+}
+
+function onThumbnailResizeMove(event: PointerEvent): void {
+  if (!thumbnailResizeDragging) return;
+  const rect = shellRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  const raw = event.clientX - rect.left;
+  if (raw < THUMBNAIL_HIDE_THRESHOLD) {
+    thumbnailsHidden.value = true;
+    return;
+  }
+  thumbnailsHidden.value = false;
+  thumbnailWidth.value = Math.min(
+    THUMBNAIL_MAX_WIDTH,
+    Math.max(THUMBNAIL_MIN_WIDTH, Math.round(raw)),
+  );
+}
+
+function stopThumbnailResize(): void {
+  if (!thumbnailResizeDragging) return;
+  thumbnailResizeDragging = false;
+  document.documentElement.classList.remove("pdf-thumbnail-resizing");
+  window.removeEventListener("pointermove", onThumbnailResizeMove);
+  window.removeEventListener("pointerup", stopThumbnailResize);
+  window.removeEventListener("pointercancel", stopThumbnailResize);
+  writeStorage(THUMBNAIL_STORAGE_KEY, String(thumbnailWidth.value));
+}
+
+function resetThumbnailWidth(): void {
+  thumbnailsHidden.value = false;
+  thumbnailWidth.value = THUMBNAIL_DEFAULT_WIDTH;
+  writeStorage(THUMBNAIL_STORAGE_KEY, String(THUMBNAIL_DEFAULT_WIDTH));
+}
+
+function revealThumbnails(): void {
+  thumbnailsHidden.value = false;
+  writeStorage(THUMBNAIL_STORAGE_KEY, String(thumbnailWidth.value));
+}
 
 interface PdfRouteViewState {
   page: number | null;
@@ -453,6 +576,7 @@ function retryViewer(): void {
   pendingView = readRouteView(activePaperId.value);
   pendingAnnotationId = pendingView.annotationId;
   viewRestored = false;
+  clearThumbnails();
   viewerSessionKey.value += 1;
   if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
 }
@@ -774,10 +898,34 @@ const quadPolygon = annotationQuadPolygon;
 const markLines = annotationMarkLines;
 const noteBadgeTransform = annotationNoteBadgeTransform;
 
+watch(
+  () => [toolbar.ready, toolbar.pageCount, kernelRef.value, activePaperId.value] as const,
+  () => {
+    if (!toolbar.ready || !kernelRef.value || !activePaperId.value || toolbar.pageCount < 1) return;
+    void generateThumbnails();
+  },
+);
+
+watch(page, async (current) => {
+  await nextTick();
+  const list = thumbnailsListRef.value;
+  const item = list?.querySelector<HTMLElement>(`[data-thumbnail-page="${current}"]`);
+  if (item && list) {
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight;
+    }
+  }
+});
+
 watch(paperId, (id) => {
   // Persist pending notes for the previous tab before switching activePaperId.
   flushAllNotes();
   clearDesktopPdfBlobUrl();
+  clearThumbnails();
+  thumbnailsHidden.value = false;
   closeColorPalette();
   teardownViewerBinding();
   clearNoteState();
@@ -1014,6 +1162,11 @@ onBeforeUnmount(() => {
   }
   document.documentElement.classList.remove("pdf-immersive");
   document.documentElement.classList.remove("pdf-titlebar-visible");
+  window.removeEventListener("pointermove", onThumbnailResizeMove);
+  window.removeEventListener("pointerup", stopThumbnailResize);
+  window.removeEventListener("pointercancel", stopThumbnailResize);
+  document.documentElement.classList.remove("pdf-thumbnail-resizing");
+  clearThumbnails();
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -1059,14 +1212,13 @@ onBeforeUnmount(() => {
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-left')"></span>
         </button>
         <span class="pdf-overlay-name">{{ title }}</span>
-        <span class="pdf-page-status" id="pdf-page-status">{{ toolbar.ready ? `${page + 1} / ${toolbar.pageCount}` : "…" }}</span>
+        <PdfPageInput :page="page + 1" :page-count="toolbar.pageCount" :ready="toolbar.ready" @go="goToPage($event - 1)" />
       </div>
       <PdfToolbarControls
         :ready="toolbar.ready"
         :can-prev-page="canPrevPage"
         :can-next-page="canNextPage"
         :zoom-percent="zoomPercent"
-        :zoom-mode="toolbar.zoomMode"
         :notes-open="notesOpen"
         :annotation-count="pdf.annotations.length"
         :moving-window="movingPdfWindow"
@@ -1076,13 +1228,12 @@ onBeforeUnmount(() => {
         @next-page="goToPage(page + 1)"
         @zoom-out="zoomOut"
         @zoom-in="zoomIn"
-        @fit-width="fitWidth"
         @toggle-notes="toggleNotes"
         @toggle-window="togglePdfWindow"
       />
     </div>
     <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-status">
-      <span class="pdf-page-status" id="pdf-page-status">{{ toolbar.ready ? `${page + 1} / ${toolbar.pageCount}` : "…" }}</span>
+      <PdfPageInput :page="page + 1" :page-count="toolbar.pageCount" :ready="toolbar.ready" @go="goToPage($event - 1)" />
     </Teleport>
     <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-tools">
       <div
@@ -1097,7 +1248,6 @@ onBeforeUnmount(() => {
           :can-prev-page="canPrevPage"
           :can-next-page="canNextPage"
           :zoom-percent="zoomPercent"
-          :zoom-mode="toolbar.zoomMode"
           :notes-open="notesOpen"
           :annotation-count="pdf.annotations.length"
           :moving-window="movingPdfWindow"
@@ -1107,14 +1257,73 @@ onBeforeUnmount(() => {
           @next-page="goToPage(page + 1)"
           @zoom-out="zoomOut"
           @zoom-in="zoomIn"
-          @fit-width="fitWidth"
           @toggle-notes="toggleNotes"
           @toggle-window="togglePdfWindow"
         />
       </div>
     </Teleport>
     <div class="pdf-overlay-body">
-      <div class="pdf-reader-shell">
+      <div ref="shellRef" class="pdf-reader-shell">
+        <aside
+          v-show="!thumbnailsHidden"
+          class="pdf-thumbnails-panel"
+          id="pdf-thumbnails-panel"
+          :style="{ width: `${thumbnailWidth}px` }"
+          aria-label="页面缩略图"
+        >
+          <div class="pdf-thumbnails-head">
+            <span>页面</span>
+            <span class="pdf-thumbnails-count">{{ toolbar.pageCount || "…" }}</span>
+          </div>
+          <div ref="thumbnailsListRef" class="pdf-thumbnails-list" role="list">
+            <button
+              v-for="index in toolbar.pageCount"
+              :key="index"
+              type="button"
+              class="pdf-thumbnail-item"
+              :class="{ 'is-active': page === index - 1 }"
+              role="listitem"
+              :data-thumbnail-page="index - 1"
+              :aria-label="`跳转到第 ${index} 页`"
+              :aria-current="page === index - 1 ? 'page' : undefined"
+              @click="goToPage(index - 1)"
+            >
+              <span class="pdf-thumbnail-frame">
+                <img
+                  v-if="thumbnails[index - 1]"
+                  :src="thumbnails[index - 1]"
+                  alt=""
+                  draggable="false"
+                >
+                <span v-else class="pdf-thumbnail-placeholder">{{ index }}</span>
+              </span>
+              <span class="pdf-thumbnail-number">{{ index }}</span>
+            </button>
+          </div>
+        </aside>
+        <div
+          v-show="!thumbnailsHidden"
+          class="pdf-thumbnails-resizer"
+          id="pdf-thumbnails-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整缩略图侧栏宽度"
+          data-tooltip="拖动调整宽度，拖到最左隐藏；双击恢复默认"
+          @pointerdown="startThumbnailResize"
+          @dblclick="resetThumbnailWidth"
+        ></div>
+        <button
+          v-if="thumbnailsHidden"
+          type="button"
+          class="pdf-thumbnails-reveal"
+          id="pdf-thumbnails-reveal"
+          aria-label="向右拖动展开页面缩略图"
+          data-tooltip="向右拖动展开缩略图"
+          @pointerdown="startThumbnailResize"
+          @dblclick="revealThumbnails"
+        >
+          <span class="pdf-thumbnails-reveal-grip" aria-hidden="true"></span>
+        </button>
         <div class="pdf-reader-stage" id="pdf-reader-stage">
           <Viewer
             :key="viewerSessionKey"

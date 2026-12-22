@@ -6,7 +6,6 @@ defineProps<{
   canPrevPage: boolean;
   canNextPage: boolean;
   zoomPercent: number;
-  zoomMode: string;
   notesOpen: boolean;
   annotationCount: number;
   movingWindow: boolean;
@@ -19,7 +18,6 @@ const emit = defineEmits<{
   (event: "next-page"): void;
   (event: "zoom-out"): void;
   (event: "zoom-in"): void;
-  (event: "fit-width"): void;
   (event: "toggle-notes"): void;
   (event: "toggle-window"): void;
 }>();
@@ -42,9 +40,6 @@ const emit = defineEmits<{
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('plus')"></span>
       </button>
     </span>
-    <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-fit-width" :class="{ 'is-active': zoomMode === 'fit-width' }" :disabled="!ready" data-tooltip="适应宽度 (0)" aria-label="适应宽度" @click="emit('fit-width')">
-      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('move-horizontal')"></span>
-    </button>
     <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-notes-toggle" :class="{ 'is-active': notesOpen }" aria-controls="pdf-notes-panel" :aria-expanded="notesOpen" data-tooltip="标注与备注" aria-label="标注与备注" @click="emit('toggle-notes')">
       <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
       <span v-if="annotationCount" class="pdf-tool-badge">{{ annotationCount }}</span>

@@ -226,6 +226,11 @@
   font-weight: 650;
 }
 
+.onboarding-field input[readonly] {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
 .onboarding-field input, .onboarding-provider input, .onboarding-provider select {
   width: 100%;
   padding: 9px 11px;

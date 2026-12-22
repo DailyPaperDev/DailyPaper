@@ -4,7 +4,7 @@
 
 ## Crates 与职责
 
-- `dailypaper-core`：共享错误与核心领域类型。
+- `dailypaper-core`：共享错误与核心领域类型；`config.rs` 提供应用配置中心 `AppConfig`（general/appearance/collector）、默认值、范围校验与线程安全 `ConfigCenter`。
 - `dailypaper-runtime`：`RuntimeService` 初始化 data/log 目录、tracing 与 `RuntimeInfo`；`ExternalUrl::parse` 仅接受无凭据 HTTP(S) URL（拒绝控制字符、超长与凭据）；`open_external_url` 使用 `open` detached 启动系统默认浏览器。
 - `dailypaper-paths`：`RuntimePaths` 按资源级优先级解析数据/数据库/PDF/配置路径；`DataDirectoryStore` 在 OS app-data 读写私有 `data-location.json`；`PathConfig`/`PathsDescription` 读写 `paths.json`；显式切换后可刷新当前路径。
 - `dailypaper-storage`：全部本地数据管理，使用 SQLx/SQLite：
@@ -40,3 +40,11 @@
 - 前端不直接调用 `@tauri-apps/api` 散布到页面/组件；`src/services/desktop.ts` 封装 IPC，页面经 Pinia stores 与 services 交互。
 - Tauri 壳层注册 `tauri-plugin-updater` 与 `tauri-plugin-process`；`src-tauri/tauri.conf.json` 启用 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名（`bundle.macOS.signingIdentity: "-"`）与 `plugins.updater`（公钥 + GitHub Release `latest.json` 端点），主窗口 `capabilities/default.json` 授予 `updater:default` 与 `process:default`；发布 CI 通过 `TAURI_SIGNING_PRIVATE_KEY` 为 Linux AppImage、Windows NSIS 与 macOS `.app.tar.gz` 生成更新签名及 `latest.json`。
 - 添加/修改后端行为时同步更新对应 crate `tests/` 的离线测试（临时数据库、合成论文、mock HTTP）。
+
+
+## DP-031 后端补充
+
+- `dailypaper-api/src/config.rs`：`load_app_config` 读取私有 `config/app.json`（缺失/损坏回退默认并校验），IPC `get_app_config`/`save_app_config` 使用 `ConfigCenter`，保存前调用 `CollectorManager::apply_preferences` 同步采集并发/单来源篇数/来源开关并持久化 `config/collector.json`。
+- `dailypaper-collector`：`CollectorConfig.concurrency` 默认 16（1–32），`providers` 三个来源用配置并发替代固定常量；`config_store::save_collector_preferences_config` 仅更新并发/上限/来源 enabled 并保留其余用户字段。
+- Tauri 壳 `src-tauri/src/lib.rs`：注册 `tauri-plugin-dialog` 与 `tauri-plugin-autostart`（LaunchAgent）；启用 `tauri` `tray-icon`/`image-png` 特性并实现 `TrayController`（动态创建/销毁托盘、显示主窗口/退出菜单与左键显示）及 `set_minimize_to_tray` 命令；启动时将配置中心 collector 偏好应用到采集配置。`capabilities/default.json` 增加 `core:window:allow-hide`、`dialog:allow-open`、`autostart:default`；`Cargo.toml` workspace 集中声明 `tauri-plugin-dialog`/`tauri-plugin-autostart` 与 tauri 托盘特性。
+- 测试：`dailypaper-core` 单元测试覆盖默认配置、非法值/未知来源清理、失败不覆盖旧快照；采集测试补齐 `concurrency` 字段，全 workspace 测试与 clippy 通过。

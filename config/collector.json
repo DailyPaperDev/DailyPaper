@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
   "timeoutSeconds": 30,

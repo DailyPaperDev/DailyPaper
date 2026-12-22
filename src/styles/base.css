@@ -190,8 +190,8 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--body);
-  font-family: var(--sans);
-  font-size: 15px;
+  font-family: var(--app-font-family, var(--sans));
+  font-size: var(--app-font-size, 15px);
   line-height: 1.72;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;

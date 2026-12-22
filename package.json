@@ -16,6 +16,8 @@
     "@embedpdf/engine": "3.8.0",
     "@embedpdf/vue": "3.8.0",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-autostart": "^2.7.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "pinia": "^4.1.1",

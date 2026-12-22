@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AiFeatures,
+  AppConfig,
   AiFeaturesResponse,
   AiProvidersResponse,
   AiSettingsResponse,
@@ -406,6 +407,18 @@ export function changeDesktopSetupDataDir(
 
 export function completeDesktopOnboarding(skipped = false): Promise<SetupStatusResponse> {
   return invoke<SetupStatusResponse>("complete_onboarding", { skipped });
+}
+
+export function getDesktopAppConfig(): Promise<AppConfig> {
+  return invoke<AppConfig>("get_app_config");
+}
+
+export function saveDesktopAppConfig(config: AppConfig): Promise<AppConfig> {
+  return invoke<AppConfig>("save_app_config", { config });
+}
+
+export function setDesktopMinimizeToTray(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_minimize_to_tray", { enabled });
 }
 
 export function getDesktopLocalPaths(): Promise<PathsResponse> {

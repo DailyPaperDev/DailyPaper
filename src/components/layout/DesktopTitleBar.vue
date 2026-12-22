@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage, iconSvg } from "../../domain";
+import { useConfigStore } from "../../stores/config";
 import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
@@ -10,12 +11,13 @@ import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
+const props = defineProps<{ pdfWindow?: boolean }>();
 const collector = useCollectorStore();
+const config = useConfigStore();
 const content = useContentStore();
 const theme = useThemeStore();
 const ui = useUiStore();
 const currentWindow = getCurrentWindow();
-defineProps<{ pdfWindow?: boolean }>();
 
 interface PdfTabView {
   id: string;
@@ -48,10 +50,19 @@ async function refreshMaximized(): Promise<void> {
 
 async function minimize(): Promise<void> {
   try {
-    await currentWindow.minimize();
+    if (!props.pdfWindow && config.config.general.minimizeToTray) {
+      await currentWindow.hide();
+    } else {
+      await currentWindow.minimize();
+    }
   } catch (error) {
     ui.showToast(`无法最小化窗口：${errorMessage(error)}`, true);
   }
+}
+
+function toggleTheme(): void {
+  theme.toggle();
+  void config.syncThemeFromStore();
 }
 
 async function toggleMaximize(): Promise<void> {
@@ -163,7 +174,7 @@ onBeforeUnmount(() => {
         id="theme-toggle"
         :data-tooltip="theme.resolved === 'dark' ? '浅色模式' : '深色模式'"
         :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
-        @click="theme.toggle()"
+        @click="toggleTheme"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
       </button>

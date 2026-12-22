@@ -1,3 +1,10 @@
+pub mod config;
+
+pub use config::{
+    AppConfig, AppearanceConfig, COLLECTOR_SOURCE_IDS, CollectorPreferences, ConfigCenter,
+    ConfigError, GeneralConfig,
+};
+
 use std::io;
 
 pub type AppResult<T> = Result<T, AppError>;

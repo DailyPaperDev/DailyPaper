@@ -1,14 +1,23 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use dailypaper_collector::{
-    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, ensure_user_config, load_config,
+    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, SourceConfig, ensure_user_config,
+    load_config,
 };
+use dailypaper_core::ConfigCenter;
 use dailypaper_paths::{DataDirectoryStore, PathInputs, RuntimePaths};
 use dailypaper_pdf::{FullTextService, PdfService};
 use dailypaper_runtime::RuntimeService;
 use dailypaper_storage::Storage;
 use std::path::PathBuf;
-use tauri::{Emitter, Manager};
+use tauri::{
+    Emitter, Manager,
+    menu::{Menu, MenuEvent, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
+};
 
 async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     let app_data_dir = handle
@@ -44,10 +53,26 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     if let Err(error) = ensure_user_config(&storage).await {
         eprintln!("failed to prepare collector config: {error}");
     }
-    let collector_config = load_config(&storage).await.unwrap_or_else(|_| {
+    let app_config = dailypaper_api::load_app_config(&storage).await;
+    let mut collector_config = load_config(&storage).await.unwrap_or_else(|_| {
         CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
             .expect("bundled collector configuration should be valid")
     });
+    collector_config.concurrency = app_config.collector.concurrency;
+    collector_config.max_per_source = app_config.collector.max_per_source;
+    for (name, enabled) in &app_config.collector.sources {
+        if let Some(source) = collector_config.sources.get_mut(name) {
+            source.enabled = *enabled;
+        } else {
+            collector_config.sources.insert(
+                name.clone(),
+                SourceConfig {
+                    enabled: *enabled,
+                    base_url: String::new(),
+                },
+            );
+        }
+    }
     dailypaper_net::refresh_proxy();
     drop(dailypaper_net::spawn_proxy_watcher(
         std::time::Duration::from_secs(2),
@@ -72,6 +97,7 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         Arc::clone(&collector_manager),
     );
     handle.manage(runtime);
+    handle.manage(ConfigCenter::new(app_config));
     handle.manage(storage);
     handle.manage(collector_manager.clone());
     handle.manage(pdf_service);
@@ -82,6 +108,74 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     handle.manage(dailypaper_api::AiOperationLocks::default());
     drop(collector_manager.spawn_scheduler());
     Ok(())
+}
+
+#[derive(Default)]
+struct TrayController {
+    enabled: AtomicBool,
+    tray: Mutex<Option<TrayIcon>>,
+}
+
+impl TrayController {
+    fn set_enabled(&self, app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+        self.enabled.store(enabled, Ordering::SeqCst);
+        let mut guard = self.tray.lock().map_err(|error| error.to_string())?;
+        if enabled {
+            if guard.is_some() {
+                return Ok(());
+            }
+            let show = MenuItem::with_id(app, "dp-tray-show", "显示主窗口", true, None::<&str>)
+                .map_err(|error| error.to_string())?;
+            let quit =
+                MenuItem::with_id(app, "dp-tray-quit", "退出 DailyPaper", true, None::<&str>)
+                    .map_err(|error| error.to_string())?;
+            let menu = Menu::with_items(app, &[&show, &quit]).map_err(|error| error.to_string())?;
+            let mut builder = TrayIconBuilder::with_id("dailypaper-tray")
+                .menu(&menu)
+                .tooltip("DailyPaper")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event: MenuEvent| match event.id().as_ref() {
+                    "dp-tray-show" => show_main_window(app),
+                    "dp-tray-quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+            *guard = Some(builder.build(app).map_err(|error| error.to_string())?);
+        } else if let Some(tray) = guard.take() {
+            drop(tray);
+        }
+        Ok(())
+    }
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn set_minimize_to_tray(
+    app: tauri::AppHandle,
+    controller: tauri::State<'_, TrayController>,
+    enabled: bool,
+) -> Result<bool, String> {
+    controller.set_enabled(&app, enabled)?;
+    Ok(enabled)
 }
 
 fn create_main_window(handle: &tauri::AppHandle) -> Result<(), String> {
@@ -111,6 +205,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .invoke_handler(tauri::generate_handler![
             dailypaper_api::get_runtime_info,
             dailypaper_api::open_external_url,
@@ -124,6 +223,8 @@ pub fn run() {
             dailypaper_api::export_favorites_markdown,
             dailypaper_api::inspect_legacy_data,
             dailypaper_api::import_legacy_data,
+            dailypaper_api::get_app_config,
+            dailypaper_api::save_app_config,
             dailypaper_api::get_collector_status,
             dailypaper_api::get_collector_schedule,
             dailypaper_api::update_collector_schedule,
@@ -174,9 +275,11 @@ pub fn run() {
             dailypaper_api::set_favorite,
             dailypaper_api::save_favorite_note,
             dailypaper_api::get_favorites_page,
-            dailypaper_api::list_favorites
+            dailypaper_api::list_favorites,
+            set_minimize_to_tray
         ])
         .setup(|app| {
+            app.manage(TrayController::default());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match initialize_backend(&handle).await {

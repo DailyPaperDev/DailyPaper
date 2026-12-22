@@ -21,3 +21,21 @@
 ## 可访问性与交互基线
 
 设置面板默认精简，按需展开；表单输入/按钮/开关具备可读标签与焦点样式；API Key 输入不回显已保存 Key；会话草稿不写入 URL。关闭/刷新面板后 URL 参数清理干净并保留无关状态。
+
+
+## DP-031：配置中心与设置页重构
+
+- **配置中心** `dailypaper-core::config`：新增 `AppConfig`（`general` / `appearance` / `collector`）、默认值、`normalized()` 校验与 `ConfigCenter`（`RwLock<AppConfig>`，校验失败不覆盖旧快照）：
+  - `general`：`language`（`zh-CN`/`en-US`）、`minimizeToTray`、`launchAtStartup`。
+  - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
+  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv` 至少启用一个）。
+- 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
+- **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口），主窗口标题栏最小化按钮在启用时调用 `window.hide()`。
+- **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧 sticky 目录导航、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
+  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（`domain/changelog.ts`）。
+  - 外观：主题、界面语言、字体、字体大小、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）。
+  - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
+  - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
+  - 数据：PDF 自动下载、数据目录展示、系统文件夹选择器+迁移、技术信息。
+  - 推荐：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
+- 数据目录选择统一改为系统文件夹选择器：引导页与设置页只读展示路径 + “选择文件夹”按钮；设置页迁移前仍校验非空路径并保留确认、进度、失败回滚与阻塞采集。翻译/解读未配置时跳转设置页改为 `/settings?section=ai` 并聚焦 API Key。

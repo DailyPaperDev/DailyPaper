@@ -40,3 +40,8 @@
 
 - 评分值 1–5，0/null 表示取消；`save_feedback` / `save_feedback_bulk`（跳过未知论文与非法值，可替换或合并）、`reset_feedback` 先归档再清空，避免静默丢失历史。
 - `archive_feedback(label?, clear?)`：当前评分快照归档（空评分报错，标签 ≤80 字符，空标签自动生成含本地时间的名称）；`list_feedback_archives` 倒序返回含统计与评分的档案；`restore_feedback_archive` 重新启用档案（当前不同评分先自动归档）；`delete_feedback_archive` 删除档案（显式确认）。
+
+
+## DP-031：设置页推荐分区
+
+- 推荐相关设置（评分统计、推荐偏好关键词/描述、AI 辅助开关与评分档案）抽取为 `components/preferences/RecommendationSettings.vue`，在设置页“推荐”分区（`/settings?section=recommend`）内嵌复用；AI 不可用时“去配置 AI”切回设置页 AI 分区。原偏好页行为与 URL（含旧的设置页 AI 参数）保持兼容。
