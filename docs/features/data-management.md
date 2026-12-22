@@ -1,44 +1,27 @@
-# 备份、恢复与显式迁移
+# 本地数据管理、备份与迁移
 
-数据目录布局、路径解析优先级与私有数据约束见 [data.md](../architecture/data.md)。
+全部数据由 `src-tauri/crates/dailypaper-storage/` 管理，默认数据目录见 [README.md](../../README.md) 与 [data.md](../architecture/data.md)。
 
-## 本地备份
+## 显式数据目录迁移
 
-`dailypaper backup --output PATH`：
+- 设置页/引导调用 `migrate_data_dir(dataDir)` 启动后台迁移，`get_path_migration_status` 轮询阶段/百分比/结果；迁移期间采集触发被拒绝。
+- 迁移步骤：校验源/目标路径与环境变量覆盖；对 SQLite 使用 `VACUUM INTO` 生成一致快照；校验表计数；复制 PDF（按文件校验 SHA-1）；复制可迁移的本地配置（采集配置/状态/期刊选择/`paths.json`）；在目标暂存目录安装并最终更新数据库/PDF/数据目录热切换与位置指针。失败时保留原数据目录/原库并清理目标暂存，源目录作为回滚备份。
+- 已有用户数据不允许通过“切换空目录”隐式移动，必须显式迁移；迁移前建议退出应用并备份。
 
-- 创建包含 SQLite 在线备份快照（包含已提交 WAL 数据，含读者评分、收藏、笔记与 PDF 标注/备注）和本地 PDF 文件的 ZIP。
-- 清单 `manifest.json` 记录备份/ schema 格式版本、源数据库路径、PDF 数量、每个文件的相对路径、大小与 SHA-256。
-- 归档创建采用临时目录与 fsync（用可写句柄，兼容 Windows），目标已存在时拒绝覆盖；输出私密文件权限（POSIX）。
+## 旧数据导入
 
-## 备份检查与恢复
+`inspect_legacy_data(sourceDir)` 只读检查旧数据目录并返回表/论文/评分/收藏/标注/PDF 与配置摘要；`import_legacy_data` 将数据库快照、PDF 与本地配置校验后写入目标，使用暂存安装，失败回滚，不覆盖非空目标且不改动/不删除源目录；历史进度通过 `legacy-import-progress` 事件上报。
 
-- `dailypaper backup-check ARCHIVE`：在不改动应用数据的前提下校验所有条目、清单一致性、SQLite 完整性与当前版本所需数据表。
-- `dailypaper restore ARCHIVE`：
-  - 先解压/校验到临时 staging 区域（校验路径安全、文件名不重复、大小与 SHA-256、SQLite 完整性/schema）。
-  - 默认拒绝覆盖已有数据；`--dry-run` 只检查不安装；显式 `--overwrite` 前在当前数据库目录生成 `.rollback.zip` 回滚备份。
-  - 恢复数据库与 PDF 后同步本地配置/路径状态；失败不破坏原数据。
-  - **恢复前必须停止服务**；备份包含私有数据（可能含 API Key），需安全保管，不提交仓库。
-- 相关实现：`src/dailypaper/backup.py`。
+## 校验型 ZIP 备份与恢复 API
 
-## 显式 CLI 迁移
+storage crate 提供 `create_backup`、`inspect_backup`、`restore_backup`（CLI/UI 入口可按需接入）：
 
-`dailypaper migrate --db-to ... --pdf-to ...`：
+- 备份包含 WAL 一致数据库快照、递归 PDF 文件与 manifest（文件大小/SHA-256）；生成后校验数据库完整性与必需表。
+- 检查备份验证 manifest 与内容；恢复默认拒绝覆盖现有数据，显式覆盖前创建 `.rollback.zip` 回滚备份，失败恢复原目标；支持 dry-run。
+- 备份含私有数据库（可能包含 API Key），需保存在受保护位置。
 
-- 显式迁移数据库与/或 PDF 目录；先计划并校验源/目标、环境变量覆盖情况与影响范围。
-- 复制后校验数据库表计数/完整性与文件，再原子切换路径配置；原数据默认保留作为回滚备份；`--purge-old` 为显式危险选项。
-- 与首次引导空库路径切换、设置页在线迁移共享相同路径解析与安全原则：
-  - 首次引导只允许空库切换（见 [onboarding-settings.md](onboarding-settings.md)）。
-  - 设置页迁移会校验并复制数据库/PDF/本地配置，保留旧目录，显示实时进度（见 [onboarding-settings.md](onboarding-settings.md)）。
+## 私有文件与环境
 
-## 环境变量与配置
-
-- `DAILYPAPER_DATA_DIR` 指定共享数据目录（默认 `runtime/`）；`DAILYPAPER_DB_PATH` / `DAILYPAPER_PDF_DIR` 覆盖单个资源路径。
-- `DAILYPAPER_PATHS_CONFIG` 覆盖路径配置文件；`DAILYPAPER_COLLECTOR_CONFIG` 覆盖采集配置；`DAILYPAPER_COLLECTOR_EMAIL` 提供可选联系邮箱。
-- 启动脚本读取 `runtime/paths.json` 的 `dataDir`（在未显式设置 `DAILYPAPER_DATA_DIR` 时），并为后端/前端/日志/PID 使用一致数据目录。
-- 新增/修改环境变量时需同步更新 `README.md` 与本文件/相关功能文档。
-
-## 相关测试与验证
-
-- `tests/test_backup.py`：备份清单/校验、损坏检测、恢复、拒绝覆盖与回滚备份。
-- `tests/test_paths_migration.py`：路径解析优先级、显式数据库/PDF 迁移与校验。
-- `tests/test_schedule_and_migration.py`：设置页数据目录迁移校验、复制校验、实时进度与运行中保护。
+- 数据目录内私有 JSON/文本通过受控相对路径原子写入；拒绝绝对路径、`..`、反斜杠与符号链接读取；POSIX 权限 0600/0700。
+- 环境变量：`DAILYPAPER_DATA_DIR`、`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG`、`DAILYPAPER_COLLECTOR_CONFIG`、`DAILYPAPER_COLLECTOR_EMAIL`。存在 `DAILYPAPER_DB_PATH`/`DAILYPAPER_PDF_DIR` 覆盖时拒绝空库切换/在线迁移。
+- 不提交或外泄数据库、PDF、日志、缓存、备份与 API Key；测试仅用临时数据库与合成数据，不读取 `runtime/`。

@@ -1,26 +1,34 @@
 # 系统总览
 
-DailyPaper 是本地优先、前后端分离的论文推荐与阅读跟踪应用。新安装启动时自动创建 SQLite schema 和默认元数据，不依赖预置论文语料或内容构建步骤。
+DailyPaper 是本地优先的 Tauri 2 桌面应用：Vue 3 前端运行在 Tauri WebView 中，全部业务逻辑与本机能力由 Rust workspace 实现，数据保存在本地 SQLite 与数据目录，不需要 Python 服务、浏览器 Web 后端或在线必需服务。
 
 ```text
 Europe PMC / PubMed
-        │
+        │ async reqwest
         ▼
-collector providers → normalize/de-duplicate → transactional ORM insert
-                                                   │
-Vue 3 + Pinia ── HTTP /api ──► FastAPI API ◄──── SQLite
-                                                   │
-                                                   └── ratings/archives, profile,
-                                                       favorites, AI settings, PDFs,
-                                                       PDF annotations/notes
+dailypaper-collector ──┐
+dailypaper-ai (rig) ───┤
+dailypaper-pdf ────────┼──► dailypaper-storage (SQLx/SQLite + 私有文件)
+dailypaper-recommend ──┘            ▲
+                                    │ typed API
+                             dailypaper-api (薄 IPC commands)
+                                    ▲ invoke / events
+                         Vue 3 + Pinia + Vue Router (Tauri WebView)
 ```
 
 ## 边界与分层
 
-- **后端**（`src/dailypaper/`）：Python 3.12、FastAPI、SQLAlchemy 2、SQLite；只暴露 `/api/*`，不托管 HTML、静态资源或前端外壳。详见 [backend.md](backend.md) 与 [data.md](data.md)。
-- **前端**（`frontend/`）：Vue 3 + TypeScript + Pinia + Vue Router + Vite；开发时由 Vite 将 `/api` 代理到后端并配置本地 CORS。详见 [frontend.md](frontend.md)。
-- **本地数据**：默认 `<project>/runtime/`；`DAILYPAPER_DATA_DIR` 可整体迁移数据库、PDF 和本地配置。SQLite 数据库是论文与读者状态的唯一运行时来源。
-- **公开来源**：Europe PMC 与 PubMed 采集候选论文，经校验、去重后直接事务写入 SQLite。功能细节见 [collection.md](../features/collection.md)。
-- **AI 能力**：按需调用用户配置的 provider 进行摘要翻译、方法/贡献解读和可选的推荐偏好扩展；未配置或未启用时安全跳过/回退，API Key 仅保存在本地私有数据库。相关功能见 [paper-reading.md](../features/paper-reading.md) 与 [recommendations.md](../features/recommendations.md)。
+- **Tauri 应用壳**（`src-tauri/src/`）：装配 runtime、paths、storage、collector、pdf、fulltext 与任务状态；在异步后台任务中完成后端初始化后再延迟创建无原生边框主窗口，避免阻塞 UI 主线程；注册 `dailypaper-api` 的异步 commands，支持创建带同样自绘标题栏的独立 PDF 窗口并在主窗口/独立窗口间还原阅读状态。
+- **IPC 适配层**（`src-tauri/crates/dailypaper-api/`）：只做输入校验、调用稳定 crate API、序列化响应与安全错误字符串映射，不承载领域算法或直接编写 SQL。前端只通过 `src/services/desktop.ts` 封装后的 typed IPC 调用。
+- **存储层**（`src-tauri/crates/dailypaper-storage/`）：统一管理 SQLite schema/migrations、全部论文与读者数据、采集批次、AI provider/缓存、推荐偏好与每日快照、PDF 元数据/标注、引导元数据、数据目录迁移与备份恢复 API；通过共享 `Arc<RwLock<StorageState>>` 支持运行期数据库/数据目录热切换。
+- **领域能力**：
+  - `dailypaper-recommend`：在 storage 读出的论文/评分/偏好上完成多信号推荐、论文池筛选排序、每日推荐快照与页面读模型。
+  - `dailypaper-collector`：公开来源异步采集、去重/规范化、事务入库编排、进度、配置/状态持久化、Asia/Shanghai 调度与 `CollectorManager` 手动/定时触发。
+  - `dailypaper-ai`：基于 `rig` 的 provider 校验与完成调用、摘要翻译、全文方法/贡献解读、推荐偏好扩展、安全错误分类。
+  - `dailypaper-pdf`：开放获取查找、流式 `reqwest` 下载、本地 PDF 状态、`pdf4rag` 全文解析与 `fulltext-cache`、Europe PMC JATS 回退。
+  - `dailypaper-runtime` / `dailypaper-paths` / `dailypaper-core`：运行时目录/tracing/外链打开、路径解析与位置指针、共享错误与核心类型。
+- **前端**（`src/`）：Vue 3 + TypeScript + Pinia + Vue Router（hash history）+ Vite；服务层只经 Tauri IPC 访问后端；PDF 阅读器内置 PDFium WASM，无 CDN 或运行时图标包依赖。
+- **数据位置**：debug 默认仓库 `runtime/`，发布默认 OS app-data 下 `data/`；当前数据目录位置保存在 OS app-data 的 `data-location.json`。论文、采集、推荐、AI、PDF 与标注全部由 Rust storage 管理。
+- **隐私与安全**：数据库与私有配置不提交 Git；API Key 只在本地 SQLite 保存，公开视图仅返回掩码，日志/错误/URL 不包含密钥、笔记或全文；外链只允许 HTTP(S) 且经系统浏览器打开。
 
-功能行为、交互不变量与功能相关 API 按功能写在 `docs/features/`；整体文档地图见 [docs/README.md](../README.md)。
+各功能行为详见 [recommendations.md](../features/recommendations.md)、[paper-reading.md](../features/paper-reading.md)、[collection.md](../features/collection.md)、[onboarding-settings.md](../features/onboarding-settings.md)、[data-management.md](../features/data-management.md)。

@@ -1,67 +1,23 @@
 # 论文采集与定时调度
 
-## 来源与采集管线
+采集能力全部位于 `src-tauri/crates/dailypaper-collector/`，配置/状态/暂存经 `dailypaper-storage` 私有文件持久化，采集结果在事务中写入 SQLite。
 
-公开来源为 Europe PMC 与 PubMed。采集结果经规范化、校验、去重后，直接事务写入 SQLite（论文、期刊、运行记录），不依赖静态论文语料或内容构建步骤。
+## 来源与配置
 
-### 并行与可靠性
+- 支持 Europe PMC、PubMed 与 bioRxiv 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），启动时确保复制到数据目录 `config/collector.json` 供本地修改（`version` 当前为 2）；旧 `version < 2` 配置在启动/加载时补齐默认 `sources.biorxiv`（保留用户 keywords、journals、已有来源配置与未知字段）。`DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
+- 配置解析校验来源、期刊分组（`core`/`extended`/`flagship`）、调度时间（Asia/Shanghai，多时间点）与抓取参数；提供 `CollectorConfig::all_journals()`、各来源 base URL 读取（含 `biorxiv_base_url()`）与期刊选择校验（最多 200 本、拒绝未知期刊、去空白/去重）。bioRxiv 无期刊筛选语义：其论文 `journal` 固定为 `bioRxiv`、`journal_group` 为 `extended`，不依赖配置期刊列表。
+- 状态/历史/去重键与暂存写入数据目录私有文件（`collector-state.json`、`collector-journals.json` 等），通过 storage 受控相对路径 API 原子写入。
 
-- 两个来源并行执行；PubMed 多批次详情抓取也并行执行。
-- 共享 `Fetcher` 以线程安全限速锁串行化限速请求开始时间，避免并发触发上游限流。
-- 瞬时错误重试：HTTP 408、425、429、5xx 与网络错误按配置重试/退避；不要将超长查询直接拼成单个 GET URL。
-- Fetcher 支持表单 URL 编码的 POST body 与 GET 回退。
-- **Europe PMC**：长 ISSN 查询按期刊分组分批（每批有界，保持在边缘代理 URL 限制以下），并发获取各批并全局去重；部分批次失败不得丢失其他成功批次。
-- **PubMed**：E-utilities 优先使用表单 POST，HTTP 错误时回退 GET；附带 `tool=DailyPaper` 与可选联系邮箱（`DAILYPAPER_COLLECTOR_EMAIL`）。
-- 单来源失败必须隔离并上报来源错误，不得影响其他来源结果；重试不得重复加入已存在的归一化 DOI/标题候选。
+## 采集管线
 
-### 规范化与去重
+1. **HTTP**：`reqwest` 异步客户端设置合理超时、限速、重试（408/429/5xx 等瞬时失败）；限速器在互斥锁内仅计算并预留下一请求时间槽，锁外等待，避免并发请求持锁休眠造成串行阻塞。Europe PMC 长查询按期刊/批次拆分，PubMed 使用 POST 表单并支持 GET 回退；bioRxiv 使用 `https://api.biorxiv.org/details/biorxiv/{since}/{until}/{cursor}`（每页 30 条，按 `messages[0].total` 分页，最多取最近 80 页，`no posts found` 视为空），在本地按配置 `keywords` 对标题/摘要做不区分大小写匹配（匹配记录计入 `rawHits`），按规范化 DOI 保留最高 `version`，`journal` 固定 `bioRxiv`、`journal_group=extended`，`source_id` 为 DOI，`source_url` 带版本号，`extra` 保留 category/version/type/license/publishedDoi/jatsxml/server。每个启用来源各自使用独立 HTTP 客户端/限流器，避免不同上游互相阻塞。
+2. **规范化**：标题空白折叠、HTML/JATS 标记清理与实体解码、DOI/标题规范化去重键、日期解析、摘要最小长度、稳定 `pool-*` ID 与标签规则匹配。
+3. **多线程并发编排**：`service.rs` 解析窗口（显式参数、`latestRun`、北京时间今日与 `windowDays` 回溯），在 Tokio 多线程 runtime 上经 `JoinSet` 为每个已启用来源创建独立 `HttpFetcher`/provider 并发调用（按 `KNOWN_SOURCES` 顺序收集报告）；provider 共用统一并发上限 `MAX_CONCURRENT_WORKERS = 16`：Europe PMC 长查询使用 `JoinSet` + `Semaphore` 最多 16 个分批 worker（每批 20 个 ISSN），PubMed EFetch 使用最多 16 个分批 worker（每批 150 个 PMID），XML 解析通过 `tokio::task::spawn_blocking` 交给阻塞线程池并启用 DTD 解析以兼容真实 PubMed `<!DOCTYPE PubmedArticleSet ...>` 响应，月份解析按字符前缀安全处理；bioRxiv 多页抓取使用最多 16 个并发 worker；单个来源失败包装进来源报告，不阻断其他来源；合并本地已存在键与本次 `seen_keys` 跨来源/既有数据去重。上游限速仍按配置 `rateLimitSeconds` 执行。
+4. **dry-run / 事务写入**：`apply=false` 只返回报告不写库；`apply=true` 组装检查期刊计数与 `CollectionBatch` 调用 `Storage::apply_collection_batch` 在单事务写入 run/期刊/论文/关键词关联/来源元信息/meta，并返回新候选与来源状态。`paper_sources` 保存每篇论文公开来源元信息。
+5. **实时进度**：`CollectionProgress` 维护线程安全进度快照（阶段 `starting`→`collecting`→`deduplicating`→`saving`→`done`/`failed`、百分比、消息与各来源 `pending`/`running`/`done`/`failed` 状态）。provider 通过共享 `SourceProgressReporter` 上报来源进度：Europe PMC 按页报告检索页/候选数，分批并发时按完成批次累计；PubMed 报告 esearch 命中、单批/多批摘要获取进度与候选数；bioRxiv 报告分页获取进度与筛选候选数；`update_source` 对百分比、命中数与候选数取单调最大值，避免并发来源回退。每次变更通过 `ProgressListener` 回调通知；`CollectorManager` 在手动/定时触发时绑定监听器，由 Tauri 壳层向 WebView 发送 `collector-progress` 事件（含初始快照；运行结束、`running=false` 与报告/状态落盘后发送最终快照）；`get_collector_status` 仍返回最新快照作为状态查询/轮询后备。
 
-- `collector/normalize.py` 负责 DOI、标题、日期等归一化及稳定去重键。
-- 摘要文本规范化：来源摘要（尤其 Europe PMC `abstractText`）可能含 JATS/HTML 标签与实体。`require_abstract` 先用 `html_to_text` 转成纯文本再检查最小长度：解码实体，移除真实 HTML/JATS 标签；`<h4>`/`<p>`/`<br>` 等块级标签转为词边界，`<sup>`/`<i>` 等内联标签不插入空格；`x<y and z>w`、`p<0.05`、`FPs + FNs` 等正文比较符保留。清洗后的摘要用于入库、标签/翻译/推荐。
-- 启动时 `create_app` 调用 `store.repair_abstract_markup`，幂等清洗历史 `Paper.abstract` 与 `Paper.abstract_zh` 中残留的 HTML/JATS 标签与实体；只在文本实际变化时写回，不改译文时间/模型、评分、收藏、PDF 或 AI 字段。
-- 候选与数据库论文按归一化 DOI/标题去重；已见键保存在本地采集状态中。
-- 结果写入时创建/复用采集日期对应的 `Run`、`Journal` 与 `Paper` 记录，并通过 `sync_paper_keywords` 将每篇论文的 `tags` 同步写入规范化 `Keyword`/`PaperKeyword` 关联（同一事务、去除重复与空白），保持事务一致性；`collector/fileio.py` 为采集配置与状态提供同目录临时文件的原子 JSON 写入。
+## 定时调度与手动触发
 
-### 进度上报
-
-- `collector/progress.py` 提供线程安全的 `CollectionProgress` 快照：阶段、百分比、消息、开始/更新时间与每来源状态（请求数、原始命中、新候选、错误等）。
-- `GET /api/collect/status` 暴露运行状态、进度快照、来源状态、最近运行/错误和调度信息。
-- 前端全局顶部横幅、首次引导页、推荐页空状态与设置页显示阶段、百分比、来源进度条和失败来源；单来源失败只显示对应错误。
-
-## 调度
-
-- `config/collector.json` 提供公开采集默认值（关键词、期刊、窗口、限制、调度等）；首次 `serve` 复制到 `<data-dir>/config/collector.json`，用户本地修改不回写仓库。
-- `schedule.times` 支持一个或多个每日采集时间（北京时间 `Asia/Shanghai`，`HH:MM`）：
-  - 最多 12 个；空列表/非法时间被拒绝；重复值规范化去重。
-  - 兼容旧的 `schedule.hour`；保存时写入用户本地配置并同步第一项到 `hour`。
-- 调度器按最近已到达且尚未被 `lastRunAt` 满足的时间点触发，同一时间点每天只触发一次；多时间点互不重复；计算并暴露下一次运行时间。
-- 设置页与 `/api/collect/schedule`（GET/POST）读取/保存时间与启用开关。
-- 数据目录迁移进行中触发采集返回 409；采集运行中触发数据目录迁移也被拒绝。
-
-## 期刊与状态
-
-- `/api/collect/journals` GET/POST 读取与保存期刊范围；按 `core` / `extended` 分组返回可用期刊与已选列表；未知期刊/超过 200 本被拒绝。
-- 采集历史：`GET /api/collect/history` 返回本地运行历史记录（`collector-state.json`）。
-- 期刊选择保存在数据目录的 `collector-journals.json`，与仓库配置分离。
-
-## CLI 采集
-
-- `dailypaper collect --dry-run` / `--apply`；支持 `--source pubmed|europepmc`、`--since`、`--until`、`--collected-date`、`--limit`。
-- `--apply` 直接将验证后的新候选写入 SQLite；不读取或写入论文内容文件。
-
-## 功能 API
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| GET | `/api/collect/status` | 采集运行状态、实时进度、来源状态与调度摘要 |
-| POST | `/api/collect/run` | 手动触发采集（可选 `source`、`apply`）；迁移中返回 409 |
-| GET/POST | `/api/collect/journals` | 读取/保存分组期刊选择 |
-| GET/POST | `/api/collect/schedule` | 读取/保存多个每日采集时间与启用状态 |
-| GET | `/api/collect/history` | 本地采集历史与最近运行时间 |
-
-## 相关测试与验证
-
-- `tests/test_collector.py`：来源适配、Europe PMC 分批、PubMed POST/GET 回退、重试、去重、进度与并行、摘要 HTML/JATS 清洗与启动修复。
-- `tests/test_schedule_and_migration.py`：时间格式规范化、旧 `hour` 兼容、多槽触发去重、下次运行时间与配置持久化。
-- `tests/test_onboarding_parallel.py`：并行进度快照与来源失败隔离。
-- 真实网络可靠性检查：Europe PMC/PubMed 在长查询/瞬时错误下仍可返回候选；测试默认离线使用合成响应，不访问网络。
+- `scheduler.rs` 按配置的多时间点（Asia/Shanghai）计算下一个运行时刻；`CollectorManager` 维护单任务锁，防止手动与定时并发采集，记录上次运行时间、下一运行时间、最近报告/错误。
+- Tauri 启动后注册后台调度轮询；IPC 命令：`get_collector_status`、`get_collector_schedule`、`update_collector_schedule`、`trigger_collect`、`get_collector_journals`、`save_collector_journals`、`get_collector_history`。`trigger_collect(apply, source)` 支持指定来源，运行中返回冲突/运行状态；设置页/引导显示实时进度与失败来源错误。
+- 采集状态与前端 stores 以 `collector-progress` 事件驱动实时更新：`collector` store 在触发/刷新前确保已注册 `listen` 监听；收到运行中快照立即更新 `running`/`progress`，收到结束快照后去抖调用 `get_collector_status` 刷新最终报告并检查更新。仅当事件监听注册失败或运行状态无法从事件恢复时才回退到 800ms 状态轮询。`trigger` 返回是否成功启动（运行中/启动失败返回 `false`），引导页在启动失败时回滚“已开始采集”状态，避免停留错误的完成态。采集运行中若执行路径迁移会被拒绝（由 API 状态检查）。

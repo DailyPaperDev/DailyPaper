@@ -1,0 +1,91 @@
+[package]
+name = "dailypaper-tauri"
+version = "0.4.0"
+description = "Local-first paper recommendation and reading tracker"
+edition = "2024"
+rust-version = "1.95"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[workspace]
+members = [
+  "crates/dailypaper-core",
+  "crates/dailypaper-runtime",
+  "crates/dailypaper-storage",
+  "crates/dailypaper-paths",
+  "crates/dailypaper-api",
+  "crates/dailypaper-ai",
+  "crates/dailypaper-collector",
+  "crates/dailypaper-pdf",
+  "crates/dailypaper-recommend",
+]
+resolver = "3"
+
+[workspace.dependencies]
+dailypaper-ai = { path = "crates/dailypaper-ai" }
+dailypaper-api = { path = "crates/dailypaper-api" }
+dailypaper-collector = { path = "crates/dailypaper-collector" }
+dailypaper-core = { path = "crates/dailypaper-core" }
+dailypaper-paths = { path = "crates/dailypaper-paths" }
+dailypaper-pdf = { path = "crates/dailypaper-pdf" }
+dailypaper-recommend = { path = "crates/dailypaper-recommend" }
+dailypaper-runtime = { path = "crates/dailypaper-runtime" }
+dailypaper-storage = { path = "crates/dailypaper-storage" }
+open = "5.4.5"
+pdf4rag = "0.5.1"
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "rustls",
+  "json",
+  "form",
+  "charset",
+] }
+rig = { version = "0.47.2", default-features = false, features = [
+  "reqwest",
+  "rustls",
+] }
+roxmltree = "0.21.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "runtime-tokio",
+  "sqlite",
+  "migrate",
+  "macros",
+] }
+tauri = "2.13.1"
+tauri-build = "2.8.1"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.55.0", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lib]
+name = "dailypaper_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+tauri = { workspace = true }
+dailypaper-api = { workspace = true }
+dailypaper-collector = { workspace = true }
+dailypaper-runtime = { workspace = true }
+dailypaper-paths = { workspace = true }
+dailypaper-pdf = { workspace = true }
+dailypaper-storage = { workspace = true }

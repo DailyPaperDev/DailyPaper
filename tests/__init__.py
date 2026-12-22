@@ -1,1 +1,0 @@
-"""DailyPaper test suite."""

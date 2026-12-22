@@ -91,7 +91,7 @@ gh pr create --draft --base main --head task/DP-001-python-auto-collect --title 
 ## 减少冲突的文件规则
 
 - 只改与任务直接相关的文件和行；禁止顺手全文件格式化、批量重排 import/函数/样式、无必要重命名或移动既有符号/文件。不要修改其他任务分支正在处理的文件，除非本任务确实需要，并在 Draft PR 正文说明。
-- 对共享热点文件（如 `src/dailypaper/api.py`、`store.py`、`db.py`、`recommend.py`、`frontend/src/types/api.ts`、`frontend/src/stores/*`、`frontend/src/styles.css`、`components/paper/PaperCard.vue`、`README.md`、`docs/**`、`AGENTS.md`、`.agent/tasks/README.md`）保持最小增量修改：
+- 对共享热点文件（如 `src-tauri/crates/dailypaper-api/src/lib.rs`、`src-tauri/crates/dailypaper-storage/src/lib.rs`、`src-tauri/Cargo.toml`、`src/types/api.ts`、`src/stores/*`、`src/services/desktop.ts`、`src/styles.css`、`src/components/paper/PaperCard.vue`、`src/components/layout/DesktopTitleBar.vue`、`README.md`、`docs/**`、`AGENTS.md`、`.agent/tasks/README.md`）保持最小增量修改：
   - 新模型、函数、路由、类型、样式优先追加到文件现有分区末尾或对应扩展点，不搬动既有代码块；
   - 一个共享文件的相关修改尽量集中在独立的小提交中，PR 正文列出涉及的共享文件；
   - 任务索引与文档新增内容追加在对应表格/章节末尾，不重排既有条目或重写无关段落。

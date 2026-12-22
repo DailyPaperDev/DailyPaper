@@ -1,179 +1,113 @@
 # DailyPaper
 
-DailyPaper is a local-first paper recommendation and reading tracker for computational genomics and bioinformatics. It starts with an empty database, collects papers directly from public literature sources, and stores reader state locally.
+DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europe PMC 与 PubMed 公开采集论文，按个人评分与自定义偏好生成每日推荐，并在应用内阅读本地 PDF、做标注与笔记。应用采用 **Tauri 2 + Rust 后端 + Vue 3 前端**，不依赖 Python 服务、浏览器 Web 后端或在线必需服务。
 
-## Architecture
+## 架构与目录
 
-- **Backend:** Python 3.12, FastAPI, SQLAlchemy 2 and SQLite in `src/dailypaper/`. The backend exposes `/api/*` only.
-- **Frontend:** Vue 3, TypeScript, Pinia, Vue Router and Vite in `frontend/`. The PDF reader uses the locally bundled PDFium WebAssembly engine (`@embedpdf/engine` + headless `@embedpdf/vue`); no runtime CDN or icon package is used.
-- **Paper source:** Europe PMC and PubMed; validated collection results are inserted into the database in a transaction (including normalized keyword rows). No bundled paper corpus or `content/` directory is required.
-- **Local data:** by default `<project>/runtime/`; use `DAILYPAPER_DATA_DIR` to move the database, PDFs and local configuration together.
-
-The Vite development server proxies `/api` to `http://127.0.0.1:8765`. The backend never serves HTML or frontend build output.
-
-## Features
-
-- Complete paper pool (论文池) showing every collected paper, including `poolOnly` and 1-star/not-interested entries; filter by collection day or journal, sort by publication time (newest/oldest) or other keys, and paginate. Daily recommendations are selected from the same pool candidates.
-- Page-scoped API payloads: `/api/data` is a lightweight bootstrap (metadata, summary counts and a state signature); recommendation, paper-pool, favorites and preferences views load only their current page/filtered data, and mutation endpoints return only the affected records.
-- Streamlined paper cards: abstracts/methods/contributions remain multi-line and expandable; the title is the sole DOI link, resource/action entries use inline icons with single-character badges when no icon fits (`附`, `数`, `链`), and the chosen rating collapses with animated hover/focus expansion for reselection.
-- Clickable card keywords aggregate related papers in the pool: normalized `keywords` / `paper_keywords` tables mirror paper tags idempotently, `GET /api/keywords` returns counts, `GET /api/pool?keyword=...` filters the complete pool, and `/daily?keyword=...` keeps the active keyword visibly clearable alongside date/journal/search filters.
-- Compact resource icons distinguish brands and data sources (GitHub, GitLab, Gitee, Hugging Face, Kaggle, Zenodo, Figshare, OSF, Mendeley, ORCID, arXiv, PubMed, etc.) without runtime icon/CDN requests. Hover/focus shows a full-title tooltip above the icon (never covered by the pointer) and highlights the icon itself in its type color; PDF uses a dedicated PDF icon with red highlight; Zenodo and Kaggle use clear symbol marks; repeated links of the same kind collapse into one icon with a count badge and a clickable link panel above it.
-- A circular back-to-top button with an upward arrow appears at the bottom-right when scrolled to the bottom of a long page and smoothly returns to the top.
-- Paginated paper lists on 每日推荐, 论文池 and 收藏夹, with a top-of-list 每页篇数 selector (10/20/50, persisted locally) and previous/next page controls.
-- URL-synced page and operation state: recommendation/favorites/pool filters, sorting, pagination and pool dates; global hidden-card, expanded card fields, Chinese abstract view, onboarding step/replay, settings panels/provider editing and PDF page/zoom/fit/notes/annotation selection live in the query string. Refresh, direct links and browser back/forward restore the same view; closing a viewer/onboarding/settings panel cleans its parameters while preserving unrelated state. Invalid or oversized query values are ignored/canonicalized, and sensitive drafts (API keys, notes, path input, preference text) are never written to the URL. See [frontend.md](docs/architecture/frontend.md#url-状态同步).
-- Multi-signal explainable recommendations (topic/tag similarity, journal affinity, custom keywords/description, freshness, exploration/diversity and positive/negative feedback); cards show user-friendly dimensions instead of only raw keywords, and rating does not reorder the visible list.
-- Custom recommendation keywords or free-text description with optional AI-assisted expansion (only when the reader enables AI recommendation with a configured provider; otherwise local keyword/description matching is used, with safe fallback on AI errors).
-- Rating archives: archiving/resetting saves a restorable snapshot first, archived ratings can be re-enabled later (current ratings are auto-archived before restore), and archives use explicit delete confirmation.
-- Favorites, notes, PDF lookup/download/viewing (no fixed PDF file-size cap), and Markdown export.
-- In-app high-fidelity PDF reader: local PDFs render through PDFium WASM in a Web Worker with sharp re-rendering at every zoom (512px deep-zoom tiles), continuous scrolling, text selection and horizontal/vertical scrollbars; the original PDF is left untouched. Selecting text previews the current mark color and opens a compact toolbar: a single current-color brush dot (hover, click or tap expands the color palette without applying a mark) is separated from the text-operation icons for highlight, underline, strikeout or adding a note, and a selection spanning multiple pages is saved as one annotation with per-page quads; notes are edited in the sidebar, saved automatically, and stored in SQLite (`pdf_annotations`) independent of the PDF file. The reader follows the global light/dark theme while the paper stays true white, locks background page scrolling while open, and renders custom vertical/horizontal scrollbars that stay clickable on desktop and narrow screens; the annotation sidebar scrolls without showing a native scrollbar, and clicking a note or annotation jumps directly to its mark. The reader is lazy-loaded, uses icon-only controls with tooltips/accessibility labels and concise empty states, and falls back to the browser iframe (including for locked PDFs) only when needed.
-- Global light/dark theme: starts from `prefers-color-scheme` (live system changes), and the top-bar icon toggle (`#theme-toggle`, tooltip and aria-label only) persists an explicit choice in `localStorage` (`dailypaper.theme`; legacy `dailypaper.pdfTheme` is migrated automatically). All pages, cards, forms, overlays, tooltips, toasts, resource panels, icon hovers, onboarding and the PDF reader shell use semantic color tokens in `frontend/src/styles.css`; light mode keeps the existing baseline.
-- On-demand abstract translation and AI-generated methods/contribution insights through configurable AI providers. Stored abstracts are normalized to plain text (HTML/JATS tags and entities removed, with math comparisons and block boundaries preserved); existing abstracts and cached translations are repaired idempotently at startup. Methods and contributions are summarized from the full article (local PDF, open-access PDF, or Europe PMC full-text XML); if no full text can be obtained, generation is refused with a clear message instead of falling back to the abstract. PDF parsing uses the guttersnipe Python API in local-only mode: Markdown and extracted images are cached under the data directory. Insights are bulleted Chinese points that keep technical terms in English and are cached locally. AI is optional.
-- A compact supplementary-material icon (`附`) only when a verified direct supplementary-material URL is available; otherwise no duplicate fallback is shown because the title already links to the DOI/publisher page.
-- Scheduled and manually triggered literature collection, with parallel source/batch fetching, live progress and per-source errors.
-- Resilient public-source requests: Europe PMC long queries are partitioned by journal ISSN groups, PubMed uses form POST with GET fallback, and transient 408/429/5xx failures are retried.
-- First-run onboarding for data directory, journal selection and optional AI provider/API key.
-- Compact user-focused settings; AI provider forms expand only when needed.
-- Configurable multiple daily collection times (Asia/Shanghai) stored in the local collector configuration.
-- In-settings data-directory migration: validates a new empty absolute path, copies and verifies the database, PDFs and local configuration with live stage/percentage progress, keeps the old directory as a backup, and switches the running service to the new path.
-- Local ZIP backup and verified restore for the SQLite database and downloaded PDFs.
-
-## Quick start
-
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js and npm.
-
-```sh
-uv sync
-uv run dailypaper serve
-```
-
-In another terminal:
-
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-Open `http://127.0.0.1:5173/`. The first backend launch creates the data directory, database schema, and default application metadata. A fresh installation opens a short onboarding flow: choose the local data directory, select journals, optionally configure an AI provider/key, then collect the first papers. No AI key or preloaded files are required; collection can also be started from **每日推荐**.
-
-### Start scripts
-
-Linux:
-
-```sh
-chmod +x start.sh
-./start.sh
-```
-
-Windows: run the root `start.cmd`, or use PowerShell:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop.ps1
-```
-
-The start scripts check service health and open the frontend. Linux writes logs and PID files under the data directory. Set `DAILYPAPER_NO_BROWSER=1` to skip opening a browser on Linux.
-
-## Data directory and configuration
-
-The default data directory is `runtime/`. Set `DAILYPAPER_DATA_DIR` before starting the application to use another directory. It contains:
-
-| Path | Purpose |
-| --- | --- |
-| `radar.db` | Papers, ratings and rating archives, recommendation profile, favorites, notes, translations, AI insight metadata, provider settings, PDF metadata and PDF annotations/notes (`pdf_annotations`) |
-| `pdfs/` | Downloaded open-access PDFs |
-| `fulltext-cache/` | Reusable guttersnipe parse cache: per-paper Markdown, extracted PNG images and metadata (`meta.json`) |
-| `config/collector.json` | First-run copy of the bundled collection defaults; safe to customize locally |
-| `collector-state.json` | Collection history and de-duplication state |
-| `collector-journals.json` | The selected journal filter |
-| `paths.json` | Optional data-directory/database/PDF path configuration written by onboarding or explicit migration |
-| `logs/` | Start-script logs |
-
-`DAILYPAPER_DB_PATH` and `DAILYPAPER_PDF_DIR` can override individual locations. `DAILYPAPER_PATHS_CONFIG` selects a different path configuration file. A custom collector configuration can be selected with `DAILYPAPER_COLLECTOR_CONFIG`. During first-run onboarding, an empty installation can select another data directory; existing papers or reader data are never moved implicitly and must use `dailypaper migrate`. The start scripts honor a saved `dataDir` in `runtime/paths.json` when `DAILYPAPER_DATA_DIR` is not explicitly set.
-
-| Variable | Purpose |
-| --- | --- |
-| `DAILYPAPER_DATA_DIR` | Shared local data directory (default: `runtime/`) |
-| `DAILYPAPER_DB_PATH` | SQLite database override |
-| `DAILYPAPER_PDF_DIR` | PDF directory override |
-| `DAILYPAPER_PATHS_CONFIG` | Path configuration file override |
-| `DAILYPAPER_COLLECTOR_CONFIG` | Collector configuration override |
-| `DAILYPAPER_COLLECTOR_EMAIL` | Optional contact email sent to collection services |
-| `DAILYPAPER_CORS_ORIGINS` | Comma-separated backend CORS allowlist |
-| `VITE_API_PROXY_TARGET` | Backend address for the Vite proxy (default: `http://127.0.0.1:8765`) |
-| `VITE_API_BASE_URL` | Direct API base URL for frontend deployments; empty uses `/api` |
-
-Protect and back up the data directory: the database can contain private reading history and AI API keys. Do not commit the data directory, database, PDFs, logs, or backups.
-
-## CLI
-
-```sh
-uv run dailypaper serve [--open]
-uv run dailypaper status
-uv run dailypaper hints
-uv run dailypaper collect --dry-run
-uv run dailypaper collect --apply
-uv run dailypaper backup --output /safe/location/dailypaper.zip
-uv run dailypaper backup-check /safe/location/dailypaper.zip
-uv run dailypaper restore /safe/location/dailypaper.zip --dry-run
-uv run dailypaper restore /safe/location/dailypaper.zip
-uv run dailypaper restore /safe/location/dailypaper.zip --overwrite
-uv run dailypaper migrate --db-to /new/location/radar.db --pdf-to /new/location/pdfs
-```
-
-Restore verifies checksums and SQLite integrity before changing files. It refuses to overwrite existing data unless `--overwrite` is specified; overwrite first creates a `.rollback.zip` next to the database. Stop the running server before restoring. Backups contain sensitive database data, including any configured API keys.
-
-Collection supports `--source pubmed|europepmc`, `--since`, `--until`, `--collected-date`, and `--limit`. `--apply` stores validated new candidates directly in SQLite; no paper content file is read or written. Collection defaults are copied from `config/collector.json` into the data directory on first `serve`.
-
-## Project layout
+项目采用标准 Tauri 根目录结构：
 
 ```text
-src/dailypaper/
-  api.py                FastAPI API
-  annotations.py        Local PDF annotation/note CRUD and validation
-  backup.py             Verified local backup and restore
-  onboarding.py         First-run status, empty data-directory switch and completion flag
-  db.py                 SQLAlchemy ORM, schema initialization and sessions
-  paths.py              Shared data-directory and resource-path resolution
-  migration.py          Explicit database/PDF migration
-  store.py              State, recommendation snapshots and reader operations (mutations return slim results)
-  paper_pool.py         Shared paper-pool collection-day grouping and sorting rules
-  fulltext.py           Full-article retrieval and cached guttersnipe Markdown/image parsing for AI insights
-  page_data.py          Page-scoped API payloads: bootstrap, paper pool/recommendations/favorites pages and compact preferences
-  collector/            Public-source providers, normalization, progress, atomic local JSON files and DB ingestion
-  cli.py                Command-line entry point
-frontend/src/
-  pages/                Route-level pages plus app-level onboarding page
-  components/           Shared paper, layout and paper-pool controls
-  stores/               Pinia application and feature state
-  services/             API clients
-  domain/               Typed pure logic and DOM helpers (fit explanation, formatting, provider presets, inline icons, resource recognition, delegated tooltips, PDF annotation geometry, URL state parsing)
-  composables/          Document title, shared server-pagination, URL query writers and global URL state sync
-tests/                  Offline tests using synthetic paper records (including recommendation v2/archives/profile/page-scoped APIs, PDF download and PDF annotations)
-docs/                   Layered workflows, architecture and feature documentation
-config/collector.json   Public collection defaults (not a paper corpus)
-scripts/                Windows start/stop scripts
-start.sh                Linux start script
+.
+├── package.json / package-lock.json / vite.config.ts / tsconfig.json
+├── index.html
+├── public/                       favicon 与静态资源
+├── src/                          Vue 3 + TypeScript + Pinia 前端源码
+├── src-tauri/                    Tauri 2 桌面壳与 Rust Cargo workspace
+│   ├── Cargo.toml                workspace 成员与集中依赖版本
+│   ├── tauri.conf.json           窗口、图标与构建命令
+│   ├── src/                      应用装配与后台异步初始化
+│   └── crates/
+│       ├── dailypaper-core/      共享错误与核心类型
+│       ├── dailypaper-runtime/   运行时目录、日志、外链校验与系统浏览器启动
+│       ├── dailypaper-storage/   SQLx/SQLite schema、全部本地数据与私有文件
+│       ├── dailypaper-paths/     数据目录解析、位置指针与 paths.json
+│       ├── dailypaper-api/       薄 Tauri IPC commands
+│       ├── dailypaper-recommend/ 推荐算法、论文池/每日推荐/偏好页面读模型
+│       ├── dailypaper-collector/ Europe PMC/PubMed 采集、调度与进度
+│       ├── dailypaper-ai/        rig AI provider 调用与翻译/解读/偏好扩展
+│       └── dailypaper-pdf/       开放获取 PDF、pdf4rag 全文解析与缓存
+├── config/collector.json         公开采集默认配置
+├── docs/                         分层文档与功能说明
+├── runtime/                      本地默认数据目录（不提交）
+└── .agent/tasks/                 任务记录与索引
 ```
 
-## Documentation
+- Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，各 crate 通过 `workspace = true` 引用；Rust crate 集成测试位于各 crate 的 `tests/` 目录。
+- 前端只通过 `@tauri-apps/api` typed IPC 调用 Rust 命令（封装在 `src/services/desktop.ts` 及各功能 service 中）；路由固定使用 hash history，不包含浏览器 Web 兼容分支。样式分片位于 `src/styles/`，由 `src/styles.css` 按顺序导入。
+- 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
 
-Detailed documentation is layered under [`docs/`](docs/README.md):
+## 主要功能
 
-- [Documentation map and mandatory doc-update rules](docs/README.md)
-- [Development workflow](docs/workflows/development.md) and [verification](docs/workflows/verification.md)
-- [Architecture](docs/architecture/overview.md): [backend](docs/architecture/backend.md), [frontend](docs/architecture/frontend.md), [data](docs/architecture/data.md)
-- Feature docs: [recommendations](docs/features/recommendations.md), [paper reading & AI](docs/features/paper-reading.md), [collection](docs/features/collection.md), [onboarding & settings](docs/features/onboarding-settings.md), [data management](docs/features/data-management.md)
-- [`AGENTS.md`](AGENTS.md) is the repository file index. Every development must update the affected documentation listed in the docs update matrix.
+- 完整论文池（含 `poolOnly` 与 1 档论文），按采集日/期刊/关键词聚合/搜索/排序（发表时间、收集时间、兴趣程度、精选、期刊）筛选与分页；每日推荐从同一论文池候选集生成。
+- 多信号可解释推荐：主题/标签相似度、期刊偏好、自定义关键词/描述（可选 AI 扩展，受 AI 功能开关控制）、新鲜度、探索多样性与正负评分；每日快照完成态冻结，未完成时可按最新偏好重建。
+- 评分档案：归档/重置先保存可恢复快照，重新启用档案时自动归档当前不同评分，支持列表与删除。
+- 统一论文卡片、关键词点击聚合、资源图标分组/提示、评分折叠与重选、按需中文摘要翻译、基于全文的方法/贡献 AI 解读。
+- 收藏夹、笔记、收藏页分页、桌面端 Rust SQLite 收藏状态与本地 PDF 持久化、Markdown 导出。
+- PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态；支持将 PDF 分离到极简自绘标题栏独立窗口（标题栏显示省略号截断的 PDF 文件名 + 页数，集成精简 PDF 控件，无标签/检查更新/下载与全屏按钮）、按当前页码/缩放/阅读位置/备注面板还原回主窗口；支持键盘快捷键（PageUp/PageDown 或左右方向键翻页、上下方向键滚动、+/- 缩放、0 适应宽度），以及仅通过 F11 切换的全屏沉浸阅读（隐藏标题栏/侧栏、工具栏自动隐藏并可在顶部/聚焦唤起、Escape 退出全屏）。
+- 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移。
+- 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、检查更新、采集进度、窗口控制）、可折叠侧栏、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
 
-Tests use temporary databases and synthetic records; they do not require private runtime data, API keys, or network access.
+## 快速开始
 
-## Development and tests
+环境要求：
+
+- Node.js 与 npm
+- Rust 1.95+ 与 Cargo
+- 平台 WebView/Tauri 构建依赖：Linux 需 GTK 3、WebKitGTK 4.1、librsvg 开发包；Windows 使用 WebView2；macOS 使用 Xcode Command Line Tools
+
+安装与开发启动：
 
 ```sh
-uv sync --locked
-uv run python -m unittest discover -s tests -v
-cd frontend
+npm install
+npm run tauri:dev
+```
+
+打包与构建：
+
+```sh
+npm run tauri:build
+```
+
+前端检查与构建：
+
+```sh
 npm run typecheck
 npm run build
 ```
+
+Rust 格式化、检查与完整测试：
+
+```sh
+cd src-tauri
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+首次启动会在数据目录中创建 SQLite schema 与引导状态，并显示引导流程（选择数据目录、期刊范围、可选 AI provider/API Key、开始采集）。不预置论文语料；没有 API Key 也可使用采集、推荐、评分、收藏与 PDF 功能，仅 AI 翻译/解读/偏好扩展需要配置 provider。
+
+## 数据目录与配置
+
+- debug 构建默认数据目录为仓库 `runtime/`；发布构建默认使用操作系统 app-data 下的 `data/`。
+- 当前数据目录位置保存在操作系统 app-data 的私有 `data-location.json`，后续启动据此恢复；在线迁移在设置页/引导中执行，迁移旧数据前校验并保留回滚备份。
+- `DAILYPAPER_DATA_DIR` 可显式指定数据目录；`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG` 可覆盖单个路径资源；`DAILYPAPER_COLLECTOR_CONFIG` 可指定采集配置 JSON；`DAILYPAPER_COLLECTOR_EMAIL` 可提供公开采集联系邮箱。
+- 环境变量显式覆盖存在时不执行空库切换/在线目录迁移，请先移除覆盖。
+
+| 路径 | 用途 |
+| --- | --- |
+| `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
+| `pdfs/` | 下载的开放获取 PDF 文件 |
+| `fulltext-cache/` | `pdf4rag` 全文 Markdown/图片与校验元数据 |
+| `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改） |
+| `collector-state.json` | 采集历史与去重状态 |
+| `collector-journals.json` | 已选期刊范围 |
+| `paths.json` | 可选的显式路径配置 |
+
+请保护数据目录：数据库可能包含 API Key、评分、笔记与阅读历史，不要提交数据库、PDF、日志、缓存或备份。
+
+## 测试与文档
+
+- 测试仅使用临时数据库与合成论文记录，不依赖真实 `runtime/` 数据、API Key 或网络；mock HTTP 用于网络 provider 测试。
+- 详细文档见 [`docs/README.md`](docs/README.md)：流程与验证、架构（后端/前端/数据）、功能说明（推荐、论文阅读、采集、引导设置、数据管理）。
+- 仓库文件索引见 [`AGENTS.md`](AGENTS.md)。

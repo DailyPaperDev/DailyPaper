@@ -1,0 +1,389 @@
+/* 自绘标题栏中的桌面 PDF 多标签页（Chrome 风格） */
+html .desktop-pdf-tabs {
+  display: flex;
+  align-items: flex-end;
+  align-self: stretch;
+  flex: 0 1 auto;
+  gap: 2px;
+  width: min(38vw, 480px);
+  min-width: 0;
+  margin-left: 10px;
+  padding-top: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+html .desktop-pdf-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+html .desktop-pdf-tab {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 64px;
+  max-width: 140px;
+  height: 32px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  transition: color 0.12s ease;
+}
+
+html .desktop-pdf-tab:hover,
+html .desktop-pdf-tab:focus-within {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html .desktop-pdf-tab.is-active {
+  background: transparent;
+  color: var(--ink);
+}
+
+html .desktop-pdf-tab.is-active .desktop-pdf-tab-title {
+  color: var(--accent-dark);
+  font-weight: 720;
+}
+
+html .desktop-pdf-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+html .desktop-pdf-tab-main:focus-visible,
+html .desktop-pdf-tab-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+html .desktop-pdf-tab-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: #d24b43;
+}
+
+html .desktop-pdf-tab-title {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html .desktop-pdf-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+html .desktop-pdf-tab:hover .desktop-pdf-tab-close,
+html .desktop-pdf-tab.is-active .desktop-pdf-tab-close,
+html .desktop-pdf-tab-close:focus-visible {
+  opacity: 1;
+}
+
+html .desktop-pdf-tab-close:hover,
+html .desktop-pdf-tab-close:focus-visible {
+  background: transparent;
+  color: var(--ink);
+}
+
+html .desktop-pdf-tab-close .icon-svg {
+  width: 12px;
+  height: 12px;
+}
+
+html .desktop-titlebar-actions {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 1px;
+  padding-right: 4px;
+}
+
+html .desktop-titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 28px;
+  align-self: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+html .desktop-titlebar-btn:hover,
+html .desktop-titlebar-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html .desktop-titlebar-btn:disabled {
+  cursor: wait;
+}
+
+html .desktop-titlebar-btn .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+html .desktop-titlebar-btn.is-busy .icon-svg {
+  animation: icon-spin 0.9s linear infinite;
+}
+
+html .desktop-titlebar-btn.window-control {
+  align-self: stretch;
+  width: 42px;
+  height: auto;
+  border-radius: 0;
+}
+
+html .desktop-titlebar-btn.window-control.is-close:hover,
+html .desktop-titlebar-btn.window-control.is-close:focus-visible {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+html .desktop-titlebar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: var(--line);
+}
+
+html .desktop-titlebar-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+html .desktop-titlebar-progress:hover,
+html .desktop-titlebar-progress:focus-visible {
+  border-color: var(--accent-border-strong);
+}
+
+html .desktop-titlebar-progress-track {
+  display: block;
+  width: 42px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--progress-track);
+}
+
+html .desktop-titlebar-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+html #sticky-bar {
+  position: fixed;
+  inset: var(--desktop-titlebar-height) auto 0 0;
+  z-index: 30;
+  width: var(--desktop-sidebar-width);
+  border-right: 1px solid var(--line);
+  border-bottom: 0;
+  background: var(--paper);
+  backdrop-filter: none;
+}
+
+html .sticky-bar-inner {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 14px 12px 12px;
+  align-items: stretch;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+html .desktop-app-brand {
+  display: none;
+}
+
+html .sticky-bar .view-tabs {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+
+html[data-sidebar="collapsed"] {
+  --desktop-sidebar-width: 64px;
+}
+
+html .sticky-bar .view-tab {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+html .sticky-bar .view-tab .tab-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+html .sticky-bar .view-tab .tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html .sticky-bar .view-tab .tab-count {
+  margin-left: auto;
+}
+
+html .sticky-bar .view-tab:hover {
+  background: var(--surface-hover);
+}
+
+html .sticky-bar .view-tab.is-active,
+html .sticky-bar .view-tab.is-active:hover {
+  border-left-color: transparent;
+  background: transparent;
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+
+html .sticky-bar .view-tab.is-active .tab-icon {
+  color: var(--accent-dark);
+}
+
+html .sidebar-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: auto;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+}
+
+html .sidebar-collapse-btn:hover,
+html .sidebar-collapse-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html .sidebar-collapse-btn .icon-svg {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+html[data-sidebar="collapsed"] .sticky-bar-inner {
+  padding: 14px 8px 12px;
+}
+
+html[data-sidebar="collapsed"] .sticky-bar .view-tab {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+html[data-sidebar="collapsed"] .sticky-bar .view-tab .tab-label,
+html[data-sidebar="collapsed"] .sticky-bar .view-tab .tab-count,
+html[data-sidebar="collapsed"] .sidebar-collapse-label {
+  display: none;
+}
+
+html[data-sidebar="collapsed"] .sidebar-collapse-btn {
+  justify-content: center;
+  padding: 9px 0;
+}
+
+html #app > main.page-width {
+  width: min(1040px, calc(100vw - var(--desktop-sidebar-width) - 64px));
+  margin: 0 auto 0 calc(
+    var(--desktop-sidebar-width) + max(32px, (100vw - var(--desktop-sidebar-width) - 1040px) / 2)
+  );
+  padding-top: 24px;
+  padding-bottom: 56px;
+}
+
+html #app > .collection-banner.page-width {
+  width: min(1040px, calc(100vw - var(--desktop-sidebar-width) - 64px));
+  margin: 16px auto 0 calc(
+    var(--desktop-sidebar-width) + max(32px, (100vw - var(--desktop-sidebar-width) - 1040px) / 2)
+  );
+}
+
+html .onboarding-page {
+  min-height: calc(100vh - var(--desktop-titlebar-height));
+  padding: 28px;
+}
+
+html .onboarding-panel {
+  width: min(460px, 100%);
+  padding: 34px 32px 26px;
+}
+
+html .pdf-overlay {
+  inset: var(--desktop-titlebar-height) 0 0 var(--desktop-sidebar-width);
+}
+
+html .back-to-top {
+  right: 28px;
+  bottom: 28px;
+}
+

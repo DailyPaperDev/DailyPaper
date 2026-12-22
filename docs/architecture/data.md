@@ -1,63 +1,43 @@
-# 数据模型、存储与路径
+# 数据架构
 
-## SQLite 与 ORM
+SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-tauri/crates/dailypaper-storage` 使用 SQLx 管理。前端与业务逻辑不直接访问数据库，统一经 storage API 与 `dailypaper-api` IPC。数据库结构只做增量迁移，不重建或删除用户数据。
 
-SQLite 数据库是论文与读者状态的唯一运行时来源。所有数据库读写必须使用 `db.py` 中的 SQLAlchemy 2 ORM 模型和 session 辅助函数；业务模块使用 ORM 查询/映射实体，禁止拼接 SQL 字符串。
+## 数据库模型与存储职责
 
-- SQLite 连接启用外键与 WAL 日志模式。
-- `init_db` 在首次启动时创建全部当前 ORM 表并写入安全默认元数据；已有记录保持不变。
-- 新增表由 `Base.metadata.create_all` 自动创建；修改既有表结构需考虑已有本地数据的兼容与迁移。
-- `init_db` 在建表后调用 `sync_all_paper_keywords`：从全部 `Paper.tags_json` 幂等回填/修复 `Keyword` 与 `PaperKeyword`（去重、更新位置、清理过期关联与无关联关键词），旧数据库首次启用关键词聚合无需手工迁移。采集写入与测试夹具在插入论文后通过 `sync_paper_keywords` 同步同一组表；`Paper.tags_json` 仍是采集层来源字段，关联表为派生索引。
-- `PdfAnnotation` 由 `Base.metadata.create_all` 在新旧数据库自动建表，不改既有表结构；表无回填需求。标注只存应用数据库，不改写 `pdfs/` 原文件；删除论文时由 SQLite 外键级联清理标注。数据库备份/恢复与显式迁移会随 SQLite 文件一起带走标注数据；`pdf_annotations` 不保存任何文件路径或 API Key。
-- 私有数据库与 PDF 目录属于运行时数据，不作为公开测试夹具或提交进仓库；单元测试使用临时数据库与合成论文。
+- **migrations**（`src-tauri/crates/dailypaper-storage/migrations/`）：
+  - `0001_init.sql`：`meta`、`journals`、`runs`、`papers`、`keywords`/`paper_keywords`、`feedback`、`rating_archives`、`recommendation_profile`、`daily_recommendations`、`favorites`、`app_settings`、`local_pdfs`、`pdf_annotations`、`ai_providers`、`paper_insights`。
+  - `0002_paper_sources.sql`：`paper_sources` 保存每篇论文的公开来源元信息（source、source_id、来源 URL、发表日期、期刊、ISSN、作者/关键词/扩展 JSON、抓取时间）。
+- **论文与关键词**：`papers` 保存采集/推荐的论文内容、`pool_only`、采集日与 PDF 链接缓存；全文方法/贡献与解读生成时间、模型、补充材料链接保存在 `paper_insights`；`keywords` 与 `paper_keywords` 保存规范化关键词聚合。
+- **采集**：`runs`/checked journals 记录采集批次摘要；`apply_collection_batch` 在单个事务中写入 run、期刊、候选论文、关键词、`paper_sources` 与 meta，按 DOI/ID 去重。
+- **读者状态**：`feedback`（1–5 评分）、`rating_archives`（可恢复评分快照）、`favorites`（收藏/笔记）、`local_pdfs`（本地 PDF 元数据，不含绝对路径）、`pdf_annotations`（`page_index`/`kind`/`color`/`quads_json`/`quote`/`prefix`/`suffix`/`note`；跨页标注用 page-space quads 版本化 JSON）。
+- **推荐**：`recommendation_profile`（关键词/描述/AI 派生字段与错误）、`daily_recommendations`（`recommend_date` 主键、`created_at`、`pool_count`、`target_size`、`recommended_json` 论文 ID 列表）。
+- **AI 与配置**：`ai_providers`（provider 类型/base URL/model/API Key/默认标记/时间）、`app_settings`（AI 功能开关、legacy Key 等）、`meta`（引导/同步状态）、`journals`（期刊范围/分组）。
+- **移动与恢复**：storage 提供 `migrate_data_dir*`（`VACUUM INTO` 数据库快照、表计数校验、PDF SHA-1 校验、私有配置复制、暂存原子安装与失败清理）、受控私有文件原子读写与 `create_backup`/`inspect_backup`/`restore_backup` 校验型 ZIP（WAL 一致快照、manifest 大小/SHA-256、数据库完整性/必需表检查、dry-run、显式覆盖前回滚备份与失败恢复）。
 
-## ORM 模型
+## 数据目录与路径解析
 
-| 模型/表 | 存储内容 |
-| --- | --- |
-| `Meta` | 站点标题、描述、最新采集日期、同步/引导状态等元数据 |
-| `Journal` | 期刊名称、分组与排序 |
-| `Run` | 采集日期、来源时间窗、摘要与检查期刊 |
-| `Paper` | 采集论文元数据、摘要、标签、可用性、缓存链接与（AI 生成的）方法/贡献字段 |
-| `Keyword` | 由 `Paper.tags_json` 派生的规范化关键词字典：`name` 为展示名，`normalized` 唯一（NFKC + 小写 + 空白归一），用于聚合与筛选 |
-| `PaperKeyword` | 论文-关键词多对多关联（组合主键 `paper_id` + `keyword_id`，`position` 保留标签顺序，`keyword_id` 索引）；外键级联删除，不重复存储同一论文的同一关键词 |
-| `PaperInsight` | 1:1 缓存元数据：AI 生成方法/贡献的时间戳、模型与已核实补充材料 URL；生成正文保存在 `Paper.method` / `Paper.contribution` |
-| `Feedback` | 当前活动私有 1–5 档评分 |
-| `RatingArchive` | 可恢复的评分档案快照（标签、来源、数量、评分 JSON） |
-| `RecommendationProfile` | 用户自定义关键词/描述、AI 推荐开关、AI 扩展关键词/摘要与错误信息 |
-| `DailyRecommendation` | 每日冻结的推荐 ID 快照 |
-| `Favorite` | 私有收藏、文件夹与笔记 |
-| `AiProvider` | 私有 AI provider 配置与 API Key |
-| `AppSetting` | 兼容设置、PDF 自动下载与 `ai_features` JSON（AI 功能开关）等选项 |
-| `LocalPdf` | 本地 PDF 相对文件名、来源与下载状态 |
-| `PdfAnnotation` | PDF 标注与备注（独立于原 PDF）：`paper_id` 外键级联删除、0 基 `page_index`（跨页标注存首页索引）、`kind`（`highlight`/`underline`/`strikeout`）、`#rrggbb` `color`、page-space 选区 `quads_json`（单页旧格式为 quad 数组 `[[...]]`，每个 quad 8 个角点坐标；跨页格式为版本化 JSON `{"version":2,"pages":[{"pageIndex":0,"quads":[[...]]},...]}`，读取时兼容两种格式并过滤非法页）、`quote`、`prefix`/`suffix`、`note` 与创建/更新时间；`paper_id` 索引 |
+- debug 构建默认数据目录为仓库 `runtime/`；release 默认 `<OS app-data>/data`。运行时初始化创建数据/日志目录并设置私有权限。
+- 当前数据目录位置保存在 `<OS app-data>/data-location.json`，启动时恢复；显式切换/迁移后更新该指针。
+- 路径优先级：资源级 CLI/API 覆盖 > 资源环境变量（`DAILYPAPER_DB_PATH` / `DAILYPAPER_PDF_DIR`）> `paths.json`/`DAILYPAPER_PATHS_CONFIG` > 数据目录默认值（`radar.db` / `pdfs/`）。`DAILYPAPER_DATA_DIR` 指定数据目录；没有显式覆盖时沿用保存的位置指针。
+- 迁移/空库切换在存在 `DAILYPAPER_DB_PATH`/`DAILYPAPER_PDF_DIR` 或已解析资源覆盖时拒绝执行，提示先移除环境变量。
 
-## 运行时数据目录
-
-默认数据目录为项目下 `runtime/`，可用 `DAILYPAPER_DATA_DIR` 指定。目录内容：
+## 运行时数据布局
 
 | 路径 | 用途 |
 | --- | --- |
-| `radar.db` | SQLite 数据库：论文、评分与档案、推荐偏好、收藏、笔记、译文、AI 元数据、provider 配置、PDF 元数据与 PDF 标注/备注（`pdf_annotations`） |
-| `pdfs/` | 下载的开放获取 PDF（也作为 AI 方法/贡献解读的本地全文来源） |
-| `fulltext-cache/` | guttersnipe PDF 解析缓存：每篇论文目录含 `<pdf-stem>.md`、`extracted_assets/*.png` 与 `meta.json`（PDF 指纹、解析器版本、图片清单；可重建，不写入数据库） |
-| `config/collector.json` | 首次启动从 `config/collector.json` 复制的本地可编辑采集默认配置 |
-| `collector-state.json` | 采集历史与去重状态 |
-| `collector-journals.json` | 已选期刊过滤范围 |
-| `paths.json` | 首次引导或显式迁移写入的数据目录/数据库/PDF 路径配置 |
-| `logs/` | 启动脚本日志 |
+| `radar.db`（及临时 SQLite WAL/事务文件） | 全部论文与读者状态、配置、缓存元数据 |
+| `pdfs/` | 下载的开放获取 PDF |
+| `fulltext-cache/` | `pdf4rag` 全文 Markdown、图片与校验 meta |
+| `config/collector.json` | 采集配置本地副本（首次启动写入默认配置） |
+| `collector-state.json` | 采集运行历史与去重状态 |
+| `collector-journals.json` | 期刊选择 |
+| `paths.json` | 可选的显式路径配置 |
 
-`config/collector.json` 只提供公开采集默认值；用户配置、采集状态和期刊选择保存在数据目录，不写回仓库。
+日志输出到操作系统 app log 目录；应用重建/迁移时保留原数据目录作为回滚备份。
 
-## 路径解析
+## 私有数据安全
 
-- 数据库与 PDF 路径统一由 `src/dailypaper/paths.py` 解析；优先级为：资源级 CLI 参数 > 资源环境变量（`DAILYPAPER_DB_PATH` / `DAILYPAPER_PDF_DIR`）> `<data-dir>/paths.json` > `<data-dir>` 默认值（`radar.db` / `pdfs/`）。
-- 数据目录优先级：`--data-dir` 或 `DAILYPAPER_DATA_DIR` > `paths.json` 的 `dataDir` > 默认 `runtime/`。
-- 路径配置文件默认在 `<base-data-dir>/paths.json`，可用 `DAILYPAPER_PATHS_CONFIG` 覆盖。启动脚本在未显式设置 `DAILYPAPER_DATA_DIR` 时读取保存的 `dataDir`。
-- 不要在业务模块中另拼默认路径；移动已有数据必须通过显式迁移流程并保留回滚入口，详见 [data-management.md](../features/data-management.md) 和 [onboarding-settings.md](../features/onboarding-settings.md)。
-
-## 私有数据与安全
-
-- `runtime/radar.db` 是本机私有数据库，可能包含评分、收藏、笔记、PDF 标注与备注、译文、AI 生成内容与 API Key；不要作为公开测试夹具或提交进 Git。
-- 不提交敏感信息、API Key、读者数据库、下载 PDF、日志、缓存、`.venv/`、`frontend/node_modules/`、`frontend/dist/`、临时数据库或备份。
-- 所有仓库文件名和路径必须使用 ASCII；不要引入中文路径。
+- 不提交 `runtime/`、数据库、PDF、日志、缓存、备份、临时数据库、`node_modules/`、`dist/`、`src-tauri/target/` 或 API Key。
+- 私有 JSON/文本文件仅经 storage 校验后的相对路径读写，拒绝绝对路径、`..`、反斜杠与符号链接读取；POSIX 下使用 0600/0700 权限。
+- 数据迁移、旧数据导入与恢复在修改目标前校验，失败保持原目标并清理暂存；恢复前应先退出应用，显式覆盖先创建回滚备份。
+- API Key 仅保存在本地数据库，公开 API/日志/Debug 输出只暴露掩码或安全错误分类。
