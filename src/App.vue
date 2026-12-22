@@ -8,6 +8,7 @@ import ToastHost from "./components/layout/ToastHost.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize, PhysicalSize } from "@tauri-apps/api/window";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useUrlStateSync } from "./composables/useUrlStateSync";
 import { FAVORITE_PDF_EVENT, openDesktopExternalUrl, PDF_RESTORE_EVENT } from "./services/desktop";
@@ -26,6 +27,66 @@ const ui = useUiStore();
 const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 const favorites = useFavoritesStore();
+const currentWindow = getCurrentWindow();
+const ONBOARDING_WINDOW_SIZE = { width: 780, height: 720 };
+const ONBOARDING_MIN_SIZE = { width: 660, height: 600 };
+const APP_MIN_SIZE = { width: 1024, height: 680 };
+const APP_DEFAULT_SIZE = { width: 1360, height: 900 };
+const onboardingWindowMode = computed(
+  () => onboarding.active && Boolean(onboarding.status?.firstRun),
+);
+const onboardingWindowActive = ref(false);
+let onboardingWindowEntered = false;
+let savedWindowBounds: { width: number; height: number } | null = null;
+
+async function enterOnboardingWindow(): Promise<void> {
+  if (onboardingWindowEntered) return;
+  onboardingWindowEntered = true;
+  try {
+    const size = await currentWindow.outerSize();
+    if (!savedWindowBounds && size.width > 0 && size.height > 0) {
+      savedWindowBounds = { width: size.width, height: size.height };
+    }
+    if (await currentWindow.isMaximized()) await currentWindow.unmaximize();
+    await currentWindow.setResizable(true);
+    await currentWindow.setMinSize(new LogicalSize(ONBOARDING_MIN_SIZE.width, ONBOARDING_MIN_SIZE.height));
+    await currentWindow.setMaxSize(null);
+    await currentWindow.setDecorations(true);
+    onboardingWindowActive.value = true;
+    document.documentElement.classList.add("onboarding-window-mode");
+    await currentWindow.setTitle("DailyPaper 设置");
+    await currentWindow.setSize(new LogicalSize(ONBOARDING_WINDOW_SIZE.width, ONBOARDING_WINDOW_SIZE.height));
+    await currentWindow.center();
+  } catch {
+    onboardingWindowEntered = false;
+  }
+}
+
+async function leaveOnboardingWindow(): Promise<void> {
+  if (!onboardingWindowEntered) return;
+  onboardingWindowEntered = false;
+  try {
+    await currentWindow.setDecorations(false);
+    onboardingWindowActive.value = false;
+    document.documentElement.classList.remove("onboarding-window-mode");
+    await currentWindow.setMinSize(new LogicalSize(APP_MIN_SIZE.width, APP_MIN_SIZE.height));
+    await currentWindow.setTitle("DailyPaper");
+    if (savedWindowBounds) {
+      await currentWindow.setSize(new PhysicalSize(savedWindowBounds.width, savedWindowBounds.height));
+    } else {
+      await currentWindow.setSize(new LogicalSize(APP_DEFAULT_SIZE.width, APP_DEFAULT_SIZE.height));
+    }
+    await currentWindow.center();
+  } catch {
+    onboardingWindowActive.value = false;
+    document.documentElement.classList.remove("onboarding-window-mode");
+  }
+}
+
+watch(onboardingWindowMode, (active) => {
+  if (active) void enterOnboardingWindow();
+  else void leaveOnboardingWindow();
+}, { immediate: true });
 useDocumentTitle();
 useThemeStore();
 useUrlStateSync();
@@ -167,7 +228,7 @@ function reload(): void {
 </script>
 
 <template>
-  <DesktopTitleBar />
+  <DesktopTitleBar v-if="!onboardingWindowActive" />
   <div v-if="app.fatalError" class="page-width">
     <div id="app-state" role="alert">
       <strong>桌面后端启动失败。</strong><br>

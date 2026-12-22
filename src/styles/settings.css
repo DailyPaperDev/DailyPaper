@@ -757,3 +757,44 @@
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+
+
+/* 设置左侧目录无背景，仅高亮选中项文字 */
+.settings-nav {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-nav-item {
+  padding: 7px 2px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.settings-nav-item:hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.settings-nav-item.is-active {
+  background: transparent;
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+
+.settings-nav-foot {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-row-toggle > strong,
+.settings-source-row > strong {
+  min-width: 0;
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

@@ -210,20 +210,29 @@ function failureText(): string {
       >跳过</button>
 
       <div class="onboarding-intro">
-        <p class="onboarding-brand">DailyPaper</p>
+        <p class="onboarding-brand">
+          <img class="onboarding-logo" src="/favicon.svg" alt="" draggable="false">
+          <span>DailyPaper</span>
+        </p>
         <h1 class="onboarding-title">{{ steps[step - 1] }}</h1>
         <p class="onboarding-subtitle">{{ stepSubtitle }}</p>
       </div>
 
-      <ol class="onboarding-steps" aria-label="设置进度">
-        <li
-          v-for="(label, index) in steps"
-          :key="label"
-          class="onboarding-step"
-          :class="{ 'is-active': step === index + 1, 'is-done': step > index + 1 }"
-          :aria-current="step === index + 1 ? 'step' : undefined"
-        ><span class="sr-only">{{ index + 1 }}. {{ label }}</span></li>
-      </ol>
+      <div class="onboarding-progress">
+        <div class="onboarding-progress-meta">
+          <span>第 {{ step }} 步，共 {{ steps.length }} 步</span>
+          <span>{{ steps[step - 1] }}</span>
+        </div>
+        <ol class="onboarding-steps" aria-label="设置进度">
+          <li
+            v-for="(label, index) in steps"
+            :key="label"
+            class="onboarding-step"
+            :class="{ 'is-active': step === index + 1, 'is-done': step > index + 1 }"
+            :aria-current="step === index + 1 ? 'step' : undefined"
+          ><span class="sr-only">{{ index + 1 }}. {{ label }}</span></li>
+        </ol>
+      </div>
 
       <p v-if="onboarding.lastError" class="onboarding-error" role="alert">{{ onboarding.lastError }}</p>
 

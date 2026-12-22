@@ -28,7 +28,6 @@ import { useUiStore } from "../stores/ui";
 import type {
   AiFeatureKey,
   AiProvider,
-  AppFontFamily,
   AppLanguage,
   AppearanceConfig,
   DataMigrationResponse,
@@ -37,26 +36,25 @@ import type {
 } from "../types/api";
 
 const GITHUB_URL = "https://github.com/DailyPaperDev/DailyPaper";
-const SOURCE_OPTIONS: Array<{ id: string; label: string; note: string }> = [
-  { id: "europepmc", label: "Europe PMC", note: "公开生物医学文献索引" },
-  { id: "pubmed", label: "PubMed", note: "NCBI PubMed 检索与摘要" },
-  { id: "biorxiv", label: "bioRxiv", note: "预印本详情与 PDF 查找" },
+const SOURCE_OPTIONS = [
+  { id: "europepmc", label: "Europe PMC" },
+  { id: "pubmed", label: "PubMed" },
+  { id: "biorxiv", label: "bioRxiv" },
 ];
 
 interface SettingsNavItem {
   id: SettingsSection;
   label: string;
   icon: IconName;
-  description: string;
 }
 
 const NAV_ITEMS: SettingsNavItem[] = [
-  { id: "app", label: "应用", icon: "settings", description: "更新、启动、托盘与项目信息" },
-  { id: "appearance", label: "外观", icon: "sun", description: "主题、语言、字体与侧栏默认状态" },
-  { id: "collector", label: "论文采集", icon: "library", description: "采集源、并发、时间与期刊范围" },
-  { id: "ai", label: "AI", icon: "sparkles", description: "AI 服务配置与功能开关" },
-  { id: "data", label: "数据", icon: "database", description: "数据目录、PDF 自动下载与本地路径" },
-  { id: "recommend", label: "推荐", icon: "sliders-horizontal", description: "推荐偏好、评分与评分档案" },
+  { id: "app", label: "应用", icon: "settings" },
+  { id: "appearance", label: "外观", icon: "sun" },
+  { id: "collector", label: "论文采集", icon: "library" },
+  { id: "ai", label: "AI", icon: "sparkles" },
+  { id: "data", label: "数据", icon: "database" },
+  { id: "recommend", label: "推荐", icon: "sliders-horizontal" },
 ];
 
 const route = useRoute();
@@ -105,7 +103,6 @@ const autostartBusy = ref(false);
 const trayBusy = ref(false);
 const appearanceSaving = ref(false);
 const collectorPrefsSaving = ref(false);
-const fontSizeDraft = ref(config.config.appearance.fontSize);
 const collectorConcurrency = ref(config.config.collector.concurrency);
 const collectorMaxPerSource = ref(config.config.collector.maxPerSource);
 const collectorSources = ref<Record<string, boolean>>({ ...config.config.collector.sources });
@@ -134,17 +131,12 @@ const updateStatusText = computed(() => {
   }
 });
 let urlHydrated = false;
-let fontSizeTimer: number | undefined;
 let collectorPrefsTimer: number | undefined;
 let scheduleSaveTimer: number | undefined;
 let journalsSaveTimer: number | undefined;
 let providerSaveTimer: number | undefined;
 const providerSaving = ref(false);
 
-watch(
-  () => config.config.appearance.fontSize,
-  (value) => { fontSizeDraft.value = value; },
-);
 watch(
   () => config.config.collector,
   (value) => {
@@ -345,45 +337,12 @@ async function chooseTheme(theme: AppearanceConfig["theme"]): Promise<void> {
   }
 }
 
-async function onFontFamilyChange(event: Event): Promise<void> {
-  const value = (event.target as HTMLSelectElement).value as AppFontFamily;
-  const ok = await saveAppearance({ fontFamily: value });
-  if (!ok) (event.target as HTMLSelectElement).value = config.config.appearance.fontFamily;
-}
-
-function onFontSizeInput(value: number): void {
-  fontSizeDraft.value = value;
-  if (fontSizeTimer !== undefined) window.clearTimeout(fontSizeTimer);
-  fontSizeTimer = window.setTimeout(() => {
-    fontSizeTimer = undefined;
-    void commitFontSize();
-  }, 300);
-}
-
-async function commitFontSize(): Promise<void> {
-  if (fontSizeTimer !== undefined) {
-    window.clearTimeout(fontSizeTimer);
-    fontSizeTimer = undefined;
-  }
-  const parsed = Math.round(Number(fontSizeDraft.value));
-  const value = Number.isFinite(parsed) ? Math.min(20, Math.max(12, parsed)) : 15;
-  fontSizeDraft.value = value;
-  if (value === config.config.appearance.fontSize) return;
-  const ok = await saveAppearance({ fontSize: value });
-  if (!ok) fontSizeDraft.value = config.config.appearance.fontSize;
-}
-
-async function onLanguageChange(event: Event): Promise<void> {
-  const value = (event.target as HTMLSelectElement).value as AppLanguage;
+async function chooseLanguage(value: AppLanguage): Promise<void> {
+  if (config.config.general.language === value) return;
   const ok = await config.update({
     general: { ...config.config.general, language: value },
   });
-  if (!ok) {
-    (event.target as HTMLSelectElement).value = config.config.general.language;
-    ui.showToast(`保存语言设置失败：${config.lastError || "未知错误"}`, true);
-  } else {
-    ui.showToast(value === "en-US" ? "已保存语言偏好（English）" : "已保存语言偏好（简体中文）");
-  }
+  if (!ok) ui.showToast(`保存语言设置失败：${config.lastError || "未知错误"}`, true);
 }
 
 async function onSidebarDefaultChange(event: Event): Promise<void> {
@@ -833,17 +792,13 @@ async function migrateDataDir(): Promise<void> {
       <div class="settings-content">
         <header class="settings-content-head">
           <h2 class="section-title">{{ currentSection.label }}</h2>
-          <p class="settings-status">{{ currentSection.description }}</p>
         </header>
 
         <!-- 应用 -->
         <div v-if="activeSection === 'app'" class="settings-panel" id="app-settings">
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">应用更新</h3>
-                <p class="settings-status">{{ updateStatusText }}</p>
-              </div>
+              <h3 class="settings-card-title">应用更新</h3>
               <div class="settings-card-actions">
                 <button
                   v-if="app.appUpdateStatus === 'ready'"
@@ -857,7 +812,7 @@ async function migrateDataDir(): Promise<void> {
                   type="button"
                   class="primary-btn"
                   @click="app.retryAppUpdate()"
-                >重试下载</button>
+                >重试</button>
                 <button
                   type="button"
                   class="text-btn"
@@ -867,42 +822,25 @@ async function migrateDataDir(): Promise<void> {
                 >{{ app.appUpdateBusy ? "检查中…" : "检查更新" }}</button>
               </div>
             </div>
+            <p class="settings-status">{{ updateStatusText }}</p>
             <div v-if="app.appUpdateStatus === 'downloading' && app.appUpdateProgress !== null" class="settings-inline-progress" role="progressbar" :aria-valuenow="app.appUpdateProgress" aria-valuemin="0" aria-valuemax="100">
               <span :style="{ width: `${app.appUpdateProgress}%` }"></span>
             </div>
           </div>
 
           <div class="settings-card">
-            <h3 class="settings-card-title">启动与窗口</h3>
+            <h3 class="settings-card-title">启动</h3>
             <label class="settings-row-toggle" for="settings-autostart">
-              <span class="settings-row-copy">
-                <strong>开机自启</strong>
-                <span class="settings-status">登录系统后自动启动 DailyPaper</span>
-              </span>
+              <strong>开机自启</strong>
               <span class="settings-switch">
-                <input
-                  id="settings-autostart"
-                  type="checkbox"
-                  :checked="config.config.general.launchAtStartup"
-                  :disabled="autostartBusy"
-                  @change="onAutostartChange"
-                >
+                <input id="settings-autostart" type="checkbox" :checked="config.config.general.launchAtStartup" :disabled="autostartBusy" @change="onAutostartChange">
                 <span class="settings-switch-track" aria-hidden="true"></span>
               </span>
             </label>
             <label class="settings-row-toggle" for="settings-minimize-to-tray">
-              <span class="settings-row-copy">
-                <strong>最小化到托盘</strong>
-                <span class="settings-status">点击最小化时隐藏到系统托盘，不占用任务栏</span>
-              </span>
+              <strong>最小化到托盘</strong>
               <span class="settings-switch">
-                <input
-                  id="settings-minimize-to-tray"
-                  type="checkbox"
-                  :checked="config.config.general.minimizeToTray"
-                  :disabled="trayBusy"
-                  @change="onMinimizeToTrayChange"
-                >
+                <input id="settings-minimize-to-tray" type="checkbox" :checked="config.config.general.minimizeToTray" :disabled="trayBusy" @change="onMinimizeToTrayChange">
                 <span class="settings-switch-track" aria-hidden="true"></span>
               </span>
             </label>
@@ -910,11 +848,8 @@ async function migrateDataDir(): Promise<void> {
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">项目与更新日志</h3>
-                <p class="settings-status">DailyPaper 是本地优先的论文推荐与阅读工具</p>
-              </div>
-              <button type="button" class="settings-icon-action" id="settings-github-btn" aria-label="打开 GitHub 仓库" data-tooltip="打开 GitHub 仓库" @click="openGithub">
+              <h3 class="settings-card-title">项目</h3>
+              <button type="button" class="settings-icon-action" id="settings-github-btn" aria-label="GitHub" data-tooltip="GitHub" @click="openGithub">
                 <span class="icon-svg" aria-hidden="true" v-html="iconSvg('github')"></span>
                 <span>GitHub</span>
               </button>
@@ -949,7 +884,6 @@ async function migrateDataDir(): Promise<void> {
         <div v-else-if="activeSection === 'appearance'" class="settings-panel" id="appearance-settings">
           <div class="settings-card">
             <h3 class="settings-card-title">主题</h3>
-            <p class="settings-status">选择浅色、深色或跟随系统外观</p>
             <div class="settings-segmented" role="group" aria-label="主题">
               <button
                 v-for="option in [
@@ -968,66 +902,19 @@ async function migrateDataDir(): Promise<void> {
           </div>
 
           <div class="settings-card">
-            <h3 class="settings-card-title">语言与字体</h3>
-            <label class="settings-field" for="settings-language">
-              <span class="settings-field-label">界面语言</span>
-              <select id="settings-language" class="settings-select" :value="config.config.general.language" @change="onLanguageChange">
-                <option value="zh-CN">简体中文</option>
-                <option value="en-US">English</option>
-              </select>
-              <span class="settings-status">语言偏好会同步文档语言与排版环境；当前版本界面文案以中文为主。</span>
-            </label>
-            <label class="settings-field" for="settings-font-family">
-              <span class="settings-field-label">字体</span>
-              <select id="settings-font-family" class="settings-select" :value="config.config.appearance.fontFamily" @change="onFontFamilyChange">
-                <option value="system">系统默认</option>
-                <option value="sans">无衬线（黑体）</option>
-                <option value="serif">衬线（宋体）</option>
-                <option value="mono">等宽字体</option>
-              </select>
-            </label>
-            <div class="settings-field">
-              <label class="settings-field-label" for="settings-font-size">字体大小：{{ fontSizeDraft }} px</label>
-              <div class="settings-range-row">
-                <input
-                  id="settings-font-size"
-                  type="range"
-                  min="12"
-                  max="20"
-                  step="1"
-                  :value="fontSizeDraft"
-                  @input="onFontSizeInput(Number(($event.target as HTMLInputElement).value))"
-                  @change="commitFontSize"
-                >
-                <input
-                  type="number"
-                  class="settings-number"
-                  min="12"
-                  max="20"
-                  :value="fontSizeDraft"
-                  aria-label="字体大小"
-                  @input="onFontSizeInput(Number(($event.target as HTMLInputElement).value))"
-                  @change="commitFontSize"
-                >
-              </div>
+            <h3 class="settings-card-title">语言</h3>
+            <div class="settings-segmented" role="group" aria-label="语言">
+              <button type="button" class="settings-segment" :class="{ 'is-active': config.config.general.language === 'zh-CN' }" :aria-pressed="config.config.general.language === 'zh-CN'" @click="chooseLanguage('zh-CN')">中文</button>
+              <button type="button" class="settings-segment" :class="{ 'is-active': config.config.general.language === 'en-US' }" :aria-pressed="config.config.general.language === 'en-US'" @click="chooseLanguage('en-US')">English</button>
             </div>
           </div>
 
           <div class="settings-card">
             <h3 class="settings-card-title">侧栏</h3>
             <label class="settings-row-toggle" for="settings-sidebar-default">
-              <span class="settings-row-copy">
-                <strong>默认折叠侧栏</strong>
-                <span class="settings-status">启动应用时默认收起左侧导航栏</span>
-              </span>
+              <strong>默认折叠侧栏</strong>
               <span class="settings-switch">
-                <input
-                  id="settings-sidebar-default"
-                  type="checkbox"
-                  :checked="config.config.appearance.sidebarCollapsedByDefault"
-                  :disabled="appearanceSaving"
-                  @change="onSidebarDefaultChange"
-                >
+                <input id="settings-sidebar-default" type="checkbox" :checked="config.config.appearance.sidebarCollapsedByDefault" @change="onSidebarDefaultChange">
                 <span class="settings-switch-track" aria-hidden="true"></span>
               </span>
             </label>
@@ -1041,90 +928,52 @@ async function migrateDataDir(): Promise<void> {
             <p class="settings-status" id="collector-status">{{ collector.statusText }}</p>
             <div class="settings-grid-2">
               <label class="settings-field" for="collector-concurrency">
-                <span class="settings-field-label">并发数（1–32）</span>
-                <input
-                  id="collector-concurrency"
-                  v-model.number="collectorConcurrency"
-                  type="number"
-                  min="1"
-                  max="32"
-                  @input="scheduleCollectorPrefsSave"
-                  @change="saveCollectorPrefs()"
-                >
+                <span class="settings-field-label">并发数</span>
+                <input id="collector-concurrency" v-model.number="collectorConcurrency" type="number" min="1" max="32" @input="scheduleCollectorPrefsSave" @change="saveCollectorPrefs()">
               </label>
               <label class="settings-field" for="collector-max-per-source">
-                <span class="settings-field-label">单来源最多篇数（1–200）</span>
-                <input
-                  id="collector-max-per-source"
-                  v-model.number="collectorMaxPerSource"
-                  type="number"
-                  min="1"
-                  max="200"
-                  @input="scheduleCollectorPrefsSave"
-                  @change="saveCollectorPrefs()"
-                >
+                <span class="settings-field-label">单来源篇数</span>
+                <input id="collector-max-per-source" v-model.number="collectorMaxPerSource" type="number" min="1" max="200" @input="scheduleCollectorPrefsSave" @change="saveCollectorPrefs()">
               </label>
             </div>
             <div class="settings-source-list" role="group" aria-label="采集来源">
               <label v-for="source in SOURCE_OPTIONS" :key="source.id" class="settings-row-toggle settings-source-row">
-                <span class="settings-row-copy">
-                  <strong>{{ source.label }}</strong>
-                  <span class="settings-status">{{ source.note }}</span>
-                </span>
+                <strong>{{ source.label }}</strong>
                 <span class="settings-switch">
-                  <input
-                    :checked="collectorSources[source.id]"
-                    type="checkbox"
-                    :aria-label="`启用 ${source.label}`"
-                    @change="onCollectorSourceChange(source.id, $event)"
-                  >
+                  <input :checked="collectorSources[source.id]" type="checkbox" :aria-label="`启用 ${source.label}`" @change="onCollectorSourceChange(source.id, $event)">
                   <span class="settings-switch-track" aria-hidden="true"></span>
                 </span>
               </label>
             </div>
-            <p class="settings-status" role="status">{{ collectorPrefsSaving ? "正在自动保存…" : "修改后自动保存" }}</p>
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">采集时间</h3>
-                <p class="settings-status">自动采集：{{ collector.scheduleSummary }}（北京时间）</p>
-              </div>
-              <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? "收起" : "设置时间" }}</button>
+              <h3 class="settings-card-title">采集时间</h3>
+              <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? "收起" : "设置" }}</button>
             </div>
+            <p class="settings-status">自动采集：{{ collector.scheduleSummary }} · 北京时间</p>
             <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
               <label class="provider-check">
                 <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox" @change="onScheduleCommit">
                 启用自动采集
-                <span class="settings-status">北京时间</span>
               </label>
               <div v-if="scheduleDraft.length" class="schedule-times">
                 <div v-for="(_, index) in scheduleDraft" :key="index" class="schedule-row">
-                  <input
-                    v-model="scheduleDraft[index]"
-                    type="time"
-                    :aria-label="`采集时间 ${index + 1}`"
-                    @input="scheduleScheduleSave"
-                    @change="onScheduleCommit"
-                  >
+                  <input v-model="scheduleDraft[index]" type="time" :aria-label="`采集时间 ${index + 1}`" @input="scheduleScheduleSave" @change="onScheduleCommit">
                   <button type="button" class="text-btn" :disabled="scheduleDraft.length <= 1" @click="removeScheduleTime(index)">移除</button>
                 </div>
               </div>
               <p v-else class="settings-status">尚未设置采集时间</p>
               <button v-if="scheduleDraft.length < 12" type="button" class="text-btn" id="add-schedule-time-btn" @click="addScheduleTime">+ 添加时间</button>
               <p v-if="scheduleError" class="settings-status settings-error" role="alert">{{ scheduleError }}</p>
-              <p class="settings-status" role="status">{{ scheduleSaving ? "正在自动保存…" : "修改后自动保存" }}</p>
             </div>
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">期刊范围</h3>
-                <p class="settings-status">已选择 {{ selectedCount }} / {{ collector.availableJournals.length }} 个期刊</p>
-              </div>
-              <button type="button" class="text-btn" id="toggle-journals-btn" @click="showJournals = !showJournals">{{ showJournals ? "收起期刊" : "编辑期刊" }}</button>
+              <h3 class="settings-card-title">期刊</h3>
+              <button type="button" class="text-btn" id="toggle-journals-btn" @click="showJournals = !showJournals">{{ showJournals ? "收起" : `${selectedCount} / ${collector.availableJournals.length}` }}</button>
             </div>
             <p v-for="source in collector.failedSources" :key="source.source" class="settings-status settings-error" role="status">{{ failText(source) }}</p>
             <div v-if="showJournals" class="collector-journals">
@@ -1150,18 +999,10 @@ async function migrateDataDir(): Promise<void> {
                 <button type="button" class="text-btn" @click="selectAllJournals">全选</button>
                 <button type="button" class="text-btn" @click="selectCoreJournals">仅核心</button>
                 <button type="button" class="text-btn" @click="clearJournalsAuto">清空</button>
-                <span class="settings-spacer"></span>
-                <span class="settings-status">修改后自动保存</span>
               </div>
             </div>
             <div class="settings-actions">
-              <button
-                type="button"
-                class="primary-btn"
-                id="collect-apply-btn"
-                :disabled="collector.running || migrating"
-                @click="collector.trigger(true)"
-              >{{ collector.running ? "采集中…" : "立即采集" }}</button>
+              <button type="button" class="primary-btn" id="collect-apply-btn" :disabled="collector.running || migrating" @click="collector.trigger(true)">{{ collector.running ? "采集中…" : "立即采集" }}</button>
             </div>
           </div>
         </div>
@@ -1169,38 +1010,28 @@ async function migrateDataDir(): Promise<void> {
         <!-- AI -->
         <div v-else-if="activeSection === 'ai'" class="settings-panel" id="ai-settings-form">
           <div class="settings-card">
-            <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">AI 功能</h3>
-                <p class="settings-status" id="ai-settings-status">{{ settings.statusText }}</p>
-              </div>
-            </div>
+            <h3 class="settings-card-title">AI 功能</h3>
+            <p class="settings-status" id="ai-settings-status">{{ settings.statusText }}</p>
             <div class="ai-feature-toggles" id="ai-feature-toggles" role="group" aria-label="AI 功能开关">
               <label class="provider-check ai-feature-toggle" for="ai-feature-translation">
                 <input id="ai-feature-translation" type="checkbox" :checked="content.aiFeatures.translation" :disabled="settings.featureSaving" @change="onFeatureChange('translation', $event)">
                 <span class="ai-feature-name">摘要翻译</span>
-                <span class="settings-status">论文卡片显示“中文”翻译按钮与译文</span>
               </label>
               <label class="provider-check ai-feature-toggle" for="ai-feature-insights">
                 <input id="ai-feature-insights" type="checkbox" :checked="content.aiFeatures.insights" :disabled="settings.featureSaving" @change="onFeatureChange('insights', $event)">
                 <span class="ai-feature-name">AI 总结与解读</span>
-                <span class="settings-status">显示 AI 生成方法与贡献解读</span>
               </label>
               <label class="provider-check ai-feature-toggle" for="ai-feature-recommendation">
                 <input id="ai-feature-recommendation" type="checkbox" :checked="content.aiFeatures.recommendation" :disabled="settings.featureSaving" @change="onFeatureChange('recommendation', $event)">
                 <span class="ai-feature-name">AI 推荐偏好辅助</span>
-                <span class="settings-status">在偏好页用 AI 解析关键词与描述</span>
               </label>
             </div>
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">AI 服务</h3>
-                <p class="settings-status">配置兼容 OpenAI / Anthropic / Gemini / OpenCode 的服务</p>
-              </div>
-              <button v-if="!showProviderForm" type="button" class="text-btn" @click="startCreate">配置 / 添加</button>
+              <h3 class="settings-card-title">AI 服务</h3>
+              <button v-if="!showProviderForm" type="button" class="text-btn" @click="startCreate">添加</button>
             </div>
             <div v-if="settings.providers.length && !showProviderForm" class="provider-list">
               <div v-for="provider in settings.providers" :key="provider.id" class="provider-row provider-row-compact">
@@ -1220,7 +1051,7 @@ async function migrateDataDir(): Promise<void> {
               </div>
             </div>
             <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent>
-              <h3 class="provider-form-title">{{ isNew ? "配置 AI 服务" : `编辑 ${editing?.name}` }}</h3>
+              <h3 class="provider-form-title">{{ isNew ? "AI 服务" : editing?.name }}</h3>
               <div class="provider-grid">
                 <label>
                   服务类型
@@ -1233,21 +1064,12 @@ async function migrateDataDir(): Promise<void> {
                   <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="scheduleProviderSave">
                 </label>
                 <label>
-                  API Key {{ editing?.configured ? "（留空保留）" : "" }}
-                  <input
-                    id="ai-api-key-input"
-                    v-model="form.apiKey"
-                    type="password"
-                    autocomplete="off"
-                    spellcheck="false"
-                    placeholder="输入 API Key"
-                    @change="commitProviderKey"
-                    @keydown.enter.prevent="commitProviderKey"
-                  >
+                  API Key{{ editing?.configured ? "（留空保留）" : "" }}
+                  <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API Key" @change="commitProviderKey" @keydown.enter.prevent="commitProviderKey">
                 </label>
                 <label>
-                  显示名称
-                  <input v-model="form.name" type="text" placeholder="例如 DeepSeek / OpenAI" @input="scheduleProviderSave">
+                  名称
+                  <input v-model="form.name" type="text" placeholder="AI 服务" @input="scheduleProviderSave">
                 </label>
               </div>
               <details class="advanced-details" :open="providerAdvancedOpen" @toggle="onProviderDetailsToggle">
@@ -1258,12 +1080,11 @@ async function migrateDataDir(): Promise<void> {
                 </label>
                 <label class="provider-check">
                   <input v-model="form.isDefault" type="checkbox" @change="scheduleProviderSave">
-                  设为默认 provider
+                  设为默认
                 </label>
               </details>
               <div class="settings-actions">
                 <button type="button" class="text-btn" @click="cancelForm">收起</button>
-                <span class="settings-status" role="status">{{ providerSaving ? "正在自动保存…" : "填写完整后自动保存" }}</span>
               </div>
             </form>
             <div class="settings-footer">
@@ -1277,10 +1098,7 @@ async function migrateDataDir(): Promise<void> {
           <div class="settings-card">
             <h3 class="settings-card-title">PDF 与阅读</h3>
             <label class="settings-row-toggle" for="pdf-auto-download">
-              <span class="settings-row-copy">
-                <strong>自动下载开放获取 PDF</strong>
-                <span class="settings-status" id="pdf-settings-status">{{ pdf.statusText }}</span>
-              </span>
+              <strong>自动下载开放获取 PDF</strong>
               <span class="settings-switch">
                 <input id="pdf-auto-download" type="checkbox" :checked="pdf.autoDownload" @change="onAutoDownloadChange">
                 <span class="settings-switch-track" aria-hidden="true"></span>
@@ -1290,10 +1108,7 @@ async function migrateDataDir(): Promise<void> {
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <div>
-                <h3 class="settings-card-title">本地数据目录</h3>
-                <p class="settings-status">数据库、PDF 与本地配置仅保存在此目录，请定期备份。</p>
-              </div>
+              <h3 class="settings-card-title">本地数据目录</h3>
               <button type="button" class="text-btn" id="toggle-path-editor-btn" :disabled="migrating" @click="togglePathEditor">{{ showPathEditor ? "收起" : "更改路径" }}</button>
             </div>
             <div id="paths-settings" class="settings-path">
@@ -1306,7 +1121,6 @@ async function migrateDataDir(): Promise<void> {
                 <button type="button" class="primary-btn" id="pick-new-data-dir-btn" :disabled="migrating" @click="pickNewDataDir">选择文件夹</button>
                 <p v-if="newDataDir" class="settings-status settings-picked-path">已选择：<code>{{ newDataDir }}</code></p>
               </div>
-              <p class="settings-status">将复制数据库、PDF 与本地配置并校验，旧目录保留作为备份。</p>
               <p v-if="pathError" class="settings-status settings-error" role="alert">{{ pathError }}</p>
               <div v-if="migrating && migrationProgress" id="migration-progress" class="collection-progress migration-progress" role="status" aria-live="polite">
                 <div class="progress-meta">
@@ -1327,7 +1141,6 @@ async function migrateDataDir(): Promise<void> {
               <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "-" }}</p>
               <p class="settings-status" id="paths-pdf">PDF 目录：{{ localPaths?.pdfDir || "-" }}</p>
               <p class="settings-status">路径配置：{{ localPaths?.configPath || "-" }}</p>
-              <p class="settings-status">{{ localPaths?.hint || "" }}</p>
             </details>
           </div>
         </div>

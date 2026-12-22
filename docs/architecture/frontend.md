@@ -22,7 +22,7 @@
 - **自绘标题栏** `DesktopTitleBar`：无原生边框，仅应用图标（不显示 DailyPaper 文字或当前页面名）；拖动、双击最大化/还原、最小化/最大化还原/关闭；light/dark 切换；采集进度胶囊（不提供检查更新按钮）；Chrome 风格 PDF 多标签条随标签数量自动缩短宽度、选中仅文字高亮/无背景色块、悬停背景加深、点击切换/关闭（关闭选中切相邻标签，关闭最后一个隐藏覆盖层）；独立 PDF 窗口（`pdf-window` 属性）复用同一标题栏，标签关闭按钮关闭该独立窗口。
 - **可折叠侧栏** `AppTabs`：图标导航、可折叠为 64px 图标栏并本地持久化，选中仅高亮文字（无背景块），折叠时 tooltip/aria-label 完整；切换页面隐藏 PDF 覆盖层但保留标签与阅读器状态；收藏项显示计数。
 - **应用更新提示**：侧栏最下方 `AppTabs` 在存在新版本/下载/就绪/错误状态时显示紧凑更新提示。展开态为无边框卡片的版本标题、状态文字、下载细进度条与“重启更新”/“重试”文字操作；64px 折叠态为无边框图标按钮，下载中在图标下方显示细进度条，就绪/失败显示小提示点，tooltip 与 aria-label 包含版本与状态，点击就绪/失败图标执行安装重启或重试。就绪后不阻塞当前操作，用户确认后调用 updater `install()` 并在 macOS/Linux 调用 `relaunch()`（Windows 安装器自动退出并重启）。
-- **主题**：全局 light/dark `system/light/dark` 持久化 `dailypaper.theme`（兼容迁移旧 `dailypaper.pdfTheme`），跟随系统 `prefers-color-scheme` 实时变化；全部界面使用 `src/styles.css` 引用的 `src/styles/*.css` 语义颜色 token（按 base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/insights/utilities 分片并保持导入顺序），PDF 纸面保持白底原色。
+- **主题与语言**：全局 light/dark `system/light/dark` 持久化 `dailypaper.theme`（兼容迁移旧 `dailypaper.pdfTheme`），跟随系统 `prefers-color-scheme` 实时变化；全部界面使用 `src/styles.css` 引用的 `src/styles/*.css` 语义颜色 token（按 base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/insights/utilities 分片并保持导入顺序），PDF 纸面保持白底原色。
 - **外链**：捕获 HTTP(S) 链接左键/中键点击，阻止 WebView 内导航，经 `open_external_url` IPC 由系统默认浏览器打开；非 HTTP(S) 或带凭据非法链接拒绝并提示。
 - **PDF 覆盖层与独立窗口**：隐藏时通过 `z-index/opacity/visibility/pointer-events` 与 `inert` 保持挂载而不遮挡其他页面；背景滚动锁定仅在可见时生效；缩放瓦片、跨页选区预览与标记、备注自动保存（切换 PDF 标签前先 flush 当前防抖草稿，失败/仍 dirty 的备注在下次 flush 重试）、自定义滚动条、iframe 兼容降级、URL 视图恢复。`main.ts` 根据当前窗口标签 `pdf-*`（或 hash 回退）决定挂载 `App.vue` 或 `PdfWindowPage.vue`；独立窗口根页面渲染 `DesktopTitleBar` + 单实例 `PdfViewer standalone` + `ToastHost`，路由 `/pdf-window` 携带 `pdf`/`pdfTitle`/视图参数。`PdfToolbarControls` 复用精简 PDF 控件（翻页/缩放/适应宽度/标注备注/分离还原切换；无全屏、下载、主题或关闭重复按钮，关闭用标题栏按钮，主题用全局标题栏按钮）。`PdfViewer` 支持键盘快捷键（PageUp/←、PageDown/→ 翻页，↑/↓ 平滑滚动，+/- 缩放，0 适应宽度，F11 切换全屏，Escape 退出全屏/主覆盖层返回，输入框聚焦时不拦截）。独立窗口通过 `Teleport defer` 将精简控件放入 `DesktopTitleBar` 的 `#desktop-titlebar-pdf-tools`、页数放入文件名后的 `#desktop-titlebar-pdf-status`，页面本身不渲染工具栏；标题栏极简模式不显示 PDF 标签/采集进度，显示省略号截断的 PDF 文件名与页数胶囊及 light/dark、窗口控制。分离/还原会保存并恢复页码、缩放/适合宽度、页面内锚点位置、备注侧栏与选中标注，并在关闭/还原前等待备注完整落库。全屏沉浸通过窗口 fullscreen API（仅 F11 触发）与 `html.pdf-immersive` 样式隐藏标题栏/侧栏、让 PDF 铺满视口；主覆盖层工具栏自动隐藏并在顶部/聚焦时唤起，独立窗口在全屏下自动隐藏自绘标题栏并在顶部/聚焦时以 `pdf-titlebar-visible` 唤起；Escape 优先退出全屏且独立窗口普通模式不使用 Escape 关闭窗口；独立窗口普通模式占用 `pdf-window-mode` 类，覆盖层位于自绘标题栏下方。
 - **滚动容器**：`html/body` 禁止滚动，页面内容由 `#app` 作为独立滚动容器（顶部位于自绘标题栏下方），竖向滚动条不进入/包含标题栏；回到顶部、卡片锚点恢复、每日推荐切换日期回顶与 PDF 背景滚动锁定/恢复均经 `appScroller()` 作用于 `#app`，标题栏与侧栏保持固定。
@@ -44,3 +44,9 @@
 - 设置页所有分区改为输入即更新、无需保存按钮：外观/主题/语言/字体/字号/默认侧栏折叠、AI 功能开关、PDF 自动下载、采集并发/单来源篇数/来源开关（输入防抖 + change 提交）、采集时间与启用开关（增删/修改自动保存）、期刊范围勾选/全选/仅核心自动保存、AI provider 表单字段输入/选择/Key 失焦自动创建或更新、推荐偏好关键词/描述/AI 辅助自动保存（防抖，且保存中再次变更会排队重试）。`stores/config.ts` 的保存改为串行队列（合并最新待保存配置，失败回滚到最近成功配置），避免快速修改竞态；`stores/collector.ts` `saveSchedule` 与 `stores/preferences.ts` `saveProfile` 支持静默自动保存。
 - 数据目录迁移按钮执行前要求连续两次确认（展示目标路径与迁移风险）后才调用 `migrate_data_dir`。
 - `styles/settings.css` 增加 min-width:0 / max-width:100% / overflow-wrap:anywhere / 长路径 code 换行、provider/表单/期刊列表/开关说明换行与窄屏单列等约束，避免任何设置组件超出容器宽度。
+
+
+## DP-031 追加：引导原生窗口与设置页精简
+
+- **引导窗口**：`App.vue` 在首次运行引导激活时隐藏自绘标题栏，通过 Tauri window API 切换原生装饰并调整窗口为 780×720（最小 660×600）、居中、标题 `DailyPaper 设置`；结束引导后恢复无边框与 1024×680 最小尺寸及原窗口大小/位置（居中）。`OnboardingPage.vue` 采用 640px 原生向导卡片、应用图标品牌、步骤元信息、更大控件与统一圆角阴影。
+- **设置页精简**：去掉静态重复解释文字与卡片描述；左侧 `settings-nav` 无背景无边框，选中项仅高亮文字颜色/字重；外观分区移除字体族与字体大小控件，仅保留主题、语言（中文 / English 两个分段按钮）和默认侧栏折叠。推荐设置同样去掉说明性提示，仅保留标签、状态与操作。

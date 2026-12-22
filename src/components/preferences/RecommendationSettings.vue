@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 import { useContentStore } from "../../stores/content";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useUiStore } from "../../stores/ui";
 
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
+defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{
   (event: "configure-ai"): void;
 }>();
 
-const router = useRouter();
 const content = useContentStore();
 const preferences = usePreferencesStore();
 const ui = useUiStore();
@@ -51,19 +49,7 @@ onMounted(() => {
   void preferences.refresh();
 });
 
-const modeText = computed<string>(() => {
-  const current = profile.value;
-  if (!current?.hasIntent) return "尚未设置自定义偏好，将根据评分学习你的兴趣";
-  if (!aiFeatureEnabled.value) return "AI 推荐偏好辅助已关闭，当前使用本地关键词与描述匹配";
-  if (current.mode === "ai") {
-    return `AI 辅助推荐已启用 · 已扩展 ${current.aiKeywords.length} 个关键词`;
-  }
-  if (current.aiEnabled && current.aiError) {
-    return "AI 解析未生效，当前使用本地关键词匹配";
-  }
-  if (current.aiEnabled) return "AI 辅助推荐已启用";
-  return "当前使用本地关键词与描述匹配";
-});
+
 
 const profileErrorText = computed<string>(() => localError.value || preferences.profileError);
 
@@ -168,13 +154,11 @@ function archiveSourceLabel(source: string): string {
           :class="{ 'is-armed': preferences.archiveArmed }"
           @click="preferences.archiveAllRatings"
         >{{ preferences.archiveArmed ? "再次点击确认归档" : "归档评分" }}</button>
-        <span class="pref-hint">先保存为档案，之后可重新启用</span>
       </p>
     </div>
 
     <div class="settings-card pref-section" id="recommendation-prefs">
       <h3 class="settings-card-title">推荐偏好</h3>
-      <p class="pref-line pref-mode" id="recommend-profile-mode">{{ modeText }}</p>
       <label class="pref-field" for="recommend-keywords-input">关键词</label>
       <input
         id="recommend-keywords-input"
@@ -182,7 +166,7 @@ function archiveSourceLabel(source: string): string {
         class="pref-input"
         type="text"
         maxlength="500"
-        placeholder="用逗号分隔，如：长读长测序，基因组组装"
+        placeholder="关键词"
         :disabled="preferences.profileSaving"
       >
       <label class="pref-field" for="recommend-description-input">描述</label>
@@ -192,7 +176,7 @@ function archiveSourceLabel(source: string): string {
         class="pref-textarea"
         rows="2"
         maxlength="1000"
-        placeholder="描述希望关注的研究方向（可选）"
+        placeholder="描述"
         :disabled="preferences.profileSaving"
       ></textarea>
       <div v-if="aiFeatureEnabled" class="pref-ai-row">
@@ -210,11 +194,8 @@ function archiveSourceLabel(source: string): string {
           type="button"
           class="text-btn"
           id="recommend-ai-settings-link"
-          @click="embedded ? emit('configure-ai') : router.push({ name: 'settings' })"
+          @click="emit('configure-ai')"
         >去配置 AI</button>
-        <span v-else class="pref-hint">
-          {{ aiEnabledDraft ? "保存时调用已配置 AI 解析关键词" : "未启用时只做本地关键词/描述匹配" }}
-        </span>
       </div>
       <p v-if="aiFeatureEnabled && profile?.aiSummary" class="pref-line pref-ai-summary">
         AI 解析：{{ profile.aiSummary }}
@@ -223,14 +204,10 @@ function archiveSourceLabel(source: string): string {
         AI 扩展词：{{ profile.aiKeywords.join("、") }}
       </p>
       <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiError" class="pref-line pref-error" role="alert">
-        AI 解析未生效：{{ profile.aiError }}（当前使用关键词匹配）
+        AI 解析未生效：{{ profile.aiError }}
       </p>
       <p v-if="profileErrorText" class="pref-line pref-error" role="alert">{{ profileErrorText }}</p>
-      <p class="pref-hint" role="status">
-        {{ preferences.profileSaving
-          ? (aiEnabledDraft ? "正在自动保存并调用 AI 解析…" : "正在自动保存…")
-          : (aiEnabledDraft && aiAvailable ? "修改后自动保存并调用 AI 解析" : "修改后自动保存；留空则仅按评分推荐") }}
-      </p>
+      <p v-if="preferences.profileSaving" class="pref-hint" role="status">保存中…</p>
     </div>
 
     <div v-if="archives.length" class="settings-card pref-section" id="rating-archives">

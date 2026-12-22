@@ -31,14 +31,14 @@
   - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv` 至少启用一个）。
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
 - **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口），主窗口标题栏最小化按钮在启用时调用 `window.hide()`。
-- **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧 sticky 目录导航、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
-  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（`domain/changelog.ts`）。
-  - 外观：主题、界面语言、字体、字体大小、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）。
+- **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
+  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（`domain/changelog.ts`）；仅保留必要标题与动态状态，无说明段落。
+  - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
   - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
   - 数据：PDF 自动下载、数据目录展示、系统文件夹选择器+迁移、技术信息。
   - 推荐：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
-- 数据目录选择统一改为系统文件夹选择器：引导页与设置页不显示路径输入框，仅提供“选择文件夹”按钮，选择后以只读文本展示已选路径；设置页迁移前仍校验非空路径并保留二次确认、进度、失败回滚与阻塞采集。翻译/解读未配置时跳转设置页改为 `/settings?section=ai` 并聚焦 API Key。
+- 数据目录选择：引导页与设置页不显示路径输入框，仅提供“选择文件夹”按钮，选择后以只读文本展示已选路径；设置页迁移前仍校验非空路径并保留二次确认、进度、失败回滚与阻塞采集。翻译/解读未配置时跳转设置页改为 `/settings?section=ai` 并聚焦 API Key。
 
 
 ## DP-031 追加：自动保存、无保存按钮与迁移二次确认
@@ -46,3 +46,11 @@
 - 设置页六个分区全部采用输入即保存，不再提供“保存采集参数/保存时间/保存期刊/保存偏好/保存 provider 修改”按钮：文本/数字输入防抖保存或 change 时保存，开关/选择/复选框立即保存；保存失败仅提示错误并保持/回滚原值。AI provider 新建在名称、模型、Base URL 与 API Key 完整后自动创建并切换为编辑态，后续修改自动更新。推荐偏好文本修改防抖自动保存并刷新推荐；自动保存使用静默模式避免刷屏 toast。
 - 数据目录迁移前连续弹出两次确认（第一次展示目标路径与备份说明，第二次为不可逆操作二次确认），两次都确认后才开始迁移；取消任一确认不产生任何修改。
 - 偏好标签页已从侧栏移除，旧 `/preferences` 链接自动重定向到设置页“推荐”分区；推荐设置与评分档案统一入口。
+
+
+## DP-031 追加：首次运行原生引导窗口
+
+- `App.vue` 监测首次运行引导状态（`onboarding.active && status.firstRun`）：进入时隐藏自绘 `DesktopTitleBar`，将主窗口切换为原生窗口装饰（`setDecorations(true)`）、标题 `DailyPaper 设置`、最小尺寸 660×600、尺寸 780×720 并居中，同时添加 `html.onboarding-window-mode`；完成/跳过引导后恢复无边框、1024×680 最小尺寸与原窗口尺寸并居中（保存物理外框尺寸恢复）。
+- 新增权限：`core:window:allow-set-size`、`allow-set-min-size`、`allow-set-max-size`、`allow-set-resizable`、`allow-set-decorations`、`allow-set-title`、`allow-center`、`allow-unmaximize`。
+- 引导界面升级为更原生的设置向导卡片：卡片宽度 640px、圆角 12px、更大阴影与留白、应用图标品牌区、步骤进度说明、更大的按钮/表单控件、统一浅深色主题；窗口仅显示引导卡片及合理边距，不再显示完整主界面空白区域。
+- 设置页精简：移除字体/字号控件及大段静态解释文字；左侧目录无背景、选中仅高亮文字；语言仅保留“中文 / English”分段切换。
