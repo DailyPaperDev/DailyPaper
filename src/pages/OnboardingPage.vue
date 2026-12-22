@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { errorMessage, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   PROVIDER_OPTIONS,
   providerOption,
@@ -197,48 +198,56 @@ function failureText(): string {
   return "";
 }
 
+function onPagePointerDown(event: PointerEvent): void {
+  if (event.button !== 0 || !event.isPrimary) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("button, input, textarea, select, option, label, a, summary, details, form, [role='button'], [data-no-drag]")) return;
+  if (window.getSelection()?.toString()) return;
+  event.preventDefault();
+  void getCurrentWindow().startDragging().catch(() => undefined);
+}
 </script>
 
 <template>
-  <section class="onboarding-page" aria-label="首次设置">
+  <section class="onboarding-page" aria-label="首次设置" @pointerdown="onPagePointerDown">
     <div class="onboarding-panel">
-      <button
-        type="button"
-        class="text-btn onboarding-skip"
-        data-action="skip-onboarding"
-        @click="skipOnboarding"
-      >跳过</button>
-
-      <div class="onboarding-intro">
-        <p class="onboarding-brand">
+      <header class="onboarding-header">
+        <div class="onboarding-brand">
           <img class="onboarding-logo" src="/favicon.svg" alt="" draggable="false">
           <span>DailyPaper</span>
-        </p>
+        </div>
+        <button
+          type="button"
+          class="text-btn onboarding-skip"
+          data-action="skip-onboarding"
+          @click="skipOnboarding"
+        >跳过</button>
+      </header>
+
+      <div class="onboarding-intro">
+        <p class="onboarding-step-label">第 {{ step }} 步，共 {{ steps.length }} 步</p>
         <h1 class="onboarding-title">{{ steps[step - 1] }}</h1>
         <p class="onboarding-subtitle">{{ stepSubtitle }}</p>
       </div>
 
-      <div class="onboarding-progress">
-        <div class="onboarding-progress-meta">
-          <span>第 {{ step }} 步，共 {{ steps.length }} 步</span>
-          <span>{{ steps[step - 1] }}</span>
-        </div>
-        <ol class="onboarding-steps" aria-label="设置进度">
-          <li
-            v-for="(label, index) in steps"
-            :key="label"
-            class="onboarding-step"
-            :class="{ 'is-active': step === index + 1, 'is-done': step > index + 1 }"
-            :aria-current="step === index + 1 ? 'step' : undefined"
-          ><span class="sr-only">{{ index + 1 }}. {{ label }}</span></li>
-        </ol>
-      </div>
+      <ol class="onboarding-steps" aria-label="设置进度">
+        <li
+          v-for="(label, index) in steps"
+          :key="label"
+          class="onboarding-step"
+          :class="{ 'is-active': step === index + 1, 'is-done': step > index + 1 }"
+          :aria-current="step === index + 1 ? 'step' : undefined"
+        ><span class="sr-only">{{ index + 1 }}. {{ label }}</span></li>
+      </ol>
 
       <p v-if="onboarding.lastError" class="onboarding-error" role="alert">{{ onboarding.lastError }}</p>
 
       <div v-if="step === 1" class="onboarding-body">
-        <p class="onboarding-current">{{ onboarding.status?.dataDir || "读取中…" }}</p>
-        <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">已选择：{{ dataDirInput }}</p>
+        <div class="onboarding-path-block">
+          <span class="onboarding-label">数据目录</span>
+          <p class="onboarding-current">{{ onboarding.status?.dataDir || "读取中…" }}</p>
+          <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">已选择：{{ dataDirInput }}</p>
+        </div>
         <div class="onboarding-actions">
           <button type="button" class="text-btn" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">
             选择文件夹
@@ -251,12 +260,12 @@ function failureText(): string {
       </div>
 
       <div v-else-if="step === 2" class="onboarding-body">
-        <div class="onboarding-journal-actions">
+        <div class="onboarding-journal-actions" data-no-drag>
           <button type="button" class="text-btn" @click="collector.selectAll()">全选</button>
           <button type="button" class="text-btn" @click="collector.selectCore()">仅核心</button>
           <button type="button" class="text-btn" @click="collector.clearJournals()">清空</button>
         </div>
-        <div class="onboarding-journals">
+        <div class="onboarding-journals" data-no-drag>
           <div v-if="coreJournals.length" class="journal-group">
             <p class="journal-group-title">核心期刊</p>
             <div class="collector-journal-list">
@@ -284,14 +293,12 @@ function failureText(): string {
       </div>
 
       <div v-else-if="step === 3" class="onboarding-body">
-        <form class="onboarding-provider" @submit.prevent="submitProvider">
+        <form class="onboarding-provider" data-no-drag @submit.prevent="submitProvider">
           <div class="provider-grid">
             <label>
               服务类型
               <select v-model="providerForm.providerType" class="provider-select" @change="onProviderTypeChange">
-                <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
+                <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
             </label>
             <label>
@@ -306,7 +313,7 @@ function failureText(): string {
                 type="password"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder="粘贴 API Key"
+                placeholder="API Key"
               >
             </label>
           </div>
@@ -314,7 +321,7 @@ function failureText(): string {
             <summary>高级设置</summary>
             <label>
               显示名称
-              <input v-model="providerForm.name" type="text" placeholder="例如 DeepSeek">
+              <input v-model="providerForm.name" type="text" placeholder="名称">
             </label>
             <label>
               Base URL

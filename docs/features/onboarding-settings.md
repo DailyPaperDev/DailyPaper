@@ -52,5 +52,5 @@
 
 - `App.vue` 监测首次运行引导状态（`onboarding.active && status.firstRun`）：进入时隐藏自绘 `DesktopTitleBar`，将主窗口切换为原生窗口装饰（`setDecorations(true)`）、标题 `DailyPaper 设置`、最小尺寸 660×600、尺寸 780×720 并居中，同时添加 `html.onboarding-window-mode`；完成/跳过引导后恢复无边框、1024×680 最小尺寸与原窗口尺寸并居中（保存物理外框尺寸恢复）。
 - 新增权限：`core:window:allow-set-size`、`allow-set-min-size`、`allow-set-max-size`、`allow-set-resizable`、`allow-set-decorations`、`allow-set-title`、`allow-center`、`allow-unmaximize`。
-- 引导界面升级为更原生的设置向导卡片：卡片宽度 640px、圆角 12px、更大阴影与留白、应用图标品牌区、步骤进度说明、更大的按钮/表单控件、统一浅深色主题；窗口仅显示引导卡片及合理边距，不再显示完整主界面空白区域。
+- 引导界面升级为 Apple 风格扁平单层界面：单一填满窗口的 `onboarding-panel`（无内部卡片堆叠、无重阴影），顶部品牌与跳过按钮、左侧对齐标题与步骤、细进度条、Apple 系统字体栈、圆角胶囊主按钮与填充式表单控件；整个引导页空白区域支持按住拖动窗口（`onPagePointerDown` 调 `startDragging`，输入/按钮/期刊列表等交互区不触发拖动）。
 - 设置页精简：移除字体/字号控件及大段静态解释文字；左侧目录无背景、选中仅高亮文字；语言仅保留“中文 / English”分段切换。
