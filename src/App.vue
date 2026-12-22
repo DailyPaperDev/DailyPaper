@@ -10,20 +10,22 @@ import { iconSvg } from "./domain";
 import { listen } from "@tauri-apps/api/event";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useUrlStateSync } from "./composables/useUrlStateSync";
-import { openDesktopExternalUrl, PDF_RESTORE_EVENT } from "./services/desktop";
+import { FAVORITE_PDF_EVENT, openDesktopExternalUrl, PDF_RESTORE_EVENT } from "./services/desktop";
 import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
 import { useCollectorStore } from "./stores/collector";
+import { useFavoritesStore } from "./stores/favorites";
 import { useOnboardingStore } from "./stores/onboarding";
 import { useThemeStore } from "./stores/theme";
 import { useUiStore } from "./stores/ui";
-import type { PdfWindowViewState } from "./types/api";
+import type { FavoritePdfProgress, PdfWindowViewState } from "./types/api";
 
 const route = useRoute();
 const app = useAppStore();
 const ui = useUiStore();
 const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
+const favorites = useFavoritesStore();
 useDocumentTitle();
 useThemeStore();
 useUrlStateSync();
@@ -33,6 +35,8 @@ let backToTopTicking = false;
 const pdfOpen = computed(() => Boolean(ui.pdfViewerId) && ui.pdfViewerVisible);
 let desktopExternalLinkHandler: ((event: MouseEvent) => void) | undefined;
 let unlistenPdfRestore: (() => void) | undefined;
+let unlistenFavoritePdf: (() => void) | undefined;
+let favoritePdfResumeRequested = false;
 
 interface PdfRestoreEventPayload {
   paperId: string;
@@ -110,6 +114,14 @@ watch(
   { immediate: true },
 );
 
+function maybeResumeFavoritePdfs(): void {
+  if (favoritePdfResumeRequested || !app.ready || !onboarding.loaded || onboarding.active) return;
+  favoritePdfResumeRequested = true;
+  void favorites.resumePdfDownloads();
+}
+
+watch(() => [app.ready, onboarding.loaded, onboarding.active], maybeResumeFavoritePdfs);
+
 onMounted(async () => {
   desktopExternalLinkHandler = onDesktopExternalLink;
   window.addEventListener("click", desktopExternalLinkHandler, true);
@@ -125,12 +137,21 @@ onMounted(async () => {
   } catch {
     // Restoring a detached PDF is best-effort if event listening is unavailable.
   }
+  try {
+    unlistenFavoritePdf = await listen<FavoritePdfProgress>(FAVORITE_PDF_EVENT, (event) => {
+      favorites.handlePdfProgressEvent(event.payload);
+    });
+  } catch {
+    // Favorite PDF progress events are best-effort if listening is unavailable.
+  }
   await app.init();
   if (app.ready) await onboarding.load();
+  maybeResumeFavoritePdfs();
   scheduleBackToTopUpdate();
 });
 onBeforeUnmount(() => {
   unlistenPdfRestore?.();
+  unlistenFavoritePdf?.();
   if (desktopExternalLinkHandler) {
     window.removeEventListener("click", desktopExternalLinkHandler, true);
     window.removeEventListener("auxclick", desktopExternalLinkHandler, true);

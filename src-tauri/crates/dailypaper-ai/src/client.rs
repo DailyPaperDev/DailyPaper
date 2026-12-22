@@ -1,9 +1,16 @@
 use std::fmt;
+use std::sync::OnceLock;
 
+use dailypaper_net::SharedClient;
 use rig::{
     completion::CompletionRequest,
     error::ProviderError,
+    http_client::{
+        Bytes, DynHttpClient, Exchange, HeaderMap, HttpClientExt, HttpMiddleware, LazyBody,
+        MultipartForm, Request, Response, Result as HttpResult, StreamingResponse,
+    },
     providers::{anthropic::AnthropicConfig, gemini::GeminiConfig, openai::OpenAIConfig},
+    wasm_compat::{WasmBoxedFuture, WasmCompatSend},
 };
 
 use crate::{
@@ -74,15 +81,36 @@ pub async fn complete(
     temperature: f64,
     service: &str,
 ) -> Result<String, AiError> {
+    complete_with_http_client(
+        config,
+        system_prompt,
+        prompt,
+        temperature,
+        service,
+        shared_http_client(),
+    )
+    .await
+}
+
+#[doc(hidden)]
+pub async fn complete_with_http_client(
+    config: &AiProviderConfig,
+    system_prompt: &str,
+    prompt: &str,
+    temperature: f64,
+    service: &str,
+    shared: SharedClient,
+) -> Result<String, AiError> {
     config.validate()?;
     let request = CompletionRequest::new(prompt)
         .preamble(system_prompt)
         .temperature(temperature);
     let output = match config.provider_type {
         AiProviderType::OpenAiCompatible => {
+            let transport = build_transport(&config.base_url, shared.clone());
             let client = OpenAIConfig::new(config.api_key.clone())
                 .with_base_url(config.base_url.clone())
-                .client();
+                .connect(transport);
             let model = client.responses(config.model.clone());
             model
                 .call(request)
@@ -91,9 +119,10 @@ pub async fn complete(
                 .map_err(|error| map_rig_error(&error, service))?
         }
         AiProviderType::Anthropic => {
+            let transport = build_transport(&config.base_url, shared.clone());
             let client = AnthropicConfig::new(config.api_key.clone())
                 .with_base_url(config.base_url.clone())
-                .client();
+                .connect(transport);
             let model = client.completion(config.model.clone());
             model
                 .call(request)
@@ -102,9 +131,10 @@ pub async fn complete(
                 .map_err(|error| map_rig_error(&error, service))?
         }
         AiProviderType::Gemini => {
+            let transport = build_transport(&config.base_url, shared.clone());
             let client = GeminiConfig::new(config.api_key.clone())
                 .with_base_url(config.base_url.clone())
-                .client();
+                .connect(transport);
             let model = client.completion(config.model.clone());
             model
                 .call(request)
@@ -118,6 +148,86 @@ pub async fn complete(
         return Err(AiError::new(AiErrorCategory::Empty, "模型返回了空内容"));
     }
     Ok(trimmed)
+}
+
+fn shared_http_client() -> SharedClient {
+    static CLIENT: OnceLock<SharedClient> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| SharedClient::new(|builder| builder))
+        .clone()
+}
+
+fn build_transport(base_url: &str, shared: SharedClient) -> DynHttpClient {
+    let transport = DynHttpClient::new(DynamicReqwestClient { shared });
+    if is_opencode_base_url(base_url) {
+        transport.with_middleware(OpenCodeSessionHeader)
+    } else {
+        transport
+    }
+}
+
+fn is_opencode_base_url(base_url: &str) -> bool {
+    url::Url::parse(base_url.trim())
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+}
+
+/// Delegates each rig request to the current reqwest client, so proxy changes
+/// are picked up even on long-lived provider transports.
+struct DynamicReqwestClient {
+    shared: SharedClient,
+}
+
+impl HttpClientExt for DynamicReqwestClient {
+    fn send(
+        &self,
+        req: Request<Bytes>,
+    ) -> impl Future<Output = HttpResult<Response<LazyBody>>> + WasmCompatSend + 'static {
+        let client = self.shared.client();
+        async move { rig_reqwest::ReqwestClient::from(client).send(req).await }
+    }
+
+    fn send_multipart(
+        &self,
+        req: Request<MultipartForm>,
+    ) -> impl Future<Output = HttpResult<Response<LazyBody>>> + WasmCompatSend + 'static {
+        let client = self.shared.client();
+        async move {
+            rig_reqwest::ReqwestClient::from(client)
+                .send_multipart(req)
+                .await
+        }
+    }
+
+    fn send_streaming(
+        &self,
+        req: Request<Bytes>,
+    ) -> impl Future<Output = HttpResult<StreamingResponse>> + WasmCompatSend {
+        let client = self.shared.client();
+        async move {
+            rig_reqwest::ReqwestClient::from(client)
+                .send_streaming(req)
+                .await
+        }
+    }
+}
+
+struct OpenCodeSessionHeader;
+
+impl HttpMiddleware for OpenCodeSessionHeader {
+    fn before_request_headers<'a>(
+        &'a self,
+        _exchange: Exchange<'a>,
+        headers: &'a mut HeaderMap,
+    ) -> WasmBoxedFuture<'a, HttpResult<()>> {
+        Box::pin(async move {
+            if let Ok(value) = "codex-cli".parse() {
+                headers.insert("x-opencode-session", value);
+            }
+            Ok(())
+        })
+    }
 }
 
 fn map_rig_error(error: &ProviderError, service: &str) -> AiError {

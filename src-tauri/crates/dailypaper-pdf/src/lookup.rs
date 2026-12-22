@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use dailypaper_net::SharedClient;
 use reqwest::{Client, StatusCode, header::ACCEPT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -203,17 +204,23 @@ async fn from_unpaywall_remote(
     }
 }
 
+static LOOKUP_CLIENT: std::sync::OnceLock<SharedClient> = std::sync::OnceLock::new();
+
+fn lookup_client() -> &'static SharedClient {
+    LOOKUP_CLIENT.get_or_init(|| {
+        SharedClient::new(|builder| {
+            builder
+                .timeout(Duration::from_secs(LOOKUP_TIMEOUT_SECONDS))
+                .user_agent(USER_AGENT)
+        })
+    })
+}
+
 pub async fn lookup_open_access_with_endpoints(
     doi: &str,
     endpoints: &OpenAccessEndpoints,
 ) -> OpenAccessLookup {
-    let Ok(client) = Client::builder()
-        .timeout(Duration::from_secs(LOOKUP_TIMEOUT_SECONDS))
-        .user_agent(USER_AGENT)
-        .build()
-    else {
-        return unavailable();
-    };
+    let client = lookup_client().client();
     let primary = from_openalex_remote(&client, doi, endpoints).await;
     if primary
         .as_ref()

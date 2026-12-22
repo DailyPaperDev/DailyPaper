@@ -5,6 +5,7 @@
 
 mod ai;
 mod collector;
+mod favorite_pdf;
 mod favorites;
 mod feedback;
 mod import;
@@ -26,6 +27,10 @@ pub use ai::{
 pub use collector::{
     get_collector_history, get_collector_journals, get_collector_schedule, get_collector_status,
     save_collector_journals, trigger_collect, update_collector_schedule,
+};
+pub use favorite_pdf::{
+    FAVORITE_PDF_EVENT, FavoritePdfJobs, ResumeFavoritePdfResponse, resume_favorite_pdf_downloads,
+    start_favorite_pdf_job_if_needed,
 };
 pub use favorites::{
     FavoriteNoteResponse, FavoriteToggleResponse, FavoritesListResponse, FavoritesPageResponse,

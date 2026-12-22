@@ -567,9 +567,19 @@ export interface FavoritesPageResponse extends PageInfo {
   recommendation?: RecommendationInfo;
   favorites: Favorite[];
   localPdfs: Record<string, LocalPdf>;
+  pdfStates?: Record<string, FavoritePdfAttemptState>;
   totalFavorites: number;
   hiddenCount: number;
   showHidden: boolean;
+}
+
+export interface FavoritePdfAttemptState {
+  paperId: string;
+  attempts: number;
+  maxAttempts: number;
+  autoExhausted: boolean;
+  lastError: string | null;
+  lastAttemptAt?: string | null;
 }
 
 export interface PreferencesResponse {
@@ -603,6 +613,7 @@ export interface FavoriteMutationResponse {
   paperId: string;
   favorite?: boolean;
   favoriteRecord?: Favorite | null;
+  pdfAutoStarted?: boolean;
 }
 
 export interface FavoritePdfResponse {
@@ -616,6 +627,26 @@ export interface FavoritePdfResponse {
   message: string;
   downloadError: string | null;
   localPdf: LocalPdf | null;
+  attempts: number;
+  maxAttempts: number;
+  autoExhausted: boolean;
+  lastError: string | null;
+  lastAttemptAt?: string | null;
+}
+
+export interface FavoritePdfProgress {
+  paperId: string;
+  phase: "started" | "attempting" | "retrying" | "ready" | "failed" | "cancelled" | string;
+  attempt: number;
+  maxAttempts: number;
+  message: string;
+  response: FavoritePdfResponse | null;
+  state: FavoritePdfAttemptState;
+}
+
+export interface ResumeFavoritePdfResponse {
+  ok: boolean;
+  started: number;
 }
 
 export interface PdfDownloadResponse {

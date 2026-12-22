@@ -2,11 +2,13 @@ import type {
   FavoriteMutationResponse,
   FavoritePdfResponse,
   FavoritesPageResponse,
+  ResumeFavoritePdfResponse,
 } from "../types/api";
 import {
   exportDesktopFavoritesMarkdown,
   findDesktopFavoritePdf,
   getDesktopFavoritesPage,
+  resumeDesktopFavoritePdfDownloads,
   saveDesktopFavoriteNote,
   setDesktopFavorite,
 } from "./desktop";
@@ -21,6 +23,10 @@ export function saveFavoriteNoteApi(paperId: string, note: string): Promise<Favo
 
 export function lookupFavoritePdfApi(paperId: string): Promise<FavoritePdfResponse> {
   return findDesktopFavoritePdf(paperId);
+}
+
+export function resumeFavoritePdfDownloadsApi(): Promise<ResumeFavoritePdfResponse> {
+  return resumeDesktopFavoritePdfDownloads();
 }
 
 export function fetchFavoritesPageApi(options: {

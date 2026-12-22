@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
+dailypaper-net = { workspace = true }
 dailypaper-storage = { workspace = true }
 pdf4rag = { workspace = true }
 reqwest = { workspace = true }

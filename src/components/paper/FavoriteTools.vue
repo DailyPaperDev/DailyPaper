@@ -15,16 +15,39 @@ const noteId = computed(() => `favorite-note-${props.paper.id.replace(/[^a-zA-Z0
 const loadingPdf = computed(() => favorites.pdfLoadingIds.has(props.paper.id));
 const downloadingPdf = computed(() => pdf.downloadingIds.has(props.paper.id));
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
+const pdfState = computed(() => favorites.pdfStateOf(props.paper.id));
+const pdfProgress = computed(() => favorites.pdfProgressById[props.paper.id] || "");
+const busyPdf = computed(() => loadingPdf.value || downloadingPdf.value || Boolean(localPdf.value));
+const showRetry = computed(() => (
+  !busyPdf.value && pdfState.value.autoExhausted
+));
+const showDownload = computed(() => (
+  !busyPdf.value
+  && !showRetry.value
+  && Boolean(props.paper.pdfUrl)
+));
 const showLookup = computed(() => (
-  !loadingPdf.value
-  && !downloadingPdf.value
-  && !localPdf.value
+  !busyPdf.value
+  && !showRetry.value
   && !props.paper.pdfUrl
   && !props.paper.oaUrl
 ));
-const lookupTitle = computed(() => (
-  props.paper.pdfCheckedAt ? "未找到开放获取 PDF，点击重新查找" : "查找开放获取 PDF"
-));
+const lookupTitle = computed(() => {
+  const reason = pdfState.value.lastError?.trim();
+  if (reason) return `上次获取失败：${reason}；点击重试`;
+  return props.paper.pdfCheckedAt ? "未找到开放获取 PDF，点击重新查找" : "查找开放获取 PDF";
+});
+const retryTitle = computed(() => {
+  const reason = pdfState.value.lastError?.trim();
+  const attempts = pdfState.value.attempts || pdfState.value.maxAttempts;
+  return reason
+    ? `自动获取失败（已尝试 ${attempts} 次）：${reason}；点击重试`
+    : "自动获取失败，点击重试";
+});
+const spinnerTitle = computed(() => {
+  if (downloadingPdf.value) return "正在下载 PDF…";
+  return pdfProgress.value || "正在获取 PDF…";
+});
 
 watch(() => props.favorite.note, (note) => {
   if ((note || "") !== noteDraft.value) noteDraft.value = note || "";
@@ -33,7 +56,7 @@ watch(() => props.favorite.note, (note) => {
 
 <template>
   <div class="favorite-tools">
-    <div v-if="loadingPdf || downloadingPdf || (!localPdf && paper.pdfUrl) || showLookup || content.aiFeatures.insights" class="favorite-tool-row">
+    <div v-if="loadingPdf || downloadingPdf || showRetry || showDownload || showLookup || content.aiFeatures.insights" class="favorite-tool-row">
       <button
         v-if="loadingPdf || downloadingPdf"
         type="button"
@@ -41,13 +64,25 @@ watch(() => props.favorite.note, (note) => {
         :data-action="downloadingPdf ? 'download-local-pdf' : 'lookup-pdf'"
         :data-paper-id="paper.id"
         disabled
-        :data-tooltip="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
-        :aria-label="downloadingPdf ? '正在下载 PDF…' : '正在查找 PDF…'"
+        :data-tooltip="spinnerTitle"
+        :aria-label="spinnerTitle"
       >
         <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
       </button>
       <button
-        v-else-if="!localPdf && paper.pdfUrl"
+        v-else-if="showRetry"
+        type="button"
+        class="icon-btn icon-color-pdf"
+        data-action="lookup-pdf"
+        :data-paper-id="paper.id"
+        :data-tooltip="retryTitle"
+        :aria-label="retryTitle"
+        @click="favorites.lookupFavoritePdf(paper.id)"
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('refresh-cw')"></span>
+      </button>
+      <button
+        v-else-if="showDownload"
         type="button"
         class="icon-btn icon-color-pdf"
         data-action="download-local-pdf"

@@ -48,6 +48,10 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
             .expect("bundled collector configuration should be valid")
     });
+    dailypaper_net::refresh_proxy();
+    drop(dailypaper_net::spawn_proxy_watcher(
+        std::time::Duration::from_secs(2),
+    ));
     let shared_storage = Arc::new(storage.clone());
     let collector_manager = Arc::new(CollectorManager::new(
         Arc::clone(&shared_storage),
@@ -71,6 +75,7 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     handle.manage(storage);
     handle.manage(collector_manager.clone());
     handle.manage(pdf_service);
+    handle.manage(Arc::new(dailypaper_api::FavoritePdfJobs::new()));
     handle.manage(fulltext_service);
     handle.manage(desktop_paths);
     handle.manage(dailypaper_api::DataMigrationState::default());
@@ -144,6 +149,7 @@ pub fn run() {
             dailypaper_api::save_pdf_settings,
             dailypaper_api::download_paper_pdf,
             dailypaper_api::find_favorite_pdf,
+            dailypaper_api::resume_favorite_pdf_downloads,
             dailypaper_api::read_local_pdf,
             dailypaper_api::open_pdf_window,
             dailypaper_api::restore_pdf_window,

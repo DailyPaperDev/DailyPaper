@@ -10,6 +10,7 @@ rust-version = "1.95"
 [workspace]
 members = [
   "crates/dailypaper-core",
+  "crates/dailypaper-net",
   "crates/dailypaper-runtime",
   "crates/dailypaper-storage",
   "crates/dailypaper-paths",
@@ -26,6 +27,7 @@ dailypaper-ai = { path = "crates/dailypaper-ai" }
 dailypaper-api = { path = "crates/dailypaper-api" }
 dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-core = { path = "crates/dailypaper-core" }
+dailypaper-net = { path = "crates/dailypaper-net" }
 dailypaper-paths = { path = "crates/dailypaper-paths" }
 dailypaper-pdf = { path = "crates/dailypaper-pdf" }
 dailypaper-recommend = { path = "crates/dailypaper-recommend" }
@@ -38,10 +40,15 @@ reqwest = { version = "0.13.5", default-features = false, features = [
   "json",
   "form",
   "charset",
+  "socks",
 ] }
 rig = { version = "0.47.2", default-features = false, features = [
   "reqwest",
   "rustls",
+] }
+rig-reqwest = { version = "0.47.2", default-features = false, features = [
+  "rustls",
+  "socks",
 ] }
 roxmltree = "0.21.3"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -88,6 +95,7 @@ tauri = { workspace = true }
 serde_json = { workspace = true }
 dailypaper-api = { workspace = true }
 dailypaper-collector = { workspace = true }
+dailypaper-net = { workspace = true }
 dailypaper-runtime = { workspace = true }
 dailypaper-paths = { workspace = true }
 dailypaper-pdf = { workspace = true }

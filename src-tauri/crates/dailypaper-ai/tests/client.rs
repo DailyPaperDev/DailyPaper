@@ -2,8 +2,11 @@ mod support;
 
 use serde_json::json;
 
+use std::net::SocketAddr;
+
 use dailypaper_ai::{AiErrorCategory, AiProviderType};
-use dailypaper_ai::{AiProviderConfig, complete};
+use dailypaper_ai::{AiProviderConfig, complete, complete_with_http_client};
+use dailypaper_net::{ProxySettings, SharedClient};
 use support::{MockResponse, MockServer};
 
 fn provider_config(base_url: &str, api_key: &str) -> AiProviderConfig {
@@ -90,6 +93,7 @@ async fn completes_through_rig_responses_api_and_reports_safe_errors() {
     assert_eq!(requests[0].method, "POST");
     assert!(requests[0].target.contains("responses"));
     assert!(requests[0].body.contains("test-model"));
+    assert_eq!(requests[0].header("x-opencode-session"), None);
 
     let server = MockServer::start(vec![MockResponse::json(
         401,
@@ -108,4 +112,32 @@ async fn completes_through_rig_responses_api_and_reports_safe_errors() {
         .await
         .unwrap_err();
     assert_eq!(error.category, AiErrorCategory::Connection);
+}
+
+#[tokio::test]
+async fn sends_opencode_session_header_for_opencode_host() {
+    let server =
+        MockServer::start(vec![MockResponse::json(200, responses_body("opencode ok"))]).await;
+    let address = server
+        .base_url
+        .strip_prefix("http://")
+        .unwrap()
+        .parse::<SocketAddr>()
+        .unwrap();
+    let shared = SharedClient::with_source(ProxySettings::default, move |builder| {
+        builder.resolve("opencode.ai", address)
+    });
+    let config = provider_config(
+        &format!("http://opencode.ai:{}/zen/go/v1", address.port()),
+        "test-key",
+    );
+    let output = complete_with_http_client(&config, "system", "hello", 0.1, "连接测试", shared)
+        .await
+        .unwrap();
+    assert_eq!(output, "opencode ok");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert!(requests[0].target.ends_with("/zen/go/v1/responses"));
+    assert_eq!(requests[0].header("x-opencode-session"), Some("codex-cli"));
 }

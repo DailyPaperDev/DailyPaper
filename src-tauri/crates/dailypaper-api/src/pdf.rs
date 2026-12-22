@@ -111,7 +111,7 @@ pub async fn find_favorite_pdf(
 ) -> Result<FavoritePdfResponse, String> {
     let paper_id = clean_paper_id(&paper_id)?;
     service
-        .favorite_pdf(&paper_id)
+        .retry_favorite_pdf(&paper_id)
         .await
         .map_err(|error| error.to_string())
 }

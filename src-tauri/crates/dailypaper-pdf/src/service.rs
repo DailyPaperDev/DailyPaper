@@ -5,9 +5,12 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
 
-use dailypaper_storage::{LocalPdfRecord, LocalPdfUpdate, Storage, StorageError};
+use dailypaper_storage::{
+    FavoritePdfAttemptState, LocalPdfRecord, LocalPdfUpdate, Storage, StorageError,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -17,6 +20,7 @@ use crate::{
     is_safe_url,
     local::{resolve_pdf_path, safe_file_name},
     lookup::{OpenAccessEndpoints, lookup_open_access_with_endpoints},
+    sources::deterministic_pdf_urls,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +67,95 @@ pub struct FavoritePdfResponse {
     pub download_error: Option<String>,
     pub pdf_checked_at: Option<String>,
     pub local_pdf: Option<LocalPdfRecord>,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub auto_exhausted: bool,
+    pub last_error: Option<String>,
+    pub last_attempt_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoritePdfProgress {
+    pub paper_id: String,
+    /// One of `started`, `attempting`, `retrying`, `ready`, `failed`, `cancelled`.
+    pub phase: String,
+    pub attempt: u32,
+    pub max_attempts: u32,
+    pub message: String,
+    pub response: Option<FavoritePdfResponse>,
+    pub state: FavoritePdfAttemptState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FavoritePdfAutoOutcome {
+    Downloaded(FavoritePdfResponse),
+    Exhausted(FavoritePdfResponse),
+    Cancelled,
+    AutoDisabled,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn favorite_response(
+    paper_id: &str,
+    found: bool,
+    cached: bool,
+    pdf_url: Option<String>,
+    oa_url: Option<String>,
+    message: impl Into<String>,
+    download_error: Option<String>,
+    pdf_checked_at: Option<String>,
+    local_pdf: Option<LocalPdfRecord>,
+    state: &FavoritePdfAttemptState,
+) -> FavoritePdfResponse {
+    FavoritePdfResponse {
+        ok: true,
+        found,
+        cached,
+        paper_id: paper_id.to_owned(),
+        pdf_url,
+        oa_url,
+        message: message.into(),
+        download_error,
+        pdf_checked_at,
+        local_pdf,
+        attempts: state.attempts,
+        max_attempts: state.max_attempts,
+        auto_exhausted: state.auto_exhausted,
+        last_error: state.last_error.clone(),
+        last_attempt_at: state.last_attempt_at.clone(),
+    }
+}
+
+fn apply_attempt_state(response: &mut FavoritePdfResponse, state: &FavoritePdfAttemptState) {
+    response.attempts = state.attempts;
+    response.max_attempts = state.max_attempts;
+    response.auto_exhausted = state.auto_exhausted;
+    response.last_error = state.last_error.clone();
+    response.last_attempt_at = state.last_attempt_at.clone();
+}
+
+fn trimmed_value(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+async fn wait_retry_delay<F>(delay: Duration, is_cancelled: &F)
+where
+    F: Fn() -> bool + Send + Sync,
+{
+    let mut remaining = delay;
+    let step = Duration::from_millis(100);
+    while !remaining.is_zero() {
+        if is_cancelled() {
+            return;
+        }
+        let chunk = remaining.min(step);
+        tokio::time::sleep(chunk).await;
+        remaining = remaining.saturating_sub(chunk);
+    }
 }
 
 pub struct PdfService {
@@ -382,18 +475,19 @@ impl PdfService {
         .to_owned();
         let download_error = self.auto_download(paper_id, pdf_url.as_deref()).await;
         let local_pdf = self.local_pdf_for(paper_id).await?;
-        Ok(FavoritePdfResponse {
-            ok: true,
+        let state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+        Ok(favorite_response(
+            paper_id,
             found,
-            cached: true,
-            paper_id: paper_id.to_owned(),
+            true,
             pdf_url,
             oa_url,
             message,
             download_error,
             pdf_checked_at,
             local_pdf,
-        })
+            &state,
+        ))
     }
 
     pub async fn favorite_pdf(
@@ -444,5 +538,450 @@ impl PdfService {
             .await?;
         response.cached = false;
         Ok(response)
+    }
+
+    async fn acquire_favorite_pdf_once(
+        &self,
+        paper_id: &str,
+        endpoints: &OpenAccessEndpoints,
+    ) -> Result<FavoritePdfResponse, PdfServiceError> {
+        let info = match self.storage.paper_pdf_info(paper_id).await {
+            Ok(info) => info,
+            Err(StorageError::InvalidValue(_)) => {
+                return Err(PdfServiceError::Validation(format!(
+                    "未知的论文 id：'{paper_id}'"
+                )));
+            }
+            Err(error) => return Err(PdfServiceError::Storage(error)),
+        };
+        let mut state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+        if let Some(existing) = self.local_pdf_for(paper_id).await? {
+            return Ok(favorite_response(
+                paper_id,
+                true,
+                true,
+                trimmed_value(info.pdf_url.as_deref()),
+                trimmed_value(info.oa_url.as_deref()),
+                "已找到 PDF",
+                None,
+                info.pdf_checked_at.clone(),
+                Some(existing),
+                &state,
+            ));
+        }
+        let sources = self.storage.paper_sources(paper_id).await?;
+        let candidates = deterministic_pdf_urls(&info, &sources);
+        let mut tried_errors: Vec<(String, String)> = Vec::new();
+        for url in candidates {
+            if tried_errors.iter().any(|(tried, _)| tried == &url) {
+                continue;
+            }
+            if !self.allows_url(&url) {
+                tried_errors.push((url, "仅支持 http/https 的开放获取链接".to_owned()));
+                continue;
+            }
+            match self.ensure_download(paper_id, &url, false).await {
+                Ok(ensured) => {
+                    let cache = self
+                        .storage
+                        .set_paper_pdf_cache(paper_id, Some(&url), info.oa_url.as_deref())
+                        .await?;
+                    state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                    return Ok(favorite_response(
+                        paper_id,
+                        true,
+                        ensured.cached,
+                        Some(url),
+                        trimmed_value(info.oa_url.as_deref()),
+                        "已找到 PDF",
+                        None,
+                        Some(cache.pdf_checked_at),
+                        Some(ensured.local_pdf),
+                        &state,
+                    ));
+                }
+                Err(error) => {
+                    tried_errors.push((url, error.to_string()));
+                }
+            }
+        }
+        let lookup = lookup_open_access_with_endpoints(&info.doi, endpoints).await;
+        if !lookup.ok {
+            let lookup_error = lookup
+                .error
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "开放获取服务暂时不可用，请稍后重试".to_owned());
+            let message = match tried_errors.last().map(|(_, error)| error.as_str()) {
+                Some(candidate_error)
+                    if !candidate_error.is_empty() && candidate_error != lookup_error =>
+                {
+                    format!("{candidate_error}；{lookup_error}")
+                }
+                Some(candidate_error) if !candidate_error.is_empty() => candidate_error.to_owned(),
+                _ => lookup_error,
+            };
+            state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+            let pdf_url = trimmed_value(info.pdf_url.as_deref());
+            let oa_url = trimmed_value(info.oa_url.as_deref());
+            let found = pdf_url.is_some() || oa_url.is_some();
+            return Ok(favorite_response(
+                paper_id,
+                found,
+                false,
+                pdf_url,
+                oa_url,
+                message.clone(),
+                Some(message),
+                info.pdf_checked_at,
+                None,
+                &state,
+            ));
+        }
+        let pdf_url = trimmed_value(lookup.pdf_url.as_deref());
+        let oa_url = trimmed_value(lookup.oa_url.as_deref())
+            .or_else(|| trimmed_value(info.oa_url.as_deref()));
+        let cache = self
+            .storage
+            .set_paper_pdf_cache(paper_id, pdf_url.as_deref(), oa_url.as_deref())
+            .await?;
+        if let Some(url) = pdf_url {
+            if let Some((_, error)) = tried_errors.iter().find(|(tried, _)| tried == &url) {
+                state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                return Ok(favorite_response(
+                    paper_id,
+                    true,
+                    false,
+                    Some(url),
+                    oa_url,
+                    "已找到 PDF",
+                    Some(error.clone()),
+                    Some(cache.pdf_checked_at),
+                    None,
+                    &state,
+                ));
+            }
+            if !self.allows_url(&url) {
+                state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                return Ok(favorite_response(
+                    paper_id,
+                    true,
+                    false,
+                    Some(url),
+                    oa_url,
+                    "已找到 PDF",
+                    Some("仅支持 http/https 的开放获取链接".to_owned()),
+                    Some(cache.pdf_checked_at),
+                    None,
+                    &state,
+                ));
+            }
+            match self.ensure_download(paper_id, &url, false).await {
+                Ok(ensured) => {
+                    state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                    return Ok(favorite_response(
+                        paper_id,
+                        true,
+                        false,
+                        Some(url),
+                        oa_url,
+                        "已找到 PDF",
+                        None,
+                        Some(cache.pdf_checked_at),
+                        Some(ensured.local_pdf),
+                        &state,
+                    ));
+                }
+                Err(error) => {
+                    state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                    return Ok(favorite_response(
+                        paper_id,
+                        true,
+                        false,
+                        Some(url),
+                        oa_url,
+                        "已找到 PDF",
+                        Some(error.to_string()),
+                        Some(cache.pdf_checked_at),
+                        None,
+                        &state,
+                    ));
+                }
+            }
+        }
+        state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+        let found = oa_url.is_some();
+        let (message, download_error) = if found {
+            (
+                "已找到开放获取全文",
+                "已找到开放获取全文，但未找到可下载的 PDF",
+            )
+        } else {
+            ("未找到开放获取 PDF", "未找到开放获取 PDF")
+        };
+        Ok(favorite_response(
+            paper_id,
+            found,
+            false,
+            None,
+            oa_url,
+            message,
+            Some(download_error.to_owned()),
+            Some(cache.pdf_checked_at),
+            None,
+            &state,
+        ))
+    }
+
+    /// Re-run the complete PDF acquisition chain once for a favorite paper
+    /// and record the latest error without spending an automatic attempt.
+    pub async fn retry_favorite_pdf_with_endpoints(
+        &self,
+        paper_id: &str,
+        endpoints: &OpenAccessEndpoints,
+    ) -> Result<FavoritePdfResponse, PdfServiceError> {
+        let mut response = self.acquire_favorite_pdf_once(paper_id, endpoints).await?;
+        if response.local_pdf.is_some() {
+            self.storage.clear_favorite_pdf_attempts(paper_id).await?;
+            let state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+            apply_attempt_state(&mut response, &state);
+            return Ok(response);
+        }
+        let error_message = response
+            .download_error
+            .clone()
+            .unwrap_or_else(|| response.message.clone());
+        let state = self
+            .storage
+            .record_favorite_pdf_attempt_failure(paper_id, false, &error_message)
+            .await?;
+        apply_attempt_state(&mut response, &state);
+        Ok(response)
+    }
+
+    pub async fn retry_favorite_pdf(
+        &self,
+        paper_id: &str,
+    ) -> Result<FavoritePdfResponse, PdfServiceError> {
+        self.retry_favorite_pdf_with_endpoints(paper_id, &OpenAccessEndpoints::default())
+            .await
+    }
+
+    /// Automatically fetch a favorite paper's PDF, retrying up to three times
+    /// in total. Once exhausted, the state stays marked so the UI can offer a
+    /// manual per-click retry.
+    pub async fn auto_fetch_favorite_pdf_with_endpoints<F, P>(
+        &self,
+        paper_id: &str,
+        endpoints: &OpenAccessEndpoints,
+        retry_delay: Duration,
+        is_cancelled: F,
+        on_progress: P,
+    ) -> Result<FavoritePdfAutoOutcome, PdfServiceError>
+    where
+        F: Fn() -> bool + Send + Sync,
+        P: Fn(FavoritePdfProgress) + Send + Sync,
+    {
+        if !self
+            .storage
+            .pdf_auto_download_enabled()
+            .await
+            .unwrap_or(true)
+        {
+            return Ok(FavoritePdfAutoOutcome::AutoDisabled);
+        }
+        if is_cancelled() || !self.storage.is_favorite(paper_id).await? {
+            return Ok(FavoritePdfAutoOutcome::Cancelled);
+        }
+        let info = match self.storage.paper_pdf_info(paper_id).await {
+            Ok(info) => info,
+            Err(StorageError::InvalidValue(_)) => {
+                return Err(PdfServiceError::Validation(format!(
+                    "未知的论文 id：'{paper_id}'"
+                )));
+            }
+            Err(error) => return Err(PdfServiceError::Storage(error)),
+        };
+        let mut state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+        if let Some(existing) = self.local_pdf_for(paper_id).await? {
+            self.storage.clear_favorite_pdf_attempts(paper_id).await?;
+            state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+            return Ok(FavoritePdfAutoOutcome::Downloaded(favorite_response(
+                paper_id,
+                true,
+                true,
+                trimmed_value(info.pdf_url.as_deref()),
+                trimmed_value(info.oa_url.as_deref()),
+                "已找到 PDF",
+                None,
+                info.pdf_checked_at.clone(),
+                Some(existing),
+                &state,
+            )));
+        }
+        if state.auto_exhausted {
+            let response = favorite_response(
+                paper_id,
+                false,
+                false,
+                trimmed_value(info.pdf_url.as_deref()),
+                trimmed_value(info.oa_url.as_deref()),
+                "已自动尝试 3 次仍未能获取 PDF，可点击重试",
+                state.last_error.clone(),
+                info.pdf_checked_at.clone(),
+                None,
+                &state,
+            );
+            return Ok(FavoritePdfAutoOutcome::Exhausted(response));
+        }
+        on_progress(FavoritePdfProgress {
+            paper_id: paper_id.to_owned(),
+            phase: "started".to_owned(),
+            attempt: state.attempts,
+            max_attempts: state.max_attempts,
+            message: "正在自动获取 PDF…".to_owned(),
+            response: None,
+            state: state.clone(),
+        });
+        while !state.auto_exhausted {
+            if is_cancelled() || !self.storage.is_favorite(paper_id).await? {
+                on_progress(FavoritePdfProgress {
+                    paper_id: paper_id.to_owned(),
+                    phase: "cancelled".to_owned(),
+                    attempt: state.attempts,
+                    max_attempts: state.max_attempts,
+                    message: "已取消收藏，停止自动获取 PDF".to_owned(),
+                    response: None,
+                    state: state.clone(),
+                });
+                return Ok(FavoritePdfAutoOutcome::Cancelled);
+            }
+            let attempt_number = state.attempts + 1;
+            on_progress(FavoritePdfProgress {
+                paper_id: paper_id.to_owned(),
+                phase: "attempting".to_owned(),
+                attempt: attempt_number,
+                max_attempts: state.max_attempts,
+                message: format!(
+                    "正在自动获取 PDF（第 {attempt_number}/{} 次）",
+                    state.max_attempts
+                ),
+                response: None,
+                state: state.clone(),
+            });
+            let result = self.acquire_favorite_pdf_once(paper_id, endpoints).await;
+            if is_cancelled() || !self.storage.is_favorite(paper_id).await? {
+                on_progress(FavoritePdfProgress {
+                    paper_id: paper_id.to_owned(),
+                    phase: "cancelled".to_owned(),
+                    attempt: state.attempts,
+                    max_attempts: state.max_attempts,
+                    message: "已取消收藏，停止自动获取 PDF".to_owned(),
+                    response: None,
+                    state: state.clone(),
+                });
+                return Ok(FavoritePdfAutoOutcome::Cancelled);
+            }
+            let (mut response, error_message) = match result {
+                Ok(response) if response.local_pdf.is_some() => {
+                    self.storage.clear_favorite_pdf_attempts(paper_id).await?;
+                    let new_state = self.storage.favorite_pdf_attempt_state(paper_id).await?;
+                    let mut response = response;
+                    apply_attempt_state(&mut response, &new_state);
+                    on_progress(FavoritePdfProgress {
+                        paper_id: paper_id.to_owned(),
+                        phase: "ready".to_owned(),
+                        attempt: attempt_number,
+                        max_attempts: new_state.max_attempts,
+                        message: "PDF 已自动下载到本地".to_owned(),
+                        response: Some(response.clone()),
+                        state: new_state,
+                    });
+                    return Ok(FavoritePdfAutoOutcome::Downloaded(response));
+                }
+                Ok(response) => {
+                    let error_message = response
+                        .download_error
+                        .clone()
+                        .unwrap_or_else(|| response.message.clone());
+                    (response, error_message)
+                }
+                Err(error) => {
+                    let error_message = error.to_string();
+                    let fallback = favorite_response(
+                        paper_id,
+                        false,
+                        false,
+                        trimmed_value(info.pdf_url.as_deref()),
+                        trimmed_value(info.oa_url.as_deref()),
+                        error_message.clone(),
+                        Some(error_message.clone()),
+                        info.pdf_checked_at.clone(),
+                        None,
+                        &state,
+                    );
+                    (fallback, error_message)
+                }
+            };
+            state = self
+                .storage
+                .record_favorite_pdf_attempt_failure(paper_id, true, &error_message)
+                .await?;
+            apply_attempt_state(&mut response, &state);
+            if state.auto_exhausted {
+                let message = format!(
+                    "自动获取 PDF 失败（已尝试 {} 次）：{error_message}",
+                    state.attempts
+                );
+                on_progress(FavoritePdfProgress {
+                    paper_id: paper_id.to_owned(),
+                    phase: "failed".to_owned(),
+                    attempt: state.attempts,
+                    max_attempts: state.max_attempts,
+                    message: message.clone(),
+                    response: Some(response.clone()),
+                    state: state.clone(),
+                });
+                let mut response = response;
+                response.message = message;
+                return Ok(FavoritePdfAutoOutcome::Exhausted(response));
+            }
+            on_progress(FavoritePdfProgress {
+                paper_id: paper_id.to_owned(),
+                phase: "retrying".to_owned(),
+                attempt: state.attempts,
+                max_attempts: state.max_attempts,
+                message: format!(
+                    "第 {} 次获取失败，正在重试：{error_message}",
+                    state.attempts
+                ),
+                response: None,
+                state: state.clone(),
+            });
+            if !retry_delay.is_zero() {
+                wait_retry_delay(retry_delay, &is_cancelled).await;
+            }
+        }
+        unreachable!("loop returns when auto attempts are exhausted")
+    }
+
+    pub async fn auto_fetch_favorite_pdf<F, P>(
+        &self,
+        paper_id: &str,
+        retry_delay: Duration,
+        is_cancelled: F,
+        on_progress: P,
+    ) -> Result<FavoritePdfAutoOutcome, PdfServiceError>
+    where
+        F: Fn() -> bool + Send + Sync,
+        P: Fn(FavoritePdfProgress) + Send + Sync,
+    {
+        self.auto_fetch_favorite_pdf_with_endpoints(
+            paper_id,
+            &OpenAccessEndpoints::default(),
+            retry_delay,
+            is_cancelled,
+            on_progress,
+        )
+        .await
     }
 }

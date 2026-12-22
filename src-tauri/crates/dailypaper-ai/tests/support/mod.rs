@@ -40,7 +40,17 @@ impl MockResponse {
 pub struct RecordedRequest {
     pub method: String,
     pub target: String,
+    pub headers: Vec<(String, String)>,
     pub body: String,
+}
+
+impl RecordedRequest {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 pub struct MockServer {
@@ -121,6 +131,14 @@ async fn read_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
     let mut first = headers.lines().next()?.split_whitespace();
     let method = first.next()?.to_owned();
     let target = first.next()?.to_owned();
+    let recorded_headers = headers
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            Some((name.trim().to_owned(), value.trim().to_owned()))
+        })
+        .collect();
     let content_length = headers
         .lines()
         .find_map(|line| {
@@ -143,6 +161,7 @@ async fn read_request(stream: &mut TcpStream) -> Option<RecordedRequest> {
     Some(RecordedRequest {
         method,
         target,
+        headers: recorded_headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     })
 }
