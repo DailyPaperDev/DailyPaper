@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use dailypaper_net::SharedClient;
 use reqwest::{Client, header::CONTENT_TYPE, redirect::Policy};
 use tokio::{
     fs::{self, OpenOptions},
@@ -94,22 +95,23 @@ pub async fn download_pdf_with_policy(
 }
 
 fn build_client(enforce_url_policy: bool) -> Result<Client, PdfError> {
-    let policy = Policy::custom(move |attempt| {
-        if !redirect_allowed(
-            attempt.previous().len(),
-            attempt.url().as_str(),
-            enforce_url_policy,
-        ) {
-            return attempt.error("redirect rejected");
-        }
-        attempt.follow()
-    });
-    Client::builder()
-        .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECONDS))
-        .redirect(policy)
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|_| PdfError::new("下载失败，请稍后重试", PdfErrorCategory::Unknown))
+    Ok(SharedClient::new(move |builder| {
+        let policy = Policy::custom(move |attempt| {
+            if !redirect_allowed(
+                attempt.previous().len(),
+                attempt.url().as_str(),
+                enforce_url_policy,
+            ) {
+                return attempt.error("redirect rejected");
+            }
+            attempt.follow()
+        });
+        builder
+            .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECONDS))
+            .redirect(policy)
+            .user_agent(USER_AGENT)
+    })
+    .client())
 }
 
 pub fn redirect_allowed(previous_len: usize, next_url: &str, enforce_url_policy: bool) -> bool {

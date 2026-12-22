@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 
@@ -5,6 +7,8 @@ use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{Storage, StorageError};
 
 const AUTO_DOWNLOAD_SETTING: &str = "pdf_auto_download";
+
+pub const FAVORITE_PDF_MAX_AUTO_ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +44,47 @@ pub struct PaperPdfInfo {
     pub pdf_url: Option<String>,
     pub oa_url: Option<String>,
     pub pdf_checked_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoritePdfAttemptState {
+    pub paper_id: String,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub auto_exhausted: bool,
+    pub last_error: Option<String>,
+    pub last_attempt_at: Option<String>,
+}
+
+impl FavoritePdfAttemptState {
+    pub fn empty(paper_id: &str) -> Self {
+        Self {
+            paper_id: paper_id.to_owned(),
+            attempts: 0,
+            max_attempts: FAVORITE_PDF_MAX_AUTO_ATTEMPTS,
+            auto_exhausted: false,
+            last_error: None,
+            last_attempt_at: None,
+        }
+    }
+
+    fn from_row(
+        paper_id: &str,
+        attempts: i64,
+        last_error: Option<String>,
+        last_attempt_at: Option<String>,
+    ) -> Self {
+        let attempts = u32::try_from(attempts.max(0)).unwrap_or(u32::MAX);
+        Self {
+            paper_id: paper_id.to_owned(),
+            attempts,
+            max_attempts: FAVORITE_PDF_MAX_AUTO_ATTEMPTS,
+            auto_exhausted: attempts >= FAVORITE_PDF_MAX_AUTO_ATTEMPTS,
+            last_error,
+            last_attempt_at,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -227,5 +272,107 @@ impl Storage {
             oa_url: oa_url.map(str::to_owned),
             pdf_checked_at: now,
         })
+    }
+
+    pub async fn favorite_pdf_attempt_state(
+        &self,
+        paper_id: &str,
+    ) -> Result<FavoritePdfAttemptState, StorageError> {
+        let pool = self.pool();
+        let row = sqlx::query(
+            "SELECT attempts, last_error, last_attempt_at \
+             FROM favorite_pdf_attempts WHERE paper_id = ?",
+        )
+        .bind(paper_id)
+        .fetch_optional(&pool)
+        .await?;
+        match row {
+            Some(row) => Ok(FavoritePdfAttemptState::from_row(
+                paper_id,
+                row.try_get("attempts")?,
+                row.try_get("last_error")?,
+                row.try_get("last_attempt_at")?,
+            )),
+            None => Ok(FavoritePdfAttemptState::empty(paper_id)),
+        }
+    }
+
+    pub async fn favorite_pdf_attempt_states(
+        &self,
+    ) -> Result<BTreeMap<String, FavoritePdfAttemptState>, StorageError> {
+        let pool = self.pool();
+        let rows = sqlx::query(
+            "SELECT paper_id, attempts, last_error, last_attempt_at \
+             FROM favorite_pdf_attempts ORDER BY paper_id ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let mut states = BTreeMap::new();
+        for row in rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            let state = FavoritePdfAttemptState::from_row(
+                &paper_id,
+                row.try_get("attempts")?,
+                row.try_get("last_error")?,
+                row.try_get("last_attempt_at")?,
+            );
+            states.insert(paper_id, state);
+        }
+        Ok(states)
+    }
+
+    pub async fn record_favorite_pdf_attempt_failure(
+        &self,
+        paper_id: &str,
+        count_as_auto_attempt: bool,
+        error: &str,
+    ) -> Result<FavoritePdfAttemptState, StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        ensure_paper(&mut transaction, paper_id).await?;
+        let existing: Option<i64> =
+            sqlx::query_scalar("SELECT attempts FROM favorite_pdf_attempts WHERE paper_id = ?")
+                .bind(paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        let current = u32::try_from(existing.unwrap_or(0).max(0)).unwrap_or(0);
+        let attempts = if count_as_auto_attempt {
+            current
+                .saturating_add(1)
+                .min(FAVORITE_PDF_MAX_AUTO_ATTEMPTS)
+        } else {
+            current
+        };
+        let error: String = error.chars().take(500).collect();
+        let now = sqlite_utc_now(&mut transaction).await?;
+        sqlx::query(
+            "INSERT INTO favorite_pdf_attempts (paper_id, attempts, last_error, last_attempt_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(paper_id) DO UPDATE SET \
+             attempts = excluded.attempts, last_error = excluded.last_error, \
+             last_attempt_at = excluded.last_attempt_at",
+        )
+        .bind(paper_id)
+        .bind(i64::from(attempts))
+        .bind(&error)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(FavoritePdfAttemptState::from_row(
+            paper_id,
+            i64::from(attempts),
+            Some(error),
+            Some(now),
+        ))
+    }
+
+    pub async fn clear_favorite_pdf_attempts(&self, paper_id: &str) -> Result<(), StorageError> {
+        let pool = self.pool();
+        sqlx::query("DELETE FROM favorite_pdf_attempts WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&pool)
+            .await?;
+        Ok(())
     }
 }

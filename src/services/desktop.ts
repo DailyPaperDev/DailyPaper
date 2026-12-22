@@ -34,6 +34,7 @@ import type {
   PreferencesResponse,
   ProfileSaveResponse,
   RecommendationPageResponse,
+  ResumeFavoritePdfResponse,
   SetupStatusResponse,
   ProviderTestResult,
   TranslationResponse,
@@ -325,8 +326,14 @@ export function downloadDesktopPaperPdf(
   return invoke<PdfDownloadResponse>("download_paper_pdf", { paperId, url });
 }
 
+export const FAVORITE_PDF_EVENT = "favorite-pdf-progress";
+
 export function findDesktopFavoritePdf(paperId: string): Promise<FavoritePdfResponse> {
   return invoke<FavoritePdfResponse>("find_favorite_pdf", { paperId });
+}
+
+export function resumeDesktopFavoritePdfDownloads(): Promise<ResumeFavoritePdfResponse> {
+  return invoke<ResumeFavoritePdfResponse>("resume_favorite_pdf_downloads");
 }
 
 export function setDesktopFavorite(

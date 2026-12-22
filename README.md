@@ -18,6 +18,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 │   ├── src/                      应用装配与后台异步初始化
 │   └── crates/
 │       ├── dailypaper-core/      共享错误与核心类型
+│       ├── dailypaper-net/       跨平台代理自动检测与动态重建 reqwest 客户端
 │       ├── dailypaper-runtime/   运行时目录、日志、外链校验与系统浏览器启动
 │       ├── dailypaper-storage/   SQLx/SQLite schema、全部本地数据与私有文件
 │       ├── dailypaper-paths/     数据目录解析、位置指针与 paths.json
@@ -35,7 +36,8 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，各 crate 通过 `workspace = true` 引用；Rust crate 集成测试位于各 crate 的 `tests/` 目录。
 - 前端只通过 `@tauri-apps/api` typed IPC 调用 Rust 命令（封装在 `src/services/desktop.ts` 及各功能 service 中）；路由固定使用 hash history，不包含浏览器 Web 兼容分支。样式分片位于 `src/styles/`，由 `src/styles.css` 按顺序导入。
-- 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
+- 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、收藏 PDF 自动尝试状态、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
+- 所有网络客户端（采集、PDF 查找/下载/全文、AI）共用 `dailypaper-net`：自动检测环境变量与 Windows/macOS/Linux 系统代理，后台定时刷新并在代理变化时重建 `reqwest` 客户端；本地回环地址始终绕过代理，支持 SOCKS。
 
 ## 主要功能
 
@@ -44,10 +46,12 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 - 评分档案：归档/重置先保存可恢复快照，重新启用档案时自动归档当前不同评分，支持列表与删除。
 - 统一论文卡片、关键词点击聚合、资源图标分组/提示、评分折叠与重选、按需中文摘要翻译、基于全文的方法/贡献 AI 解读。
 - 收藏夹、笔记、收藏页分页、桌面端 Rust SQLite 收藏状态与本地 PDF 持久化、Markdown 导出。
+- 收藏论文自动获取 PDF：收藏后后台按 bioRxiv `.full.pdf` / Nature 文章 PDF 固定 URL → 已有缓存链接 → OpenAlex/Unpaywall 强刷新顺序尝试下载并校验 PDF 头；自动最多尝试 3 次并持久化尝试状态，3 次失败后在收藏工具行显示可反复点击的重试按钮；取消收藏停止任务，启动时恢复未完成收藏任务，手动重试忽略旧缓存。
 - PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态；支持将 PDF 分离到极简自绘标题栏独立窗口（标题栏显示省略号截断的 PDF 文件名 + 页数，集成精简 PDF 控件，无标签/检查更新/下载与全屏按钮）、按当前页码/缩放/阅读位置/备注面板还原回主窗口；支持键盘快捷键（PageUp/PageDown 或左右方向键翻页、上下方向键滚动、+/- 缩放、0 适应宽度），以及仅通过 F11 切换的全屏沉浸阅读（隐藏标题栏/侧栏、工具栏自动隐藏并可在顶部/聚焦唤起、Escape 退出全屏）。
 - 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移。
-- 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、检查更新、采集进度、窗口控制）、可折叠侧栏、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
-- 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；标题栏刷新按钮与设置页“检查更新”也可手动触发。
+- AI provider 支持 OpenAI-compatible / Anthropic / Gemini；OpenCode Go（`opencode.ai`）自动通过 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，AI 请求随系统代理开关实时恢复连接。
+- 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、采集进度、窗口控制）、可折叠侧栏、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
+- 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；设置页“检查更新”也可手动触发。
 
 ## 快速开始
 
@@ -97,7 +101,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 
 仓库 Secrets 需配置 `TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或文件路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥以内容形式写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`。
 
-标题栏刷新按钮、设置页“检查更新”和启动后的自动检查均使用该更新源；Linux 自动更新使用 AppImage 版本（`.deb` 用户请手动下载新版安装包），仓库为私有仓库时匿名访问 Release 资产会失败，自动更新需要将仓库公开或改为可匿名访问的镜像/代理更新源。
+设置页“检查更新”和启动后的自动检查均使用该更新源；Linux 自动更新使用 AppImage 版本（`.deb` 用户请手动下载新版安装包），仓库为私有仓库时匿名访问 Release 资产会失败，自动更新需要将仓库公开或改为可匿名访问的镜像/代理更新源。
 
 首次启动会在数据目录中创建 SQLite schema 与引导状态，并显示引导流程（选择数据目录、期刊范围、可选 AI provider/API Key、开始采集）。不预置论文语料；没有 API Key 也可使用采集、推荐、评分、收藏与 PDF 功能，仅 AI 翻译/解读/偏好扩展需要配置 provider。
 
@@ -110,7 +114,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 
 | 路径 | 用途 |
 | --- | --- |
-| `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
+| `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、收藏 PDF 自动尝试状态、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
 | `pdfs/` | 下载的开放获取 PDF 文件 |
 | `fulltext-cache/` | `pdf4rag` 全文 Markdown/图片与校验元数据 |
 | `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改） |

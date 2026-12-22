@@ -13,8 +13,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use dailypaper_net::SharedClient;
 use dailypaper_storage::{LocalPdfRecord, StorageError};
-use reqwest::{Client, header::ACCEPT};
+use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -132,7 +133,7 @@ pub struct FullTextService {
     pdf_service: Arc<PdfService>,
     open_access: OpenAccessEndpoints,
     europepmc: EuropePmcEndpoints,
-    client: Client,
+    client: SharedClient,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
 
@@ -159,11 +160,11 @@ impl FullTextService {
         open_access: OpenAccessEndpoints,
         europepmc: EuropePmcEndpoints,
     ) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
-            .user_agent(USER_AGENT)
-            .build()
-            .unwrap_or_else(|_| Client::new());
+        let client = SharedClient::new(|builder| {
+            builder
+                .timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
+                .user_agent(USER_AGENT)
+        });
         Self {
             pdf_service,
             open_access,
@@ -239,8 +240,8 @@ impl FullTextService {
             self.europepmc.search.trim_end_matches('?'),
             search_query
         );
-        let search_response = self
-            .client
+        let client = self.client.client();
+        let search_response = client
             .get(search_url)
             .header(ACCEPT, "application/json")
             .send()
@@ -269,8 +270,7 @@ impl FullTextService {
             return None;
         }
         let xml_url = self.europepmc.full_text_xml.replace("{pmcid}", &pmcid);
-        let xml_response = self
-            .client
+        let xml_response = client
             .get(xml_url)
             .header(ACCEPT, "application/xml, text/xml, */*")
             .send()

@@ -1,10 +1,14 @@
 mod support;
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use dailypaper_pdf::{
-    OpenAccessEndpoints, PdfErrorCategory, PdfService, PdfServiceError, safe_file_name,
+    FavoritePdfAutoOutcome, OpenAccessEndpoints, PdfErrorCategory, PdfService, PdfServiceError,
+    safe_file_name,
 };
 use dailypaper_storage::{
     CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus, Storage,
@@ -374,4 +378,198 @@ async fn ready_local_pdf_state_persists_in_database_across_reopen() {
         service.local_pdfs_state().await.unwrap().is_empty(),
         "missing PDF files must not be exposed as downloadable local PDFs"
     );
+}
+
+#[tokio::test]
+async fn auto_fetch_retries_three_times_then_manual_retry_recovers() {
+    let (_temp, storage, pdf_dir) = setup().await;
+    storage.set_favorite("paper-1", true).await.unwrap();
+    let failing_pdf = MockServer::start(vec![
+        MockResponse::text(500, "text/plain", "error"),
+        MockResponse::text(500, "text/plain", "error"),
+        MockResponse::text(500, "text/plain", "error"),
+    ])
+    .await;
+    let good_pdf = MockServer::start(vec![MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let failing_url = format!("{}/paper.pdf", failing_pdf.base_url);
+    let good_url = format!("{}/paper.pdf", good_pdf.base_url);
+    let openalex = MockServer::start(vec![
+        MockResponse::json(
+            200,
+            json!({
+                "open_access": {"is_oa": true},
+                "best_oa_location": {"pdf_url": failing_url}
+            })
+            .to_string(),
+        ),
+        MockResponse::json(
+            200,
+            json!({
+                "open_access": {"is_oa": true},
+                "best_oa_location": {"pdf_url": failing_url}
+            })
+            .to_string(),
+        ),
+        MockResponse::json(
+            200,
+            json!({
+                "open_access": {"is_oa": true},
+                "best_oa_location": {"pdf_url": failing_url}
+            })
+            .to_string(),
+        ),
+        MockResponse::json(
+            200,
+            json!({
+                "open_access": {"is_oa": true},
+                "best_oa_location": {"pdf_url": good_url}
+            })
+            .to_string(),
+        ),
+    ])
+    .await;
+    let unpaywall = MockServer::start(Vec::new()).await;
+    let endpoints = OpenAccessEndpoints {
+        openalex: format!("{}/works/https://doi.org/", openalex.base_url),
+        unpaywall: format!("{}/v2/", unpaywall.base_url),
+        mailto: "research@example.org".to_owned(),
+    };
+    let service = PdfService::new_with_policy(storage.clone(), &pdf_dir, false);
+    let phases = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded = Arc::clone(&phases);
+    let outcome = service
+        .auto_fetch_favorite_pdf_with_endpoints(
+            "paper-1",
+            &endpoints,
+            Duration::ZERO,
+            || false,
+            move |progress| {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(format!("{}:{}", progress.phase, progress.attempt));
+            },
+        )
+        .await
+        .unwrap();
+    let FavoritePdfAutoOutcome::Exhausted(response) = outcome else {
+        panic!("expected exhausted outcome");
+    };
+    assert!(response.download_error.is_some());
+    assert_eq!(response.attempts, 3);
+    assert_eq!(response.max_attempts, 3);
+    assert!(response.auto_exhausted);
+    assert_eq!(response.local_pdf, None);
+    let state = storage.favorite_pdf_attempt_state("paper-1").await.unwrap();
+    assert_eq!(state.attempts, 3);
+    assert!(state.auto_exhausted);
+    assert!(state.last_error.is_some());
+    let progress = phases.lock().unwrap().clone();
+    assert!(progress.contains(&"started:0".to_owned()));
+    assert!(progress.contains(&"attempting:1".to_owned()));
+    assert!(progress.contains(&"retrying:1".to_owned()));
+    assert!(progress.contains(&"attempting:2".to_owned()));
+    assert!(progress.contains(&"retrying:2".to_owned()));
+    assert!(progress.contains(&"attempting:3".to_owned()));
+    assert!(progress.contains(&"failed:3".to_owned()));
+
+    let retried = service
+        .retry_favorite_pdf_with_endpoints("paper-1", &endpoints)
+        .await
+        .unwrap();
+    assert!(retried.local_pdf.is_some());
+    assert_eq!(retried.local_pdf.unwrap().status, "ready");
+    assert_eq!(retried.pdf_url.as_deref(), Some(good_url.as_str()));
+    assert_eq!(retried.attempts, 0);
+    assert!(!retried.auto_exhausted);
+    assert_eq!(retried.last_error, None);
+    let state = storage.favorite_pdf_attempt_state("paper-1").await.unwrap();
+    assert_eq!(state.attempts, 0);
+    assert!(!state.auto_exhausted);
+    assert!(service.local_pdf_for("paper-1").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn retry_refreshes_stale_cache_and_manual_failures_stay_retryable() {
+    let (_temp, storage, pdf_dir) = setup().await;
+    storage
+        .set_paper_pdf_cache("paper-1", None, None)
+        .await
+        .unwrap();
+    let good_pdf = MockServer::start(vec![MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let good_url = format!("{}/paper.pdf", good_pdf.base_url);
+    let openalex = MockServer::start(vec![
+        MockResponse::text(500, "text/plain", "down"),
+        MockResponse::json(
+            200,
+            json!({
+                "open_access": {"is_oa": true},
+                "best_oa_location": {"pdf_url": good_url}
+            })
+            .to_string(),
+        ),
+    ])
+    .await;
+    let unpaywall = MockServer::start(vec![MockResponse::text(500, "text/plain", "down")]).await;
+    let endpoints = OpenAccessEndpoints {
+        openalex: format!("{}/works/https://doi.org/", openalex.base_url),
+        unpaywall: format!("{}/v2/", unpaywall.base_url),
+        mailto: "research@example.org".to_owned(),
+    };
+    let service = PdfService::new_with_policy(storage.clone(), &pdf_dir, false);
+    let failed = service
+        .retry_favorite_pdf_with_endpoints("paper-1", &endpoints)
+        .await
+        .unwrap();
+    assert!(failed.local_pdf.is_none());
+    assert!(failed.download_error.is_some());
+    assert_eq!(failed.attempts, 0);
+    assert!(!failed.auto_exhausted);
+    assert!(failed.last_error.is_some());
+
+    let recovered = service
+        .retry_favorite_pdf_with_endpoints("paper-1", &endpoints)
+        .await
+        .unwrap();
+    assert!(recovered.local_pdf.is_some());
+    assert_eq!(recovered.pdf_url.as_deref(), Some(good_url.as_str()));
+    assert_eq!(recovered.last_error, None);
+}
+
+#[tokio::test]
+async fn auto_fetch_respects_auto_download_setting_and_favorite_cancellation() {
+    let (_temp, storage, pdf_dir) = setup().await;
+    storage.set_pdf_auto_download(false).await.unwrap();
+    storage.set_favorite("paper-1", true).await.unwrap();
+    let endpoints = OpenAccessEndpoints {
+        openalex: "http://127.0.0.1:1/works/".to_owned(),
+        unpaywall: "http://127.0.0.1:1/v2/".to_owned(),
+        mailto: "research@example.org".to_owned(),
+    };
+    let service = PdfService::new_with_policy(storage.clone(), &pdf_dir, false);
+    let outcome = service
+        .auto_fetch_favorite_pdf_with_endpoints(
+            "paper-1",
+            &endpoints,
+            Duration::ZERO,
+            || false,
+            |_| panic!("disabled auto download should not emit progress"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, FavoritePdfAutoOutcome::AutoDisabled);
+
+    storage.set_pdf_auto_download(true).await.unwrap();
+    storage.set_favorite("paper-1", false).await.unwrap();
+    let outcome = service
+        .auto_fetch_favorite_pdf_with_endpoints(
+            "paper-1",
+            &endpoints,
+            Duration::ZERO,
+            || false,
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, FavoritePdfAutoOutcome::Cancelled);
 }

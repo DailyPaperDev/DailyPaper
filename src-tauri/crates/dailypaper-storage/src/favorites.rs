@@ -76,6 +76,16 @@ impl Storage {
         Ok(favorites)
     }
 
+    pub async fn is_favorite(&self, paper_id: &str) -> Result<bool, StorageError> {
+        let pool = self.pool();
+        let exists: i64 =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM favorites WHERE paper_id = ?)")
+                .bind(paper_id)
+                .fetch_one(&pool)
+                .await?;
+        Ok(exists != 0)
+    }
+
     pub async fn favorites_markdown(&self) -> Result<String, StorageError> {
         let papers = self.list_papers().await?;
         let ratings = self.load_ratings().await?;
@@ -126,10 +136,18 @@ impl Storage {
                 .bind(&now)
                 .execute(&mut *transaction)
                 .await?;
+                sqlx::query("DELETE FROM favorite_pdf_attempts WHERE paper_id = ?")
+                    .bind(paper_id)
+                    .execute(&mut *transaction)
+                    .await?;
             }
             load_favorite(&mut transaction, paper_id).await?
         } else {
             sqlx::query("DELETE FROM favorites WHERE paper_id = ?")
+                .bind(paper_id)
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query("DELETE FROM favorite_pdf_attempts WHERE paper_id = ?")
                 .bind(paper_id)
                 .execute(&mut *transaction)
                 .await?;

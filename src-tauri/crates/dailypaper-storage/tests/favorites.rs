@@ -74,3 +74,70 @@ async fn toggles_favorites_and_updates_notes() {
         "未知的论文 id：\"missing\""
     );
 }
+
+#[tokio::test]
+async fn tracks_favorite_pdf_attempts_and_resets_on_new_favorite() {
+    let (_temp, storage) = seeded_storage().await;
+    storage.set_favorite("paper-1", true).await.unwrap();
+    assert!(storage.is_favorite("paper-1").await.unwrap());
+    let initial = storage.favorite_pdf_attempt_state("paper-1").await.unwrap();
+    assert_eq!(initial.attempts, 0);
+    assert_eq!(initial.max_attempts, 3);
+    assert!(!initial.auto_exhausted);
+
+    let first = storage
+        .record_favorite_pdf_attempt_failure("paper-1", true, "timeout")
+        .await
+        .unwrap();
+    assert_eq!(first.attempts, 1);
+    assert_eq!(first.last_error.as_deref(), Some("timeout"));
+    let exhausted = storage
+        .record_favorite_pdf_attempt_failure("paper-1", true, "bad gateway")
+        .await
+        .unwrap();
+    assert_eq!(exhausted.attempts, 2);
+    let exhausted = storage
+        .record_favorite_pdf_attempt_failure("paper-1", true, "not found")
+        .await
+        .unwrap();
+    assert_eq!(exhausted.attempts, 3);
+    assert!(exhausted.auto_exhausted);
+    let manual = storage
+        .record_favorite_pdf_attempt_failure("paper-1", false, "manual failed")
+        .await
+        .unwrap();
+    assert_eq!(manual.attempts, 3);
+    assert!(manual.auto_exhausted);
+    assert_eq!(manual.last_error.as_deref(), Some("manual failed"));
+    assert!(
+        storage
+            .favorite_pdf_attempt_states()
+            .await
+            .unwrap()
+            .contains_key("paper-1")
+    );
+
+    storage.set_favorite("paper-1", false).await.unwrap();
+    assert!(!storage.is_favorite("paper-1").await.unwrap());
+    let reset = storage.favorite_pdf_attempt_state("paper-1").await.unwrap();
+    assert_eq!(reset.attempts, 0);
+
+    storage
+        .record_favorite_pdf_attempt_failure("paper-1", true, "before refavorite")
+        .await
+        .unwrap();
+    storage.set_favorite("paper-1", true).await.unwrap();
+    let refavorited = storage.favorite_pdf_attempt_state("paper-1").await.unwrap();
+    assert_eq!(refavorited.attempts, 0);
+    storage
+        .clear_favorite_pdf_attempts("paper-1")
+        .await
+        .unwrap();
+    assert!(
+        !storage
+            .favorite_pdf_attempt_states()
+            .await
+            .unwrap()
+            .contains_key("paper-1")
+    );
+}

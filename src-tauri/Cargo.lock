@@ -1463,7 +1463,9 @@ checksum = "db756b5eb7d81d31f31f660f4132f8cf5698de52fca144c143d0ae0cbb5f2e06"
 name = "dailypaper-ai"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-net",
  "rig",
+ "rig-reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -1493,6 +1495,7 @@ dependencies = [
 name = "dailypaper-collector"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-net",
  "dailypaper-storage",
  "reqwest 0.13.5",
  "roxmltree",
@@ -1514,6 +1517,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dailypaper-net"
+version = "0.4.0"
+dependencies = [
+ "reqwest 0.13.5",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "dailypaper-paths"
 version = "0.4.0"
 dependencies = [
@@ -1527,6 +1540,7 @@ dependencies = [
 name = "dailypaper-pdf"
 version = "0.4.0"
 dependencies = [
+ "dailypaper-net",
  "dailypaper-storage",
  "pdf4rag",
  "reqwest 0.13.5",
@@ -1593,6 +1607,7 @@ version = "0.4.0"
 dependencies = [
  "dailypaper-api",
  "dailypaper-collector",
+ "dailypaper-net",
  "dailypaper-paths",
  "dailypaper-pdf",
  "dailypaper-runtime",

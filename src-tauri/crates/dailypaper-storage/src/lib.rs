@@ -76,7 +76,10 @@ pub fn favorites_markdown_for_test(
 ) -> String {
     favorites::build_favorites_markdown(papers, ratings, favorites, local_now)
 }
-pub use pdf_records::{LocalPdfRecord, LocalPdfUpdate, PaperPdfCache, PaperPdfInfo};
+pub use pdf_records::{
+    FAVORITE_PDF_MAX_AUTO_ATTEMPTS, FavoritePdfAttemptState, LocalPdfRecord, LocalPdfUpdate,
+    PaperPdfCache, PaperPdfInfo,
+};
 pub use recommendation_profile::RecommendationProfile;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");

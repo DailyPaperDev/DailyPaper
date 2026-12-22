@@ -3,13 +3,16 @@ use std::sync::Arc;
 
 use dailypaper_pdf::PdfService;
 use dailypaper_storage::{
-    FavoriteNoteResult, FavoriteRecord, FavoriteToggleResult, FavoritesPage, LocalPdfRecord,
-    Storage,
+    FavoriteNoteResult, FavoritePdfAttemptState, FavoriteRecord, FavoriteToggleResult,
+    FavoritesPage, LocalPdfRecord, Storage,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::validation::clean_paper_id;
+use crate::{
+    favorite_pdf::{FavoritePdfJobs, start_favorite_pdf_job_if_needed},
+    validation::clean_paper_id,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +20,8 @@ pub struct FavoriteToggleResponse {
     pub ok: bool,
     #[serde(flatten)]
     pub result: FavoriteToggleResult,
+    #[serde(default)]
+    pub pdf_auto_started: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -29,7 +34,10 @@ pub struct FavoriteNoteResponse {
 
 #[tauri::command]
 pub async fn set_favorite(
+    app: AppHandle,
     storage: State<'_, Storage>,
+    service: State<'_, Arc<PdfService>>,
+    jobs: State<'_, Arc<FavoritePdfJobs>>,
     paper_id: String,
     favorite: bool,
 ) -> Result<FavoriteToggleResponse, String> {
@@ -38,7 +46,21 @@ pub async fn set_favorite(
         .set_favorite(&paper_id, favorite)
         .await
         .map_err(|error| error.to_string())?;
-    Ok(FavoriteToggleResponse { ok: true, result })
+    let mut pdf_auto_started = false;
+    if favorite {
+        match start_favorite_pdf_job_if_needed(app, service.inner(), jobs.inner(), &paper_id).await
+        {
+            Ok(started) => pdf_auto_started = started,
+            Err(error) => eprintln!("failed to start favorite PDF auto job: {error}"),
+        }
+    } else {
+        jobs.cancel(&paper_id);
+    }
+    Ok(FavoriteToggleResponse {
+        ok: true,
+        result,
+        pdf_auto_started,
+    })
 }
 
 #[tauri::command]
@@ -62,6 +84,7 @@ pub struct FavoritesPageResponse {
     #[serde(flatten)]
     pub page: FavoritesPage,
     pub local_pdfs: BTreeMap<String, LocalPdfRecord>,
+    pub pdf_states: BTreeMap<String, FavoritePdfAttemptState>,
 }
 
 #[tauri::command]
@@ -92,10 +115,19 @@ pub async fn get_favorites_page(
         .into_iter()
         .filter(|(paper_id, _)| item_ids.contains(paper_id))
         .collect();
+    let pdf_states = service
+        .storage()
+        .favorite_pdf_attempt_states()
+        .await
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|(paper_id, _)| item_ids.contains(paper_id))
+        .collect();
     Ok(FavoritesPageResponse {
         ok: true,
         page: data,
         local_pdfs,
+        pdf_states,
     })
 }
 

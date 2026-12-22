@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use dailypaper_net::SharedClient;
 use reqwest::{Method, redirect::Policy};
 use serde_json::Value;
 use tokio::{
@@ -55,7 +56,7 @@ impl HttpOptions {
 }
 
 struct Inner {
-    client: reqwest::Client,
+    client: SharedClient,
     retries: u32,
     backoff: Duration,
     rate_limit: Duration,
@@ -69,12 +70,14 @@ pub struct HttpFetcher {
 
 impl HttpFetcher {
     pub fn new(options: HttpOptions) -> Result<Self, CollectorHttpError> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(options.timeout_seconds.max(1)))
-            .user_agent(options.user_agent)
-            .redirect(Policy::limited(3))
-            .build()
-            .map_err(|_| CollectorHttpError::Client)?;
+        let timeout = Duration::from_secs(options.timeout_seconds.max(1));
+        let user_agent = options.user_agent;
+        let client = SharedClient::new(move |builder| {
+            builder
+                .timeout(timeout)
+                .user_agent(user_agent.clone())
+                .redirect(Policy::limited(3))
+        });
         Ok(Self {
             inner: Arc::new(Inner {
                 client,
@@ -123,7 +126,8 @@ impl HttpFetcher {
         let mut attempt = 0u32;
         loop {
             self.wait_rate_limit().await;
-            let mut builder = self.inner.client.request(method.clone(), url);
+            let client = self.inner.client.client();
+            let mut builder = client.request(method.clone(), url);
             if let Some(form) = form {
                 builder = builder.form(form);
             }

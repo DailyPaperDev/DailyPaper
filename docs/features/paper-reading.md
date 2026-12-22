@@ -17,8 +17,11 @@
 
 ## 收藏夹与笔记
 
-- 收藏切换经 `set_favorite` 写入 SQLite，返回更新后的收藏记录；收藏夹页使用 `get_favorites_page` 服务端分页（按收藏创建时间倒序、1 档隐藏过滤与 `showHidden`、评分/标签/本地 PDF 合并），并同步收藏总数；笔记通过 `save_favorite_note` 保存，支持 Markdown 导出（`export_favorites_markdown`）。
+- 收藏切换经 `set_favorite` 写入 SQLite，返回更新后的收藏记录与 `pdfAutoStarted`；收藏夹页使用 `get_favorites_page` 服务端分页（按收藏创建时间倒序、1 档隐藏过滤与 `showHidden`、评分/标签/本地 PDF 合并与 `pdfStates` 尝试状态），并同步收藏总数；笔记通过 `save_favorite_note` 保存，支持 Markdown 导出（`export_favorites_markdown`）。
 - 收藏切换后若收藏页已加载则重新拉取当前页，修复旧缓存导致的星标不同步；本地 PDF 状态以 storage 记录 + 文件存在校验为准，`list_local_pdfs` 返回可直接打开的本地 PDF 供页面合并。
+- **收藏 PDF 自动获取**：收藏论文且自动下载开启时，后端立即启动后台任务（`FavoritePdfJobs` 去重/可取消），在自动下载关闭、已有本地 PDF 或自动尝试已耗尽时不启动；应用启动/完成引导后调用 `resume_favorite_pdf_downloads` 恢复未完成收藏任务（完成态页面事件全局监听，无需停留在收藏页）。获取链按顺序尝试：bioRxiv `.full.pdf` 固定 URL（优先 `paper_sources.source_url` 带版本路径，补充版本号与最新版本回退，支持 `10.1101`/`10.64898`）→ Nature `10.1038/*` 的 `https://www.nature.com/articles/{suffix}.pdf` → 已有缓存的 `pdf_url` → OpenAlex/Unpaywall 强制刷新查找结果；每个候选下载均校验响应类型与 `%PDF-` 头并原子落盘，成功后缓存 `pdf_url` 并清理尝试状态，取消收藏停止后续尝试。
+- 自动最多尝试 3 次（间隔约 2 秒），每次失败写入 `favorite_pdf_attempts`；进度通过 `favorite-pdf-progress` 事件推送 `started/attempting/retrying/ready/failed/cancelled`、轮次、消息、响应与状态。3 次失败后 `autoExhausted=true`，收藏工具行显示可反复点击的刷新重试按钮，每次点击调用 `find_favorite_pdf` 执行完整手动重试（强制刷新旧缓存、失败只更新最后错误而不消耗/绕过自动次数，可无限次重试直到成功）；成功事件与手动重试都会更新论文 PDF 链接与本地 PDF 状态。
+- 自动获取中收藏工具行显示旋转态与进度 tooltip（如“正在自动获取 PDF（第 1/3 次）”），成功/最终失败分别 toast 提示；取消收藏立即取消后台任务并清理前端加载/尝试状态。
 
 ## 按需翻译与 AI 解读
 
@@ -42,7 +45,7 @@
   - 键盘快捷键（焦点在备注输入框/输入控件时不拦截）：`PageUp` / `←` 上一页，`PageDown` / `→` 下一页，`↑` / `↓` 平滑上下滚动（约 120px），`+` / `=` 放大，`-` / `_` 缩小，`0` 适应宽度，`F11` 切换全屏，`Escape` 退出全屏（主覆盖层普通模式下再按返回并关闭覆盖层）；工具按钮 tooltip 标注对应快捷键。
 - 独立 PDF 窗口（`pages/PdfWindowPage.vue`）：
   - 工具栏的 `#pdf-window-toggle` 按钮复用为“分离到独立窗口 / 还原到主窗口”切换，不再分别占用两个按钮；主窗口分离时先完整 flush 备注，再由 `open_pdf_window` IPC 创建 `pdf-*` 独立窗口并从主窗口标签中移除该 PDF（保留其它标签/底层页面状态）。
-  - 独立窗口不用系统装饰，而是渲染同一个 `DesktopTitleBar` 自绘标题栏的极简模式：不显示单独的 PDF 标签、检查更新与采集进度，只在应用图标后显示省略号截断的 PDF 文件名与紧随其后的页数胶囊（如 `2 / 34`），右侧为设计化的 PDF 控件集群、light/dark 按钮、分隔线与窗口最小化/最大化还原/关闭按钮。
+  - 独立窗口不用系统装饰，而是渲染同一个 `DesktopTitleBar` 自绘标题栏的极简模式：不显示单独的 PDF 标签与采集进度，只在应用图标后显示省略号截断的 PDF 文件名与紧随其后的页数胶囊（如 `2 / 34`），右侧为设计化的 PDF 控件集群、light/dark 按钮、分隔线与窗口最小化/最大化还原/关闭按钮。
   - PDF 控件通过 `Teleport defer` 放入标题栏的 `#desktop-titlebar-pdf-tools`，页数放入文件名后的 `#desktop-titlebar-pdf-status`；独立窗口 PDF 页面本身不渲染工具栏，内容直接从标题栏下方开始。窗口关闭/标题栏关闭在关闭请求时 flush 备注；页面不提供独立关闭/全屏/下载按钮，关闭使用标题栏关闭按钮，全屏仅通过 F11。
   - 独立窗口仅渲染 `PdfViewer`（`standalone`）与本窗口状态/Toast，复用同一份本地 PDF 字节、标注/备注与界面样式；路由 `/pdf-window?pdf=<id>&pdfTitle=<标题>&...` 携带页码、缩放/适合宽度、备注面板、选中标注与阅读锚点。
   - `#pdf-window-toggle` 在独立窗口调用 `restore_pdf_window` 将当前实时阅读视图（页面、缩放/适合宽度、页面内锚点位置、备注面板、选中标注）通过 `pdf-restore-to-main` 事件还原到主窗口并聚焦主窗口，随后关闭独立窗口；主窗口沿用同一 `PdfViewer` 应用并恢复相同位置与状态。

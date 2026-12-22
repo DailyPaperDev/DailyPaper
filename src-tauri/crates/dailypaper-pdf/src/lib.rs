@@ -9,6 +9,7 @@ mod jats;
 mod local;
 mod lookup;
 mod service;
+mod sources;
 mod url_policy;
 
 pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
@@ -28,8 +29,11 @@ pub use lookup::{
     OpenAccessEndpoints, OpenAccessLookup, lookup_open_access, lookup_open_access_with_endpoints,
 };
 pub use service::{
-    DownloadResponse, EnsureDownloadResult, FavoritePdfResponse, PdfService, PdfServiceError,
+    DownloadResponse, EnsureDownloadResult, FavoritePdfAutoOutcome, FavoritePdfProgress,
+    FavoritePdfResponse, PdfService, PdfServiceError,
 };
+#[doc(hidden)]
+pub use sources::deterministic_pdf_urls;
 pub use url_policy::{MAX_REDIRECTS, MAX_URL_LENGTH, is_safe_url};
 
 use std::fmt;

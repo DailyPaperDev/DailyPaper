@@ -7,10 +7,17 @@ import {
   exportFavoritesMarkdownApi,
   fetchFavoritesPageApi,
   lookupFavoritePdfApi,
+  resumeFavoritePdfDownloadsApi,
   saveFavoriteNoteApi,
   setFavoriteApi,
 } from "../services/favorites";
-import type { FavoritesPageResponse, Paper } from "../types/api";
+import type {
+  FavoritePdfAttemptState,
+  FavoritePdfProgress,
+  FavoritePdfResponse,
+  FavoritesPageResponse,
+  Paper,
+} from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
 
@@ -20,6 +27,8 @@ export const useFavoritesStore = defineStore("favorites", () => {
 
   const favoriteBusy = ref(false);
   const pdfLoadingIds = reactive(new Set<string>());
+  const pdfStatesById = reactive<Record<string, FavoritePdfAttemptState>>({});
+  const pdfProgressById = reactive<Record<string, string>>({});
   const error = ref("");
   const totalFavorites = ref(0);
   const hiddenCount = ref(0);
@@ -39,12 +48,55 @@ export const useFavoritesStore = defineStore("favorites", () => {
     totalFavorites.value ? `已收藏 ${totalFavorites.value} 篇` : "还没有收藏论文"
   ));
 
+  function emptyPdfState(paperId: string): FavoritePdfAttemptState {
+    return {
+      paperId,
+      attempts: 0,
+      maxAttempts: 3,
+      autoExhausted: false,
+      lastError: null,
+      lastAttemptAt: null,
+    };
+  }
+
+  function applyPdfState(state: FavoritePdfAttemptState | null | undefined): void {
+    if (!state?.paperId) return;
+    if (state.attempts > 0 || state.autoExhausted || state.lastError) {
+      pdfStatesById[state.paperId] = { ...state };
+    } else {
+      delete pdfStatesById[state.paperId];
+    }
+  }
+
+  function applyPdfStateFromResponse(result: FavoritePdfResponse): void {
+    applyPdfState({
+      paperId: result.paperId,
+      attempts: result.attempts,
+      maxAttempts: result.maxAttempts,
+      autoExhausted: result.autoExhausted,
+      lastError: result.lastError ?? null,
+      lastAttemptAt: result.lastAttemptAt ?? null,
+    });
+  }
+
+  function pdfStateOf(paperId: string): FavoritePdfAttemptState {
+    return pdfStatesById[paperId] || emptyPdfState(paperId);
+  }
+
   function applyResponse(response: FavoritesPageResponse): void {
     content.applyPage(response);
     content.setFavoriteCount(response.totalFavorites);
     totalFavorites.value = response.totalFavorites;
     hiddenCount.value = response.hiddenCount;
-    pagePaperIds.value = response.items.map((paper) => paper.id);
+    const ids = response.items.map((paper) => paper.id);
+    pagePaperIds.value = ids;
+    const idSet = new Set(ids);
+    for (const id of Object.keys(pdfStatesById)) {
+      if (idSet.has(id)) delete pdfStatesById[id];
+    }
+    for (const state of Object.values(response.pdfStates || {})) {
+      if (idSet.has(state.paperId)) applyPdfState(state);
+    }
   }
 
   const pager = usePagedRequest<FavoritesPageResponse>({
@@ -82,6 +134,17 @@ export const useFavoritesStore = defineStore("favorites", () => {
     try {
       const result = await setFavoriteApi(paperId, favorite);
       content.applyFavoriteMutation(result);
+      if (favorite && !wasFavorite) {
+        delete pdfStatesById[paperId];
+        delete pdfProgressById[paperId];
+      }
+      if (favorite && result.pdfAutoStarted) {
+        pdfLoadingIds.add(paperId);
+      } else if (!favorite) {
+        pdfLoadingIds.delete(paperId);
+        delete pdfProgressById[paperId];
+        delete pdfStatesById[paperId];
+      }
       const delta = (result.favorite ? 1 : 0) - (wasFavorite ? 1 : 0);
       if (delta) content.adjustFavoriteCount(delta);
       if (loaded.value) {
@@ -118,22 +181,74 @@ export const useFavoritesStore = defineStore("favorites", () => {
   async function lookupFavoritePdf(paperId: string): Promise<void> {
     if (pdfLoadingIds.has(paperId)) return;
     pdfLoadingIds.add(paperId);
+    pdfProgressById[paperId] = "正在重试获取 PDF…";
     const anchorTop = paperAnchorTop(paperId);
-    let result = null;
+    let result: FavoritePdfResponse | null = null;
     let failure: unknown = null;
     try {
       result = await lookupFavoritePdfApi(paperId);
       content.applyFavoritePdf(result);
+      applyPdfStateFromResponse(result);
     } catch (error) {
       failure = error;
     }
     pdfLoadingIds.delete(paperId);
+    delete pdfProgressById[paperId];
     await nextTick();
     restorePaperAnchor(paperId, anchorTop);
     if (failure) {
-      ui.showToast(`PDF 查找失败：${errorMessage(failure)}`, true);
+      ui.showToast(`PDF 获取失败：${errorMessage(failure)}`, true);
     } else if (result) {
-      ui.showToast(result.message || (result.found ? "已找到开放获取资源" : "未找到开放获取 PDF"), false);
+      if (result.localPdf) {
+        ui.showToast("PDF 已下载到本地");
+      } else {
+        ui.showToast(result.downloadError || result.message || "未找到开放获取 PDF", true);
+      }
+    }
+  }
+
+  function handlePdfProgressEvent(progress: FavoritePdfProgress): void {
+    if (!progress || typeof progress.paperId !== "string" || !progress.paperId) return;
+    const paperId = progress.paperId;
+    if (progress.state) applyPdfState(progress.state);
+    if (progress.response) {
+      content.applyFavoritePdf(progress.response);
+      applyPdfStateFromResponse(progress.response);
+    }
+    if (progress.message) pdfProgressById[paperId] = progress.message;
+    switch (progress.phase) {
+      case "started":
+      case "attempting":
+      case "retrying":
+        pdfLoadingIds.add(paperId);
+        break;
+      case "ready":
+        pdfLoadingIds.delete(paperId);
+        delete pdfProgressById[paperId];
+        ui.showToast("PDF 已自动下载到本地");
+        break;
+      case "failed": {
+        pdfLoadingIds.delete(paperId);
+        delete pdfProgressById[paperId];
+        const attempts = progress.state?.attempts ?? progress.maxAttempts ?? 3;
+        const reason = progress.state?.lastError || progress.message || "未知错误";
+        ui.showToast(`PDF 自动获取失败（已尝试 ${attempts} 次）：${reason}`, true);
+        break;
+      }
+      case "cancelled":
+        pdfLoadingIds.delete(paperId);
+        delete pdfProgressById[paperId];
+        break;
+      default:
+        break;
+    }
+  }
+
+  async function resumePdfDownloads(): Promise<void> {
+    try {
+      await resumeFavoritePdfDownloadsApi();
+    } catch {
+      // Resuming background downloads is best-effort during startup.
     }
   }
 
@@ -190,6 +305,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
 
   return {
     pdfLoadingIds,
+    pdfProgressById,
     loading,
     loaded,
     error,
@@ -211,6 +327,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
     toggleFavorite,
     saveFavoriteNote,
     lookupFavoritePdf,
+    handlePdfProgressEvent,
+    resumePdfDownloads,
+    pdfStateOf,
     copyAiPrompt,
     exportFavoritesMarkdown,
   };
