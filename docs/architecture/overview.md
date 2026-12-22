@@ -6,9 +6,10 @@ DailyPaper 是本地优先的 Tauri 2 桌面应用：Vue 3 前端运行在 Tauri
 Europe PMC / PubMed
         │ async reqwest
         ▼
-dailypaper-collector ──┐
-dailypaper-ai (rig) ───┤
-dailypaper-pdf ────────┼──► dailypaper-storage (SQLx/SQLite + 私有文件)
+dailypaper-net (代理/共用 reqwest) ──┐
+dailypaper-collector ────────────────┤
+dailypaper-ai (rig) ─────────────────┤
+dailypaper-pdf ──────────────────────┼──► dailypaper-storage (SQLx/SQLite + 私有文件)
 dailypaper-recommend ──┘            ▲
                                     │ typed API
                              dailypaper-api (薄 IPC commands)
@@ -24,8 +25,9 @@ dailypaper-recommend ──┘            ▲
 - **领域能力**：
   - `dailypaper-recommend`：在 storage 读出的论文/评分/偏好上完成多信号推荐、论文池筛选排序、每日推荐快照与页面读模型。
   - `dailypaper-collector`：公开来源异步采集、去重/规范化、事务入库编排、进度、配置/状态持久化、Asia/Shanghai 调度与 `CollectorManager` 手动/定时触发。
-  - `dailypaper-ai`：基于 `rig` 的 provider 校验与完成调用、摘要翻译、全文方法/贡献解读、推荐偏好扩展、安全错误分类。
-  - `dailypaper-pdf`：开放获取查找、流式 `reqwest` 下载、本地 PDF 状态、`pdf4rag` 全文解析与 `fulltext-cache`、Europe PMC JATS 回退。
+  - `dailypaper-net`：跨平台代理自动检测（环境变量、Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`）、后台定时刷新与 TTL、按代理变化重建 `reqwest` 客户端（loopback 始终绕过、支持 SOCKS）。
+  - `dailypaper-ai`：基于 `rig` 的 provider 校验与完成调用（使用动态代理传输，OpenCode Go 注入 `x-opencode-session` 请求头）、摘要翻译、全文方法/贡献解读、推荐偏好扩展、安全错误分类。
+  - `dailypaper-pdf`：open access 查找、bioRxiv/Nature 固定 PDF 来源候选链、收藏自动获取（3 次重试状态机与手动重试）、流式动态代理 `reqwest` 下载、本地 PDF 状态、`pdf4rag` 全文解析与 `fulltext-cache`、Europe PMC JATS 回退。
   - `dailypaper-runtime` / `dailypaper-paths` / `dailypaper-core`：运行时目录/tracing/外链打开、路径解析与位置指针、共享错误与核心类型。
 - **前端**（`src/`）：Vue 3 + TypeScript + Pinia + Vue Router（hash history）+ Vite；服务层只经 Tauri IPC 访问后端；PDF 阅读器内置 PDFium WASM，无 CDN 或运行时图标包依赖。
 - **数据位置**：debug 默认仓库 `runtime/`，发布默认 OS app-data 下 `data/`；当前数据目录位置保存在 OS app-data 的 `data-location.json`。论文、采集、推荐、AI、PDF 与标注全部由 Rust storage 管理。

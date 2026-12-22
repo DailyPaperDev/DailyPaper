@@ -31,9 +31,10 @@ npm run tauri:build
 ```sh
 cd src-tauri
 cargo fmt --all -- --check
-cargo check --workspace
+cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+# 本地 mock 测试走 127.0.0.1，运行测试时建议清除可能继承的代理环境变量
+env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u all_proxy cargo test --workspace
 
 cd ..
 npm run typecheck
@@ -47,8 +48,9 @@ git diff --check
   - `dailypaper-storage`：schema 初始化/增量迁移、bootstrap/签名、paper sources、采集事务、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发。
-  - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展。
-  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、PdfService 幂等下载/本地状态/自动下载、FullTextService 缓存/JATS 回退/pdf4rag 解析。
+  - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
+  - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: codex-cli` 请求头与 `/responses` 路径断言、动态代理传输。
+  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf4rag 解析。
   - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
@@ -78,7 +80,8 @@ git diff --check
   - 分页、每页篇数、筛选/搜索/排序/日期切换正确；搜索输入防抖期间旧请求返回不覆盖新输入；无效/越界 query 与非法路径日期被忽略或规范化；刷新/深链/前进后退恢复状态与数据。
   - KeepAlive 页面切换不重新拉取/不抖动，保留输入草稿、展开、筛选与分页；后台缓存页面不发起请求或改写 URL。
   - 评分后当前卡片原地更新、不重排；完成态分组与冻结正确；1 档隐藏/显示与跨页保留正确；先打开推荐页生成快照后再采集新增论文（含 bioRxiv），返回推荐页未完成快照自动刷新并包含新论文。
-  - 收藏点击后在收藏页可见且取消后移除；切换分页/页面后星标一致；收藏页下载 PDF 成功后切换页面再返回按钮仍隐藏；bioRxiv 论文以 `bioRxiv` 作为期刊展示并可与其他论文一致参与筛选/评分/推荐；无评分无偏好时每日推荐不会因入库顺序漏掉 bioRxiv。
+  - 收藏点击后在收藏页可见且取消后移除；切换分页/页面后星标一致；收藏论文自动尝试获取 PDF（bioRxiv/Nature 固定 URL 优先），最多自动 3 次，失败后显示可反复点击的重试按钮且手动重试成功可恢复；收藏页下载 PDF 成功后切换页面再返回按钮仍隐藏；bioRxiv 论文以 `bioRxiv` 作为期刊展示并可与其他论文一致参与筛选/评分/推荐；无评分无偏好时每日推荐不会因入库顺序漏掉 bioRxiv。
+  - 代理开关/切换后无需重启应用，采集、PDF 获取与 AI 请求自动跟随最新代理恢复；OpenCode Go provider 连接测试与翻译/AI 解读可用。
   - 关键词聚合点击跳转论文池并正确过滤，清除后恢复；回到顶部按钮仅在接近底部显示且 PDF 打开时不显示。
   - 偏好保存刷新未完成推荐、完成态冻结提示正确；AI provider 新增/编辑/默认切换/测试/删除、AI 功能开关隐藏对应界面并持久化；无 Key 时翻译/解读引导设置。
   - 仅空库可切换数据目录；已有数据走设置页迁移并显示进度，迁移中采集被拒绝；迁移失败保留原数据。

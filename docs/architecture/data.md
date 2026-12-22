@@ -6,10 +6,11 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 
 - **migrations**（`src-tauri/crates/dailypaper-storage/migrations/`）：
   - `0001_init.sql`：`meta`、`journals`、`runs`、`papers`、`keywords`/`paper_keywords`、`feedback`、`rating_archives`、`recommendation_profile`、`daily_recommendations`、`favorites`、`app_settings`、`local_pdfs`、`pdf_annotations`、`ai_providers`、`paper_insights`。
+  - `0002_paper_sources.sql`：`paper_sources` 来源元信息；`0003_favorite_pdf_attempts.sql`：`favorite_pdf_attempts(paper_id PK, attempts, last_error, last_attempt_at)` 持久化收藏 PDF 自动请求状态。
   - `0002_paper_sources.sql`：`paper_sources` 保存每篇论文的公开来源元信息（source、source_id、来源 URL、发表日期、期刊、ISSN、作者/关键词/扩展 JSON、抓取时间）。
 - **论文与关键词**：`papers` 保存采集/推荐的论文内容、`pool_only`、采集日与 PDF 链接缓存；全文方法/贡献与解读生成时间、模型、补充材料链接保存在 `paper_insights`；`keywords` 与 `paper_keywords` 保存规范化关键词聚合。
 - **采集**：`runs`/checked journals 记录采集批次摘要；`apply_collection_batch` 在单个事务中写入 run、期刊、候选论文、关键词、`paper_sources` 与 meta，按 DOI/ID 去重。
-- **读者状态**：`feedback`（1–5 评分）、`rating_archives`（可恢复评分快照）、`favorites`（收藏/笔记）、`local_pdfs`（本地 PDF 元数据，不含绝对路径）、`pdf_annotations`（`page_index`/`kind`/`color`/`quads_json`/`quote`/`prefix`/`suffix`/`note`；跨页标注用 page-space quads 版本化 JSON）。
+- **读者状态**：`feedback`（1–5 评分）、`rating_archives`（可恢复评分快照）、`favorites`（收藏/笔记）、`favorite_pdf_attempts`（收藏 PDF 自动尝试次数 0–3、最后错误与时间；取消收藏或重新收藏时重置/删除，成功下载后清理）、`local_pdfs`（本地 PDF 元数据，不含绝对路径）、`pdf_annotations`（`page_index`/`kind`/`color`/`quads_json`/`quote`/`prefix`/`suffix`/`note`；跨页标注用 page-space quads 版本化 JSON）。
 - **推荐**：`recommendation_profile`（关键词/描述/AI 派生字段与错误）、`daily_recommendations`（`recommend_date` 主键、`created_at`、`pool_count`、`target_size`、`recommended_json` 论文 ID 列表）。
 - **AI 与配置**：`ai_providers`（provider 类型/base URL/model/API Key/默认标记/时间）、`app_settings`（AI 功能开关、legacy Key 等）、`meta`（引导/同步状态）、`journals`（期刊范围/分组）。
 - **移动与恢复**：storage 提供 `migrate_data_dir*`（`VACUUM INTO` 数据库快照、表计数校验、PDF SHA-1 校验、私有配置复制、暂存原子安装与失败清理）、受控私有文件原子读写与 `create_backup`/`inspect_backup`/`restore_backup` 校验型 ZIP（WAL 一致快照、manifest 大小/SHA-256、数据库完整性/必需表检查、dry-run、显式覆盖前回滚备份与失败恢复）。

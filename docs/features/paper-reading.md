@@ -17,8 +17,11 @@
 
 ## 收藏夹与笔记
 
-- 收藏切换经 `set_favorite` 写入 SQLite，返回更新后的收藏记录；收藏夹页使用 `get_favorites_page` 服务端分页（按收藏创建时间倒序、1 档隐藏过滤与 `showHidden`、评分/标签/本地 PDF 合并），并同步收藏总数；笔记通过 `save_favorite_note` 保存，支持 Markdown 导出（`export_favorites_markdown`）。
+- 收藏切换经 `set_favorite` 写入 SQLite，返回更新后的收藏记录与 `pdfAutoStarted`；收藏夹页使用 `get_favorites_page` 服务端分页（按收藏创建时间倒序、1 档隐藏过滤与 `showHidden`、评分/标签/本地 PDF 合并与 `pdfStates` 尝试状态），并同步收藏总数；笔记通过 `save_favorite_note` 保存，支持 Markdown 导出（`export_favorites_markdown`）。
 - 收藏切换后若收藏页已加载则重新拉取当前页，修复旧缓存导致的星标不同步；本地 PDF 状态以 storage 记录 + 文件存在校验为准，`list_local_pdfs` 返回可直接打开的本地 PDF 供页面合并。
+- **收藏 PDF 自动获取**：收藏论文且自动下载开启时，后端立即启动后台任务（`FavoritePdfJobs` 去重/可取消），在自动下载关闭、已有本地 PDF 或自动尝试已耗尽时不启动；应用启动/完成引导后调用 `resume_favorite_pdf_downloads` 恢复未完成收藏任务（完成态页面事件全局监听，无需停留在收藏页）。获取链按顺序尝试：bioRxiv `.full.pdf` 固定 URL（优先 `paper_sources.source_url` 带版本路径，补充版本号与最新版本回退，支持 `10.1101`/`10.64898`）→ Nature `10.1038/*` 的 `https://www.nature.com/articles/{suffix}.pdf` → 已有缓存的 `pdf_url` → OpenAlex/Unpaywall 强制刷新查找结果；每个候选下载均校验响应类型与 `%PDF-` 头并原子落盘，成功后缓存 `pdf_url` 并清理尝试状态，取消收藏停止后续尝试。
+- 自动最多尝试 3 次（间隔约 2 秒），每次失败写入 `favorite_pdf_attempts`；进度通过 `favorite-pdf-progress` 事件推送 `started/attempting/retrying/ready/failed/cancelled`、轮次、消息、响应与状态。3 次失败后 `autoExhausted=true`，收藏工具行显示可反复点击的刷新重试按钮，每次点击调用 `find_favorite_pdf` 执行完整手动重试（强制刷新旧缓存、失败只更新最后错误而不消耗/绕过自动次数，可无限次重试直到成功）；成功事件与手动重试都会更新论文 PDF 链接与本地 PDF 状态。
+- 自动获取中收藏工具行显示旋转态与进度 tooltip（如“正在自动获取 PDF（第 1/3 次）”），成功/最终失败分别 toast 提示；取消收藏立即取消后台任务并清理前端加载/尝试状态。
 
 ## 按需翻译与 AI 解读
 
