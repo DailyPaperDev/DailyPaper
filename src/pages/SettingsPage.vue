@@ -65,6 +65,11 @@ const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
 let urlHydrated = false;
 
+async function checkUpdates(): Promise<void> {
+  await app.checkForUpdates(false);
+  await app.checkAppUpdate(true);
+}
+
 function writeUrlState(): void {
   void writer.write((current) => {
     if (current.name !== "settings") return null;
@@ -664,7 +669,7 @@ async function migrateDataDir(): Promise<void> {
       <div class="settings-footer">
         <button type="button" class="text-btn" id="onboarding-reopen-btn" @click="onboarding.open()">重新运行首次引导</button>
         <span class="settings-spacer"></span>
-        <button type="button" class="text-btn" id="refresh-button" @click="app.checkForUpdates(true)">检查更新</button>
+        <button type="button" class="text-btn" id="refresh-button" @click="checkUpdates">检查更新</button>
         <button
           type="button"
           class="text-btn"

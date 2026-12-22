@@ -12,7 +12,7 @@
 | `AGENTS.md` | 本文件：仓库文件索引 |
 | `docs/README.md` | 文档分层、阅读顺序、文档索引与每次开发后的必须更新矩阵 |
 | `docs/workflows/development.md` | 任务认领、分支、Draft PR、小步提交、同步、防冲突与仅 PR 合并流程 |
-| `docs/workflows/verification.md` | 桌面启动、测试命令、真实桌面验证与数据安全 |
+| `docs/workflows/verification.md` | 桌面启动、测试命令、发布 CI/自动更新验证、真实桌面验证与数据安全 |
 | `docs/architecture/overview.md` | 系统总体架构、边界与数据流 |
 | `docs/architecture/backend.md` | Rust workspace crates、存储/IPC 边界与通用约定 |
 | `docs/architecture/frontend.md` | 前端分层、组件/页面/store/service 规则、路由、主题与桌面 UI 基线 |
@@ -32,6 +32,7 @@
 | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `index.html` | 标准 Tauri/Vue 根配置、依赖脚本、类型检查与 Vite 构建入口 |
 | `public/favicon.svg` | 应用 favicon（生成 `src-tauri/icons/` 的源图） |
 | `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv 来源，非论文语料），由 collector crate 内嵌并在启动时确保写入/迁移数据目录配置 |
+| `.github/workflows/release.yml` | GitHub Actions 发布 CI：标签版本校验、三平台 Tauri 安装包构建、updater 签名与 `latest.json` 上传、全部成功后发布 GitHub Release |
 | `.editorconfig`, `.gitattributes`, `.gitignore` | 编辑器/Git 基础配置 |
 | `runtime/` | 本地默认运行时数据目录（数据库、PDF、配置、采集状态；不提交 Git） |
 | `src/` | 仅桌面端 Vue 3 + TypeScript + Pinia 前端 |
@@ -43,9 +44,9 @@
 | 路径 | 职责 |
 | --- | --- |
 | `Cargo.toml` | workspace 成员与 `[workspace.dependencies]` 集中依赖版本/特性；所有成员通过 `workspace = true` 引用 |
-| `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json` | 依赖锁定、Tauri 构建脚本、无原生边框主窗口配置与最小权限能力 |
+| `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json` | 依赖锁定、Tauri 构建脚本、无原生边框主窗口配置、`bundle.createUpdaterArtifacts`、macOS ad-hoc 签名、GitHub Release updater 公钥/端点与最小权限能力（含 `updater:default`/`process:default`） |
 | `icons/` | 由 `public/favicon.svg` 生成的应用图标集（PNG/ICO/ICNS 与 Windows Store 标志） |
-| `src/main.rs`, `src/lib.rs` | 应用入口：在异步后台任务中初始化 runtime/storage/paths/迁移、`CollectorManager`、`PdfService`、`FullTextService` 与调度轮询后延迟创建主窗口，并注册全部异步 `dailypaper-api` 命令 |
+| `src/main.rs`, `src/lib.rs` | 应用入口：注册 `tauri-plugin-updater`/`tauri-plugin-process`，在异步后台任务中初始化 runtime/storage/paths/迁移、`CollectorManager`、`PdfService`、`FullTextService` 与调度轮询后延迟创建主窗口，并注册全部异步 `dailypaper-api` 命令 |
 | `crates/dailypaper-core/` | workspace 共享错误与核心领域类型 |
 | `crates/dailypaper-runtime/` | 桌面运行时初始化、数据/日志目录解析与创建、tracing、`RuntimeInfo` API；`ExternalUrl` 安全校验与 `open_external_url` 系统浏览器启动 |
 | `crates/dailypaper-paths/` | 本地数据目录解析（环境变量 > `paths.json` > app-data `data-location.json` > 默认值）、`PathsDescription`、资源级路径覆盖与可热更新的 `RuntimePaths` |
@@ -71,15 +72,15 @@
 | `pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `pages/SettingsPage.vue` | 采集设置、AI provider/功能开关、本地路径与数据目录迁移设置页 |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
-| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、检查更新、采集进度胶囊、最小化/最大化还原/关闭；`pdf-window` 模式下不显示 PDF 标签/检查更新/采集进度，左侧显示省略号截断的 PDF 文件名与页数胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
-| `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签 |
+| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、检查更新（触发内容刷新与 Tauri updater 检查，显示下载/就绪提示）、采集进度胶囊、最小化/最大化还原/关闭；`pdf-window` 模式下不显示 PDF 标签/检查更新/采集进度，左侧显示省略号截断的 PDF 文件名与页数胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
+| `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
 | `components/layout/ToastHost.vue` | 全局 toast 提示 |
 | `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、评分折叠展开、收藏、中文翻译与 AI 解读） |
 | `components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词、笔记保存） |
 | `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（翻页/缩放百分比/适应宽度/标注与备注/分离还原切换），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
 | `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器：EmbedPDF/PDFium WASM 渲染、跨页文本选区标记与四色调色板/选区预览、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页数放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 获取字节并生成/回收 Blob URL |
 | `components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选与关键词聚合条 |
-| `stores/app.ts` | 应用初始化与定时同步 |
+| `stores/app.ts` | 应用初始化、内容定时同步与 GitHub Release 自动更新（启动延迟/每 6 小时检查、后台下载进度、就绪/错误状态、安装重启与重试） |
 | `stores/pool.ts` | 论文池筛选/排序/分页状态（`usePagedRequest` + 路由同步） |
 | `stores/recommendation.ts` | 每日推荐快照、分页、完成态冻结与 ensure 状态 |
 | `stores/preferences.ts` | 评分、归档、偏好保存与刷新联动 |

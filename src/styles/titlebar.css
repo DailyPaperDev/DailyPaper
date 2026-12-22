@@ -147,7 +147,8 @@ html .desktop-titlebar-btn:focus-visible {
   color: var(--ink);
 }
 
-html .desktop-titlebar-btn:disabled {
+html .desktop-titlebar-btn:disabled,
+html .desktop-titlebar-btn[aria-disabled="true"] {
   cursor: wait;
 }
 
@@ -301,12 +302,190 @@ html .sticky-bar .view-tab.is-active .tab-icon {
   color: var(--accent-dark);
 }
 
+html .sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+}
+
+html .sidebar-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 8px 6px;
+  color: var(--body);
+}
+
+html .sidebar-update-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+html .sidebar-update-icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--accent-dark);
+}
+
+html .sidebar-update-card[data-status="error"] .sidebar-update-icon {
+  color: var(--red);
+}
+
+html .sidebar-update-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+html .sidebar-update-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+html .sidebar-update-text {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+html .sidebar-update-card[data-status="error"] .sidebar-update-text {
+  color: var(--red);
+}
+
+html .sidebar-update-progress {
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--line-soft);
+}
+
+html .sidebar-update-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+html .sidebar-update-action {
+  flex: none;
+  margin-top: 1px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-dark);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html .sidebar-update-action:hover,
+html .sidebar-update-action:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+html .sidebar-update-card[data-status="error"] .sidebar-update-action {
+  color: var(--red);
+}
+
+html .sidebar-update-rail {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 38px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+html .sidebar-update-rail:hover,
+html .sidebar-update-rail:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html .sidebar-update-rail[aria-disabled="true"] {
+  cursor: default;
+}
+
+html .sidebar-update-rail[data-status="ready"] {
+  color: var(--accent-dark);
+}
+
+html .sidebar-update-rail[data-status="error"] {
+  color: var(--red);
+}
+
+html .sidebar-update-rail .icon-svg {
+  width: 16px;
+  height: 16px;
+}
+
+html .sidebar-update-rail-progress {
+  position: absolute;
+  right: 12px;
+  bottom: 5px;
+  left: 12px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--line-soft);
+}
+
+html .sidebar-update-rail-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+html .sidebar-update-dot {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+html .sidebar-update-rail[data-status="error"] .sidebar-update-dot {
+  background: var(--red);
+}
+
+html .sidebar-footer .sidebar-collapse-btn {
+  margin-top: 0;
+}
+
 html .sidebar-collapse-btn {
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
-  margin-top: auto;
   padding: 9px 12px;
   border: 0;
   border-radius: 6px;
@@ -334,6 +513,17 @@ html .sidebar-collapse-btn .icon-svg {
 
 html[data-sidebar="collapsed"] .sticky-bar-inner {
   padding: 14px 8px 12px;
+}
+
+html[data-sidebar="collapsed"] .sidebar-footer {
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+html[data-sidebar="collapsed"] .sidebar-update-rail {
+  width: 40px;
+  height: 36px;
 }
 
 html[data-sidebar="collapsed"] .sticky-bar .view-tab {
