@@ -44,7 +44,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 - 统一论文卡片、关键词点击聚合、资源图标分组/提示、评分折叠与重选、按需中文摘要翻译、基于全文的方法/贡献 AI 解读。
 - 收藏夹、笔记、收藏页分页、桌面端 Rust SQLite 收藏状态与本地 PDF 持久化、Markdown 导出。
 - PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态。
-- 公开来源多线程并行采集与定时调度（Europe PMC/PubMed 并发、分批/分页 worker、PubMed XML 线程池解析）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移。
+- 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动引导、AI provider 配置与功能开关、数据目录在线迁移。
 - 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、检查更新、采集进度、窗口控制）、可折叠侧栏、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
 
 ## 快速开始

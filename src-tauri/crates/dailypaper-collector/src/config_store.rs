@@ -8,6 +8,7 @@ use crate::config::{CollectorConfig, CollectorSchedule, ConfigError, normalize_s
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
+const CURRENT_CONFIG_VERSION: u64 = 2;
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -23,6 +24,46 @@ fn bundled_config_value() -> Result<Value, ConfigError> {
         .map_err(|_| ConfigError("collector 配置必须是合法 JSON".to_owned()))
 }
 
+fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
+    if !value.is_object() {
+        return Ok(false);
+    }
+    let version = value.get("version").and_then(Value::as_u64).unwrap_or(1);
+    if version >= CURRENT_CONFIG_VERSION {
+        return Ok(false);
+    }
+    let default_sources = bundled_config_value()?
+        .get("sources")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| ConfigError("collector 配置必须是 JSON 对象".to_owned()))?;
+    let mut changed = false;
+    match root.get_mut("sources") {
+        Some(Value::Object(sources)) => {
+            if version < 2
+                && let Some(source) = default_sources.get("biorxiv")
+                && !sources.contains_key("biorxiv")
+            {
+                sources.insert("biorxiv".to_owned(), source.clone());
+                changed = true;
+            }
+        }
+        Some(_) => return Ok(false),
+        None => {
+            root.insert("sources".to_owned(), Value::Object(default_sources));
+            changed = true;
+        }
+    }
+    if root.get("version").and_then(Value::as_u64) != Some(CURRENT_CONFIG_VERSION) {
+        root.insert("version".to_owned(), json!(CURRENT_CONFIG_VERSION));
+        changed = true;
+    }
+    Ok(changed)
+}
+
 pub async fn ensure_user_config(storage: &Storage) -> Result<(), ConfigError> {
     let path = storage
         .private_file_path(USER_CONFIG_PATH)
@@ -31,6 +72,14 @@ pub async fn ensure_user_config(storage: &Storage) -> Result<(), ConfigError> {
         .await
         .map_err(|_| ConfigError("无法读取采集配置".to_owned()))?;
     if exists {
+        if let Ok(Some(mut value)) = storage.read_private_json(USER_CONFIG_PATH).await
+            && upgrade_config_value(&mut value)?
+        {
+            storage
+                .write_private_json(USER_CONFIG_PATH, &value)
+                .await
+                .map_err(|_| ConfigError("保存采集配置失败".to_owned()))?;
+        }
         return Ok(());
     }
     let value = bundled_config_value()?;
@@ -42,7 +91,10 @@ pub async fn ensure_user_config(storage: &Storage) -> Result<(), ConfigError> {
 
 pub async fn load_config(storage: &Storage) -> Result<CollectorConfig, ConfigError> {
     match storage.read_private_json(USER_CONFIG_PATH).await {
-        Ok(Some(value)) => CollectorConfig::from_value(value),
+        Ok(Some(mut value)) => {
+            upgrade_config_value(&mut value)?;
+            CollectorConfig::from_value(value)
+        }
         Ok(None) => CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG),
         Err(error) => Err(storage_read_error(error)),
     }

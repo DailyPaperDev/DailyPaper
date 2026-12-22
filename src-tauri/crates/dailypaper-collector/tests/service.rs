@@ -434,3 +434,59 @@ async fn isolates_provider_failure_and_keeps_other_source_results() {
     assert_eq!(report.applied, 1);
     assert_eq!(storage.existing_paper_keys().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn collects_biorxiv_preprints_and_persists_extended_group() {
+    let payload = json!({
+        "messages": [{"status": "ok", "total": "1", "cursor": 0, "count": 1}],
+        "collection": [{
+            "doi": "10.1101/2026.12.19.123456",
+            "title": "Genome preprint from bioRxiv",
+            "authors": "Ada Lovelace; Grace Hopper",
+            "date": "2026-12-19",
+            "version": "1",
+            "type": "new results",
+            "category": "genomics",
+            "license": "cc_by",
+            "abstract": ABSTRACT,
+            "published": "NA",
+            "server": "bioRxiv"
+        }]
+    })
+    .to_string();
+    let server = MockServer::start(vec![MockResponse::json(200, payload)]).await;
+    let (_temp, storage) = new_storage().await;
+    let mut cfg = config("", "");
+    cfg.sources.insert(
+        "biorxiv".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: server.base_url.clone(),
+        },
+    );
+    let mut options = options_for("2026-12-21");
+    options.apply = true;
+    options.source = Some("biorxiv".to_owned());
+
+    let report = collect(&cfg, &storage, &options).await.unwrap();
+    assert!(report.sources[0].ok(), "{:?}", report.sources[0].error);
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(report.sources[0].source, "biorxiv");
+    assert_eq!(report.raw_hits, 1);
+    assert_eq!(report.new_candidates.len(), 1);
+    let candidate = &report.new_candidates[0];
+    assert_eq!(candidate.journal, "bioRxiv");
+    assert_eq!(candidate.journal_group, "extended");
+    assert_eq!(report.applied, 1);
+
+    let papers = storage.list_papers().await.unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].journal, "bioRxiv");
+    assert_eq!(papers[0].doi, "10.1101/2026.12.19.123456");
+    let sources = storage.paper_sources(&candidate.id).await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source, "biorxiv");
+    assert_eq!(sources[0].source_id, "10.1101/2026.12.19.123456");
+    let journals = storage.journal_groups().await.unwrap();
+    assert!(journals.extended.contains(&"bioRxiv".to_owned()));
+}

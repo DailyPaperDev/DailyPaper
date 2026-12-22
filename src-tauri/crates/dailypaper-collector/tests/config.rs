@@ -36,6 +36,10 @@ fn parses_and_normalizes_collector_config() {
         "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     );
     assert_eq!(
+        config.biorxiv_base_url(),
+        "https://api.biorxiv.org/details/biorxiv"
+    );
+    assert_eq!(
         config.journal_from_issn(&["0092-8674".to_owned()]),
         Some("Cell".to_owned())
     );
@@ -70,6 +74,11 @@ fn parses_bundled_default_config() {
     assert!(config.all_journals().len() >= 10);
     assert!(config.source_enabled("europepmc"));
     assert!(config.source_enabled("pubmed"));
+    assert!(config.source_enabled("biorxiv"));
+    assert_eq!(
+        config.biorxiv_base_url(),
+        "https://api.biorxiv.org/details/biorxiv"
+    );
     assert_eq!(config.max_per_source, 25);
     assert_eq!(config.window_days, 7);
 }

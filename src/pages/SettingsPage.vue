@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from "../domain";
+import { errorMessage, sourceLabel } from "../domain";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
@@ -256,7 +256,7 @@ async function submitProvider(): Promise<void> {
 }
 
 function failText(source: { source: string; error: string | null }): string {
-  return `${source.source} 采集失败：${source.error || "未知错误"}`;
+  return `${sourceLabel(source.source)} 采集失败：${source.error || "未知错误"}`;
 }
 
 function openSchedule(): void {

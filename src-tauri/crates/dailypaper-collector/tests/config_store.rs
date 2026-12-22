@@ -19,6 +19,7 @@ async fn loads_bundled_defaults_and_ensures_user_config_once() {
     assert!(!config.keywords.is_empty());
     assert!(config.source_enabled("europepmc"));
     assert!(config.source_enabled("pubmed"));
+    assert!(config.source_enabled("biorxiv"));
     assert_eq!(config.schedule.times, vec!["06:00"]);
     assert!(config.schedule.enabled);
     assert!(config.schedule.hour == 6);
@@ -171,4 +172,52 @@ async fn rejects_invalid_schedule_and_corrupt_config_without_overwriting() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn upgrades_v1_user_config_with_new_default_sources() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 1,
+                "keywords": ["custom"],
+                "sources": {
+                    "pubmed": {"enabled": false, "baseUrl": "https://pubmed.example"}
+                },
+                "schedule": {"enabled": true, "times": ["05:30"], "hour": 5}
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert_eq!(loaded.keywords, vec!["custom"]);
+    assert!(!loaded.source_enabled("pubmed"));
+    assert_eq!(loaded.pubmed_base_url(), "https://pubmed.example");
+    assert!(loaded.source_enabled("biorxiv"));
+    assert_eq!(
+        loaded.biorxiv_base_url(),
+        "https://api.biorxiv.org/details/biorxiv"
+    );
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(2));
+    assert_eq!(raw["keywords"], json!(["custom"]));
+    assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
+    assert_eq!(
+        raw["sources"]["pubmed"]["baseUrl"],
+        json!("https://pubmed.example")
+    );
+    assert_eq!(
+        raw["sources"]["biorxiv"]["baseUrl"],
+        json!("https://api.biorxiv.org/details/biorxiv")
+    );
+    assert_eq!(raw["schedule"]["times"], json!(["05:30"]));
 }

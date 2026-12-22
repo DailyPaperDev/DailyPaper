@@ -262,8 +262,14 @@ impl PubMedProvider {
         payload: &str,
         collected_date: &str,
     ) -> Result<Vec<CollectedPaper>, CollectorHttpError> {
-        let document = roxmltree::Document::parse(payload)
-            .map_err(|_| CollectorHttpError::Message("PubMed EFetch XML 解析失败".to_owned()))?;
+        let document = roxmltree::Document::parse_with_options(
+            payload,
+            roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| CollectorHttpError::Message("PubMed EFetch XML 解析失败".to_owned()))?;
         let mut papers = Vec::new();
         for article in document
             .descendants()
@@ -489,7 +495,12 @@ fn parse_pubmed_date_node(node: roxmltree::Node<'_, '_>) -> String {
 pub fn parse_pubmed_date_parts(year: &str, month: &str, day: &str, medline: &str) -> String {
     if !year.is_empty() && !month.is_empty() {
         let month_number = month.parse::<u32>().ok().or_else(|| {
-            match &month[..month.len().min(3)].to_ascii_lowercase()[..] {
+            let prefix: String = month
+                .chars()
+                .take(3)
+                .collect::<String>()
+                .to_ascii_lowercase();
+            match prefix.as_str() {
                 "jan" => Some(1),
                 "feb" => Some(2),
                 "mar" => Some(3),

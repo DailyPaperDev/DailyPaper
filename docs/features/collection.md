@@ -4,17 +4,17 @@
 
 ## 来源与配置
 
-- 支持 Europe PMC 与 PubMed 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），首次启动复制到数据目录 `config/collector.json` 供本地修改；可通过 `DAILYPAPER_COLLECTOR_CONFIG` 指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
-- 配置解析校验来源、期刊分组（`core`/`extended`/`flagship`）、调度时间（Asia/Shanghai，多时间点）与抓取参数；提供 `CollectorConfig::all_journals()` 与期刊选择校验（最多 200 本、拒绝未知期刊、去空白/去重）。
+- 支持 Europe PMC、PubMed 与 bioRxiv 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），启动时确保复制到数据目录 `config/collector.json` 供本地修改（`version` 当前为 2）；旧 `version < 2` 配置在启动/加载时补齐默认 `sources.biorxiv`（保留用户 keywords、journals、已有来源配置与未知字段）。`DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
+- 配置解析校验来源、期刊分组（`core`/`extended`/`flagship`）、调度时间（Asia/Shanghai，多时间点）与抓取参数；提供 `CollectorConfig::all_journals()`、各来源 base URL 读取（含 `biorxiv_base_url()`）与期刊选择校验（最多 200 本、拒绝未知期刊、去空白/去重）。bioRxiv 无期刊筛选语义：其论文 `journal` 固定为 `bioRxiv`、`journal_group` 为 `extended`，不依赖配置期刊列表。
 - 状态/历史/去重键与暂存写入数据目录私有文件（`collector-state.json`、`collector-journals.json` 等），通过 storage 受控相对路径 API 原子写入。
 
 ## 采集管线
 
-1. **HTTP**：`reqwest` 异步客户端设置合理超时、限速、重试（408/429/5xx 等瞬时失败）；限速器在互斥锁内仅计算并预留下一请求时间槽，锁外等待，避免并发请求持锁休眠造成串行阻塞。Europe PMC 长查询按期刊/批次拆分，PubMed 使用 POST 表单并支持 GET 回退。同时启用双来源时各自使用独立 HTTP 客户端/限流器，避免不同上游互相阻塞。
+1. **HTTP**：`reqwest` 异步客户端设置合理超时、限速、重试（408/429/5xx 等瞬时失败）；限速器在互斥锁内仅计算并预留下一请求时间槽，锁外等待，避免并发请求持锁休眠造成串行阻塞。Europe PMC 长查询按期刊/批次拆分，PubMed 使用 POST 表单并支持 GET 回退；bioRxiv 使用 `https://api.biorxiv.org/details/biorxiv/{since}/{until}/{cursor}`（每页 30 条，按 `messages[0].total` 分页，最多取最近 80 页，`no posts found` 视为空），在本地按配置 `keywords` 对标题/摘要做不区分大小写匹配（匹配记录计入 `rawHits`），按规范化 DOI 保留最高 `version`，`journal` 固定 `bioRxiv`、`journal_group=extended`，`source_id` 为 DOI，`source_url` 带版本号，`extra` 保留 category/version/type/license/publishedDoi/jatsxml/server。每个启用来源各自使用独立 HTTP 客户端/限流器，避免不同上游互相阻塞。
 2. **规范化**：标题空白折叠、HTML/JATS 标记清理与实体解码、DOI/标题规范化去重键、日期解析、摘要最小长度、稳定 `pool-*` ID 与标签规则匹配。
-3. **多线程并发编排**：`service.rs` 解析窗口（显式参数、`latestRun`、北京时间今日与 `windowDays` 回溯），在 Tokio 多线程 runtime 上经 `tokio::join!` 并发调用已启用 provider；Europe PMC 长查询使用 `JoinSet` + `Semaphore` 最多 4 个分批 worker（每批 20 个 ISSN），PubMed EFetch 使用最多 4 个分批 worker（每批 150 个 PMID），XML 解析通过 `tokio::task::spawn_blocking` 交给阻塞线程池；单个来源失败包装进来源报告，不阻断其他来源；合并本地已存在键与本次 `seen_keys` 跨来源/既有数据去重。
+3. **多线程并发编排**：`service.rs` 解析窗口（显式参数、`latestRun`、北京时间今日与 `windowDays` 回溯），在 Tokio 多线程 runtime 上经 `JoinSet` 为每个已启用来源创建独立 `HttpFetcher`/provider 并发调用（按 `KNOWN_SOURCES` 顺序收集报告）；Europe PMC 长查询使用 `JoinSet` + `Semaphore` 最多 4 个分批 worker（每批 20 个 ISSN），PubMed EFetch 使用最多 4 个分批 worker（每批 150 个 PMID），XML 解析通过 `tokio::task::spawn_blocking` 交给阻塞线程池并启用 DTD 解析以兼容真实 PubMed `<!DOCTYPE PubmedArticleSet ...>` 响应，月份解析按字符前缀安全处理；bioRxiv 多页抓取使用最多 4 个并发 worker；单个来源失败包装进来源报告，不阻断其他来源；合并本地已存在键与本次 `seen_keys` 跨来源/既有数据去重。
 4. **dry-run / 事务写入**：`apply=false` 只返回报告不写库；`apply=true` 组装检查期刊计数与 `CollectionBatch` 调用 `Storage::apply_collection_batch` 在单事务写入 run/期刊/论文/关键词关联/来源元信息/meta，并返回新候选与来源状态。`paper_sources` 保存每篇论文公开来源元信息。
-5. **实时进度**：`CollectionProgress` 维护线程安全进度快照（阶段 `starting`→`collecting`→`deduplicating`→`saving`→`done`/`failed`、百分比、消息与各来源 `pending`/`running`/`done`/`failed` 状态）。provider 通过共享 `SourceProgressReporter` 上报来源进度：Europe PMC 按页报告检索页/候选数，分批并发时按完成批次累计；PubMed 报告 esearch 命中、单批/多批摘要获取进度与候选数；`update_source` 对百分比、命中数与候选数取单调最大值，避免并发来源回退。每次变更通过 `ProgressListener` 回调通知；`CollectorManager` 在手动/定时触发时绑定监听器，由 Tauri 壳层向 WebView 发送 `collector-progress` 事件（含初始快照；运行结束、`running=false` 与报告/状态落盘后发送最终快照）；`get_collector_status` 仍返回最新快照作为状态查询/轮询后备。
+5. **实时进度**：`CollectionProgress` 维护线程安全进度快照（阶段 `starting`→`collecting`→`deduplicating`→`saving`→`done`/`failed`、百分比、消息与各来源 `pending`/`running`/`done`/`failed` 状态）。provider 通过共享 `SourceProgressReporter` 上报来源进度：Europe PMC 按页报告检索页/候选数，分批并发时按完成批次累计；PubMed 报告 esearch 命中、单批/多批摘要获取进度与候选数；bioRxiv 报告分页获取进度与筛选候选数；`update_source` 对百分比、命中数与候选数取单调最大值，避免并发来源回退。每次变更通过 `ProgressListener` 回调通知；`CollectorManager` 在手动/定时触发时绑定监听器，由 Tauri 壳层向 WebView 发送 `collector-progress` 事件（含初始快照；运行结束、`running=false` 与报告/状态落盘后发送最终快照）；`get_collector_status` 仍返回最新快照作为状态查询/轮询后备。
 
 ## 定时调度与手动触发
 

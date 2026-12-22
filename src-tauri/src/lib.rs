@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use dailypaper_collector::{
-    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
+    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, ensure_user_config, load_config,
 };
 use dailypaper_paths::{DataDirectoryStore, PathInputs, RuntimePaths};
 use dailypaper_pdf::{FullTextService, PdfService};
@@ -41,6 +41,9 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     let storage = Storage::open_with_data_dir(database_path, data_dir)
         .await
         .map_err(|error| error.to_string())?;
+    if let Err(error) = ensure_user_config(&storage).await {
+        eprintln!("failed to prepare collector config: {error}");
+    }
     let collector_config = load_config(&storage).await.unwrap_or_else(|_| {
         CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
             .expect("bundled collector configuration should be valid")

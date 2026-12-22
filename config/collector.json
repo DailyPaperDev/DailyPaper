@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
   "timeoutSeconds": 30,
@@ -616,6 +616,10 @@
     "pubmed": {
       "enabled": true,
       "baseUrl": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    },
+    "biorxiv": {
+      "enabled": true,
+      "baseUrl": "https://api.biorxiv.org/details/biorxiv"
     }
   }
 }

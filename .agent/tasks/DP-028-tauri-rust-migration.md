@@ -39,6 +39,12 @@ claimed_at: 2026-12-21
 - 前端整理：样式从 `src/styles.css` 拆为 `src/styles/*.css`（保持导入顺序，构建 CSS 与拆分前字节一致）；`domain/errors.ts` 统一 `errorMessage`、`domain/storage.ts` 安全封装 `localStorage`；PDF 颜色/备注/几何与论文卡片资源浮层分别拆为 `usePdfMarkColor`、`usePdfNotes`、`useResourceGroupPopover` 与 `domain/pdfAnnotations` 几何函数。
 - 缺陷修复：切换 PDF 标签前先 flush 备注并在在途保存时按捕获的 paperId/最新草稿串行续存，避免丢备注；搜索输入防抖立即 `cancelPending()` 使旧查询响应失效；论文池路径非法 ISO 日期归一为 `null`；HTTP 限速器锁内预留时间槽、锁外等待避免并发阻塞；采集 `trigger` 返回布尔值供引导页在启动失败时重置开始态；清理标题栏重复 `:class`/import。
 
+### bioRxiv 来源与 PubMed XML 解析修复（2026-12-22）
+
+- PubMed：`roxmltree` 解析启用 `allow_dtd` 以兼容真实 EFetch 响应自带的 `<!DOCTYPE PubmedArticleSet ...>`（此前默认拒绝 DTD 导致真实数据全部报 XML 解析失败）；月份缩写解析改为按字符前缀，避免非 ASCII 月份触发字节切片 panic。
+- bioRxiv：新增 `BioRxivProvider`（`providers/biorxiv.rs`），调用 `https://api.biorxiv.org/details/biorxiv/{since}/{until}/{cursor}`（每页 30 条、按 `messages[0].total` 分页、最多最近 80 页、多页最多 4 worker 并发、`no posts found` 视为空），按配置关键词本地过滤标题/摘要、规范化 DOI 保留最高 `version`、按发表日期倒序取候选；期刊名固定为 `bioRxiv`（`journal_group=extended`，不依赖期刊列表/不把 category 当期刊），`source_id` 为 DOI、`source_url` 带版本、`extra` 保存 category/version/type/license/publishedDoi/jatsxml/server。
+- 来源编排/配置：`KNOWN_SOURCES` 与 API `trigger_collect` 支持 `biorxiv`；`service.rs` 改用 `JoinSet` 为每个启用来源创建独立 `HttpFetcher`/限流器并发执行；默认 `config/collector.json` 升为 version 2 并启用 `sources.biorxiv`，启动/配置重载时 `ensure_user_config` 将旧 version 1 配置补齐 `sources.biorxiv`（保留用户字段）；前端统一 `sourceLabel` 显示 bioRxiv。
+
 ### 文档
 
 - 同步更新 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/*.md`、`docs/features/*.md`、`docs/workflows/development.md`、`docs/workflows/verification.md`，移除 Python/Web 运行说明并更新标准 Tauri 目录与 IPC 描述。
@@ -56,3 +62,4 @@ claimed_at: 2026-12-21
 - 实时进度增量验证：新增 `CollectionProgress` listener/并发单调测试、Europe PMC 页级进度与长查询并发 max-in-flight 测试、PubMed 阶段进度与多批 EFetch 并发测试、`CollectorManager` 实时事件与最终 `running=false` 顺序测试；`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过
 - 推荐引擎在合成样本上与旧 Python 实现逐字段对比（分数、维度、理由、标签偏好、统计与来源）一致；标签并列序因旧实现依赖 Python set 哈希顺序，Rust 采用确定性字典序。
 - 增量清理/重构验证：`cargo clippy --workspace --all-targets -- -D warnings` 零警告、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过；样式拆分前后构建 CSS 字节一致。
+- bioRxiv/PubMed 修复验证：新增 PubMed DOCTYPE DTD/非 ASCII 月份测试、bioRxiv provider（关键词过滤/版本去重/分页并发/空响应/非法响应）与配置迁移、service 入库集成测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。

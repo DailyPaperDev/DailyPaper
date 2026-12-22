@@ -7,9 +7,11 @@ use crate::{
     text::clean_text,
 };
 
+mod biorxiv;
 mod europepmc;
 mod pubmed;
 
+pub use biorxiv::BioRxivProvider;
 pub use europepmc::EuropePmcProvider;
 pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
 
@@ -55,12 +57,35 @@ pub fn build_candidate(
     input: CandidateInput,
     collected_date: &str,
 ) -> Option<CollectedPaper> {
+    build_candidate_inner(config, source, input, collected_date, None)
+}
+
+pub(crate) fn build_preprint_candidate(
+    config: &CollectorConfig,
+    source: &str,
+    input: CandidateInput,
+    collected_date: &str,
+    journal_group: &str,
+) -> Option<CollectedPaper> {
+    build_candidate_inner(config, source, input, collected_date, Some(journal_group))
+}
+
+fn build_candidate_inner(
+    config: &CollectorConfig,
+    source: &str,
+    input: CandidateInput,
+    collected_date: &str,
+    forced_group: Option<&str>,
+) -> Option<CollectedPaper> {
     let title = clean_text(&input.title);
     let doi = normalize_doi(&input.doi);
     let journal = clean_text(&input.journal);
     let published = parse_date(&input.published);
     let abstract_text = require_abstract(&input.abstract_text, config.min_abstract_chars);
-    let group = config.tracked_journals().get(&journal).copied()?;
+    let group = match forced_group {
+        Some(group) => group.to_owned(),
+        None => config.tracked_journals().get(&journal).copied()?.to_owned(),
+    };
     if title.is_empty() || doi.is_empty() || published.is_empty() || abstract_text.is_empty() {
         return None;
     }
@@ -82,7 +107,7 @@ pub fn build_candidate(
         title,
         doi,
         journal,
-        journal_group: group.to_owned(),
+        journal_group: group,
         published,
         abstract_text,
         tags,

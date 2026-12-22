@@ -69,7 +69,8 @@ fn request() -> CollectRequest {
 }
 
 fn efetch_xml() -> String {
-    r#"<?xml version="1.0"?>
+    r#"<?xml version="1.0" ?>
+<!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2025//EN" "https://dtd.nlm.nih.gov/ncbi/pubmed/out/pubmed_250101.dtd">
 <PubmedArticleSet>
   <PubmedArticle>
     <MedlineCitation>
@@ -212,6 +213,7 @@ fn parses_pubmed_dates_from_parts_and_medline_fallback() {
         "2026-01-01"
     );
     assert_eq!(parse_pubmed_date_parts("2026", "bad", "", ""), "2026");
+    assert_eq!(parse_pubmed_date_parts("2026", "五月", "", ""), "2026");
     assert_eq!(parse_pubmed_date_parts("2026", "02", "30", ""), "2026");
     assert_eq!(parse_pubmed_date_parts("", "", "", ""), "");
 }

@@ -7,6 +7,7 @@ use crate::{models::TagRule, time::parse_schedule_minutes};
 
 const DEFAULT_EUROPEPMC_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_PUBMED_URL: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
+const DEFAULT_BIORXIV_URL: &str = "https://api.biorxiv.org/details/biorxiv";
 const DEFAULT_USER_AGENT: &str = "DailyPaper-collector";
 pub const MAX_SCHEDULE_TIMES: usize = 12;
 
@@ -364,6 +365,15 @@ impl CollectorConfig {
             .map(|source| source.base_url.trim())
             .filter(|url| !url.is_empty())
             .unwrap_or(DEFAULT_PUBMED_URL)
+            .trim_end_matches('/')
+    }
+
+    pub fn biorxiv_base_url(&self) -> &str {
+        self.sources
+            .get("biorxiv")
+            .map(|source| source.base_url.trim())
+            .filter(|url| !url.is_empty())
+            .unwrap_or(DEFAULT_BIORXIV_URL)
             .trim_end_matches('/')
     }
 

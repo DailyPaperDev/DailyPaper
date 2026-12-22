@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import {
   PROVIDER_OPTIONS,
@@ -182,9 +183,6 @@ function failureText(): string {
   return "";
 }
 
-function sourceLabel(source: string): string {
-  return source === "europepmc" ? "Europe PMC" : source === "pubmed" ? "PubMed" : source;
-}
 </script>
 
 <template>

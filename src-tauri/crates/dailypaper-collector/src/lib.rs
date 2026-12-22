@@ -40,8 +40,8 @@ pub use progress::{
     SourceProgress,
 };
 pub use providers::{
-    CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider, build_candidate,
-    extra_object, parse_pubmed_date_parts, resolve_journal,
+    BioRxivProvider, CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider,
+    build_candidate, extra_object, parse_pubmed_date_parts, resolve_journal,
 };
 pub use scheduler::{
     CollectorManager, CollectorScheduleResponse, CollectorScheduleStatus, CollectorStatus,

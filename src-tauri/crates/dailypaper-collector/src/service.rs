@@ -2,7 +2,7 @@
 //! concurrently, de-duplicate against local data and optionally persist the
 //! validated batch through `dailypaper-storage`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dailypaper_storage::{
@@ -18,11 +18,11 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     normalize::dedup_keys,
     progress::CollectionProgress,
-    providers::{CollectRequest, EuropePmcProvider, PubMedProvider},
+    providers::{BioRxivProvider, CollectRequest, EuropePmcProvider, PubMedProvider},
     state, time,
 };
 
-const KNOWN_SOURCES: [&str; 2] = ["europepmc", "pubmed"];
+const KNOWN_SOURCES: [&str; 3] = ["europepmc", "pubmed", "biorxiv"];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -47,7 +47,7 @@ pub struct CollectionWindow {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError {
-    #[error("未知采集来源：{0:?}（可选：pubmed、europepmc）")]
+    #[error("未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv）")]
     UnknownSource(String),
     #[error("采集窗口 start 晚于 end")]
     InvalidWindow,
@@ -254,44 +254,71 @@ pub async fn collect_with_progress(
             progress.begin_source(name);
         }
     }
-    let fetcher = HttpFetcher::from_config(&selected_config)?;
     let request = CollectRequest {
         since: window.since.clone(),
         until: window.until.clone(),
         limit,
         collected_date: window.collected_date.clone(),
     };
-    let reports = match selected.as_slice() {
-        ["europepmc"] => {
-            let mut provider = EuropePmcProvider::new(selected_config.clone(), fetcher);
-            if let Some(progress) = progress.as_ref() {
-                provider = provider.with_progress(progress.clone());
-            }
-            vec![provider.collect(&request).await]
+    let selected_names = selected
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<Vec<_>>();
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, name) in selected_names.iter().cloned().enumerate() {
+        // Give each upstream host its own HTTP client/rate limiter so sources
+        // can run in parallel instead of waiting on one another's polite
+        // rate-limit interval.
+        let fetcher = HttpFetcher::from_config(&selected_config)?;
+        let config = selected_config.clone();
+        let request = request.clone();
+        let progress = progress.clone();
+        tasks.spawn(async move {
+            let report = match name.as_str() {
+                "europepmc" => {
+                    let mut provider = EuropePmcProvider::new(config, fetcher);
+                    if let Some(progress) = progress {
+                        provider = provider.with_progress(progress);
+                    }
+                    provider.collect(&request).await
+                }
+                "pubmed" => {
+                    let mut provider = PubMedProvider::new(config, fetcher);
+                    if let Some(progress) = progress {
+                        provider = provider.with_progress(progress);
+                    }
+                    provider.collect(&request).await
+                }
+                "biorxiv" => {
+                    let mut provider = BioRxivProvider::new(config, fetcher);
+                    if let Some(progress) = progress {
+                        provider = provider.with_progress(progress);
+                    }
+                    provider.collect(&request).await
+                }
+                other => ProviderReport {
+                    source: other.to_owned(),
+                    error: Some("未知采集来源".to_owned()),
+                    ..Default::default()
+                },
+            };
+            (index, report)
+        });
+    }
+    let mut collected: BTreeMap<usize, ProviderReport> = BTreeMap::new();
+    while let Some(joined) = tasks.join_next().await {
+        if let Ok((index, report)) = joined {
+            collected.insert(index, report);
         }
-        ["pubmed"] => {
-            let mut provider = PubMedProvider::new(selected_config.clone(), fetcher);
-            if let Some(progress) = progress.as_ref() {
-                provider = provider.with_progress(progress.clone());
-            }
-            vec![provider.collect(&request).await]
-        }
-        _ => {
-            // Give each upstream host its own HTTP client/rate limiter so
-            // Europe PMC and PubMed requests can run in parallel instead of
-            // waiting on one another's polite rate-limit interval.
-            let pubmed_fetcher = HttpFetcher::from_config(&selected_config)?;
-            let mut epmc = EuropePmcProvider::new(selected_config.clone(), fetcher);
-            let mut pubmed = PubMedProvider::new(selected_config.clone(), pubmed_fetcher);
-            if let Some(progress) = progress.as_ref() {
-                epmc = epmc.with_progress(progress.clone());
-                pubmed = pubmed.with_progress(progress.clone());
-            }
-            let (epmc_report, pubmed_report) =
-                tokio::join!(epmc.collect(&request), pubmed.collect(&request));
-            vec![epmc_report, pubmed_report]
-        }
-    };
+    }
+    let mut reports = Vec::with_capacity(selected_names.len());
+    for (index, name) in selected_names.into_iter().enumerate() {
+        reports.push(collected.remove(&index).unwrap_or_else(|| ProviderReport {
+            source: name,
+            error: Some("采集任务异常".to_owned()),
+            ..Default::default()
+        }));
+    }
 
     if let Some(progress) = progress.as_deref() {
         for report in &reports {

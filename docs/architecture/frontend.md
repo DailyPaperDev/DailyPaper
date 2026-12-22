@@ -8,7 +8,7 @@
 - **组件** `src/components/`：`layout/`（`DesktopTitleBar`、`AppTabs`、`ToastHost`）、`paper/`（`PaperCard`、`FavoriteTools`、`PdfViewer`）、`pool/PoolControls`。组件通过 props/stores 交互，不直接调用 Tauri API（`PdfViewer` 通过 `services/pdf` 获取字节）；`PaperCard` 的资源分组浮层与 `PdfViewer` 的颜色/备注/几何逻辑分别委托给 composables 与 `domain/pdfAnnotations`。
 - **Stores** `src/stores/`：`content` 统一缓存论文、评分、收藏、本地 PDF、推荐分数与偏好；`ui` 管理 toast、每页数量、隐藏状态、PDF 覆盖层可见性与多标签（`pdfViewerVisible` 与活动 `pdfViewerId` 分离，隐藏覆盖层保留挂载与标签，关闭最后一个标签才卸载）；`collector` 通过 `collector-progress` 事件实时合并采集进度快照，结束事件去抖刷新最终状态并检查更新，事件监听不可用时才启用状态轮询后备，`trigger` 返回是否成功启动供引导页回滚失败状态；其他功能 store 管理各自加载/分页/表单状态。页面加载经 `usePagedRequest` 防竞态并收敛页码；输入防抖等待期间调用 `cancelPending()` 使在途旧响应失效，避免旧查询结果覆盖新输入。本地持久化统一经 `domain/storage.ts` 捕获异常。
 - **Services** `src/services/`：`desktop.ts` 是所有 `@tauri-apps/api` 调用（`invoke`/`listen`）的唯一位置，导出 typed 函数与事件常量（`COLLECTOR_PROGRESS_EVENT`、`LEGACY_IMPORT_PROGRESS_EVENT`）；功能 service 只封装对应 IPC 调用、事件监听与返回类型，不包含 HTTP 或浏览器兼容分支。
-- **Domain** `src/domain/`：纯逻辑与 DOM 辅助（格式、颜色/图标、provider 预设、推荐解释、PDF 选区/标记几何、URL 状态解析/校验、tooltip 等）；`errors.ts` 统一 `errorMessage` 错误文本提取；`storage.ts` 提供安全 `localStorage` 读写；`types/api.ts` 维护 IPC 请求/响应类型。
+- **Domain** `src/domain/`：纯逻辑与 DOM 辅助（格式/`sourceLabel` 来源名、颜色/图标、provider 预设、推荐解释、PDF 选区/标记几何、URL 状态解析/校验、tooltip 等）；`errors.ts` 统一 `errorMessage` 错误文本提取；`storage.ts` 提供安全 `localStorage` 读写；`types/api.ts` 维护 IPC 请求/响应类型。
 - **Composables** `src/composables/`：标题、共享分页（含 `cancelPending`）、URL query 补丁/串行写入队列与跨页面 URL 状态同步；`usePdfMarkColor` 管理 PDF 标记颜色与调色板生命周期，`usePdfNotes` 管理备注草稿/防抖保存/失败重试与切换前 flush，`useResourceGroupPopover` 管理论文卡片资源链接面板状态与定位。
 
 ## 路由与 URL 状态同步

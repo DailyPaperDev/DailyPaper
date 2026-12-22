@@ -5,7 +5,7 @@ use std::{
 };
 
 use dailypaper_collector::{
-    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, load_config,
+    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, ensure_user_config, load_config,
 };
 use dailypaper_paths::{DataDirectoryStore, PathsDescription, RuntimePaths};
 use dailypaper_pdf::PdfService;
@@ -278,6 +278,9 @@ pub(crate) fn resolve_user_path(raw: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) async fn reload_collector_config(storage: &Storage, state: &DesktopPathState) {
+    if let Err(error) = ensure_user_config(storage).await {
+        eprintln!("failed to prepare collector config: {error}");
+    }
     let config = load_config(storage).await.unwrap_or_else(|_| {
         CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
             .expect("bundled collector configuration should be valid")

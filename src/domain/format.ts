@@ -42,3 +42,13 @@ export function shortTitleOf(paper: Paper): string {
   if (paper.shortTitle) return paper.shortTitle;
   return paper.title.length > 32 ? `${paper.title.slice(0, 30)}…` : paper.title;
 }
+
+const SOURCE_LABELS: Record<string, string> = {
+  europepmc: "Europe PMC",
+  pubmed: "PubMed",
+  biorxiv: "bioRxiv",
+};
+
+export function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? source;
+}
