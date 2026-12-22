@@ -1010,3 +1010,32 @@ html.onboarding-window-mode body {
     padding: 20px 18px 18px;
   }
 }
+
+/* 去掉引导内容外层卡片：所有文字、按钮与控件直接放在窗口背景上 */
+html.onboarding-window-mode,
+html.onboarding-window-mode body,
+.onboarding-page {
+  background: var(--bg);
+}
+
+.onboarding-panel {
+  width: min(620px, 100%);
+  height: auto;
+  max-height: calc(100vh - 36px);
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.onboarding-actions {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.onboarding-panel .advanced-details {
+  padding-top: 0;
+  border-top: 0;
+}
