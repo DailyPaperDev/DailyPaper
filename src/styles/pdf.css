@@ -112,7 +112,8 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 }
 
 /* PDF 阅读器：PDFium 渲染、标注与备注、light/dark 主题变量 */
-.pdf-overlay {
+.pdf-overlay,
+.desktop-titlebar-pdf-tools {
   --pdf-paper: #ffffff;
   --pdf-swatch-border: rgb(32 37 34 / 0.22);
   --pdf-stage-bg: #e9e8e1;
@@ -149,7 +150,8 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   overflow: hidden;
 }
 
-:root[data-theme="dark"] .pdf-overlay {
+:root[data-theme="dark"] .pdf-overlay,
+:root[data-theme="dark"] .desktop-titlebar-pdf-tools {
   --pdf-swatch-border: rgb(241 243 239 / 0.28);
   --pdf-stage-bg: #0f1110;
   --pdf-toolbar-bg: #1c1f1d;
@@ -894,6 +896,101 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 }
 
 
+/* PDF 独立窗口：文件名 + 极简 PDF 控件集成到自绘标题栏 */
+html .desktop-titlebar-document {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(44vw, 520px);
+  margin-left: 10px;
+  color: var(--ink);
+}
+
+html .desktop-titlebar-document-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html .desktop-titlebar-document-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+html .desktop-titlebar-document-status:empty {
+  display: none;
+}
+
+html .desktop-titlebar-document-status .pdf-page-status {
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+html .desktop-titlebar-pdf-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+html .desktop-titlebar-pdf-tools .pdf-titlebar-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+html .desktop-titlebar-pdf-tools .pdf-overlay-tools {
+  flex: none;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+}
+
+html .desktop-titlebar-pdf-tools .pdf-tool-btn {
+  height: 24px;
+  min-height: 24px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+html .desktop-titlebar-pdf-tools .pdf-tool-btn.pdf-icon-btn {
+  width: 28px;
+  min-width: 28px;
+}
+
+html .desktop-titlebar-pdf-tools .pdf-tool-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html .desktop-titlebar-pdf-tools .pdf-tool-btn.is-active {
+  border-color: var(--pdf-accent);
+  background: var(--pdf-accent);
+  color: var(--pdf-accent-ink);
+}
+
+html .desktop-titlebar-pdf-tools .pdf-zoom-level {
+  min-width: 34px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* PDF 独立窗口与全屏沉浸模式 */
 html.pdf-window-mode body {
   min-width: 0;
@@ -914,6 +1011,21 @@ html.pdf-immersive .pdf-overlay {
 html.pdf-immersive .desktop-titlebar,
 html.pdf-immersive #sticky-bar {
   visibility: hidden;
+}
+
+html.pdf-window-mode.pdf-immersive .desktop-titlebar {
+  z-index: 70;
+  visibility: visible;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-100%);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
 }
 
 .pdf-overlay.is-immersive .pdf-overlay-bar {

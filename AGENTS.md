@@ -71,12 +71,13 @@
 | `pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `pages/SettingsPage.vue` | 采集设置、AI provider/功能开关、本地路径与数据目录迁移设置页 |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
-| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、检查更新、采集进度胶囊、最小化/最大化还原/关闭；`pdf-window` 模式下标签关闭按钮关闭独立窗口 |
+| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、检查更新、采集进度胶囊、最小化/最大化还原/关闭；`pdf-window` 模式下不显示 PDF 标签/检查更新/采集进度，左侧显示省略号截断的 PDF 文件名与页数胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签 |
 | `components/layout/ToastHost.vue` | 全局 toast 提示 |
 | `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、评分折叠展开、收藏、中文翻译与 AI 解读） |
 | `components/paper/FavoriteTools.vue` | 收藏夹工具（图标化 PDF 下载/查找、复制提示词、笔记保存） |
-| `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器：EmbedPDF/PDFium WASM 渲染、跨页文本选区标记与四色调色板/选区预览、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；全屏沉浸隐藏应用 chrome、工具栏自动隐藏与顶部唤起；桌面下经 `read_local_pdf` 获取字节并生成/回收 Blob URL |
+| `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（翻页/缩放百分比/适应宽度/标注与备注/分离还原切换），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
+| `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器：EmbedPDF/PDFium WASM 渲染、跨页文本选区标记与四色调色板/选区预览、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页数放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 获取字节并生成/回收 Blob URL |
 | `components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选与关键词聚合条 |
 | `stores/app.ts` | 应用初始化与定时同步 |
 | `stores/pool.ts` | 论文池筛选/排序/分页状态（`usePagedRequest` + 路由同步） |

@@ -29,6 +29,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
 import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
 import { RenderLayer } from "@embedpdf/vue/render";
+import PdfToolbarControls from "./PdfToolbarControls.vue";
 import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
 import type { SelectionCapability } from "@embedpdf/vue/selection";
 import { Scrollbar, Stage, StageToken } from "@embedpdf/vue/stage";
@@ -107,7 +108,6 @@ const title = computed(() => (
 ));
 const desktopPdfBlobUrl = ref("");
 const url = computed(() => (paperId.value ? desktopPdfBlobUrl.value : ""));
-const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
 const {
   markColor,
@@ -435,6 +435,13 @@ function fitWidth(): void {
   window.requestAnimationFrame(refreshDocState);
 }
 
+function scrollViewer(deltaY: number): void {
+  const stage = getStage();
+  if (!stage) return;
+  stage.scrollBy({ top: deltaY, behavior: "smooth" });
+  window.requestAnimationFrame(refreshDocState);
+}
+
 function retryViewer(): void {
   flushAllNotes();
   teardownViewerBinding();
@@ -454,6 +461,13 @@ function reloadAnnotations(): void {
   if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
 }
 
+function syncImmersiveTitlebar(): void {
+  document.documentElement.classList.toggle(
+    "pdf-titlebar-visible",
+    props.standalone && fullscreen.value && immersiveToolbarVisible.value,
+  );
+}
+
 function clearToolbarHideTimer(): void {
   if (toolbarHideTimer !== undefined) {
     window.clearTimeout(toolbarHideTimer);
@@ -467,12 +481,14 @@ function ensureToolbarHideScheduled(delay: number): void {
     toolbarHideTimer = undefined;
     if (!fullscreen.value || toolbarPointerInside || toolbarFocused) return;
     immersiveToolbarVisible.value = false;
+    syncImmersiveTitlebar();
   }, delay);
 }
 
 function revealImmersiveToolbar(delay = 2600): void {
   clearToolbarHideTimer();
   immersiveToolbarVisible.value = true;
+  syncImmersiveTitlebar();
   if (delay > 0) ensureToolbarHideScheduled(delay);
 }
 
@@ -488,6 +504,7 @@ function applyFullscreenState(active: boolean, announce = false): void {
     toolbarPointerInside = false;
     toolbarFocused = false;
   }
+  syncImmersiveTitlebar();
 }
 
 async function refreshFullscreenState(): Promise<void> {
@@ -532,6 +549,7 @@ function onOverlayPointerMove(event: PointerEvent): void {
   if (event.clientY <= 72) {
     clearToolbarHideTimer();
     immersiveToolbarVisible.value = true;
+    syncImmersiveTitlebar();
     return;
   }
   if (immersiveToolbarVisible.value && !toolbarPointerInside && !toolbarFocused) {
@@ -544,6 +562,7 @@ function onToolbarPointerEnter(): void {
   toolbarPointerInside = true;
   clearToolbarHideTimer();
   immersiveToolbarVisible.value = true;
+  syncImmersiveTitlebar();
 }
 
 function onToolbarPointerLeave(): void {
@@ -556,6 +575,7 @@ function onToolbarFocusIn(): void {
   toolbarFocused = true;
   clearToolbarHideTimer();
   immersiveToolbarVisible.value = true;
+  syncImmersiveTitlebar();
 }
 
 function onToolbarFocusOut(event: FocusEvent): void {
@@ -564,6 +584,24 @@ function onToolbarFocusOut(event: FocusEvent): void {
   if (container instanceof HTMLElement && next instanceof Node && container.contains(next)) return;
   toolbarFocused = false;
   if (fullscreen.value) ensureToolbarHideScheduled(1000);
+}
+
+function onDocumentFocusIn(event: FocusEvent): void {
+  if (!fullscreen.value || !props.standalone) return;
+  const target = event.target;
+  if (!(target instanceof Element) || !target.closest("#desktop-titlebar")) return;
+  toolbarFocused = true;
+  clearToolbarHideTimer();
+  immersiveToolbarVisible.value = true;
+  syncImmersiveTitlebar();
+}
+
+function onDocumentFocusOut(event: FocusEvent): void {
+  if (!fullscreen.value || !props.standalone) return;
+  const next = event.relatedTarget;
+  if (next instanceof Element && next.closest("#desktop-titlebar")) return;
+  toolbarFocused = false;
+  ensureToolbarHideScheduled(1000);
 }
 
 function currentWindowViewState(): PdfWindowViewState {
@@ -860,6 +898,13 @@ watch(
 
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
 function onKey(event: KeyboardEvent): void {
   if (event.key === "F11") {
     if (props.standalone || ui.pdfViewerVisible) {
@@ -868,20 +913,62 @@ function onKey(event: KeyboardEvent): void {
     }
     return;
   }
-  if (event.key !== "Escape") return;
+  if (event.key === "Escape") {
+    if (!props.standalone && !ui.pdfViewerVisible) return;
+    if (colorPaletteOpen.value) {
+      event.preventDefault();
+      closeColorPalette(true);
+      return;
+    }
+    if (fullscreen.value) {
+      event.preventDefault();
+      void exitFullscreenIfNeeded();
+      return;
+    }
+    if (props.standalone) return;
+    event.preventDefault();
+    void close();
+    return;
+  }
   if (!props.standalone && !ui.pdfViewerVisible) return;
-  if (colorPaletteOpen.value) {
-    event.preventDefault();
-    closeColorPalette(true);
-    return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+  switch (event.key) {
+    case "PageUp":
+    case "ArrowLeft":
+      event.preventDefault();
+      goToPage(page.value - 1);
+      break;
+    case "PageDown":
+    case "ArrowRight":
+      event.preventDefault();
+      goToPage(page.value + 1);
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      scrollViewer(-120);
+      break;
+    case "ArrowDown":
+      event.preventDefault();
+      scrollViewer(120);
+      break;
+    case "+":
+    case "=":
+      event.preventDefault();
+      zoomIn();
+      break;
+    case "-":
+    case "_":
+      event.preventDefault();
+      zoomOut();
+      break;
+    case "0":
+      event.preventDefault();
+      fitWidth();
+      break;
+    default:
+      break;
   }
-  if (fullscreen.value) {
-    event.preventDefault();
-    void exitFullscreenIfNeeded();
-    return;
-  }
-  event.preventDefault();
-  void close();
 }
 
 watch(() => ui.pdfViewerVisible, (visible) => {
@@ -893,6 +980,9 @@ watch(() => ui.pdfViewerVisible, (visible) => {
 
 onMounted(async () => {
   document.addEventListener("keydown", onKey);
+  document.addEventListener("focusin", onDocumentFocusIn);
+  document.addEventListener("focusout", onDocumentFocusOut);
+  window.addEventListener("pointermove", onOverlayPointerMove, { passive: true });
   try {
     unlistenResized = await currentWindow.onResized(() => {
       void refreshFullscreenState();
@@ -913,6 +1003,9 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
+  document.removeEventListener("focusin", onDocumentFocusIn);
+  document.removeEventListener("focusout", onDocumentFocusOut);
+  window.removeEventListener("pointermove", onOverlayPointerMove);
   clearToolbarHideTimer();
   unlistenResized?.();
   unlistenCloseRequested?.();
@@ -920,6 +1013,7 @@ onBeforeUnmount(() => {
     void currentWindow.setFullscreen(false).catch(() => undefined);
   }
   document.documentElement.classList.remove("pdf-immersive");
+  document.documentElement.classList.remove("pdf-titlebar-visible");
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -944,9 +1038,9 @@ onBeforeUnmount(() => {
     :inert="ui.pdfViewerVisible ? undefined : true"
     :aria-label="`PDF 查看器：${title}`"
     :style="overlayStyle"
-    @pointermove="onOverlayPointerMove"
   >
     <div
+      v-if="!standalone"
       class="pdf-overlay-bar"
       @pointerenter="onToolbarPointerEnter"
       @pointerleave="onToolbarPointerLeave"
@@ -955,7 +1049,6 @@ onBeforeUnmount(() => {
     >
       <div class="pdf-overlay-heading">
         <button
-          v-if="!standalone"
           type="button"
           class="pdf-tool-btn pdf-icon-btn"
           id="pdf-close-btn"
@@ -968,58 +1061,58 @@ onBeforeUnmount(() => {
         <span class="pdf-overlay-name">{{ title }}</span>
         <span class="pdf-page-status" id="pdf-page-status">{{ toolbar.ready ? `${page + 1} / ${toolbar.pageCount}` : "…" }}</span>
       </div>
-      <div class="pdf-overlay-tools" role="toolbar" aria-label="PDF 阅读工具栏">
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-prev-page" :disabled="!canPrevPage" data-tooltip="上一页" aria-label="上一页" @click="goToPage(page - 1)">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('chevron-left')"></span>
-        </button>
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-next-page" :disabled="!canNextPage" data-tooltip="下一页" aria-label="下一页" @click="goToPage(page + 1)">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('chevron-right')"></span>
-        </button>
-        <span class="pdf-zoom-group">
-          <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-zoom-out" :disabled="!toolbar.ready" data-tooltip="缩小" aria-label="缩小" @click="zoomOut">
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
-          </button>
-          <span class="pdf-zoom-level" id="pdf-zoom-level" aria-live="polite">{{ zoomPercent }}%</span>
-          <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-zoom-in" :disabled="!toolbar.ready" data-tooltip="放大" aria-label="放大" @click="zoomIn">
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('plus')"></span>
-          </button>
-        </span>
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-fit-width" :class="{ 'is-active': toolbar.zoomMode === 'fit-width' }" :disabled="!toolbar.ready" data-tooltip="适应宽度" aria-label="适应宽度" @click="fitWidth">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('move-horizontal')"></span>
-        </button>
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-notes-toggle" :class="{ 'is-active': notesOpen }" aria-controls="pdf-notes-panel" :aria-expanded="notesOpen" data-tooltip="标注与备注" aria-label="标注与备注" @click="toggleNotes">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
-          <span v-if="pdf.annotations.length" class="pdf-tool-badge">{{ pdf.annotations.length }}</span>
-        </button>
-        <button
-          type="button"
-          class="pdf-tool-btn pdf-icon-btn"
-          id="pdf-window-toggle"
-          :disabled="movingPdfWindow || !activePaperId"
-          :data-tooltip="standalone ? '还原到主窗口' : '分离到独立窗口'"
-          :aria-label="standalone ? '还原到主窗口' : '分离到独立窗口'"
-          @click="togglePdfWindow"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('picture-in-picture-2')"></span>
-        </button>
-        <button
-          type="button"
-          class="pdf-tool-btn pdf-icon-btn"
-          id="pdf-fullscreen-toggle"
-          :class="{ 'is-active': fullscreen }"
-          :disabled="fullscreenBusy"
-          :data-tooltip="fullscreen ? '退出全屏' : '全屏沉浸阅读'"
-          :aria-label="fullscreen ? '退出全屏' : '进入全屏沉浸阅读'"
-          :aria-pressed="fullscreen"
-          @click="toggleFullscreen"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(fullscreen ? 'minimize-2' : 'maximize')"></span>
-        </button>
-        <a :href="url || undefined" :download="fileName" class="pdf-tool-link pdf-icon-btn" id="pdf-download-link" data-tooltip="下载 PDF" aria-label="下载 PDF" @click="!url && $event.preventDefault()">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
-        </a>
-      </div>
+      <PdfToolbarControls
+        :ready="toolbar.ready"
+        :can-prev-page="canPrevPage"
+        :can-next-page="canNextPage"
+        :zoom-percent="zoomPercent"
+        :zoom-mode="toolbar.zoomMode"
+        :notes-open="notesOpen"
+        :annotation-count="pdf.annotations.length"
+        :moving-window="movingPdfWindow"
+        :window-standalone="standalone"
+        :can-toggle-window="Boolean(activePaperId)"
+        @prev-page="goToPage(page - 1)"
+        @next-page="goToPage(page + 1)"
+        @zoom-out="zoomOut"
+        @zoom-in="zoomIn"
+        @fit-width="fitWidth"
+        @toggle-notes="toggleNotes"
+        @toggle-window="togglePdfWindow"
+      />
     </div>
+    <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-status">
+      <span class="pdf-page-status" id="pdf-page-status">{{ toolbar.ready ? `${page + 1} / ${toolbar.pageCount}` : "…" }}</span>
+    </Teleport>
+    <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-tools">
+      <div
+        class="pdf-titlebar-tools"
+        @pointerenter="onToolbarPointerEnter"
+        @pointerleave="onToolbarPointerLeave"
+        @focusin="onToolbarFocusIn"
+        @focusout="onToolbarFocusOut"
+      >
+        <PdfToolbarControls
+          :ready="toolbar.ready"
+          :can-prev-page="canPrevPage"
+          :can-next-page="canNextPage"
+          :zoom-percent="zoomPercent"
+          :zoom-mode="toolbar.zoomMode"
+          :notes-open="notesOpen"
+          :annotation-count="pdf.annotations.length"
+          :moving-window="movingPdfWindow"
+          :window-standalone="standalone"
+          :can-toggle-window="Boolean(activePaperId)"
+          @prev-page="goToPage(page - 1)"
+          @next-page="goToPage(page + 1)"
+          @zoom-out="zoomOut"
+          @zoom-in="zoomIn"
+          @fit-width="fitWidth"
+          @toggle-notes="toggleNotes"
+          @toggle-window="togglePdfWindow"
+        />
+      </div>
+    </Teleport>
     <div class="pdf-overlay-body">
       <div class="pdf-reader-shell">
         <div class="pdf-reader-stage" id="pdf-reader-stage">

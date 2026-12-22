@@ -17,7 +17,7 @@ const content = useContentStore();
 const theme = useThemeStore();
 const ui = useUiStore();
 const currentWindow = getCurrentWindow();
-const props = defineProps<{ pdfWindow?: boolean }>();
+defineProps<{ pdfWindow?: boolean }>();
 
 interface PdfTabView {
   id: string;
@@ -31,6 +31,12 @@ const pdfTabs = computed<PdfTabView[]>(() => ui.pdfTabIds.map((paperId) => {
   const title = paper?.shortTitle?.trim() || fullTitle;
   return { id: paperId, title, tooltip: fullTitle };
 }));
+const pdfWindowTitle = computed(() => {
+  const paperId = ui.pdfViewerId;
+  if (!paperId) return "PDF 阅读";
+  const paper = content.paperById(paperId);
+  return paper?.title?.trim() || content.paperTitle(paperId) || "PDF 阅读";
+});
 const checking = ref(false);
 const maximized = ref(false);
 let unlistenResize: (() => void) | undefined;
@@ -83,14 +89,6 @@ function openProgress(): void {
   if (route.name !== "settings") void router.push({ name: "settings" });
 }
 
-function closePdfTab(paperId: string): void {
-  if (props.pdfWindow) {
-    void currentWindow.close();
-    return;
-  }
-  ui.closePdfTab(paperId);
-}
-
 onMounted(async () => {
   await refreshMaximized();
   try {
@@ -117,7 +115,7 @@ onBeforeUnmount(() => {
       <img class="desktop-titlebar-logo" src="/favicon.svg" alt="" draggable="false" data-tauri-drag-region>
     </div>
     <nav
-      v-if="pdfTabs.length"
+      v-if="!pdfWindow && pdfTabs.length"
       class="desktop-pdf-tabs"
       aria-label="打开的 PDF 标签页"
     >
@@ -144,16 +142,22 @@ onBeforeUnmount(() => {
           class="desktop-pdf-tab-close"
           :data-tooltip="`关闭 ${tab.title}`"
           :aria-label="`关闭 ${tab.title}`"
-          @click="closePdfTab(tab.id)"
+          @click="ui.closePdfTab(tab.id)"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
         </button>
       </div>
     </nav>
+    <div v-if="pdfWindow" class="desktop-titlebar-document" :data-tooltip="pdfWindowTitle">
+      <span class="desktop-titlebar-document-name">{{ pdfWindowTitle }}</span>
+      <span id="desktop-titlebar-pdf-status" class="desktop-titlebar-document-status"></span>
+    </div>
     <div class="desktop-titlebar-drag" data-tauri-drag-region></div>
     <div class="desktop-titlebar-actions">
+      <div v-if="pdfWindow" id="desktop-titlebar-pdf-tools" class="desktop-titlebar-pdf-tools"></div>
+      <span v-if="pdfWindow" class="desktop-titlebar-divider" aria-hidden="true"></span>
       <button
-        v-if="collector.running"
+        v-if="!pdfWindow && collector.running"
         type="button"
         class="desktop-titlebar-progress"
         id="desktop-collector-progress"
@@ -177,6 +181,7 @@ onBeforeUnmount(() => {
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
       </button>
       <button
+        v-if="!pdfWindow"
         type="button"
         class="desktop-titlebar-btn"
         id="desktop-check-updates"
