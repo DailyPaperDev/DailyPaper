@@ -28,12 +28,12 @@ const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 const favorites = useFavoritesStore();
 const currentWindow = getCurrentWindow();
-const ONBOARDING_WINDOW_SIZE = { width: 780, height: 720 };
-const ONBOARDING_MIN_SIZE = { width: 660, height: 600 };
+const ONBOARDING_WINDOW_SIZE = { width: 780, height: 580 };
+const ONBOARDING_MIN_SIZE = { width: 640, height: 500 };
 const APP_MIN_SIZE = { width: 1024, height: 680 };
 const APP_DEFAULT_SIZE = { width: 1360, height: 900 };
 const onboardingWindowMode = computed(
-  () => onboarding.active && Boolean(onboarding.status?.firstRun),
+  () => onboarding.active && onboarding.loaded,
 );
 const onboardingWindowActive = ref(false);
 let onboardingWindowEntered = false;

@@ -952,3 +952,61 @@ html.onboarding-window-mode body {
     font-size: 24px;
   }
 }
+
+/* 引导卡片居中且高度随内容，不再撑满窗口 */
+.onboarding-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 18px 20px;
+  box-sizing: border-box;
+}
+
+.onboarding-panel {
+  width: min(680px, 100%);
+  height: auto;
+  max-height: calc(100vh - 36px);
+  margin: auto;
+  padding: 24px 32px 22px;
+  gap: 12px;
+  overflow-y: auto;
+  border-radius: 14px;
+}
+
+.onboarding-intro {
+  gap: 3px;
+}
+
+.onboarding-steps {
+  margin-bottom: 2px;
+}
+
+.onboarding-body,
+.onboarding-provider {
+  flex: 0 1 auto;
+  min-height: 0;
+  gap: 12px;
+}
+
+.onboarding-journals {
+  flex: 0 1 auto;
+  max-height: min(250px, 32vh);
+}
+
+.onboarding-actions {
+  margin-top: 2px;
+  padding-top: 12px;
+}
+
+@media (max-width: 700px) {
+  .onboarding-page {
+    padding: 10px;
+  }
+
+  .onboarding-panel {
+    max-height: calc(100vh - 20px);
+    padding: 20px 18px 18px;
+  }
+}

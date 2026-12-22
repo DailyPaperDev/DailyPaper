@@ -63,7 +63,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `App.vue` | 应用初始化、全局主题与 URL 状态同步、HTTP(S) 外链捕获并调用 `open_external_url` IPC、引导门控、首次运行原生引导小窗口切换（隐藏自绘标题栏、原生装饰、780×720/660×600 居中、结束后恢复窗口）、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存、PDF 覆盖层与背景滚动锁、收藏 PDF 进度事件监听与启动恢复、回到顶部按钮 |
+| `App.vue` | 应用初始化、全局主题与 URL 状态同步、HTTP(S) 外链捕获并调用 `open_external_url` IPC、引导门控、首次运行原生引导小窗口切换（隐藏自绘标题栏、原生装饰、780×580/640×500 居中、结束后恢复窗口）、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存、PDF 覆盖层与背景滚动锁、收藏 PDF 进度事件监听与启动恢复、回到顶部按钮 |
 | `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、Tauri runtime 检查、类型声明 |
 | `router/index.ts` | 桌面 hash history 路由表、旧日期链接重定向、当前页签同步 |
 | `pages/OnboardingPage.vue` | 首次启动 Apple 风格扁平单层引导页（单一面板无内部卡片、整页非交互区可拖动窗口、无路径输入框仅系统文件夹选择按钮 + 已选路径文本、期刊、AI provider、采集与 URL 步骤同步） |
