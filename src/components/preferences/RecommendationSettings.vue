@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useContentStore } from "../../stores/content";
 import { usePreferencesStore } from "../../stores/preferences";
@@ -28,11 +28,20 @@ const keywordDraft = ref("");
 const descriptionDraft = ref("");
 const aiEnabledDraft = ref(false);
 const localError = ref("");
+let autoSaveReady = false;
+let autoSaveTimer: number | undefined;
 
 function syncProfileDraft(): void {
-  keywordDraft.value = (profile.value?.keywords || []).join("，");
-  descriptionDraft.value = profile.value?.description || "";
+  autoSaveReady = false;
+  const active = document.activeElement;
+  const editingText = active instanceof HTMLElement
+    && (active.id === "recommend-keywords-input" || active.id === "recommend-description-input");
+  if (!editingText) {
+    keywordDraft.value = (profile.value?.keywords || []).join("，");
+    descriptionDraft.value = profile.value?.description || "";
+  }
   aiEnabledDraft.value = Boolean(profile.value?.aiEnabled) && aiFeatureEnabled.value;
+  void nextTick(() => { autoSaveReady = true; });
 }
 
 watch(() => profile.value?.updatedAt, syncProfileDraft, { immediate: true });
@@ -72,22 +81,45 @@ function parseKeywords(): string[] {
   return result;
 }
 
-async function saveProfile(): Promise<void> {
+function autoSaveProfile(): void {
+  if (!autoSaveReady) return;
+  if (preferences.profileSaving) {
+    scheduleAutoSave();
+    return;
+  }
   localError.value = "";
   const keywords = parseKeywords();
   const description = descriptionDraft.value.trim();
   const wantAi = aiEnabledDraft.value && aiFeatureEnabled.value;
   if (wantAi && !aiAvailable.value) {
-    if (props.embedded) emit("configure-ai");
-    else router.push({ name: "settings" });
+    localError.value = "请先配置 AI provider 与 API Key，再启用 AI 辅助推荐";
     return;
   }
   if (wantAi && !keywords.length && !description) {
     localError.value = "启用 AI 辅助推荐前请填写关键词或描述";
     return;
   }
-  await preferences.saveProfile(keywords, description, wantAi);
+  void preferences.saveProfile(keywords, description, wantAi, true);
 }
+
+function scheduleAutoSave(): void {
+  if (!autoSaveReady) return;
+  if (autoSaveTimer !== undefined) window.clearTimeout(autoSaveTimer);
+  autoSaveTimer = window.setTimeout(() => {
+    autoSaveTimer = undefined;
+    autoSaveProfile();
+  }, 900);
+}
+
+watch([keywordDraft, descriptionDraft], scheduleAutoSave);
+watch(aiEnabledDraft, () => {
+  if (!autoSaveReady) return;
+  if (autoSaveTimer !== undefined) {
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = undefined;
+  }
+  autoSaveProfile();
+});
 
 function formatArchiveTime(value: string): string {
   const date = new Date(value);
@@ -194,21 +226,11 @@ function archiveSourceLabel(source: string): string {
         AI 解析未生效：{{ profile.aiError }}（当前使用关键词匹配）
       </p>
       <p v-if="profileErrorText" class="pref-line pref-error" role="alert">{{ profileErrorText }}</p>
-      <div class="pref-actions">
-        <button
-          type="button"
-          class="primary-btn"
-          id="save-recommend-profile-btn"
-          :disabled="preferences.profileSaving"
-          @click="saveProfile"
-        >{{
-          preferences.profileSaving
-            ? (aiEnabledDraft ? "AI 解析中…" : "保存中…")
-            : "保存偏好"
-        }}</button>
-        <span v-if="preferences.profileSaving && aiEnabledDraft" class="pref-hint">正在调用已配置的 AI 服务…</span>
-        <span v-else class="pref-hint">留空则仅按评分推荐</span>
-      </div>
+      <p class="pref-hint" role="status">
+        {{ preferences.profileSaving
+          ? (aiEnabledDraft ? "正在自动保存并调用 AI 解析…" : "正在自动保存…")
+          : (aiEnabledDraft && aiAvailable ? "修改后自动保存并调用 AI 解析" : "修改后自动保存；留空则仅按评分推荐") }}
+      </p>
     </div>
 
     <div v-if="archives.length" class="settings-card pref-section" id="rating-archives">

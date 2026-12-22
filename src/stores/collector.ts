@@ -160,7 +160,7 @@ export const useCollectorStore = defineStore("collector", () => {
     }
   }
 
-  async function saveSchedule(times: string[], enabled = true): Promise<boolean> {
+  async function saveSchedule(times: string[], enabled = true, quiet = false): Promise<boolean> {
     try {
       const data = await saveCollectorScheduleApi(times, enabled);
       if (status.value) {
@@ -179,7 +179,7 @@ export const useCollectorStore = defineStore("collector", () => {
       } else {
         await refresh(true);
       }
-      ui.showToast(`采集时间已保存：${data.times.join("、")}`);
+      if (!quiet) ui.showToast(`采集时间已保存：${data.times.join("、")}`);
       return true;
     } catch (error) {
       ui.showToast(`保存采集时间失败：${errorMessage(error)}`, true);

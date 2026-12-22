@@ -14,7 +14,8 @@
 ## 路由与 URL 状态同步
 
 - `src/router/index.ts` 固定 `createWebHashHistory()`；`/` 重定向到推荐页，`/daily/:date?` 为论文池，旧 `/:date(YYYY-MM-DD)` 重定向到论文池日期。
-- 页面与操作状态同步到 query/hash：推荐 `date/page/pageSize`，收藏 `page/pageSize`，论文池日期、`q/keyword/journal/sort/page/pageSize`，全局 `hidden=1`、卡片 `open/zh`，PDF `pdf` 及页码/缩放/适合宽度/侧栏/选中标注/分离窗口锚点与标题 `pdfTitle`，设置 `journals/schedule/paths/provider/advanced/tech`，引导 `onboarding/collect`。刷新、深链、前进/后退恢复同一状态；关闭覆盖层/面板清理相关参数并保留底层列表参数；无效/越界/重复/恶意 query 被忽略或规范化（论文池与推荐路径日期须为有效 ISO 日期，否则归一为 `null`）；API Key、路径输入、笔记/偏好草稿不写入 URL。
+- 路由：/preferences 重定向到 /settings?section=recommend，左侧导航已移除“偏好”标签页。
+- 页面与操作状态同步到 query/hash：推荐 `date/page/pageSize`，收藏 `page/pageSize`，论文池日期、`q/keyword/journal/sort/page/pageSize`，全局 `hidden=1`、卡片 `open/zh`，PDF `pdf` 及页码/缩放/适合宽度/侧栏/选中标注/分离窗口锚点与标题 `pdfTitle`，设置 `section/journals/schedule/paths/provider/advanced/tech`，引导 `onboarding/collect`。刷新、深链、前进/后退恢复同一状态；关闭覆盖层/面板清理相关参数并保留底层列表参数；无效/越界/重复/恶意 query 被忽略或规范化（论文池与推荐路径日期须为有效 ISO 日期，否则归一为 `null`）；API Key、路径输入、笔记/偏好草稿不写入 URL。
 
 ## 桌面 UI 基线
 
@@ -35,3 +36,11 @@
 - **设置页** `pages/SettingsPage.vue`：宽度沿用 `.page-width`，`.settings-layout` 两栏（左侧 `settings-nav` 目录、右侧 `settings-content` 分区卡片）；六个分区“应用/外观/论文采集/AI/数据/推荐”，包含更新与托盘/自启/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置、系统文件夹选择器数据迁移、复用 `RecommendationSettings.vue` 推荐设置；URL `section` 与旧 flags 同步；旧 `.settings-stack`/面板单列布局仅保留样式兜底。
 - **引导/翻译跳转**：`OnboardingPage` 数据目录步骤改为只读路径 + 文件夹选择器；`stores/reading.ts` 未配置 AI 时跳转 `settings?section=ai`。
 - **PDF**：`PdfToolbarControls.vue` 删除适应宽度按钮/事件/`zoomMode`；新增 `PdfPageInput.vue` 支持页码输入跳转（Enter/失焦夹取、非法恢复、Escape 恢复不冒泡）；`PdfViewer.vue` 新增 `shellRef`、缩略图 `RenderCapability` 并发生成（2 worker、URL revoke、失败占位）、`#pdf-thumbnails-panel`/`#pdf-thumbnails-resizer`/`#pdf-thumbnails-reveal` 拖拽调宽（180 默认/96 最小/360 最大/低于 96 自动隐藏并可从左侧拖出）、宽度 `dailypaper.pdfThumbnailWidth` 持久化、当前页高亮自动滚动；主覆盖层与独立窗口共用 `PdfPageInput` 和缩略图布局。`styles/pdf.css` 新增相应 light/dark 与独立窗口样式；`styles/settings.css` 新增设置双栏与卡片/开关/分段/字体控件样式；`styles/base.css` 字体使用 `--app-font-family`/`--app-font-size`。
+
+
+## DP-031 追加：移除偏好标签、设置全自动保存与宽度约束
+
+- `AppTabs.vue` 移除“偏好”标签；`router/index.ts` 将旧 `/preferences` 重定向到 `/settings?section=recommend`，`PreferencesPage.vue` 不再被路由引用；推荐偏好/评分档案统一在设置页推荐分区维护。
+- 设置页所有分区改为输入即更新、无需保存按钮：外观/主题/语言/字体/字号/默认侧栏折叠、AI 功能开关、PDF 自动下载、采集并发/单来源篇数/来源开关（输入防抖 + change 提交）、采集时间与启用开关（增删/修改自动保存）、期刊范围勾选/全选/仅核心自动保存、AI provider 表单字段输入/选择/Key 失焦自动创建或更新、推荐偏好关键词/描述/AI 辅助自动保存（防抖，且保存中再次变更会排队重试）。`stores/config.ts` 的保存改为串行队列（合并最新待保存配置，失败回滚到最近成功配置），避免快速修改竞态；`stores/collector.ts` `saveSchedule` 与 `stores/preferences.ts` `saveProfile` 支持静默自动保存。
+- 数据目录迁移按钮执行前要求连续两次确认（展示目标路径与迁移风险）后才调用 `migrate_data_dir`。
+- `styles/settings.css` 增加 min-width:0 / max-width:100% / overflow-wrap:anywhere / 长路径 code 换行、provider/表单/期刊列表/开关说明换行与窄屏单列等约束，避免任何设置组件超出容器宽度。

@@ -134,6 +134,12 @@ const updateStatusText = computed(() => {
   }
 });
 let urlHydrated = false;
+let fontSizeTimer: number | undefined;
+let collectorPrefsTimer: number | undefined;
+let scheduleSaveTimer: number | undefined;
+let journalsSaveTimer: number | undefined;
+let providerSaveTimer: number | undefined;
+const providerSaving = ref(false);
 
 watch(
   () => config.config.appearance.fontSize,
@@ -316,7 +322,6 @@ function onChangelogToggle(event: Event): void {
 }
 
 async function saveAppearance(patch: Partial<AppearanceConfig>, successText = ""): Promise<boolean> {
-  if (appearanceSaving.value) return false;
   appearanceSaving.value = true;
   try {
     const ok = await config.update({
@@ -346,10 +351,24 @@ async function onFontFamilyChange(event: Event): Promise<void> {
   if (!ok) (event.target as HTMLSelectElement).value = config.config.appearance.fontFamily;
 }
 
+function onFontSizeInput(value: number): void {
+  fontSizeDraft.value = value;
+  if (fontSizeTimer !== undefined) window.clearTimeout(fontSizeTimer);
+  fontSizeTimer = window.setTimeout(() => {
+    fontSizeTimer = undefined;
+    void commitFontSize();
+  }, 300);
+}
+
 async function commitFontSize(): Promise<void> {
+  if (fontSizeTimer !== undefined) {
+    window.clearTimeout(fontSizeTimer);
+    fontSizeTimer = undefined;
+  }
   const parsed = Math.round(Number(fontSizeDraft.value));
   const value = Number.isFinite(parsed) ? Math.min(20, Math.max(12, parsed)) : 15;
   fontSizeDraft.value = value;
+  if (value === config.config.appearance.fontSize) return;
   const ok = await saveAppearance({ fontSize: value });
   if (!ok) fontSizeDraft.value = config.config.appearance.fontSize;
 }
@@ -373,20 +392,31 @@ async function onSidebarDefaultChange(event: Event): Promise<void> {
   if (!ok) target.checked = !target.checked;
 }
 
-async function saveCollectorPrefs(): Promise<void> {
-  if (collectorPrefsSaving.value) return;
+function scheduleCollectorPrefsSave(): void {
+  if (collectorPrefsTimer !== undefined) window.clearTimeout(collectorPrefsTimer);
+  collectorPrefsTimer = window.setTimeout(() => {
+    collectorPrefsTimer = undefined;
+    void saveCollectorPrefs(true);
+  }, 350);
+}
+
+async function saveCollectorPrefs(silent = false): Promise<void> {
+  if (collectorPrefsTimer !== undefined) {
+    window.clearTimeout(collectorPrefsTimer);
+    collectorPrefsTimer = undefined;
+  }
   const concurrency = Math.round(Number(collectorConcurrency.value));
   const maxPerSource = Math.round(Number(collectorMaxPerSource.value));
   if (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 32) {
-    ui.showToast("并发数需在 1–32 之间", true);
+    if (!silent) ui.showToast("并发数需在 1–32 之间", true);
     return;
   }
   if (!Number.isFinite(maxPerSource) || maxPerSource < 1 || maxPerSource > 200) {
-    ui.showToast("单来源篇数需在 1–200 之间", true);
+    if (!silent) ui.showToast("单来源篇数需在 1–200 之间", true);
     return;
   }
   if (!Object.values(collectorSources.value).some(Boolean)) {
-    ui.showToast("至少启用一个采集来源", true);
+    if (!silent) ui.showToast("至少启用一个采集来源", true);
     return;
   }
   collectorPrefsSaving.value = true;
@@ -399,10 +429,21 @@ async function saveCollectorPrefs(): Promise<void> {
       },
     });
     if (!ok) ui.showToast(`保存采集设置失败：${config.lastError || "未知错误"}`, true);
-    else ui.showToast("采集设置已保存");
   } finally {
     collectorPrefsSaving.value = false;
   }
+}
+
+function onCollectorSourceChange(sourceId: string, event: Event): void {
+  const target = event.target as HTMLInputElement;
+  const next = { ...collectorSources.value, [sourceId]: target.checked };
+  if (!Object.values(next).some(Boolean)) {
+    target.checked = true;
+    ui.showToast("至少启用一个采集来源", true);
+    return;
+  }
+  collectorSources.value = next;
+  void saveCollectorPrefs();
 }
 
 async function onAutoDownloadChange(event: Event): Promise<void> {
@@ -418,6 +459,10 @@ async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
 }
 
 function resetForm(provider: AiProvider | null): void {
+  if (providerSaveTimer !== undefined) {
+    window.clearTimeout(providerSaveTimer);
+    providerSaveTimer = undefined;
+  }
   providerAdvancedOpen.value = false;
   if (provider) {
     editing.value = provider;
@@ -456,6 +501,10 @@ function startEdit(provider: AiProvider): void {
 }
 
 function cancelForm(): void {
+  if (providerSaveTimer !== undefined) {
+    window.clearTimeout(providerSaveTimer);
+    providerSaveTimer = undefined;
+  }
   showProviderForm.value = false;
   editing.value = null;
   form.value.apiKey = "";
@@ -482,18 +531,84 @@ function onProviderTypeChange(): void {
   form.value.baseUrl = defaults.baseUrl;
   form.value.model = defaults.model;
   previousType.value = next;
+  scheduleProviderSave();
 }
 
-async function submitProvider(): Promise<void> {
-  const ok = isNew.value
-    ? await settings.create({ ...form.value })
-    : await settings.update(editing.value!.id, { ...form.value });
-  if (ok) {
-    showProviderForm.value = false;
-    editing.value = null;
-    form.value.apiKey = "";
-    providerAdvancedOpen.value = false;
+function scheduleProviderSave(): void {
+  if (providerSaveTimer !== undefined) window.clearTimeout(providerSaveTimer);
+  providerSaveTimer = window.setTimeout(() => {
+    providerSaveTimer = undefined;
+    void autoSaveProvider();
+  }, 700);
+}
+
+async function autoSaveProvider(): Promise<void> {
+  if (providerSaveTimer !== undefined) {
+    window.clearTimeout(providerSaveTimer);
+    providerSaveTimer = undefined;
   }
+  if (!showProviderForm.value) return;
+  if (providerSaving.value) {
+    scheduleProviderSave();
+    return;
+  }
+  const name = form.value.name.trim();
+  const model = form.value.model.trim();
+  const baseUrl = form.value.baseUrl.trim();
+  const apiKey = form.value.apiKey.trim();
+  if (!name || !model || !baseUrl) return;
+  const providerType = form.value.providerType;
+  providerSaving.value = true;
+  try {
+    if (isNew.value) {
+      if (!apiKey) return;
+      const knownIds = new Set(settings.providers.map((item) => item.id));
+      const ok = await settings.create({
+        name,
+        providerType,
+        baseUrl,
+        model,
+        apiKey,
+        isDefault: form.value.isDefault,
+      }, true);
+      if (!ok) return;
+      const created = settings.providers.find((item) => !knownIds.has(item.id));
+      if (created) {
+        editing.value = created;
+        previousType.value = created.providerType;
+        form.value = {
+          name: created.name,
+          providerType: created.providerType,
+          baseUrl: created.baseUrl,
+          model: created.model,
+          apiKey: "",
+          isDefault: created.isDefault,
+        };
+      }
+    } else if (editing.value) {
+      const ok = await settings.update(editing.value.id, {
+        name,
+        providerType,
+        baseUrl,
+        model,
+        apiKey,
+        isDefault: form.value.isDefault,
+      }, true);
+      if (ok) {
+        form.value.apiKey = "";
+        const updated = settings.providers.find((item) => item.id === editing.value?.id);
+        if (updated) editing.value = updated;
+      }
+    }
+  } finally {
+    providerSaving.value = false;
+  }
+}
+
+function commitProviderKey(): void {
+  if (providerSaveTimer !== undefined) window.clearTimeout(providerSaveTimer);
+  providerSaveTimer = undefined;
+  void autoSaveProvider();
 }
 
 function failText(source: { source: string; error: string | null }): string {
@@ -531,13 +646,40 @@ function addScheduleTime(): void {
     }
   }
   scheduleDraft.value.push(next || "12:00");
+  void saveSchedule(true);
 }
 
 function removeScheduleTime(index: number): void {
+  if (scheduleDraft.value.length <= 1) {
+    scheduleError.value = "至少保留一个采集时间";
+    return;
+  }
   scheduleDraft.value.splice(index, 1);
+  void saveSchedule(true);
 }
 
-async function saveSchedule(): Promise<void> {
+function scheduleScheduleSave(): void {
+  scheduleError.value = "";
+  if (scheduleSaveTimer !== undefined) window.clearTimeout(scheduleSaveTimer);
+  scheduleSaveTimer = window.setTimeout(() => {
+    scheduleSaveTimer = undefined;
+    void saveSchedule(true);
+  }, 350);
+}
+
+function onScheduleCommit(): void {
+  if (scheduleSaveTimer !== undefined) {
+    window.clearTimeout(scheduleSaveTimer);
+    scheduleSaveTimer = undefined;
+  }
+  void saveSchedule(true);
+}
+
+async function saveSchedule(silent = false): Promise<void> {
+  if (scheduleSaveTimer !== undefined) {
+    window.clearTimeout(scheduleSaveTimer);
+    scheduleSaveTimer = undefined;
+  }
   scheduleError.value = "";
   if (!scheduleDraft.value.length) {
     scheduleError.value = "至少保留一个采集时间";
@@ -549,12 +691,44 @@ async function saveSchedule(): Promise<void> {
   }
   scheduleSaving.value = true;
   try {
-    const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value);
-    if (ok) showSchedule.value = false;
-    else scheduleError.value = "保存失败，请检查时间格式";
+    const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value, true);
+    if (!ok) scheduleError.value = "保存失败，请检查时间格式";
+    else if (!silent) ui.showToast("采集时间已保存");
   } finally {
     scheduleSaving.value = false;
   }
+}
+
+function scheduleJournalsSave(): void {
+  if (journalsSaveTimer !== undefined) window.clearTimeout(journalsSaveTimer);
+  journalsSaveTimer = window.setTimeout(() => {
+    journalsSaveTimer = undefined;
+    void saveJournalsAuto();
+  }, 450);
+}
+
+async function saveJournalsAuto(): Promise<void> {
+  if (journalsSaveTimer !== undefined) {
+    window.clearTimeout(journalsSaveTimer);
+    journalsSaveTimer = undefined;
+  }
+  if (!collector.selectedJournals.length) return;
+  await collector.saveJournals(true);
+}
+
+async function selectAllJournals(): Promise<void> {
+  collector.selectAll();
+  await saveJournalsAuto();
+}
+
+async function selectCoreJournals(): Promise<void> {
+  collector.selectCore();
+  await saveJournalsAuto();
+}
+
+function clearJournalsAuto(): void {
+  collector.clearJournals();
+  ui.showToast("至少保留一个期刊，空选择不会保存", true);
 }
 
 function closePathEditor(): void {
@@ -586,7 +760,8 @@ async function migrateDataDir(): Promise<void> {
     pathError.value = "请选择新的数据目录";
     return;
   }
-  if (!window.confirm("将把数据库、PDF 与本地配置复制到新目录并校验后切换，旧目录会保留作为备份。继续？")) return;
+  if (!window.confirm(`将把数据库、PDF 与本地配置从当前目录复制到：\n${value}\n并校验后切换，旧目录会保留作为备份。是否继续？`)) return;
+  if (!window.confirm("二次确认：即将执行数据目录迁移并切换。迁移期间请勿关闭应用，确认继续吗？")) return;
   migrating.value = true;
   migrationProgress.value = {
     active: true,
@@ -821,8 +996,7 @@ async function migrateDataDir(): Promise<void> {
                   max="20"
                   step="1"
                   :value="fontSizeDraft"
-                  :disabled="appearanceSaving"
-                  @input="fontSizeDraft = Number(($event.target as HTMLInputElement).value)"
+                  @input="onFontSizeInput(Number(($event.target as HTMLInputElement).value))"
                   @change="commitFontSize"
                 >
                 <input
@@ -831,9 +1005,8 @@ async function migrateDataDir(): Promise<void> {
                   min="12"
                   max="20"
                   :value="fontSizeDraft"
-                  :disabled="appearanceSaving"
                   aria-label="字体大小"
-                  @input="fontSizeDraft = Number(($event.target as HTMLInputElement).value)"
+                  @input="onFontSizeInput(Number(($event.target as HTMLInputElement).value))"
                   @change="commitFontSize"
                 >
               </div>
@@ -869,11 +1042,27 @@ async function migrateDataDir(): Promise<void> {
             <div class="settings-grid-2">
               <label class="settings-field" for="collector-concurrency">
                 <span class="settings-field-label">并发数（1–32）</span>
-                <input id="collector-concurrency" v-model.number="collectorConcurrency" type="number" min="1" max="32" :disabled="collectorPrefsSaving">
+                <input
+                  id="collector-concurrency"
+                  v-model.number="collectorConcurrency"
+                  type="number"
+                  min="1"
+                  max="32"
+                  @input="scheduleCollectorPrefsSave"
+                  @change="saveCollectorPrefs()"
+                >
               </label>
               <label class="settings-field" for="collector-max-per-source">
                 <span class="settings-field-label">单来源最多篇数（1–200）</span>
-                <input id="collector-max-per-source" v-model.number="collectorMaxPerSource" type="number" min="1" max="200" :disabled="collectorPrefsSaving">
+                <input
+                  id="collector-max-per-source"
+                  v-model.number="collectorMaxPerSource"
+                  type="number"
+                  min="1"
+                  max="200"
+                  @input="scheduleCollectorPrefsSave"
+                  @change="saveCollectorPrefs()"
+                >
               </label>
             </div>
             <div class="settings-source-list" role="group" aria-label="采集来源">
@@ -884,20 +1073,16 @@ async function migrateDataDir(): Promise<void> {
                 </span>
                 <span class="settings-switch">
                   <input
-                    v-model="collectorSources[source.id]"
+                    :checked="collectorSources[source.id]"
                     type="checkbox"
                     :aria-label="`启用 ${source.label}`"
-                    :disabled="collectorPrefsSaving"
+                    @change="onCollectorSourceChange(source.id, $event)"
                   >
                   <span class="settings-switch-track" aria-hidden="true"></span>
                 </span>
               </label>
             </div>
-            <div class="settings-actions">
-              <button type="button" class="primary-btn" id="save-collector-prefs-btn" :disabled="collectorPrefsSaving" @click="saveCollectorPrefs">
-                {{ collectorPrefsSaving ? "保存中…" : "保存采集参数" }}
-              </button>
-            </div>
+            <p class="settings-status" role="status">{{ collectorPrefsSaving ? "正在自动保存…" : "修改后自动保存" }}</p>
           </div>
 
           <div class="settings-card">
@@ -910,25 +1095,26 @@ async function migrateDataDir(): Promise<void> {
             </div>
             <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
               <label class="provider-check">
-                <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox">
+                <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox" @change="onScheduleCommit">
                 启用自动采集
                 <span class="settings-status">北京时间</span>
               </label>
               <div v-if="scheduleDraft.length" class="schedule-times">
                 <div v-for="(_, index) in scheduleDraft" :key="index" class="schedule-row">
-                  <input v-model="scheduleDraft[index]" type="time" :aria-label="`采集时间 ${index + 1}`">
-                  <button type="button" class="text-btn" @click="removeScheduleTime(index)">移除</button>
+                  <input
+                    v-model="scheduleDraft[index]"
+                    type="time"
+                    :aria-label="`采集时间 ${index + 1}`"
+                    @input="scheduleScheduleSave"
+                    @change="onScheduleCommit"
+                  >
+                  <button type="button" class="text-btn" :disabled="scheduleDraft.length <= 1" @click="removeScheduleTime(index)">移除</button>
                 </div>
               </div>
               <p v-else class="settings-status">尚未设置采集时间</p>
               <button v-if="scheduleDraft.length < 12" type="button" class="text-btn" id="add-schedule-time-btn" @click="addScheduleTime">+ 添加时间</button>
               <p v-if="scheduleError" class="settings-status settings-error" role="alert">{{ scheduleError }}</p>
-              <div class="settings-actions">
-                <button type="button" class="primary-btn" id="save-schedule-btn" :disabled="scheduleSaving" @click="saveSchedule">
-                  {{ scheduleSaving ? "保存中…" : "保存时间" }}
-                </button>
-                <button type="button" class="text-btn" @click="closeSchedule">取消</button>
-              </div>
+              <p class="settings-status" role="status">{{ scheduleSaving ? "正在自动保存…" : "修改后自动保存" }}</p>
             </div>
           </div>
 
@@ -946,7 +1132,7 @@ async function migrateDataDir(): Promise<void> {
                 <p class="journal-group-title">核心期刊</p>
                 <div class="collector-journal-list">
                   <label v-for="name in coreJournals" :key="name" class="collector-journal-item">
-                    <input type="checkbox" :value="name" v-model="collector.selectedJournals">
+                    <input type="checkbox" :value="name" v-model="collector.selectedJournals" @change="scheduleJournalsSave">
                     <span>{{ name }}</span>
                   </label>
                 </div>
@@ -955,17 +1141,17 @@ async function migrateDataDir(): Promise<void> {
                 <p class="journal-group-title">扩展期刊</p>
                 <div class="collector-journal-list">
                   <label v-for="name in extendedJournals" :key="name" class="collector-journal-item">
-                    <input type="checkbox" :value="name" v-model="collector.selectedJournals">
+                    <input type="checkbox" :value="name" v-model="collector.selectedJournals" @change="scheduleJournalsSave">
                     <span>{{ name }}</span>
                   </label>
                 </div>
               </template>
               <div class="settings-actions">
-                <button type="button" class="text-btn" @click="collector.selectAll()">全选</button>
-                <button type="button" class="text-btn" @click="collector.selectCore()">仅核心</button>
-                <button type="button" class="text-btn" @click="collector.clearJournals()">清空</button>
+                <button type="button" class="text-btn" @click="selectAllJournals">全选</button>
+                <button type="button" class="text-btn" @click="selectCoreJournals">仅核心</button>
+                <button type="button" class="text-btn" @click="clearJournalsAuto">清空</button>
                 <span class="settings-spacer"></span>
-                <button type="button" class="primary-btn" id="save-journals-btn" @click="collector.saveJournals()">保存期刊</button>
+                <span class="settings-status">修改后自动保存</span>
               </div>
             </div>
             <div class="settings-actions">
@@ -1033,7 +1219,7 @@ async function migrateDataDir(): Promise<void> {
                 </div>
               </div>
             </div>
-            <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent="submitProvider">
+            <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent>
               <h3 class="provider-form-title">{{ isNew ? "配置 AI 服务" : `编辑 ${editing?.name}` }}</h3>
               <div class="provider-grid">
                 <label>
@@ -1044,31 +1230,40 @@ async function migrateDataDir(): Promise<void> {
                 </label>
                 <label>
                   模型
-                  <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint">
+                  <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="scheduleProviderSave">
                 </label>
                 <label>
                   API Key {{ editing?.configured ? "（留空保留）" : "" }}
-                  <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="输入 API Key">
+                  <input
+                    id="ai-api-key-input"
+                    v-model="form.apiKey"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="输入 API Key"
+                    @change="commitProviderKey"
+                    @keydown.enter.prevent="commitProviderKey"
+                  >
                 </label>
                 <label>
                   显示名称
-                  <input v-model="form.name" type="text" placeholder="例如 DeepSeek / OpenAI">
+                  <input v-model="form.name" type="text" placeholder="例如 DeepSeek / OpenAI" @input="scheduleProviderSave">
                 </label>
               </div>
               <details class="advanced-details" :open="providerAdvancedOpen" @toggle="onProviderDetailsToggle">
                 <summary>高级设置</summary>
                 <label>
                   Base URL
-                  <input v-model="form.baseUrl" type="text" spellcheck="false" :placeholder="providerOption(form.providerType).baseUrl">
+                  <input v-model="form.baseUrl" type="text" spellcheck="false" :placeholder="providerOption(form.providerType).baseUrl" @input="scheduleProviderSave">
                 </label>
                 <label class="provider-check">
-                  <input v-model="form.isDefault" type="checkbox">
+                  <input v-model="form.isDefault" type="checkbox" @change="scheduleProviderSave">
                   设为默认 provider
                 </label>
               </details>
               <div class="settings-actions">
-                <button type="submit" class="primary-btn">{{ isNew ? "保存" : "保存修改" }}</button>
-                <button type="button" class="text-btn" @click="cancelForm">取消</button>
+                <button type="button" class="text-btn" @click="cancelForm">收起</button>
+                <span class="settings-status" role="status">{{ providerSaving ? "正在自动保存…" : "填写完整后自动保存" }}</span>
               </div>
             </form>
             <div class="settings-footer">

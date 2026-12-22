@@ -577,3 +577,168 @@
     gap: 2px;
   }
 }
+
+/* DP-031：设置页组件宽度约束，避免长路径/长文本/表单溢出容器 */
+.settings-view,
+.settings-layout,
+.settings-nav,
+.settings-content,
+.settings-view .settings-panel,
+.settings-card,
+.settings-card-head,
+.settings-card-head > div,
+.settings-field,
+.provider-list,
+.provider-row,
+.provider-main,
+.provider-form,
+.provider-grid,
+.provider-grid label,
+.collector-journals,
+.collector-journal-list,
+.archive-item,
+.archive-main,
+.pref-section {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-card,
+.settings-content,
+.settings-nav {
+  box-sizing: border-box;
+}
+
+.settings-card input,
+.settings-card select,
+.settings-card textarea,
+.settings-card button,
+.settings-card code,
+.settings-card pre {
+  max-width: 100%;
+}
+
+.settings-card-title,
+.settings-card .settings-status,
+.settings-row-copy strong,
+.settings-row-copy .settings-status,
+.settings-path code,
+.settings-field-label,
+.provider-name,
+.provider-meta,
+.arch-title,
+.archive-title,
+.archive-meta,
+.pref-line,
+.pref-mode,
+.pref-hint,
+.collector-journal-item span,
+.journal-group-title,
+.ai-feature-name,
+.changelog-entry strong,
+.changelog-entry li {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.settings-path code {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: normal;
+}
+
+.settings-card .provider-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.settings-card .provider-main {
+  flex: 1 1 200px;
+}
+
+.settings-card .provider-actions {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.settings-card .provider-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-card .provider-grid label {
+  min-width: 0;
+}
+
+.settings-card .provider-grid input,
+.settings-card .provider-grid select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.settings-card .settings-range-row {
+  min-width: 0;
+}
+
+.settings-card .settings-range-row input[type="range"] {
+  min-width: 0;
+}
+
+.settings-card .settings-path-picker {
+  min-width: 0;
+}
+
+.settings-card .collector-journal-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+}
+
+.settings-card .collector-journal-item {
+  min-width: 0;
+}
+
+.settings-card .collector-journal-item span {
+  min-width: 0;
+}
+
+.settings-card .archive-actions,
+.settings-card .pref-actions,
+.settings-card .settings-actions {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.settings-card .settings-segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.settings-card .ai-feature-toggles {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-card .ai-feature-toggle .settings-status {
+  flex: 1 1 100%;
+  margin-left: 0;
+}
+
+@media (max-width: 560px) {
+  .settings-card .provider-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-card .settings-path-picker {
+    flex-wrap: wrap;
+  }
+  .settings-card .settings-path-picker button {
+    width: 100%;
+  }
+}

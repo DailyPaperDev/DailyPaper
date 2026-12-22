@@ -46,7 +46,6 @@ const tabs: Array<{ id: string; label: string; icon: IconName }> = [
   { id: "recommend", label: "每日推荐", icon: "sparkles" },
   { id: "favorites", label: "收藏夹", icon: "star" },
   { id: "daily", label: "论文池", icon: "library" },
-  { id: "preferences", label: "偏好", icon: "sliders-horizontal" },
   { id: "settings", label: "设置", icon: "settings" },
 ];
 

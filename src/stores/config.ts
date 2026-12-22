@@ -94,28 +94,50 @@ export const useConfigStore = defineStore("config", () => {
     return initializing;
   }
 
+  let pendingConfig: AppConfig | null = null;
+  let activeSave: Promise<boolean> | null = null;
+  let lastSavedConfig: AppConfig = config.value;
+
+  async function flushSaves(): Promise<boolean> {
+    let ok = true;
+    while (pendingConfig) {
+      const target = pendingConfig;
+      pendingConfig = null;
+      saving.value = true;
+      try {
+        const saved = await saveDesktopAppConfig(target);
+        lastSavedConfig = saved;
+        if (!pendingConfig) {
+          config.value = saved;
+          applyAppearance(saved);
+          await syncBackendRuntime(saved);
+        }
+      } catch (error) {
+        if (!pendingConfig) {
+          lastError.value = errorMessage(error);
+          config.value = lastSavedConfig;
+          applyAppearance(lastSavedConfig);
+          await syncBackendRuntime(lastSavedConfig);
+          ok = false;
+        }
+      }
+    }
+    saving.value = false;
+    return ok;
+  }
+
   async function save(next: AppConfig, options: { quiet?: boolean } = {}): Promise<boolean> {
-    if (saving.value) return false;
-    saving.value = true;
+    void options;
     lastError.value = "";
-    const previous = config.value;
     config.value = next;
     applyAppearance(next);
-    try {
-      const saved = await saveDesktopAppConfig(next);
-      config.value = saved;
-      applyAppearance(saved);
-      await syncBackendRuntime(saved);
-      return true;
-    } catch (error) {
-      lastError.value = errorMessage(error);
-      config.value = previous;
-      applyAppearance(previous);
-      void options;
-      return false;
-    } finally {
-      saving.value = false;
+    pendingConfig = next;
+    if (!activeSave) {
+      activeSave = flushSaves().finally(() => {
+        activeSave = null;
+      });
     }
+    return activeSave;
   }
 
   async function update(patch: Partial<AppConfig>): Promise<boolean> {

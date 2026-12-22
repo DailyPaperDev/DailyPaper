@@ -70,15 +70,14 @@
 | `pages/RecommendPage.vue` | 每日推荐页（日期选择、分组卡片、分页与 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
 | `pages/PaperPoolPage.vue` | 论文池页（日期/期刊/搜索/排序/分页、URL 同步） |
-| `pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
-| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；更新/自启/托盘/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置、文件夹选择器与数据迁移、推荐设置） |
+| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置自动保存、文件夹选择器+二次确认数据迁移、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
 | `components/layout/ToastHost.vue` | 全局 toast 提示 |
 | `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、评分折叠展开、收藏、中文翻译与 AI 解读） |
 | `components/paper/FavoriteTools.vue` | 收藏夹工具（PDF 自动获取中进度提示、自动 3 次失败后的逐次重试按钮、直接下载/查找兼容、复制提示词、笔记保存） |
-| `components/preferences/RecommendationSettings.vue` | 推荐设置共享组件（评分偏好统计、推荐偏好关键词/描述与 AI 辅助、评分档案；偏好页与设置页推荐分区复用） |
+| `components/preferences/RecommendationSettings.vue` | 推荐设置组件（评分偏好统计、推荐偏好关键词/描述与 AI 辅助自动保存、评分档案；设置页推荐分区复用） |
 | `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（翻页/缩放百分比/标注与备注/分离还原切换；已移除适应宽度按钮），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
 | `components/paper/PdfPageInput.vue` | PDF 页码输入胶囊（输入数字 + `/ 总页数`，Enter/失焦夹取跳转、非法恢复、Escape 恢复且不冒泡），主覆盖层与独立窗口共用 |
 | `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器：EmbedPDF/PDFium WASM 渲染、左侧页面缩略图侧栏（`RenderCapability.renderThumbnail` 2 worker 并发生成/URL revoke、点击跳页、当前页高亮、右边缘拖拽调宽 96–360px、低于阈值自动隐藏、最左细条拖出、宽度持久化）、`PdfPageInput` 页码输入跳转、跨页文本选区标记与四色调色板/选区预览、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页码输入放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 获取字节并生成/回收 Blob URL |

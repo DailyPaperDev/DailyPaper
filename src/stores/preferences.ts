@@ -190,7 +190,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
     }
   }
 
-  async function saveProfile(keywords: string[], description: string, aiEnabled: boolean): Promise<void> {
+  async function saveProfile(keywords: string[], description: string, aiEnabled: boolean, quiet = false): Promise<void> {
     if (profileSaving.value) return;
     profileError.value = "";
     profileSaving.value = true;
@@ -242,17 +242,19 @@ export const usePreferencesStore = defineStore("preferences", () => {
         pool.reload(),
         refresh(),
       ]);
-      if (saved.aiStatus?.fallback) {
-        ui.showToast("偏好已保存；AI 解析失败，当前使用关键词匹配", true);
-      } else {
-        const base = saved.aiStatus?.applied ? "AI 推荐偏好已更新" : "推荐偏好已保存";
-        const suffix = rebuilt ? "，推荐已刷新" : (completed ? "；今日推荐已完成，将用于后续推荐" : "");
-        ui.showToast(base + suffix);
+      if (!quiet) {
+        if (saved.aiStatus?.fallback) {
+          ui.showToast("偏好已保存；AI 解析失败，当前使用关键词匹配", true);
+        } else {
+          const base = saved.aiStatus?.applied ? "AI 推荐偏好已更新" : "推荐偏好已保存";
+          const suffix = rebuilt ? "，推荐已刷新" : (completed ? "；今日推荐已完成，将用于后续推荐" : "");
+          ui.showToast(base + suffix);
+        }
       }
     } catch (error) {
       const message = errorMessage(error);
       profileError.value = message;
-      ui.showToast(`保存失败：${message}`, true);
+      if (!quiet) ui.showToast(`保存失败：${message}`, true);
     } finally {
       profileSaving.value = false;
     }
