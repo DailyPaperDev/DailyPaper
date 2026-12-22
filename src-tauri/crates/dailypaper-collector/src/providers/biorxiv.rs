@@ -11,13 +11,15 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     normalize::normalize_doi,
     progress::{CollectionProgress, SourceProgressReporter},
-    providers::{CandidateInput, CollectRequest, build_preprint_candidate, extra_object},
+    providers::{
+        CandidateInput, CollectRequest, MAX_CONCURRENT_WORKERS, build_preprint_candidate,
+        extra_object,
+    },
     text::{clean_text, html_to_text},
 };
 
 const PAGE_SIZE: u64 = 30;
 const MAX_PAGES: u64 = 80;
-const MAX_PAGE_WORKERS: usize = 4;
 const JOURNAL_NAME: &str = "bioRxiv";
 const JOURNAL_GROUP: &str = "extended";
 
@@ -112,7 +114,7 @@ impl BioRxivProvider {
 
         let mut tasks = JoinSet::new();
         let semaphore = Arc::new(Semaphore::new(
-            MAX_PAGE_WORKERS.min(selected_pages as usize),
+            MAX_CONCURRENT_WORKERS.min(selected_pages as usize),
         ));
         for page_index in start_page..end_page {
             if include_first && page_index == 0 {

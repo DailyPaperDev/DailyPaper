@@ -6,9 +6,9 @@
 
 1. 采集将候选论文写入数据库，记录采集日与 `poolOnly` 状态。论文池按采集日（`collectedDate`）汇集当天全部论文（含 `poolOnly` 与 1 档论文）；`paper_pool::pool_day`/`papers_for_day` 是每日推荐候选与论文池共用的口径，`recommendedIds` 始终是对应日期 `poolIds` 的子集。
 2. `get_bootstrap`（轻量）只返回元数据、计数摘要、AI 配置/开关与状态签名；`get_recommendations_page` 按日期分页返回 `records` 日期摘要、当前 `record`（含 `poolIds`/`recommendedIds`/`completed`）、`complete`、`sections`、当前页 `ratings`/`recommendation`/`favorites`/`localPdfs` 与分页/隐藏计数，不返回全量论文与全部日期数据。
-3. `ensure_daily_recommendation(date, size?)`：日期必须为 `YYYY-MM-DD`，数量默认 20、范围 1–100；该日期无论文返回错误；仅为存在论文的日期生成一次快照，已存在时复用并返回 `created: false`。新快照按全库推荐分数降序、原论文顺序升序截取候选，目标大小取实际选中数量。
+3. `ensure_daily_recommendation(date, size?)`：日期必须为 `YYYY-MM-DD`，数量默认 20、范围 1–100；该日期无论文返回错误；未完成快照在当日论文池数量变化（例如采集新增 bioRxiv 等来源）时自动按最新池重建并返回 `created: false, rebuilt: true`，池未变化时复用原快照。已评分完成态快照始终冻结。有评分/意图信号时按全库推荐分数降序、原论文顺序升序截取候选；无评分且无意图（所有分数相同）时按期刊分布比例（D'Hondt）分配名额并在各期刊内按发表日期新→旧选取，避免按插入顺序排除新来源/新论文。目标大小取实际选中数量。
 4. `rebuild_daily_recommendation(date, size?)`：快照内论文全部已评分（完成态）时冻结，返回 `created: false, rebuilt: false, completed: true` 与原 `recommendedIds`；未完成或不存在时按最新评分/偏好重建并返回 `rebuilt: true`。
-5. 前端切换日期时确保对应快照存在；只加载当前页与当前日期。完成态与未完成态在页面缓存中保持冻结顺序，不因普通评分重排。
+5. 前端切换日期、进入推荐页与检查更新时，对缺失快照或仍存在未评分论文的快照调用 `ensure`，使采集新增论文进入未完成推荐；后端池数量未变化时快速复用。只加载当前页与当前日期。完成态与未完成态在页面缓存中保持冻结顺序，不因普通评分重排。
 
 ## 推荐算法与解释
 
@@ -18,7 +18,7 @@
 - **期刊偏好与探索**：评分过的期刊权重驱动期刊偏好；未读期刊/标签的稀有度与覆盖率驱动探索分，前 60 候选进行期刊/标签多样性重排以降低重复。
 - **自定义意图**：`IntentProfile` 由 storage 推荐偏好与 AI 功能开关构建。关键词/描述按规范化全文子串匹配；推荐 AI 功能关闭时忽略 AI 扩展词，仅保留本地关键词/描述匹配。`signals` 返回 `ratings/intent/ai`。
 - **新鲜度**：按发表日期（回退采集日/运行日）相对最新论文衰减。
-- **无信号**：无评分且无意图时所有论文 `score: 0, match: 50, tone: "neutral", signal: false`，维度与理由为空。
+- **无信号**：无评分且无意图时所有论文 `score: 0, match: 50, tone: "neutral", signal: false`，维度与理由为空；每日推荐候选由上述期刊比例 + 新鲜度公平选择，而非依赖入库顺序。
 
 每篇分数包含 `score/match/tone/signal`、面向用户的维度百分比（关键词/描述/主题/期刊/新鲜度/探索）、理由文本与列表、正/负评分来源论文 ID。来源论文在页面读模型中被裁剪为当前页所需的最小集合并补齐标题/短标题。
 

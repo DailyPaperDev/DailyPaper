@@ -31,7 +31,7 @@ claimed_at: 2026-12-21
 - 删除全部 Web 兼容分支：`services/http.ts`、所有 `isTauri()` HTTP fallback、Vite API 代理与 `VITE_API_*` 类型、浏览器 `createWebHistory`、App 浏览器失败/加载/标题栏分支、AppTabs 浏览器主题按钮与 shell 条件、`html[data-shell="desktop"]` CSS 门控、PdfViewer 浏览器 `/api/.../pdf` 文件 URL 回退。
 - 所有前端服务直接调用 `src/services/desktop.ts` typed IPC；新增桌面页面读模型/每日推荐 wrappers；`vite.config.ts` 移除代理，路由固定 hash history。
 - 保留此前完成的桌面能力：无原生边框自绘标题栏、可折叠侧栏、KeepAlive 页面缓存、多 PDF 标签与状态保留、外链系统浏览器、收藏持久化/收藏页分页、light/dark、图标等。
-- 采集多线程与实时进度：Europe PMC 长查询分批（最多 4 worker）与分页、PubMed EFetch 分批（最多 4 worker）并发，PubMed XML 解析移入 `spawn_blocking` 阻塞线程池；双来源使用独立 HTTP 客户端/限流器并发；provider 通过 `Arc<CollectionProgress>` 上报页/批次/命中/候选进度，`CollectionProgress` 增加线程安全 listener 与并发单调更新；`CollectorManager` 触发时绑定 listener，Tauri 壳层经 `Emitter::emit("collector-progress", snapshot)` 推送并在运行结束后发送最终快照；前端 `collector` store 注册 `listen("collector-progress")` 实时更新进度、结束去抖刷新报告并检查更新，仅事件不可用时回退轮询。
+- 采集多线程与实时进度：Europe PMC 长查询分批与分页、PubMed EFetch 分批并发（worker 上限统一提升为 16），PubMed XML 解析移入 `spawn_blocking` 阻塞线程池；双来源使用独立 HTTP 客户端/限流器并发；provider 通过 `Arc<CollectionProgress>` 上报页/批次/命中/候选进度，`CollectionProgress` 增加线程安全 listener 与并发单调更新；`CollectorManager` 触发时绑定 listener，Tauri 壳层经 `Emitter::emit("collector-progress", snapshot)` 推送并在运行结束后发送最终快照；前端 `collector` store 注册 `listen("collector-progress")` 实时更新进度、结束去抖刷新报告并检查更新，仅事件不可用时回退轮询。
 
 ### 增量清理、重构与缺陷修复（2026-12-22）
 
@@ -42,8 +42,13 @@ claimed_at: 2026-12-21
 ### bioRxiv 来源与 PubMed XML 解析修复（2026-12-22）
 
 - PubMed：`roxmltree` 解析启用 `allow_dtd` 以兼容真实 EFetch 响应自带的 `<!DOCTYPE PubmedArticleSet ...>`（此前默认拒绝 DTD 导致真实数据全部报 XML 解析失败）；月份缩写解析改为按字符前缀，避免非 ASCII 月份触发字节切片 panic。
-- bioRxiv：新增 `BioRxivProvider`（`providers/biorxiv.rs`），调用 `https://api.biorxiv.org/details/biorxiv/{since}/{until}/{cursor}`（每页 30 条、按 `messages[0].total` 分页、最多最近 80 页、多页最多 4 worker 并发、`no posts found` 视为空），按配置关键词本地过滤标题/摘要、规范化 DOI 保留最高 `version`、按发表日期倒序取候选；期刊名固定为 `bioRxiv`（`journal_group=extended`，不依赖期刊列表/不把 category 当期刊），`source_id` 为 DOI、`source_url` 带版本、`extra` 保存 category/version/type/license/publishedDoi/jatsxml/server。
+- bioRxiv：新增 `BioRxivProvider`（`providers/biorxiv.rs`），调用 `https://api.biorxiv.org/details/biorxiv/{since}/{until}/{cursor}`（每页 30 条、按 `messages[0].total` 分页、最多最近 80 页、多页最多 16 worker 并发、`no posts found` 视为空），按配置关键词本地过滤标题/摘要、规范化 DOI 保留最高 `version`、按发表日期倒序取候选；期刊名固定为 `bioRxiv`（`journal_group=extended`，不依赖期刊列表/不把 category 当期刊），`source_id` 为 DOI、`source_url` 带版本、`extra` 保存 category/version/type/license/publishedDoi/jatsxml/server。
 - 来源编排/配置：`KNOWN_SOURCES` 与 API `trigger_collect` 支持 `biorxiv`；`service.rs` 改用 `JoinSet` 为每个启用来源创建独立 `HttpFetcher`/限流器并发执行；默认 `config/collector.json` 升为 version 2 并启用 `sources.biorxiv`，启动/配置重载时 `ensure_user_config` 将旧 version 1 配置补齐 `sources.biorxiv`（保留用户字段）；前端统一 `sourceLabel` 显示 bioRxiv。
+
+### 采集 16 并发与 bioRxiv 推荐修复（2026-12-22）
+
+- 并发：collector 新增统一 `MAX_CONCURRENT_WORKERS = 16`，Europe PMC 分批、PubMed EFetch 分批、bioRxiv 分页全部使用 16 worker 上限（每来源仍独立 HTTP 客户端/限流器，上游限速配置继续生效）；Europe PMC 并发测试扩展至 16 批并断言高并发 in-flight。
+- 推荐：`ensure_daily_recommendation` 在未完成快照发现当日论文池数量变化时自动重建（已完成快照仍冻结），返回 `created: false, rebuilt: true`；无评分且无意图时按期刊候选比例（D'Hondt）分配每日推荐名额、期刊内按发表日新→旧选取，避免按入库顺序把新采集的 bioRxiv 排除；推荐引擎补充 bioRxiv 主题/关键词正常评分测试；前端推荐 store 对缺失或未完成快照调用 ensure，并在检查更新后刷新未完成快照。
 
 ### 文档
 
@@ -63,3 +68,4 @@ claimed_at: 2026-12-21
 - 推荐引擎在合成样本上与旧 Python 实现逐字段对比（分数、维度、理由、标签偏好、统计与来源）一致；标签并列序因旧实现依赖 Python set 哈希顺序，Rust 采用确定性字典序。
 - 增量清理/重构验证：`cargo clippy --workspace --all-targets -- -D warnings` 零警告、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过；样式拆分前后构建 CSS 字节一致。
 - bioRxiv/PubMed 修复验证：新增 PubMed DOCTYPE DTD/非 ASCII 月份测试、bioRxiv provider（关键词过滤/版本去重/分页并发/空响应/非法响应）与配置迁移、service 入库集成测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。
+- 16 并发与推荐修复验证：新增/扩展 Europe PMC 16 批高并发、bioRxiv engine 评分、每日推荐过期快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。

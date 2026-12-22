@@ -333,7 +333,7 @@ async fn reports_page_progress_while_collecting() {
 async fn partitions_large_queries_across_concurrent_workers_with_progress() {
     let mut journal_issns = BTreeMap::new();
     let mut core = Vec::new();
-    for index in 0..80 {
+    for index in 0..320 {
         let name = format!("Journal {index}");
         let issn = format!("{:04}-{:04}", 1000 + index, 2000 + index);
         core.push(name.clone());
@@ -347,7 +347,7 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
     cfg.journal_issns = journal_issns;
     let empty = json!({"resultList": {"result": []}}).to_string();
     let server = MockServer::start(
-        (0..4)
+        (0..16)
             .map(|_| MockResponse::json(200, empty.clone()).with_delay(Duration::from_millis(120)))
             .collect(),
     )
@@ -377,11 +377,11 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
         .await;
 
     assert!(report.ok(), "{:?}", report.error);
-    assert_eq!(report.requests, 4);
-    assert_eq!(server.requests().len(), 4);
+    assert_eq!(report.requests, 16);
+    assert_eq!(server.requests().len(), 16);
     assert!(
-        server.max_in_flight() >= 2,
-        "partitioned queries should run concurrently, max in flight: {}",
+        server.max_in_flight() >= 8,
+        "partitioned queries should run with high concurrency, max in flight: {}",
         server.max_in_flight()
     );
     let snapshots = seen.lock().unwrap();
@@ -393,12 +393,12 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
     assert!(
         messages
             .iter()
-            .any(|message| message == "Europe PMC 分批检索：共 4 批…")
+            .any(|message| message == "Europe PMC 分批检索：共 16 批…")
     );
     assert!(
         messages
             .iter()
-            .any(|message| message == "Europe PMC 分批检索：4/4 批完成")
+            .any(|message| message == "Europe PMC 分批检索：16/16 批完成")
     );
     let last_source = snapshots
         .last()

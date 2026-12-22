@@ -74,7 +74,8 @@ export const useRecommendationStore = defineStore("recommendation", () => {
 
   async function ensureCurrentRecord(): Promise<boolean> {
     if (dailyLoading.value || ensureInFlight) return false;
-    if (!record.value || Array.isArray(record.value.recommendedIds) || !record.value.date) return false;
+    if (!record.value || !record.value.date) return false;
+    if (Array.isArray(record.value.recommendedIds) && record.value.completed) return false;
     ensureInFlight = true;
     dailyLoading.value = true;
     try {
@@ -115,7 +116,8 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     dailyDate.value = value;
     resetPage();
     await load();
-    if (record.value && record.value.recommendedIds === null) {
+    if (record.value
+      && (record.value.recommendedIds === null || !record.value.completed)) {
       await ensureCurrentRecord();
     }
     window.scrollTo({ top: 0, behavior: "instant" });

@@ -17,6 +17,7 @@ pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
 
 pub const MAX_SINGLE_QUERY_URL: usize = 1100;
 pub const DEFAULT_FALLBACK_TAG: &str = "基因组分析";
+pub(crate) const MAX_CONCURRENT_WORKERS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CollectRequest {

@@ -9,14 +9,13 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     progress::{CollectionProgress, SourceProgressReporter},
     providers::{
-        CandidateInput, CollectRequest, build_candidate, extra_object, push_unique_issn,
-        resolve_journal,
+        CandidateInput, CollectRequest, MAX_CONCURRENT_WORKERS, build_candidate, extra_object,
+        push_unique_issn, resolve_journal,
     },
     text::clean_text,
 };
 
 const EFETCH_BATCH_SIZE: usize = 150;
-const MAX_BATCH_WORKERS: usize = 4;
 
 #[derive(Clone)]
 pub struct PubMedProvider {
@@ -169,7 +168,7 @@ impl PubMedProvider {
                 report.raw_hits,
                 0,
             );
-            let semaphore = Arc::new(Semaphore::new(MAX_BATCH_WORKERS.min(batches.len())));
+            let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_WORKERS.min(batches.len())));
             let mut tasks = JoinSet::new();
             for (index, batch) in batches.into_iter().enumerate() {
                 let provider = self.clone();

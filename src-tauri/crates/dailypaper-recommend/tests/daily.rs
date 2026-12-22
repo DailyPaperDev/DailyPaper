@@ -184,3 +184,101 @@ async fn rebuild_creates_missing_snapshot() {
         response.recommended_ids
     );
 }
+
+async fn insert_biorxiv_paper(pool: &sqlx::SqlitePool, id: &str, position: i64) {
+    sqlx::query(
+        "INSERT OR IGNORE INTO journals (name, tier, position) \
+         VALUES ('bioRxiv', 'extended', 10)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, method, contribution, data_code, availability, \
+         links_json, tags_json, abstract, pool_only) \
+         VALUES (?, '2026-12-20', ?, '2026-12-21', 'bioRxiv', 'extended', ?, NULL, ?, \
+         '', '', '', 'verified', '[]', '[]', ?, 0)",
+    )
+    .bind(id)
+    .bind(position)
+    .bind(format!("bioRxiv genome preprint {id}"))
+    .bind(format!("10.1101/2026.12.20.{id}"))
+    .bind(format!(
+        "A long bioRxiv abstract for {id} with genome sequencing results."
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn refreshes_stale_incomplete_snapshot_and_recommends_biorxiv() {
+    let seeded = support::seeded_storage().await;
+    sqlx::query("DELETE FROM feedback")
+        .execute(&seeded.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO daily_recommendations \
+         (recommend_date, created_at, pool_count, target_size, recommended_json) \
+         VALUES ('2026-12-20', '2020-01-01T00:00:00Z', 4, 1, '[\"p1\"]')",
+    )
+    .execute(&seeded.pool)
+    .await
+    .unwrap();
+    for (offset, id) in ["b1", "b2", "b3", "b4", "b5"].into_iter().enumerate() {
+        insert_biorxiv_paper(&seeded.pool, id, 10 + offset as i64).await;
+    }
+
+    let refreshed = ensure_daily_recommendation(&seeded.storage, "2026-12-20", Some(4))
+        .await
+        .unwrap();
+    assert!(refreshed.ok);
+    assert!(!refreshed.created);
+    assert_eq!(refreshed.rebuilt, Some(true));
+    assert_eq!(refreshed.recommended_ids.len(), 4);
+    assert!(
+        refreshed
+            .recommended_ids
+            .iter()
+            .any(|id| id.starts_with('b')),
+        "bioRxiv preprints should be included in the default diverse recommendation: {:?}",
+        refreshed.recommended_ids
+    );
+    let saved = seeded.storage.list_daily_recommendations().await.unwrap();
+    let stored = saved.get("2026-12-20").unwrap();
+    assert_eq!(stored.pool_count, 9);
+    assert_eq!(stored.target_size, 4);
+    assert_ne!(stored.created_at, "2020-01-01T00:00:00Z");
+    let refreshed_ids = refreshed.recommended_ids.clone();
+
+    let same_pool = ensure_daily_recommendation(&seeded.storage, "2026-12-20", Some(4))
+        .await
+        .unwrap();
+    assert!(!same_pool.created);
+    assert_eq!(same_pool.rebuilt, None);
+    assert_eq!(same_pool.recommended_ids, refreshed_ids);
+
+    for paper_id in &refreshed_ids {
+        seeded
+            .storage
+            .set_feedback(paper_id, Some(4))
+            .await
+            .unwrap();
+    }
+    insert_biorxiv_paper(&seeded.pool, "b6", 20).await;
+    let frozen = ensure_daily_recommendation(&seeded.storage, "2026-12-20", Some(4))
+        .await
+        .unwrap();
+    assert!(!frozen.created);
+    assert_eq!(frozen.rebuilt, None);
+    assert!(frozen.completed);
+    assert_eq!(frozen.recommended_ids, refreshed_ids);
+    let saved = seeded.storage.list_daily_recommendations().await.unwrap();
+    assert_eq!(
+        saved.get("2026-12-20").unwrap().recommended_ids,
+        refreshed_ids
+    );
+    assert_eq!(saved.get("2026-12-20").unwrap().pool_count, 9);
+}

@@ -191,3 +191,42 @@ fn keyword_only_signal_uses_keywords_without_rating_terms() {
     assert_eq!(match_dimension.percent, 100);
     assert!(result.scores["p2"].signal);
 }
+
+#[test]
+fn biorxiv_preprints_receive_normal_topic_and_intent_recommendation_scores() {
+    let mut papers = sample_papers();
+    let mut preprint = paper(
+        "b1",
+        "Single-cell long-read sequencing of cancer genomes",
+        &["long-read sequencing", "cancer genomics"],
+        "bioRxiv",
+        "2026-12-21",
+        "Nanopore sequencing assembles cancer genomes.",
+    );
+    preprint.journal_group = "extended".to_owned();
+    papers.push(preprint);
+    let ratings = BTreeMap::from([
+        ("p1".to_owned(), 5),
+        ("p2".to_owned(), 4),
+        ("p3".to_owned(), 3),
+        ("p4".to_owned(), 1),
+    ]);
+    let profile = IntentProfile {
+        keywords: vec!["long-read".to_owned()],
+        description: "single-cell cancer genomics".to_owned(),
+        ai_enabled: false,
+        ai_keywords: Vec::new(),
+    };
+    let result = RecommendationModel::new(&papers).recommend(&ratings, &profile);
+    let score = &result.scores["b1"];
+    assert!(score.signal);
+    assert!(score.score > 0.2, "bioRxiv score was {}", score.score);
+    assert!(
+        score
+            .dimensions
+            .iter()
+            .any(|dimension| dimension.key == "keyword" && dimension.percent > 0),
+        "bioRxiv should match the configured keyword dimension"
+    );
+    assert!(result.scores["b1"].score >= result.scores["p2"].score);
+}

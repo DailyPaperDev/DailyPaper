@@ -58,7 +58,8 @@ export const useAppStore = defineStore("app", () => {
         }
         await recommendation.reload();
         if (ui.currentPage === "recommend" && recommendation.record
-          && recommendation.record.recommendedIds === null) {
+          && (recommendation.record.recommendedIds === null
+            || !recommendation.record.completed)) {
           await recommendation.ensureDailyRecommendation();
         }
       }
