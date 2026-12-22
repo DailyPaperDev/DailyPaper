@@ -893,3 +893,51 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   }
 }
 
+
+/* PDF 独立窗口与全屏沉浸模式 */
+html.pdf-window-mode body {
+  min-width: 0;
+}
+
+html.pdf-window-mode #app {
+  overflow: hidden;
+}
+
+html .pdf-overlay.is-standalone {
+  inset: var(--desktop-titlebar-height) 0 0 0;
+}
+
+html.pdf-immersive .pdf-overlay {
+  inset: 0;
+}
+
+html.pdf-immersive .desktop-titlebar,
+html.pdf-immersive #sticky-bar {
+  visibility: hidden;
+}
+
+.pdf-overlay.is-immersive .pdf-overlay-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 30;
+  box-shadow: 0 2px 14px rgb(0 0 0 / 0.18);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.pdf-overlay.is-immersive.is-toolbar-hidden .pdf-overlay-bar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-100%);
+}
+
+.pdf-overlay.is-immersive .pdf-overlay-body {
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-overlay.is-immersive .pdf-overlay-bar {
+    transition: none;
+  }
+}

@@ -7,15 +7,17 @@ import DesktopTitleBar from "./components/layout/DesktopTitleBar.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
+import { listen } from "@tauri-apps/api/event";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useUrlStateSync } from "./composables/useUrlStateSync";
-import { openDesktopExternalUrl } from "./services/desktop";
+import { openDesktopExternalUrl, PDF_RESTORE_EVENT } from "./services/desktop";
 import OnboardingPage from "./pages/OnboardingPage.vue";
 import { useAppStore } from "./stores/app";
 import { useCollectorStore } from "./stores/collector";
 import { useOnboardingStore } from "./stores/onboarding";
 import { useThemeStore } from "./stores/theme";
 import { useUiStore } from "./stores/ui";
+import type { PdfWindowViewState } from "./types/api";
 
 const route = useRoute();
 const app = useAppStore();
@@ -30,6 +32,12 @@ const showBackToTop = ref(false);
 let backToTopTicking = false;
 const pdfOpen = computed(() => Boolean(ui.pdfViewerId) && ui.pdfViewerVisible);
 let desktopExternalLinkHandler: ((event: MouseEvent) => void) | undefined;
+let unlistenPdfRestore: (() => void) | undefined;
+
+interface PdfRestoreEventPayload {
+  paperId: string;
+  view?: PdfWindowViewState;
+}
 
 function onDesktopExternalLink(event: MouseEvent): void {
   if (event.defaultPrevented) return;
@@ -108,11 +116,21 @@ onMounted(async () => {
   window.addEventListener("auxclick", desktopExternalLinkHandler, true);
   window.addEventListener("scroll", scheduleBackToTopUpdate, { passive: true });
   window.addEventListener("resize", scheduleBackToTopUpdate);
+  try {
+    unlistenPdfRestore = await listen<PdfRestoreEventPayload>(PDF_RESTORE_EVENT, (event) => {
+      const payload = event.payload;
+      if (!payload || typeof payload.paperId !== "string" || !payload.paperId) return;
+      ui.openPdfViewerWithRestore(payload.paperId, payload.view || {});
+    });
+  } catch {
+    // Restoring a detached PDF is best-effort if event listening is unavailable.
+  }
   await app.init();
   if (app.ready) await onboarding.load();
   scheduleBackToTopUpdate();
 });
 onBeforeUnmount(() => {
+  unlistenPdfRestore?.();
   if (desktopExternalLinkHandler) {
     window.removeEventListener("click", desktopExternalLinkHandler, true);
     window.removeEventListener("auxclick", desktopExternalLinkHandler, true);

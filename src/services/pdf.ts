@@ -5,14 +5,18 @@ import type {
   PdfAnnotationsResponse,
   PdfDownloadResponse,
   PdfSettingsResponse,
+  PdfWindowResponse,
+  PdfWindowViewState,
 } from "../types/api";
 import {
   createDesktopAnnotation,
   deleteDesktopAnnotation,
   downloadDesktopPaperPdf,
   getDesktopPdfSettings,
+  openDesktopPdfWindow,
   listDesktopAnnotations,
   readDesktopLocalPdf,
+  restoreDesktopPdfWindow,
   saveDesktopPdfSettings,
   updateDesktopAnnotation,
 } from "./desktop";
@@ -27,6 +31,21 @@ export function savePdfSettingsApi(autoDownload: boolean): Promise<PdfSettingsRe
 
 export function downloadPaperPdfApi(paperId: string, url?: string): Promise<PdfDownloadResponse> {
   return downloadDesktopPaperPdf(paperId, url ?? null);
+}
+
+export function openPdfWindowApi(
+  paperId: string,
+  title: string,
+  view: PdfWindowViewState,
+): Promise<PdfWindowResponse> {
+  return openDesktopPdfWindow(paperId, title, view);
+}
+
+export function restorePdfWindowApi(
+  paperId: string,
+  view: PdfWindowViewState,
+): Promise<void> {
+  return restoreDesktopPdfWindow(paperId, view);
 }
 
 export async function readLocalPdfBytes(

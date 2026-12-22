@@ -1,11 +1,23 @@
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
 import { readStorage, writeStorage } from "../domain";
-import type { ToastState } from "../types/api";
+import type { PdfWindowViewState, ToastState } from "../types/api";
 
 const PAGE_SIZE_KEY = "dailypaper.pageSize";
 export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 export const DEFAULT_PAGE_SIZE = 10;
+
+export interface PdfPendingRestore {
+  paperId: string;
+  page: number | null;
+  zoomPercent: number | null;
+  fitWidth: boolean;
+  notesOpen: boolean | null;
+  annotationId: string | null;
+  anchorX: number | null;
+  anchorY: number | null;
+  token: number;
+}
 
 function loadPageSize(): number {
   const parsed = Number(readStorage(PAGE_SIZE_KEY));
@@ -24,8 +36,10 @@ export const useUiStore = defineStore("ui", () => {
   const pdfViewerId = ref<string | null>(null);
   const pdfViewerVisible = ref(false);
   const pdfTabIds = ref<string[]>([]);
+  const pendingPdfRestore = ref<PdfPendingRestore | null>(null);
   const pageSize = ref<number>(loadPageSize());
   let toastTimer: number | undefined;
+  let pdfRestoreToken = 0;
 
   function showToast(message: string, isError = false): void {
     toast.message = message;
@@ -49,6 +63,28 @@ export const useUiStore = defineStore("ui", () => {
     if (!pdfTabIds.value.includes(paperId)) return;
     pdfViewerId.value = paperId;
     pdfViewerVisible.value = true;
+  }
+
+  function openPdfViewerWithRestore(paperId: string, view: PdfWindowViewState): void {
+    pendingPdfRestore.value = {
+      paperId,
+      page: typeof view.page === "number" ? view.page : null,
+      zoomPercent: typeof view.zoomPercent === "number" ? view.zoomPercent : null,
+      fitWidth: Boolean(view.fitWidth),
+      notesOpen: typeof view.notesOpen === "boolean" ? view.notesOpen : null,
+      annotationId: typeof view.annotationId === "string" ? view.annotationId : null,
+      anchorX: typeof view.anchorX === "number" ? view.anchorX : null,
+      anchorY: typeof view.anchorY === "number" ? view.anchorY : null,
+      token: ++pdfRestoreToken,
+    };
+    if (pdfViewerId.value !== paperId || !pdfViewerVisible.value) openPdfViewer(paperId);
+  }
+
+  function takePendingPdfRestore(paperId: string): PdfPendingRestore | null {
+    const pending = pendingPdfRestore.value;
+    if (!pending || pending.paperId !== paperId) return null;
+    pendingPdfRestore.value = null;
+    return pending;
   }
 
   function closePdfTab(paperId: string): void {
@@ -84,9 +120,12 @@ export const useUiStore = defineStore("ui", () => {
     pdfViewerId,
     pdfViewerVisible,
     pdfTabIds,
+    pendingPdfRestore,
     pageSize,
     showToast,
     openPdfViewer,
+    openPdfViewerWithRestore,
+    takePendingPdfRestore,
     activatePdfTab,
     closePdfTab,
     closePdfViewer,

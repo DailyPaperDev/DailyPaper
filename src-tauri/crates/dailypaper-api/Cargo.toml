@@ -7,6 +7,8 @@ rust-version = "1.95"
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha1 = { workspace = true }
+url = { workspace = true }
 dailypaper-ai = { workspace = true }
 dailypaper-collector = { workspace = true }
 dailypaper-paths = { workspace = true }

@@ -11,6 +11,7 @@ mod import;
 mod pages;
 mod paths;
 mod pdf;
+mod pdf_window;
 mod recommendation;
 mod runtime;
 mod setup;
@@ -50,6 +51,10 @@ pub use pdf::{
     LocalPdfsResponse, create_annotation, delete_annotation, download_paper_pdf, find_favorite_pdf,
     get_pdf_settings, list_annotations, list_local_pdfs, read_local_pdf, save_pdf_settings,
     update_annotation,
+};
+pub use pdf_window::{
+    PDF_RESTORE_EVENT, PdfRestorePayload, PdfWindowResponse, PdfWindowView, build_pdf_window_route,
+    clean_pdf_window_title, open_pdf_window, pdf_window_label, restore_pdf_window,
 };
 pub use recommendation::{
     RecommendationAiStatus, RecommendationProfileResponse, RecommendationProfileResponseWithAi,

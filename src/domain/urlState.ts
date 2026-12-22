@@ -28,6 +28,8 @@ export const PDF_QUERY_KEYS = [
   "pdfFit",
   "pdfNotes",
   "pdfAnnotation",
+  "pdfAnchorX",
+  "pdfAnchorY",
 ] as const;
 
 export const PDF_DETAIL_QUERY_KEYS = [
@@ -36,6 +38,8 @@ export const PDF_DETAIL_QUERY_KEYS = [
   "pdfFit",
   "pdfNotes",
   "pdfAnnotation",
+  "pdfAnchorX",
+  "pdfAnchorY",
 ] as const;
 
 export const OPEN_FIELDS = ["abstract", "method", "contribution"] as const;
@@ -242,6 +246,21 @@ export function parsePdfNotes(query: UrlQuery): boolean | null {
 export function parsePdfAnnotationId(query: UrlQuery): string | null {
   const raw = queryValue(query, "pdfAnnotation").trim();
   return ID_PATTERN.test(raw) ? raw : null;
+}
+
+function parsePdfAnchorFraction(query: UrlQuery, key: string): number | null {
+  const raw = queryValue(query, key).trim();
+  if (!/^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
+export function parsePdfAnchorX(query: UrlQuery): number | null {
+  return parsePdfAnchorFraction(query, "pdfAnchorX");
+}
+
+export function parsePdfAnchorY(query: UrlQuery): number | null {
+  return parsePdfAnchorFraction(query, "pdfAnchorY");
 }
 
 export function parseOnboardingStep(query: UrlQuery): number | null {

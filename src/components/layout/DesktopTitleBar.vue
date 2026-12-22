@@ -17,6 +17,7 @@ const content = useContentStore();
 const theme = useThemeStore();
 const ui = useUiStore();
 const currentWindow = getCurrentWindow();
+const props = defineProps<{ pdfWindow?: boolean }>();
 
 interface PdfTabView {
   id: string;
@@ -26,7 +27,7 @@ interface PdfTabView {
 
 const pdfTabs = computed<PdfTabView[]>(() => ui.pdfTabIds.map((paperId) => {
   const paper = content.paperById(paperId);
-  const fullTitle = paper?.title?.trim() || paperId;
+  const fullTitle = paper?.title?.trim() || content.paperTitle(paperId) || paperId;
   const title = paper?.shortTitle?.trim() || fullTitle;
   return { id: paperId, title, tooltip: fullTitle };
 }));
@@ -82,6 +83,14 @@ function openProgress(): void {
   if (route.name !== "settings") void router.push({ name: "settings" });
 }
 
+function closePdfTab(paperId: string): void {
+  if (props.pdfWindow) {
+    void currentWindow.close();
+    return;
+  }
+  ui.closePdfTab(paperId);
+}
+
 onMounted(async () => {
   await refreshMaximized();
   try {
@@ -135,7 +144,7 @@ onBeforeUnmount(() => {
           class="desktop-pdf-tab-close"
           :data-tooltip="`关闭 ${tab.title}`"
           :aria-label="`关闭 ${tab.title}`"
-          @click="ui.closePdfTab(tab.id)"
+          @click="closePdfTab(tab.id)"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
         </button>

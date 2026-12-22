@@ -49,6 +49,7 @@ git diff --check
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、PdfService 幂等下载/本地状态/自动下载、FullTextService 缓存/JATS 回退/pdf4rag 解析。
+  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
@@ -71,7 +72,8 @@ git diff --check
   - 偏好保存刷新未完成推荐、完成态冻结提示正确；AI provider 新增/编辑/默认切换/测试/删除、AI 功能开关隐藏对应界面并持久化；无 Key 时翻译/解读引导设置。
   - 仅空库可切换数据目录；已有数据走设置页迁移并显示进度，迁移中采集被拒绝；迁移失败保留原数据。
   - 首次引导步骤与 URL 同步，完成/跳过/重放正常。
-- PDF 阅读器：PDFium WASM 瓦片渲染、缩放/滚动条拖动、跨页选区与四色预览、高亮/下划线/删除线/备注保存与恢复、输入备注后立即切换 PDF 标签不丢失未保存备注、侧栏定位、主题切换纸面白底、失败/锁定 iframe 降级、URL 视图恢复与关闭清理；窄窗口工具栏/弹层不溢出。
+- PDF 阅读器：PDFium WASM 瓦片渲染、缩放/滚动条拖动、跨页选区与四色预览、高亮/下划线/删除线/备注保存与恢复、输入备注后立即切换 PDF 标签不丢失未保存备注、侧栏定位、主题切换（标题栏全局按钮、纸面白底）、失败/锁定 iframe 降级、URL 视图恢复与关闭清理；窄窗口工具栏/弹层不溢出。
+- PDF 独立窗口与全屏沉浸：工具栏 `#pdf-window-toggle` 分离后主窗口移除对应标签/覆盖层并打开带同样自绘标题栏（无系统装饰）的独立窗口，标题/页码/缩放/备注面板/阅读位置与主窗口一致；独立窗口不重复显示关闭/主题工具栏按钮，标题栏拖动/最小化/最大化/关闭可用，标签关闭或标题栏关闭会 flush 备注并只关闭独立窗口；再次点击同一按钮还原回主窗口后，页面、缩放/适合宽度、页面内锚点位置、备注侧栏、选中标注与主窗口原列表滚动位置均保持；全屏按钮/F11 进入全屏后标题栏与侧栏隐藏、工具栏自动隐藏且移到顶部/聚焦可唤起，Escape 先退出全屏、再次 Escape 才返回/关闭，独立窗口全屏同理。
 - 浅/深主题下各页面与覆盖层无残留白底/不可读文本，无 Console 错误，无横向溢出；键盘焦点与 tooltip 可见且不被指针遮挡。
 
 ## 数据安全与测试约束

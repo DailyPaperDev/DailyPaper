@@ -127,6 +127,28 @@ export function usePdfNotes(options: PdfNotesOptions) {
     }
   }
 
+  function waitForNoteIdle(annotationId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const check = (): void => {
+        if (!noteSaving[annotationId] && !notePending.has(annotationId)) {
+          resolve();
+          return;
+        }
+        window.setTimeout(check, 15);
+      };
+      check();
+    });
+  }
+
+  async function flushAllNotesComplete(): Promise<void> {
+    flushAllNotes();
+    const ids = new Set<string>([
+      ...Object.keys(noteSaving).filter((id) => noteSaving[id]),
+      ...Object.keys(noteDirty).filter((id) => noteDirty[id]),
+    ]);
+    await Promise.all([...ids].map((id) => waitForNoteIdle(id)));
+  }
+
   function cancelPendingNote(annotationId: string): void {
     clearNoteTimer(annotationId);
     notePending.delete(annotationId);
@@ -155,6 +177,7 @@ export function usePdfNotes(options: PdfNotesOptions) {
     flushNote,
     onNoteInput,
     flushAllNotes,
+    flushAllNotesComplete,
     cancelPendingNote,
     removeNoteState,
     seedCreatedNote,

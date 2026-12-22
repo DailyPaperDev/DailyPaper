@@ -27,6 +27,8 @@ import type {
   PathsResponse,
   PdfDownloadResponse,
   PdfSettingsResponse,
+  PdfWindowResponse,
+  PdfWindowViewState,
   PoolPageResponse,
   PoolSort,
   PreferencesResponse,
@@ -109,6 +111,7 @@ export interface LegacyImportReport {
 
 export const LEGACY_IMPORT_PROGRESS_EVENT = "legacy-import-progress";
 export const COLLECTOR_PROGRESS_EVENT = "collector-progress";
+export const PDF_RESTORE_EVENT = "pdf-restore-to-main";
 
 export function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo> {
   return invoke<DesktopRuntimeInfo>("get_runtime_info");
@@ -365,6 +368,21 @@ export function deleteDesktopFeedbackArchive(
 
 export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_local_pdf", { paperId });
+}
+
+export function openDesktopPdfWindow(
+  paperId: string,
+  title: string,
+  view: PdfWindowViewState,
+): Promise<PdfWindowResponse> {
+  return invoke<PdfWindowResponse>("open_pdf_window", { paperId, title, view });
+}
+
+export function restoreDesktopPdfWindow(
+  paperId: string,
+  view: PdfWindowViewState,
+): Promise<void> {
+  return invoke<void>("restore_pdf_window", { paperId, view });
 }
 
 export function getDesktopSetupStatus(): Promise<SetupStatusResponse> {

@@ -23,14 +23,14 @@ export const useAppStore = defineStore("app", () => {
   const updateCheckInFlight = ref(false);
   let pollingStarted = false;
 
-  async function init(): Promise<void> {
+  async function init(options: { poll?: boolean } = {}): Promise<void> {
     if (initialized.value || fatalError.value) return;
     initialized.value = true;
     try {
       const fresh = await fetchAppData();
       content.applyBootstrap(fresh);
       ready.value = true;
-      startPolling();
+      if (options.poll !== false) startPolling();
     } catch (error) {
       fatalError.value = errorMessage(error);
     }

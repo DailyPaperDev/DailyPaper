@@ -37,6 +37,7 @@ const DEFAULT_AI_FEATURES: AiFeatures = {
 export const useContentStore = defineStore("content", () => {
   const bootstrap = ref<BootstrapData | null>(null);
   const papersById = reactive<Record<string, Paper>>({});
+  const paperTitlesById = reactive<Record<string, string>>({});
   const favoritesById = reactive<Record<string, Favorite>>({});
   const localPdfsById = reactive<Record<string, LocalPdf>>({});
   const ratings = reactive<Record<string, number>>({});
@@ -85,6 +86,15 @@ export const useContentStore = defineStore("content", () => {
 
   function paperById(paperId: string): Paper | null {
     return papersById[paperId] || null;
+  }
+
+  function rememberPaperTitle(paperId: string, title: string): void {
+    const cleaned = title.trim();
+    if (paperId && cleaned) paperTitlesById[paperId] = cleaned;
+  }
+
+  function paperTitle(paperId: string): string {
+    return papersById[paperId]?.title?.trim() || paperTitlesById[paperId] || "";
   }
 
   function favoriteRecord(paperId: string): Favorite | null {
@@ -238,6 +248,8 @@ export const useContentStore = defineStore("content", () => {
     applyFavoritePdf,
     rememberPaper,
     paperById,
+    rememberPaperTitle,
+    paperTitle,
     favoriteRecord,
     localPdf,
     ratingOf,

@@ -14,7 +14,7 @@
    - [data.md](architecture/data.md)：SQLx/SQLite 模型、数据目录/路径解析、私有文件与备份安全。
 3. **功能层 `docs/features/`**：按功能撰写行为、IPC 服务、交互不变量与验证点：
    - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态。
-   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、论文池、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签。
+   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、论文池、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签/独立窗口/全屏沉浸阅读。
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、多线程并发重试、规范化去重、来源元信息、实时 `collector-progress` 进度与多时间点调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、精简设置页、AI provider/功能开关、采集配置与在线数据目录迁移。
    - [data-management.md](features/data-management.md)：数据模型、显式迁移、旧数据导入、校验型 ZIP 备份/恢复与环境变量。

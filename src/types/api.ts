@@ -690,3 +690,18 @@ export interface PdfAnnotationDeleteResponse {
   ok: boolean;
   annotationId: string;
 }
+
+export interface PdfWindowViewState {
+  page?: number;
+  zoomPercent?: number;
+  fitWidth?: boolean;
+  notesOpen?: boolean;
+  annotationId?: string | null;
+  anchorX?: number | null;
+  anchorY?: number | null;
+}
+
+export interface PdfWindowResponse {
+  ok: boolean;
+  label: string;
+}

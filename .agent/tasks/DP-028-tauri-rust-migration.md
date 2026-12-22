@@ -55,6 +55,13 @@ claimed_at: 2026-12-21
 - 将 `html/body` 设为 `overflow: hidden`，应用内容改由 `#app` 独立纵向滚动（位于固定标题栏下方），竖向滚动条不再贯穿标题栏。
 - 新增 `domain/dom.ts` 的 `appScroller()`，统一 App 回到顶部、PDF 背景滚动锁定/恢复、卡片锚点恢复与每日推荐切日期回顶；PDF 打开时隐藏 `#app` 滚动条并在关闭后恢复位置。
 
+### PDF 独立窗口、还原与全屏沉浸阅读（2026-12-22）
+
+- 后端：`dailypaper-api` 新增 `pdf_window.rs`：`open_pdf_window` 校验论文 ID/标题并构造携带 `pdf`/`pdfTitle`/页面/缩放/适合宽度/备注面板/选中标注/阅读锚点 `pdfAnchorX/Y` 的 `index.html#/pdf-window?...` 路由，经 `WebviewWindowBuilder` 创建无原生边框（`decorations(false)`）、唯一 `pdf-*` label 的独立窗口；`restore_pdf_window` 通过 `pdf-restore-to-main` 事件向主窗口传递实时 `PdfWindowView` 并恢复/聚焦主窗口。新增 `capabilities/pdf-window.json` 为 `pdf-*` 窗口授予自绘标题栏拖动/最小化/最大化还原/关闭/销毁/全屏/焦点权限，主窗口 capability 增加全屏权限；新增 `tests/pdf_window.rs` 离线测试。
+- 前端：`main.ts` 按窗口 label（`pdf-*`，兼容 hash 回退）挂载 `PdfWindowPage.vue`；独立窗口复用 `DesktopTitleBar` 自绘标题栏（标签关闭/标题栏关闭仅关闭独立窗口）与单实例 `PdfViewer standalone`，`/pdf-window` 路由从 `pdfTitle` 恢复标题、轻量 bootstrap 不启动轮询；`DesktopTitleBar` 增加 `pdf-window` 模式，`PdfViewer` 支持分离窗口/还原/全屏沉浸、阅读位置 anchor 捕获与恢复、备注完整 flush；`ui` store 增加 `pendingPdfRestore`，`App.vue` 监听 `pdf-restore-to-main` 还原到主窗口。
+- 工具栏精简与交互：工具栏不再重复关闭/主题按钮（关闭使用窗口标题栏/标签关闭，主题复用全局标题栏切换），`#pdf-window-toggle` 在“分离到独立窗口/还原到主窗口”之间复用；`#pdf-fullscreen-toggle`/F11 进入全屏，`html.pdf-immersive` 隐藏标题栏/侧栏并让覆盖层铺满，沉浸工具栏浮动自动隐藏，鼠标移到顶部或聚焦时唤起，Escape 优先退出全屏；还原后保持页面、缩放/适合宽度、页面内阅读位置锚点、备注侧栏、选中标注与主窗口列表滚动位置。
+- 样式与文档：`src/styles/pdf.css` 增加 `pdf-window-mode`/`is-standalone`/`is-immersive`/工具栏自动隐藏样式；同步更新 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/{overview,backend,frontend}.md`、`docs/features/paper-reading.md`、`docs/workflows/verification.md`。
+
 ### 文档
 
 - 同步更新 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/*.md`、`docs/features/*.md`、`docs/workflows/development.md`、`docs/workflows/verification.md`，移除 Python/Web 运行说明并更新标准 Tauri 目录与 IPC 描述。
@@ -75,3 +82,4 @@ claimed_at: 2026-12-21
 - bioRxiv/PubMed 修复验证：新增 PubMed DOCTYPE DTD/非 ASCII 月份测试、bioRxiv provider（关键词过滤/版本去重/分页并发/空响应/非法响应）与配置迁移、service 入库集成测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。
 - 16 并发与推荐修复验证：新增/扩展 Europe PMC 16 批高并发、bioRxiv engine 评分、每日推荐过期快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。
 - 滚动条修复验证：`npm run typecheck`、`npm run build`、`git diff --check` 通过，并重新构建启动桌面应用核对滚动条位于标题栏下方。
+- PDF 独立窗口/还原/全屏验证：新增 `dailypaper-api` 窗口路由/标题测试全部通过；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（无代理环境；带 `ALL_PROXY` 时既有 AI mock-localhost 测试受环境代理影响）、`npm run typecheck`、`npm run build`、`git diff --check` 通过；以 `runtime/` 数据路径真实启动桌面应用核对分离窗口自绘标题栏、位置/缩放/备注面板保持、还原回主窗口与全屏沉浸工具栏自动隐藏/Escape 退出。

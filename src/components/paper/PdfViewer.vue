@@ -25,6 +25,7 @@ const plugins = [
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
 import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
 import { RenderLayer } from "@embedpdf/vue/render";
@@ -50,6 +51,8 @@ import { usePdfMarkColor } from "../../composables/usePdfMarkColor";
 import { usePdfNotes } from "../../composables/usePdfNotes";
 import { errorMessage, iconSvg } from "../../domain";
 import {
+  parsePdfAnchorX,
+  parsePdfAnchorY,
   parsePdfAnnotationId,
   parsePdfFitWidth,
   parsePdfNotes,
@@ -57,12 +60,17 @@ import {
   parsePdfPaperId,
   parsePdfZoomPercent,
 } from "../../domain/urlState";
-import { readLocalPdfBytes } from "../../services/pdf";
+import { openPdfWindowApi, readLocalPdfBytes, restorePdfWindowApi } from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
-import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
-import type { PdfAnnotation, PdfAnnotationKind, PdfAnnotationPage } from "../../types/api";
+import type { PdfPendingRestore } from "../../stores/ui";
+import type {
+  PdfAnnotation,
+  PdfAnnotationKind,
+  PdfAnnotationPage,
+  PdfWindowViewState,
+} from "../../types/api";
 
 type MarkAction = PdfAnnotationKind | "note";
 
@@ -74,6 +82,9 @@ interface SelectionPayload {
 const MAX_QUOTE_LENGTH = 4000;
 const SCROLLBAR_MIN_THUMB = 36;
 
+const props = withDefaults(defineProps<{ standalone?: boolean }>(), { standalone: false });
+const currentWindow = getCurrentWindow();
+
 function isNarrowScreen(): boolean {
   return window.matchMedia("(max-width: 900px)").matches;
 }
@@ -83,13 +94,17 @@ const urlWriter = useRouteWriter();
 const ui = useUiStore();
 const content = useContentStore();
 const pdf = usePdfStore();
-const theme = useThemeStore();
 
 const paperId = computed(() => ui.pdfViewerId);
 const activePaperId = ref<string | null>(null);
 const documentId = computed(() => (activePaperId.value ? `dailypaper-${activePaperId.value}` : "dailypaper"));
 const paper = computed(() => paperId.value ? content.paperById(paperId.value) : null);
-const title = computed(() => paper.value?.shortTitle || paper.value?.title || "本地 PDF");
+const title = computed(() => (
+  paper.value?.shortTitle
+  || paper.value?.title
+  || (paperId.value ? content.paperTitle(paperId.value) : "")
+  || "本地 PDF"
+));
 const desktopPdfBlobUrl = ref("");
 const url = computed(() => (paperId.value ? desktopPdfBlobUrl.value : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
@@ -114,6 +129,17 @@ const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
 const creating = ref(false);
 const deletingIds = reactive(new Set<string>());
+const fullscreen = ref(false);
+const fullscreenBusy = ref(false);
+const immersiveToolbarVisible = ref(true);
+const detaching = ref(false);
+const restoring = ref(false);
+const movingPdfWindow = computed(() => detaching.value || restoring.value);
+let toolbarHideTimer: number | undefined;
+let toolbarPointerInside = false;
+let toolbarFocused = false;
+let unlistenResized: (() => void) | undefined;
+let unlistenCloseRequested: (() => void) | undefined;
 const {
   draftNotes,
   savedNotice,
@@ -122,6 +148,7 @@ const {
   flushNote,
   onNoteInput,
   flushAllNotes,
+  flushAllNotesComplete,
   cancelPendingNote,
   removeNoteState,
   seedCreatedNote,
@@ -147,10 +174,20 @@ interface PdfRouteViewState {
   fit: boolean;
   notes: boolean | null;
   annotationId: string | null;
+  anchorX: number | null;
+  anchorY: number | null;
 }
 
 function emptyPdfViewState(): PdfRouteViewState {
-  return { page: null, zoomPercent: null, fit: false, notes: null, annotationId: null };
+  return {
+    page: null,
+    zoomPercent: null,
+    fit: false,
+    notes: null,
+    annotationId: null,
+    anchorX: null,
+    anchorY: null,
+  };
 }
 
 function readRouteView(paperId: string | null): PdfRouteViewState {
@@ -161,6 +198,20 @@ function readRouteView(paperId: string | null): PdfRouteViewState {
     fit: parsePdfFitWidth(route.query),
     notes: parsePdfNotes(route.query),
     annotationId: parsePdfAnnotationId(route.query),
+    anchorX: parsePdfAnchorX(route.query),
+    anchorY: parsePdfAnchorY(route.query),
+  };
+}
+
+function restoredToViewState(restored: PdfPendingRestore): PdfRouteViewState {
+  return {
+    page: restored.page,
+    zoomPercent: restored.zoomPercent,
+    fit: restored.fitWidth,
+    notes: restored.notesOpen,
+    annotationId: restored.annotationId,
+    anchorX: restored.anchorX,
+    anchorY: restored.anchorY,
   };
 }
 
@@ -318,14 +369,32 @@ function applyPendingView(): void {
   if (!stage || !activePaperId.value) return;
   viewRestored = true;
   const wanted = pendingView;
-  if (wanted.fit) stage.fitWidth();
-  else if (wanted.zoomPercent !== null) stage.zoomTo(wanted.zoomPercent / 100);
+  let targetPage: number | null = null;
   if (wanted.page !== null) {
-    const index = Math.max(0, Math.min(Math.max(0, toolbar.pageCount - 1), wanted.page - 1));
-    stage.goToPage(index);
+    targetPage = Math.max(0, Math.min(Math.max(0, toolbar.pageCount - 1), wanted.page - 1));
   } else if (wanted.annotationId) {
     const annotation = pdf.annotations.find((item) => item.id === wanted.annotationId);
-    if (annotation) stage.goToPage(annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex);
+    if (annotation) targetPage = annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex;
+  }
+  if (wanted.anchorX !== null && wanted.anchorY !== null && targetPage !== null) {
+    const zoom = wanted.fit
+      ? { mode: "fit-width" as const }
+      : { level: (wanted.zoomPercent ?? 100) / 100 };
+    stage.goToPage(targetPage, {
+      behavior: "instant",
+      viewpoint: {
+        anchor: {
+          pageIndex: targetPage,
+          fractionX: wanted.anchorX,
+          fractionY: wanted.anchorY,
+        },
+        zoom,
+      },
+    });
+  } else {
+    if (wanted.fit) stage.fitWidth();
+    else if (wanted.zoomPercent !== null) stage.zoomTo(wanted.zoomPercent / 100);
+    if (targetPage !== null) stage.goToPage(targetPage);
   }
   window.requestAnimationFrame(refreshDocState);
 }
@@ -385,7 +454,201 @@ function reloadAnnotations(): void {
   if (activePaperId.value) void pdf.loadAnnotations(activePaperId.value);
 }
 
-function close(): void {
+function clearToolbarHideTimer(): void {
+  if (toolbarHideTimer !== undefined) {
+    window.clearTimeout(toolbarHideTimer);
+    toolbarHideTimer = undefined;
+  }
+}
+
+function ensureToolbarHideScheduled(delay: number): void {
+  if (toolbarHideTimer !== undefined) return;
+  toolbarHideTimer = window.setTimeout(() => {
+    toolbarHideTimer = undefined;
+    if (!fullscreen.value || toolbarPointerInside || toolbarFocused) return;
+    immersiveToolbarVisible.value = false;
+  }, delay);
+}
+
+function revealImmersiveToolbar(delay = 2600): void {
+  clearToolbarHideTimer();
+  immersiveToolbarVisible.value = true;
+  if (delay > 0) ensureToolbarHideScheduled(delay);
+}
+
+function applyFullscreenState(active: boolean, announce = false): void {
+  const changed = fullscreen.value !== active;
+  fullscreen.value = active;
+  document.documentElement.classList.toggle("pdf-immersive", active);
+  if (active) {
+    if (changed || announce) revealImmersiveToolbar(2600);
+  } else {
+    clearToolbarHideTimer();
+    immersiveToolbarVisible.value = true;
+    toolbarPointerInside = false;
+    toolbarFocused = false;
+  }
+}
+
+async function refreshFullscreenState(): Promise<void> {
+  try {
+    const active = await currentWindow.isFullscreen();
+    if (active !== fullscreen.value) applyFullscreenState(active);
+  } catch {
+    // Fullscreen state queries are best-effort; the toggle button remains usable.
+  }
+}
+
+async function setWindowFullscreen(active: boolean, announce = false): Promise<void> {
+  if (fullscreenBusy.value) return;
+  fullscreenBusy.value = true;
+  try {
+    await currentWindow.setFullscreen(active);
+    applyFullscreenState(active, announce);
+  } catch (error) {
+    ui.showToast(`${active ? "进入" : "退出"}全屏失败：${errorMessage(error)}`, true);
+  } finally {
+    fullscreenBusy.value = false;
+  }
+}
+
+async function toggleFullscreen(): Promise<void> {
+  await setWindowFullscreen(!fullscreen.value, true);
+}
+
+async function exitFullscreenIfNeeded(): Promise<void> {
+  if (!fullscreen.value && !document.documentElement.classList.contains("pdf-immersive")) return;
+  clearToolbarHideTimer();
+  try {
+    await currentWindow.setFullscreen(false);
+  } catch {
+    // Continue restoring local immersive UI even if the platform rejects the change.
+  }
+  applyFullscreenState(false);
+}
+
+function onOverlayPointerMove(event: PointerEvent): void {
+  if (!fullscreen.value) return;
+  if (event.clientY <= 72) {
+    clearToolbarHideTimer();
+    immersiveToolbarVisible.value = true;
+    return;
+  }
+  if (immersiveToolbarVisible.value && !toolbarPointerInside && !toolbarFocused) {
+    ensureToolbarHideScheduled(1200);
+  }
+}
+
+function onToolbarPointerEnter(): void {
+  if (!fullscreen.value) return;
+  toolbarPointerInside = true;
+  clearToolbarHideTimer();
+  immersiveToolbarVisible.value = true;
+}
+
+function onToolbarPointerLeave(): void {
+  toolbarPointerInside = false;
+  if (fullscreen.value) ensureToolbarHideScheduled(1000);
+}
+
+function onToolbarFocusIn(): void {
+  if (!fullscreen.value) return;
+  toolbarFocused = true;
+  clearToolbarHideTimer();
+  immersiveToolbarVisible.value = true;
+}
+
+function onToolbarFocusOut(event: FocusEvent): void {
+  const container = event.currentTarget;
+  const next = event.relatedTarget;
+  if (container instanceof HTMLElement && next instanceof Node && container.contains(next)) return;
+  toolbarFocused = false;
+  if (fullscreen.value) ensureToolbarHideScheduled(1000);
+}
+
+function currentWindowViewState(): PdfWindowViewState {
+  const stage = getStage();
+  let pageNumber = page.value + 1;
+  let anchorX: number | null = null;
+  let anchorY: number | null = null;
+  if (stage) {
+    try {
+      const anchor = stage.getViewpoint().anchor;
+      pageNumber = anchor.pageIndex + 1;
+      anchorX = anchor.fractionX;
+      anchorY = anchor.fractionY;
+    } catch {
+      // Keep page/zoom state even if the viewpoint query is unavailable.
+    }
+  }
+  return {
+    page: pageNumber,
+    zoomPercent: Math.round(toolbar.zoomLevel * 100),
+    fitWidth: toolbar.zoomMode === "fit-width",
+    notesOpen: notesOpen.value,
+    annotationId: selectedId.value,
+    anchorX,
+    anchorY,
+  };
+}
+
+async function detachToWindow(): Promise<void> {
+  if (props.standalone || detaching.value) return;
+  const target = activePaperId.value;
+  if (!target) return;
+  detaching.value = true;
+  try {
+    await flushAllNotesComplete();
+    const view = currentWindowViewState();
+    const windowTitle = paper.value?.title || paper.value?.shortTitle || title.value;
+    await openPdfWindowApi(target, windowTitle, view);
+    await exitFullscreenIfNeeded();
+    ui.closePdfTab(target);
+    ui.showToast("已分离到独立窗口");
+  } catch (error) {
+    ui.showToast(`分离窗口失败：${errorMessage(error)}`, true);
+  } finally {
+    detaching.value = false;
+  }
+}
+
+async function restoreToMainWindow(): Promise<void> {
+  if (!props.standalone || restoring.value) return;
+  const target = activePaperId.value;
+  if (!target) return;
+  restoring.value = true;
+  try {
+    await flushAllNotesComplete();
+    const view = currentWindowViewState();
+    await exitFullscreenIfNeeded();
+    await restorePdfWindowApi(target, view);
+    await currentWindow.close();
+  } catch (error) {
+    ui.showToast(`还原到主窗口失败：${errorMessage(error)}`, true);
+  } finally {
+    restoring.value = false;
+  }
+}
+
+async function togglePdfWindow(): Promise<void> {
+  if (props.standalone) {
+    await restoreToMainWindow();
+    return;
+  }
+  await detachToWindow();
+}
+
+async function close(): Promise<void> {
+  if (props.standalone) {
+    await flushAllNotesComplete();
+    try {
+      await currentWindow.close();
+    } catch (error) {
+      ui.showToast(`关闭窗口失败：${errorMessage(error)}`, true);
+    }
+    return;
+  }
+  await exitFullscreenIfNeeded();
   flushAllNotes();
   ui.closePdfViewer();
 }
@@ -491,7 +754,8 @@ watch(paperId, (id) => {
   zoom.value = undefined;
   activePaperId.value = id;
   viewerSessionKey.value += 1;
-  const initialView = readRouteView(id);
+  const restored = id ? ui.takePendingPdfRestore(id) : null;
+  const initialView = restored ? restoredToViewState(restored) : readRouteView(id);
   pendingView = initialView;
   pendingAnnotationId = initialView.annotationId;
   viewRestored = false;
@@ -506,6 +770,25 @@ watch(paperId, (id) => {
     pdf.clearAnnotations();
   }
 }, { immediate: true });
+
+function applyRestoredView(restored: PdfPendingRestore): void {
+  const next = restoredToViewState(restored);
+  notesOpen.value = next.notes ?? notesOpen.value;
+  selectedId.value = next.annotationId;
+  pendingView = next;
+  pendingAnnotationId = next.annotationId;
+  viewRestored = false;
+  if (toolbar.ready) applyPendingView();
+}
+
+watch(
+  () => ui.pendingPdfRestore,
+  (pending) => {
+    if (!pending || pending.paperId !== activePaperId.value) return;
+    const restored = ui.takePendingPdfRestore(pending.paperId);
+    if (restored) applyRestoredView(restored);
+  },
+);
 
 watch(
   () => [pdf.annotations, pdf.annotationsLoading] as const,
@@ -578,26 +861,65 @@ watch(
 watch(() => pdf.annotations, syncDrafts, { immediate: true, deep: false });
 
 function onKey(event: KeyboardEvent): void {
-  if (!ui.pdfViewerVisible || event.key !== "Escape") return;
+  if (event.key === "F11") {
+    if (props.standalone || ui.pdfViewerVisible) {
+      event.preventDefault();
+      void toggleFullscreen();
+    }
+    return;
+  }
+  if (event.key !== "Escape") return;
+  if (!props.standalone && !ui.pdfViewerVisible) return;
   if (colorPaletteOpen.value) {
     event.preventDefault();
     closeColorPalette(true);
     return;
   }
-  close();
+  if (fullscreen.value) {
+    event.preventDefault();
+    void exitFullscreenIfNeeded();
+    return;
+  }
+  event.preventDefault();
+  void close();
 }
 
 watch(() => ui.pdfViewerVisible, (visible) => {
   if (visible) return;
   flushAllNotes();
   colorPaletteOpen.value = false;
+  if (!props.standalone && fullscreen.value) void exitFullscreenIfNeeded();
 });
 
-onMounted(() => {
+onMounted(async () => {
   document.addEventListener("keydown", onKey);
+  try {
+    unlistenResized = await currentWindow.onResized(() => {
+      void refreshFullscreenState();
+    });
+  } catch {
+    // Window resize events are best-effort; the fullscreen button still updates state.
+  }
+  await refreshFullscreenState();
+  if (props.standalone) {
+    try {
+      unlistenCloseRequested = await currentWindow.onCloseRequested(async () => {
+        await flushAllNotesComplete();
+      });
+    } catch {
+      // Closing still works natively if the close-request hook is unavailable.
+    }
+  }
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
+  clearToolbarHideTimer();
+  unlistenResized?.();
+  unlistenCloseRequested?.();
+  if (!props.standalone && fullscreen.value) {
+    void currentWindow.setFullscreen(false).catch(() => undefined);
+  }
+  document.documentElement.classList.remove("pdf-immersive");
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -609,7 +931,12 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="pdf-overlay"
-    :class="{ 'is-hidden': !ui.pdfViewerVisible }"
+    :class="{
+      'is-hidden': !ui.pdfViewerVisible,
+      'is-standalone': standalone,
+      'is-immersive': fullscreen,
+      'is-toolbar-hidden': fullscreen && !immersiveToolbarVisible,
+    }"
     id="pdf-viewer"
     role="dialog"
     aria-modal="true"
@@ -617,10 +944,25 @@ onBeforeUnmount(() => {
     :inert="ui.pdfViewerVisible ? undefined : true"
     :aria-label="`PDF 查看器：${title}`"
     :style="overlayStyle"
+    @pointermove="onOverlayPointerMove"
   >
-    <div class="pdf-overlay-bar">
+    <div
+      class="pdf-overlay-bar"
+      @pointerenter="onToolbarPointerEnter"
+      @pointerleave="onToolbarPointerLeave"
+      @focusin="onToolbarFocusIn"
+      @focusout="onToolbarFocusOut"
+    >
       <div class="pdf-overlay-heading">
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-close-btn" data-tooltip="返回" aria-label="返回" @click="close">
+        <button
+          v-if="!standalone"
+          type="button"
+          class="pdf-tool-btn pdf-icon-btn"
+          id="pdf-close-btn"
+          data-tooltip="返回"
+          aria-label="返回"
+          @click="close"
+        >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-left')"></span>
         </button>
         <span class="pdf-overlay-name">{{ title }}</span>
@@ -645,16 +987,34 @@ onBeforeUnmount(() => {
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-fit-width" :class="{ 'is-active': toolbar.zoomMode === 'fit-width' }" :disabled="!toolbar.ready" data-tooltip="适应宽度" aria-label="适应宽度" @click="fitWidth">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('move-horizontal')"></span>
         </button>
-        <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-theme-toggle" :data-tooltip="theme.resolved === 'dark' ? '浅色模式' : '深色模式'" :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'" @click="theme.toggle()">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
-        </button>
         <button type="button" class="pdf-tool-btn pdf-icon-btn" id="pdf-notes-toggle" :class="{ 'is-active': notesOpen }" aria-controls="pdf-notes-panel" :aria-expanded="notesOpen" data-tooltip="标注与备注" aria-label="标注与备注" @click="toggleNotes">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
           <span v-if="pdf.annotations.length" class="pdf-tool-badge">{{ pdf.annotations.length }}</span>
         </button>
-        <a :href="url || undefined" target="_blank" rel="noopener noreferrer" class="pdf-tool-link pdf-icon-btn" id="pdf-new-window" data-tooltip="新窗口打开" aria-label="新窗口打开" @click="!url && $event.preventDefault()">
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
-        </a>
+        <button
+          type="button"
+          class="pdf-tool-btn pdf-icon-btn"
+          id="pdf-window-toggle"
+          :disabled="movingPdfWindow || !activePaperId"
+          :data-tooltip="standalone ? '还原到主窗口' : '分离到独立窗口'"
+          :aria-label="standalone ? '还原到主窗口' : '分离到独立窗口'"
+          @click="togglePdfWindow"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('picture-in-picture-2')"></span>
+        </button>
+        <button
+          type="button"
+          class="pdf-tool-btn pdf-icon-btn"
+          id="pdf-fullscreen-toggle"
+          :class="{ 'is-active': fullscreen }"
+          :disabled="fullscreenBusy"
+          :data-tooltip="fullscreen ? '退出全屏' : '全屏沉浸阅读'"
+          :aria-label="fullscreen ? '退出全屏' : '进入全屏沉浸阅读'"
+          :aria-pressed="fullscreen"
+          @click="toggleFullscreen"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(fullscreen ? 'minimize-2' : 'maximize')"></span>
+        </button>
         <a :href="url || undefined" :download="fileName" class="pdf-tool-link pdf-icon-btn" id="pdf-download-link" data-tooltip="下载 PDF" aria-label="下载 PDF" @click="!url && $event.preventDefault()">
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
         </a>

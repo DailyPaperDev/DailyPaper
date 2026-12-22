@@ -8,6 +8,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/favorites", name: "favorites", component: () => import("../pages/FavoritesPage.vue") },
   { path: "/daily/:date?", alias: "/pool/:date?", name: "daily", component: () => import("../pages/PaperPoolPage.vue") },
   { path: "/preferences", name: "preferences", component: () => import("../pages/PreferencesPage.vue") },
+  { path: "/pdf-window", name: "pdf-window", component: () => import("../pages/PdfWindowPage.vue") },
   { path: "/settings", name: "settings", component: () => import("../pages/SettingsPage.vue") },
   {
     path: "/:date(\\d{4}-\\d{2}-\\d{2})",

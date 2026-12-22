@@ -143,6 +143,8 @@ pub fn run() {
             dailypaper_api::download_paper_pdf,
             dailypaper_api::find_favorite_pdf,
             dailypaper_api::read_local_pdf,
+            dailypaper_api::open_pdf_window,
+            dailypaper_api::restore_pdf_window,
             dailypaper_api::list_local_pdfs,
             dailypaper_api::list_annotations,
             dailypaper_api::create_annotation,
