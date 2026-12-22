@@ -45,3 +45,4 @@
 | [DP-028](DP-028-tauri-rust-migration.md) | Tauri 桌面应用与 Rust 后端迁移 | P0 | done |
 | [DP-029](DP-029-tauri-release-ci.md) | Tauri 发布 CI 与可下载安装包 Release | P1 | done |
 | [DP-030](DP-030-pdf-proxy-ai-fixes.md) | 收藏 PDF 自动获取、动态代理检测与 OpenCode AI 连接修复 | P0 | done |
+| [DP-031](DP-031-pdf-thumbnails-path-picker.md) | PDF 缩略图侧栏、页码跳转与文件夹选择器 | P1 | in_progress |
