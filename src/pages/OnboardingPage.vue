@@ -229,17 +229,7 @@ function failureText(): string {
 
       <div v-if="step === 1" class="onboarding-body">
         <p class="onboarding-current">{{ onboarding.status?.dataDir || "读取中…" }}</p>
-        <label class="onboarding-field">
-          <span class="sr-only">新数据目录</span>
-          <input
-            v-model="dataDirInput"
-            type="text"
-            readonly
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="点击下方按钮选择数据目录（可选）"
-          >
-        </label>
+        <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">已选择：{{ dataDirInput }}</p>
         <div class="onboarding-actions">
           <button type="button" class="text-btn" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">
             选择文件夹

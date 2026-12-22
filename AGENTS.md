@@ -66,11 +66,11 @@
 | `App.vue` | 应用初始化、全局主题与 URL 状态同步、HTTP(S) 外链捕获并调用 `open_external_url` IPC、引导门控、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存、PDF 覆盖层与背景滚动锁、收藏 PDF 进度事件监听与启动恢复、回到顶部按钮 |
 | `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、Tauri runtime 检查、类型声明 |
 | `router/index.ts` | 桌面 hash history 路由表、旧日期链接重定向、当前页签同步 |
-| `pages/OnboardingPage.vue` | 首次启动居中引导页（只读数据目录 + 系统文件夹选择器、期刊、AI provider、采集与 URL 步骤同步） |
+| `pages/OnboardingPage.vue` | 首次启动居中引导页（无路径输入框，仅系统文件夹选择按钮 + 已选路径文本、期刊、AI provider、采集与 URL 步骤同步） |
 | `pages/RecommendPage.vue` | 每日推荐页（日期选择、分组卡片、分页与 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
 | `pages/PaperPoolPage.vue` | 论文池页（日期/期刊/搜索/排序/分页、URL 同步） |
-| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置自动保存、文件夹选择器+二次确认数据迁移、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
+| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置自动保存、无路径输入框的文件夹选择按钮+已选路径文本+二次确认数据迁移、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |

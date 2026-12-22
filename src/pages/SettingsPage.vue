@@ -1301,19 +1301,10 @@ async function migrateDataDir(): Promise<void> {
               <code id="paths-data">{{ localPaths?.dataDir || "读取中…" }}</code>
             </div>
             <div v-if="showPathEditor" id="path-migration-editor" class="schedule-editor">
-              <label class="settings-label" for="new-data-dir-input">新数据目录</label>
+              <span class="settings-label">新数据目录</span>
               <div class="settings-path-picker">
-                <input
-                  id="new-data-dir-input"
-                  :value="newDataDir"
-                  type="text"
-                  readonly
-                  spellcheck="false"
-                  autocomplete="off"
-                  placeholder="点击右侧按钮选择文件夹"
-                  :disabled="migrating"
-                >
                 <button type="button" class="primary-btn" id="pick-new-data-dir-btn" :disabled="migrating" @click="pickNewDataDir">选择文件夹</button>
+                <p v-if="newDataDir" class="settings-status settings-picked-path">已选择：<code>{{ newDataDir }}</code></p>
               </div>
               <p class="settings-status">将复制数据库、PDF 与本地配置并校验，旧目录保留作为备份。</p>
               <p v-if="pathError" class="settings-status settings-error" role="alert">{{ pathError }}</p>

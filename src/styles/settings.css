@@ -742,3 +742,18 @@
     width: 100%;
   }
 }
+
+.settings-picked-path {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.settings-picked-path code {
+  display: inline;
+  padding: 1px 4px;
+  border: 0;
+  background: var(--surface-subtle);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
