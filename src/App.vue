@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from "./domain";
+import { appScroller, errorMessage } from "./domain";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
@@ -59,9 +59,9 @@ function updateBackToTop(): void {
     showBackToTop.value = false;
     return;
   }
-  const doc = document.documentElement;
-  const scrollTop = window.scrollY || doc.scrollTop || 0;
-  const remaining = doc.scrollHeight - (scrollTop + window.innerHeight);
+  const scroller = appScroller();
+  const scrollTop = scroller.scrollTop;
+  const remaining = scroller.scrollHeight - (scrollTop + scroller.clientHeight);
   showBackToTop.value = scrollTop > 120 && remaining <= 160;
 }
 
@@ -73,7 +73,7 @@ function scheduleBackToTopUpdate(): void {
 
 function scrollToTop(): void {
   const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  window.scrollTo({ top: 0, left: 0, behavior: reduced ? "auto" : "smooth" });
+  appScroller().scrollTo({ top: 0, left: 0, behavior: reduced ? "auto" : "smooth" });
   showBackToTop.value = false;
 }
 
@@ -87,14 +87,14 @@ watch(
   pdfOpen,
   (open, wasOpen) => {
     if (open) {
-      pdfBackgroundScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      pdfBackgroundScrollY = appScroller().scrollTop;
       document.documentElement.classList.add("pdf-viewer-open");
     } else {
       document.documentElement.classList.remove("pdf-viewer-open");
       if (wasOpen) {
         const targetY = pdfBackgroundScrollY;
         window.requestAnimationFrame(() => {
-          window.scrollTo({ top: targetY, left: 0, behavior: "auto" });
+          appScroller().scrollTo({ top: targetY, left: 0, behavior: "auto" });
         });
       }
     }

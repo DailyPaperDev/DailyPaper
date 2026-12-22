@@ -163,8 +163,21 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#app {
+  height: 100%;
+}
+
 html {
   color-scheme: light;
+  overflow: hidden;
+}
+
+#app {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   scroll-behavior: smooth;
 }
 
@@ -174,6 +187,7 @@ html {
 
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--body);
   font-family: var(--sans);

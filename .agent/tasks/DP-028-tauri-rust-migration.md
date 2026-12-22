@@ -50,6 +50,11 @@ claimed_at: 2026-12-21
 - 并发：collector 新增统一 `MAX_CONCURRENT_WORKERS = 16`，Europe PMC 分批、PubMed EFetch 分批、bioRxiv 分页全部使用 16 worker 上限（每来源仍独立 HTTP 客户端/限流器，上游限速配置继续生效）；Europe PMC 并发测试扩展至 16 批并断言高并发 in-flight。
 - 推荐：`ensure_daily_recommendation` 在未完成快照发现当日论文池数量变化时自动重建（已完成快照仍冻结），返回 `created: false, rebuilt: true`；无评分且无意图时按期刊候选比例（D'Hondt）分配每日推荐名额、期刊内按发表日新→旧选取，避免按入库顺序把新采集的 bioRxiv 排除；推荐引擎补充 bioRxiv 主题/关键词正常评分测试；前端推荐 store 对缺失或未完成快照调用 ensure，并在检查更新后刷新未完成快照。
 
+### 标题栏下滚动条修复（2026-12-22）
+
+- 将 `html/body` 设为 `overflow: hidden`，应用内容改由 `#app` 独立纵向滚动（位于固定标题栏下方），竖向滚动条不再贯穿标题栏。
+- 新增 `domain/dom.ts` 的 `appScroller()`，统一 App 回到顶部、PDF 背景滚动锁定/恢复、卡片锚点恢复与每日推荐切日期回顶；PDF 打开时隐藏 `#app` 滚动条并在关闭后恢复位置。
+
 ### 文档
 
 - 同步更新 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/*.md`、`docs/features/*.md`、`docs/workflows/development.md`、`docs/workflows/verification.md`，移除 Python/Web 运行说明并更新标准 Tauri 目录与 IPC 描述。
@@ -69,3 +74,4 @@ claimed_at: 2026-12-21
 - 增量清理/重构验证：`cargo clippy --workspace --all-targets -- -D warnings` 零警告、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过；样式拆分前后构建 CSS 字节一致。
 - bioRxiv/PubMed 修复验证：新增 PubMed DOCTYPE DTD/非 ASCII 月份测试、bioRxiv provider（关键词过滤/版本去重/分页并发/空响应/非法响应）与配置迁移、service 入库集成测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。
 - 16 并发与推荐修复验证：新增/扩展 Europe PMC 16 批高并发、bioRxiv engine 评分、每日推荐过期快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）测试；`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run typecheck`、`npm run build`、`git diff --check` 均通过。
+- 滚动条修复验证：`npm run typecheck`、`npm run build`、`git diff --check` 通过，并重新构建启动桌面应用核对滚动条位于标题栏下方。

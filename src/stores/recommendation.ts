@@ -1,4 +1,4 @@
-import { errorMessage } from "../domain";
+import { appScroller, errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { usePagedRequest } from "../composables/usePagedRequest";
@@ -120,7 +120,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
       && (record.value.recommendedIds === null || !record.value.completed)) {
       await ensureCurrentRecord();
     }
-    window.scrollTo({ top: 0, behavior: "instant" });
+    appScroller().scrollTo({ top: 0, behavior: "instant" });
   }
 
   return {

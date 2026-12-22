@@ -10,6 +10,15 @@ html.pdf-viewer-open body::-webkit-scrollbar {
   display: none;
 }
 
+html.pdf-viewer-open #app {
+  overflow: hidden;
+  scrollbar-width: none;
+}
+
+html.pdf-viewer-open #app::-webkit-scrollbar {
+  display: none;
+}
+
 .pdf-overlay {
   position: fixed;
   inset: 0;
