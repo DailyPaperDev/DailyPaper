@@ -44,3 +44,4 @@
 | [DP-027](DP-027-pdf-annotation-fixes.md) | PDF 标记显示修复、预览与滚动条问题排查与跨页标记 | P1 | done |
 | [DP-028](DP-028-tauri-rust-migration.md) | Tauri 桌面应用与 Rust 后端迁移 | P0 | done |
 | [DP-029](DP-029-tauri-release-ci.md) | Tauri 发布 CI 与可下载安装包 Release | P1 | done |
+| [DP-030](DP-030-pdf-proxy-ai-fixes.md) | 收藏 PDF 自动获取、动态代理检测与 OpenCode AI 连接修复 | P0 | in_progress |
