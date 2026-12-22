@@ -2,11 +2,13 @@
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { iconSvg, readStorage, writeStorage, type IconName } from "../../domain";
+import { useAppStore } from "../../stores/app";
 import { useContentStore } from "../../stores/content";
 import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
+const app = useAppStore();
 const content = useContentStore();
 const ui = useUiStore();
 const favoriteCount = computed(() => content.favoriteCount);
@@ -48,6 +50,34 @@ function go(name: string): void {
   if (ui.pdfViewerId) ui.closePdfViewer();
   if (route.name !== name) void router.push({ name });
 }
+
+const showSidebarUpdate = computed(() => app.appUpdateStatus === "downloading"
+  || app.appUpdateStatus === "ready"
+  || app.appUpdateStatus === "installing"
+  || app.appUpdateStatus === "error");
+const updateTitle = computed(() => app.appUpdateVersion ? `新版本 v${app.appUpdateVersion}` : "应用更新");
+const updateIcon = computed<IconName>(() => {
+  if (app.appUpdateStatus === "downloading") return "download";
+  if (app.appUpdateStatus === "error") return "refresh-cw";
+  if (app.appUpdateStatus === "installing") return "loader-circle";
+  return "arrow-up";
+});
+const updateStatusText = computed(() => {
+  if (app.appUpdateStatus === "downloading") {
+    return app.appUpdateProgress === null ? "正在后台下载…" : `正在后台下载 ${app.appUpdateProgress}%`;
+  }
+  if (app.appUpdateStatus === "installing") return "正在重启并应用更新…";
+  if (app.appUpdateStatus === "ready") return "下载完成，重启后更新";
+  if (app.appUpdateStatus === "error") return app.appUpdateError || "更新下载失败";
+  return "";
+});
+const updateTooltip = computed(() => `${updateTitle.value} · ${updateStatusText.value}`);
+
+function activateSidebarUpdate(): void {
+  if (app.appUpdateStatus === "downloading" || app.appUpdateStatus === "installing") return;
+  if (app.appUpdateStatus === "ready") void app.installAppUpdate();
+  else if (app.appUpdateStatus === "error") void app.retryAppUpdate();
+}
 </script>
 
 <template>
@@ -70,18 +100,94 @@ function go(name: string): void {
           <span class="tab-label">{{ tab.label }}</span><span v-if="tab.id === 'favorites'" class="tab-count" id="favorites-count">{{ favoriteCount ? ` ${favoriteCount}` : "" }}</span>
         </button>
       </nav>
-      <button
-        type="button"
-        class="sidebar-collapse-btn"
-        id="sidebar-collapse-toggle"
-        :data-tooltip="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-        :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-        :aria-expanded="!sidebarCollapsed"
-        @click="toggleSidebar"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg(sidebarCollapsed ? 'chevron-right' : 'chevron-left')"></span>
-        <span class="sidebar-collapse-label">收起侧栏</span>
-      </button>
+      <div class="sidebar-footer">
+        <div
+          v-if="showSidebarUpdate && !sidebarCollapsed"
+          id="sidebar-app-update"
+          class="sidebar-update-card"
+          :data-status="app.appUpdateStatus"
+        >
+          <div class="sidebar-update-head">
+            <span
+              class="sidebar-update-icon icon-svg"
+              :class="{ 'is-spinning': app.appUpdateStatus === 'installing' }"
+              aria-hidden="true"
+              v-html="iconSvg(updateIcon)"
+            ></span>
+            <div class="sidebar-update-copy">
+              <strong class="sidebar-update-title">{{ updateTitle }}</strong>
+              <span class="sidebar-update-text">{{ updateStatusText }}</span>
+            </div>
+            <button
+              v-if="app.appUpdateStatus === 'ready'"
+              type="button"
+              class="sidebar-update-action"
+              id="sidebar-app-update-restart"
+              @click="app.installAppUpdate()"
+            >重启更新</button>
+            <button
+              v-else-if="app.appUpdateStatus === 'error'"
+              type="button"
+              class="sidebar-update-action"
+              id="sidebar-app-update-retry"
+              @click="app.retryAppUpdate()"
+            >重试</button>
+          </div>
+          <div
+            v-if="app.appUpdateStatus === 'downloading'"
+            class="sidebar-update-progress"
+            role="progressbar"
+            aria-label="更新下载进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="app.appUpdateProgress ?? 0"
+          >
+            <span :style="{ width: `${app.appUpdateProgress ?? 0}%` }"></span>
+          </div>
+        </div>
+        <button
+          v-else-if="showSidebarUpdate && sidebarCollapsed"
+          id="sidebar-app-update"
+          type="button"
+          class="sidebar-update-rail"
+          :data-status="app.appUpdateStatus"
+          :data-tooltip="updateTooltip"
+          :aria-label="updateTooltip"
+          :aria-disabled="app.appUpdateStatus === 'downloading' || app.appUpdateStatus === 'installing'"
+          @click="activateSidebarUpdate"
+        >
+          <span
+            class="icon-svg"
+            :class="{ 'is-spinning': app.appUpdateStatus === 'installing' }"
+            aria-hidden="true"
+            v-html="iconSvg(updateIcon)"
+          ></span>
+          <span
+            v-if="app.appUpdateStatus === 'downloading'"
+            class="sidebar-update-rail-progress"
+            aria-hidden="true"
+          >
+            <span :style="{ width: `${app.appUpdateProgress ?? 0}%` }"></span>
+          </span>
+          <span
+            v-if="app.appUpdateStatus === 'ready' || app.appUpdateStatus === 'error'"
+            class="sidebar-update-dot"
+            aria-hidden="true"
+          ></span>
+        </button>
+        <button
+          type="button"
+          class="sidebar-collapse-btn"
+          id="sidebar-collapse-toggle"
+          :data-tooltip="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="!sidebarCollapsed"
+          @click="toggleSidebar"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(sidebarCollapsed ? 'chevron-right' : 'chevron-left')"></span>
+          <span class="sidebar-collapse-label">收起侧栏</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>

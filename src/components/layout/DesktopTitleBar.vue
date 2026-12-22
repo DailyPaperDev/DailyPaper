@@ -39,6 +39,15 @@ const pdfWindowTitle = computed(() => {
 });
 const checking = ref(false);
 const maximized = ref(false);
+const checkUpdatesTooltip = computed(() => {
+  if (app.appUpdateStatus === "downloading") return app.appUpdateProgress === null
+    ? `正在下载新版本 v${app.appUpdateVersion}`
+    : `正在下载新版本 v${app.appUpdateVersion}（${app.appUpdateProgress}%）`;
+  if (app.appUpdateStatus === "installing") return "正在重启并应用更新";
+  if (app.appUpdateStatus === "ready") return `新版本 v${app.appUpdateVersion} 已就绪，请重启更新`;
+  return "检查更新";
+});
+const updateBusy = computed(() => checking.value || app.appUpdateBusy);
 let unlistenResize: (() => void) | undefined;
 
 async function refreshMaximized(): Promise<void> {
@@ -50,10 +59,11 @@ async function refreshMaximized(): Promise<void> {
 }
 
 async function checkUpdates(): Promise<void> {
-  if (checking.value) return;
+  if (checking.value || app.appUpdateBusy) return;
   checking.value = true;
   try {
-    await app.checkForUpdates(true);
+    await app.checkForUpdates(false);
+    await app.checkAppUpdate(true);
   } finally {
     checking.value = false;
   }
@@ -185,10 +195,10 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-btn"
         id="desktop-check-updates"
-        :class="{ 'is-busy': checking }"
-        data-tooltip="检查更新"
-        aria-label="检查更新"
-        :disabled="checking"
+        :class="{ 'is-busy': updateBusy }"
+        :data-tooltip="checkUpdatesTooltip"
+        :aria-label="checkUpdatesTooltip"
+        :aria-disabled="updateBusy"
         @click="checkUpdates"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('refresh-cw')"></span>
