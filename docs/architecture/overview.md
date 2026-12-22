@@ -18,7 +18,7 @@ dailypaper-recommend ──┘            ▲
 
 ## 边界与分层
 
-- **Tauri 应用壳**（`src-tauri/src/`）：装配 runtime、paths、storage、collector、pdf、fulltext 与任务状态；在异步后台任务中完成后端初始化后再延迟创建无原生边框主窗口，避免阻塞 UI 主线程；注册 `dailypaper-api` 的异步 commands，支持创建带同样自绘标题栏的独立 PDF 窗口并在主窗口/独立窗口间还原阅读状态。
+- **Tauri 应用壳**（`src-tauri/src/`）：装配 runtime、paths、storage、collector、pdf、fulltext 与任务状态；在异步后台任务中完成后端初始化后再延迟创建无原生边框主窗口，避免阻塞 UI 主线程；注册 `dailypaper-api` 的异步 commands，支持创建带同样自绘标题栏的独立 PDF 窗口并在主窗口/独立窗口间还原阅读状态；注册 `tauri-plugin-updater`/`tauri-plugin-process`，通过 GitHub Release 的 `latest.json` 与签名校验后台下载更新并在侧栏提示重启。
 - **IPC 适配层**（`src-tauri/crates/dailypaper-api/`）：只做输入校验、调用稳定 crate API、序列化响应与安全错误字符串映射，不承载领域算法或直接编写 SQL。前端只通过 `src/services/desktop.ts` 封装后的 typed IPC 调用。
 - **存储层**（`src-tauri/crates/dailypaper-storage/`）：统一管理 SQLite schema/migrations、全部论文与读者数据、采集批次、AI provider/缓存、推荐偏好与每日快照、PDF 元数据/标注、引导元数据、数据目录迁移与备份恢复 API；通过共享 `Arc<RwLock<StorageState>>` 支持运行期数据库/数据目录热切换。
 - **领域能力**：

@@ -6,7 +6,7 @@
 
 1. **流程层 `docs/workflows/`**：开发前先读：
    - [development.md](workflows/development.md)：任务认领、分支、Draft PR、小步提交、冲突处理与仅 PR 合并流程。
-   - [verification.md](workflows/verification.md)：桌面开发启动、Rust/前端测试命令、真实桌面验证与数据安全。
+   - [verification.md](workflows/verification.md)：桌面开发启动、Rust/前端测试命令、发布 CI/自动更新验证、真实桌面验证与数据安全。
 2. **架构层 `docs/architecture/`**：跨功能的系统结构与约束：
    - [overview.md](architecture/overview.md)：Tauri 桌面总体架构、Rust crates 与前端数据流。
    - [backend.md](architecture/backend.md)：Rust workspace 各 crate 职责、采集并发与实时进度事件、IPC 边界与通用约定。
