@@ -1039,3 +1039,187 @@ html.onboarding-window-mode body,
   padding-top: 0;
   border-top: 0;
 }
+
+/* Apple 风格引导页最终布局：内容更舒展、间距更大，直接置于窗口背景 */
+html.onboarding-window-mode .onboarding-page {
+  min-height: 100vh;
+  padding: 18px 24px;
+}
+
+.onboarding-panel {
+  width: min(720px, 100%);
+  height: auto;
+  max-height: calc(100vh - 36px);
+  padding: 8px 2px;
+  gap: 24px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.onboarding-header {
+  gap: 16px;
+}
+
+.onboarding-brand {
+  gap: 10px;
+  font-size: 13.5px;
+}
+
+.onboarding-logo {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.onboarding-skip {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.onboarding-intro {
+  gap: 8px;
+}
+
+.onboarding-step-label {
+  font-size: 12px;
+}
+
+.onboarding-title {
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.onboarding-subtitle {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.onboarding-steps {
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.onboarding-step {
+  height: 4px;
+}
+
+.onboarding-body,
+.onboarding-provider {
+  gap: 20px;
+}
+
+.onboarding-path-block {
+  gap: 8px;
+}
+
+.onboarding-label {
+  font-size: 12px;
+}
+
+.onboarding-current {
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.onboarding-hint,
+.onboarding-error {
+  font-size: 13px;
+}
+
+.onboarding-journal-actions {
+  gap: 20px;
+}
+
+.onboarding-journals {
+  gap: 18px;
+  max-height: min(280px, 36vh);
+  padding: 4px 0;
+}
+
+.onboarding-journals .collector-journal-list {
+  gap: 10px 20px;
+}
+
+.onboarding-journals .collector-journal-item {
+  font-size: 13px;
+}
+
+.journal-group {
+  gap: 8px;
+}
+
+.journal-group-title {
+  margin: 0;
+  font-size: 12px;
+}
+
+.onboarding-provider .provider-grid {
+  gap: 16px 18px;
+}
+
+.onboarding-panel .provider-grid label {
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.onboarding-provider input,
+.onboarding-provider select {
+  min-height: 40px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.onboarding-panel .advanced-details {
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.onboarding-actions {
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 0;
+}
+
+.onboarding-actions .primary-btn {
+  min-width: 96px;
+  min-height: 38px;
+  padding: 9px 24px;
+  font-size: 13.5px;
+}
+
+.onboarding-actions .text-btn {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.onboarding-body .collection-progress {
+  gap: 10px;
+}
+
+.progress-meta {
+  font-size: 13px;
+}
+
+.progress-sources {
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 700px) {
+  html.onboarding-window-mode .onboarding-page {
+    padding: 12px;
+  }
+
+  .onboarding-panel {
+    gap: 16px;
+    max-height: calc(100vh - 24px);
+  }
+
+  .onboarding-title {
+    font-size: 26px;
+  }
+}

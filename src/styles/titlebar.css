@@ -560,12 +560,6 @@ html #app > .collection-banner.page-width {
 
 html .onboarding-page {
   min-height: calc(100vh - var(--desktop-titlebar-height));
-  padding: 28px;
-}
-
-html .onboarding-panel {
-  width: min(460px, 100%);
-  padding: 34px 32px 26px;
 }
 
 html .pdf-overlay {
