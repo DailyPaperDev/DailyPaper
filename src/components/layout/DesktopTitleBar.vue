@@ -3,7 +3,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { errorMessage, iconSvg } from "../../domain";
-import { useAppStore } from "../../stores/app";
 import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
@@ -11,7 +10,6 @@ import { useUiStore } from "../../stores/ui";
 
 const route = useRoute();
 const router = useRouter();
-const app = useAppStore();
 const collector = useCollectorStore();
 const content = useContentStore();
 const theme = useThemeStore();
@@ -37,17 +35,7 @@ const pdfWindowTitle = computed(() => {
   const paper = content.paperById(paperId);
   return paper?.title?.trim() || content.paperTitle(paperId) || "PDF 阅读";
 });
-const checking = ref(false);
 const maximized = ref(false);
-const checkUpdatesTooltip = computed(() => {
-  if (app.appUpdateStatus === "downloading") return app.appUpdateProgress === null
-    ? `正在下载新版本 v${app.appUpdateVersion}`
-    : `正在下载新版本 v${app.appUpdateVersion}（${app.appUpdateProgress}%）`;
-  if (app.appUpdateStatus === "installing") return "正在重启并应用更新";
-  if (app.appUpdateStatus === "ready") return `新版本 v${app.appUpdateVersion} 已就绪，请重启更新`;
-  return "检查更新";
-});
-const updateBusy = computed(() => checking.value || app.appUpdateBusy);
 let unlistenResize: (() => void) | undefined;
 
 async function refreshMaximized(): Promise<void> {
@@ -55,17 +43,6 @@ async function refreshMaximized(): Promise<void> {
     maximized.value = await currentWindow.isMaximized();
   } catch {
     // Keep the last known window state when the platform query is unavailable.
-  }
-}
-
-async function checkUpdates(): Promise<void> {
-  if (checking.value || app.appUpdateBusy) return;
-  checking.value = true;
-  try {
-    await app.checkForUpdates(false);
-    await app.checkAppUpdate(true);
-  } finally {
-    checking.value = false;
   }
 }
 
@@ -189,19 +166,6 @@ onBeforeUnmount(() => {
         @click="theme.toggle()"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
-      </button>
-      <button
-        v-if="!pdfWindow"
-        type="button"
-        class="desktop-titlebar-btn"
-        id="desktop-check-updates"
-        :class="{ 'is-busy': updateBusy }"
-        :data-tooltip="checkUpdatesTooltip"
-        :aria-label="checkUpdatesTooltip"
-        :aria-disabled="updateBusy"
-        @click="checkUpdates"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('refresh-cw')"></span>
       </button>
       <span class="desktop-titlebar-divider" aria-hidden="true"></span>
       <button

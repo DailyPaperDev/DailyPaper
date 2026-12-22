@@ -73,7 +73,7 @@
 | `pages/PreferencesPage.vue` | 偏好、推荐偏好表单与评分档案页 |
 | `pages/SettingsPage.vue` | 采集设置、AI provider/功能开关、本地路径与数据目录迁移设置页 |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
-| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、检查更新（触发内容刷新与 Tauri updater 检查，显示下载/就绪提示）、采集进度胶囊、最小化/最大化还原/关闭；`pdf-window` 模式下不显示 PDF 标签/检查更新/采集进度，左侧显示省略号截断的 PDF 文件名与页数胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
+| `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark、采集进度胶囊、最小化/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页数胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：图标、可折叠为 64px 图标栏并本地持久化、选中仅文字高亮、收藏计数、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
 | `components/layout/ToastHost.vue` | 全局 toast 提示 |
 | `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词点击聚合、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、评分折叠展开、收藏、中文翻译与 AI 解读） |
