@@ -139,5 +139,5 @@ async fn sends_opencode_session_header_for_opencode_host() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "POST");
     assert!(requests[0].target.ends_with("/zen/go/v1/responses"));
-    assert_eq!(requests[0].header("x-opencode-session"), Some("codex-cli"));
+    assert_eq!(requests[0].header("x-opencode-session"), Some("dailypaper"));
 }

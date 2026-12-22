@@ -213,6 +213,9 @@ impl HttpClientExt for DynamicReqwestClient {
     }
 }
 
+const OPENCODE_SESSION_VALUE: &str = "dailypaper";
+
+/// Only OpenCode-hosted providers require this session header.
 struct OpenCodeSessionHeader;
 
 impl HttpMiddleware for OpenCodeSessionHeader {
@@ -222,7 +225,7 @@ impl HttpMiddleware for OpenCodeSessionHeader {
         headers: &'a mut HeaderMap,
     ) -> WasmBoxedFuture<'a, HttpResult<()>> {
         Box::pin(async move {
-            if let Ok(value) = "codex-cli".parse() {
+            if let Ok(value) = OPENCODE_SESSION_VALUE.parse() {
                 headers.insert("x-opencode-session", value);
             }
             Ok(())

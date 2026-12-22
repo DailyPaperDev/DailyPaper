@@ -23,7 +23,7 @@ claimed_at: 2026-12-22
 
 1. PDF 自动获取：收藏时启动后台获取；按固定来源模式（bioRxiv、Nature）→ 已有 PDF URL → OpenAlex/Unpaywall 强刷新顺序尝试下载并校验 `%PDF-`；失败自动最多 3 次并持久化尝试状态，3 次失败后允许用户每次点击重试；启动时恢复未完成收藏任务，取消收藏停止推进；收藏工具行显示自动获取/重试状态并同步本地 PDF。
 2. 动态代理：新增共享网络 crate，检测环境变量、Windows 注册表、macOS `scutil --proxy`、Linux/GNOME 代理配置；提供 TTL 检测与后台 watcher，按代理变化重建 reqwest 客户端；接入 collector、PDF 查找/下载/全文、AI 客户端；NO_PROXY 保护 loopback。
-3. AI 连接修复：AI 请求使用动态代理客户端；对 OpenCode Go（`opencode.ai`）注入 `x-opencode-session: codex-cli` 并兼容其 Responses 端点；完善错误分类与测试。
+3. AI 连接修复：AI 请求使用动态代理客户端；对 OpenCode Go（`opencode.ai`）注入 `x-opencode-session: dailypaper` 并兼容其 Responses 端点；完善错误分类与测试。
 4. 同步更新文档、任务索引与离线集成测试。
 
 ## 验收标准
@@ -36,7 +36,7 @@ claimed_at: 2026-12-22
 ## 实现记录
 
 - 共享网络层：新增 `dailypaper-net` crate（workspace 成员）实现 `ProxySettings` 与 `SharedClient`：环境变量优先，平台系统代理覆盖 Windows 注册表（`ProxyEnable`/`ProxyServer`/`ProxyOverride`）、macOS `scutil --proxy`（含 `ExceptionsList`）与 Linux GNOME `gsettings`；自动合并 loopback `NO_PROXY`、支持凭据与 SOCKS；2 秒 TTL + Tauri 启动后台 watcher，在代理变化时重建 `reqwest::Client`；代理 URL 在 Debug/日志中脱敏。采集 `HttpFetcher`、PDF 下载/查找/全文服务、AI 传输均接入动态客户端。
-- AI 修复：`dailypaper-ai` 新增动态 `DynamicReqwestClient` 支持 `rig` Responses/Anthropic/Gemini 调用实时获取当前代理客户端；对 `opencode.ai` 域名注入 `OpenCodeSessionHeader` middleware（`x-opencode-session: codex-cli`）；`complete_with_http_client` 提供测试注入点；mock 测试验证 OpenCode 域名请求路径 `/responses` 与请求头。
+- AI 修复：`dailypaper-ai` 新增动态 `DynamicReqwestClient` 支持 `rig` Responses/Anthropic/Gemini 调用实时获取当前代理客户端；对 `opencode.ai` 域名注入 `OpenCodeSessionHeader` middleware（`x-opencode-session: dailypaper`）；`complete_with_http_client` 提供测试注入点；mock 测试验证 OpenCode 域名请求路径 `/responses` 与请求头。
 - 收藏 PDF 自动获取：storage 新增 migration `0003_favorite_pdf_attempts.sql` 与 `FavoritePdfAttemptState`（尝试次数、最后错误/时间、3 次自动耗尽、成功清理、取消/重新收藏重置）；`dailypaper-pdf` 新增 `sources.rs`（bioRxiv `.full.pdf` 带版本/最新 URL 与 `10.64898` 支持、Nature `10.1038/*` 固定 `nature.com/articles/{suffix}.pdf`、缓存 URL 去重）、`PdfService::auto_fetch_favorite_pdf_with_endpoints`（最多 3 次自动尝试、约 2 秒重试间隔、进度回调、取消与取消收藏检查）与 `retry_favorite_pdf_with_endpoints`（强制完整候选链与 OpenAlex/Unpaywall 刷新、失败只更新错误不消耗自动次数、可持续手动重试）。
 - Tauri/API：`dailypaper-api` 新增 `favorite_pdf.rs` 管理 `FavoritePdfJobs`（任务去重、取消 token、状态清理）与 `favorite-pdf-progress` 事件；`set_favorite(true)` 触发后台自动获取并返回 `pdfAutoStarted`，取消收藏取消任务；`resume_favorite_pdf_downloads` 恢复未完成收藏任务；`get_favorites_page` 返回 `pdfStates`；`find_favorite_pdf` 切换为完整手动重试；root `lib.rs` 启动代理 watcher 并管理任务状态。
 - 前端：`types/api.ts`、`services/desktop.ts`、`services/favorites.ts` 增加尝试状态/事件载荷/恢复 API；`stores/favorites.ts` 管理 `pdfLoadingIds`、`pdfProgressById`、`pdfStatesById`、事件处理、手动重试、启动恢复；`FavoriteTools.vue` 展示自动获取中进度、3 次失败后的刷新重试按钮与结果 toast；`App.vue` 注册全局事件监听并在就绪/引导结束后恢复任务。
