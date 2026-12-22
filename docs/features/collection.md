@@ -10,14 +10,14 @@
 
 ## 采集管线
 
-1. **HTTP**：`reqwest` 异步客户端设置合理超时、限速、重试（408/429/5xx 等瞬时失败）；Europe PMC 长查询按期刊/批次拆分，PubMed 使用 POST 表单并支持 GET 回退。同时启用双来源时各自使用独立 HTTP 客户端/限流器，避免不同上游互相阻塞。
+1. **HTTP**：`reqwest` 异步客户端设置合理超时、限速、重试（408/429/5xx 等瞬时失败）；限速器在互斥锁内仅计算并预留下一请求时间槽，锁外等待，避免并发请求持锁休眠造成串行阻塞。Europe PMC 长查询按期刊/批次拆分，PubMed 使用 POST 表单并支持 GET 回退。同时启用双来源时各自使用独立 HTTP 客户端/限流器，避免不同上游互相阻塞。
 2. **规范化**：标题空白折叠、HTML/JATS 标记清理与实体解码、DOI/标题规范化去重键、日期解析、摘要最小长度、稳定 `pool-*` ID 与标签规则匹配。
 3. **多线程并发编排**：`service.rs` 解析窗口（显式参数、`latestRun`、北京时间今日与 `windowDays` 回溯），在 Tokio 多线程 runtime 上经 `tokio::join!` 并发调用已启用 provider；Europe PMC 长查询使用 `JoinSet` + `Semaphore` 最多 4 个分批 worker（每批 20 个 ISSN），PubMed EFetch 使用最多 4 个分批 worker（每批 150 个 PMID），XML 解析通过 `tokio::task::spawn_blocking` 交给阻塞线程池；单个来源失败包装进来源报告，不阻断其他来源；合并本地已存在键与本次 `seen_keys` 跨来源/既有数据去重。
 4. **dry-run / 事务写入**：`apply=false` 只返回报告不写库；`apply=true` 组装检查期刊计数与 `CollectionBatch` 调用 `Storage::apply_collection_batch` 在单事务写入 run/期刊/论文/关键词关联/来源元信息/meta，并返回新候选与来源状态。`paper_sources` 保存每篇论文公开来源元信息。
-5. **实时进度**：`CollectionProgress` 维护线程安全进度快照（阶段 `starting`→`collecting`→`deduplicating`→`saving`→`done`/`failed`、百分比、消息与各来源 `pending`/`running`/`done`/`failed` 状态）。Europe PMC 按页报告检索页/候选数，分批并发时按完成批次累计；PubMed 报告 esearch 命中、单批/多批摘要获取进度与候选数；`update_source` 对百分比、命中数与候选数取单调最大值，避免并发来源回退。每次变更通过 `ProgressListener` 回调通知；`CollectorManager` 在手动/定时触发时绑定监听器，由 Tauri 壳层向 WebView 发送 `collector-progress` 事件（含初始快照；运行结束、`running=false` 与报告/状态落盘后发送最终快照）；`get_collector_status` 仍返回最新快照作为状态查询/轮询后备。
+5. **实时进度**：`CollectionProgress` 维护线程安全进度快照（阶段 `starting`→`collecting`→`deduplicating`→`saving`→`done`/`failed`、百分比、消息与各来源 `pending`/`running`/`done`/`failed` 状态）。provider 通过共享 `SourceProgressReporter` 上报来源进度：Europe PMC 按页报告检索页/候选数，分批并发时按完成批次累计；PubMed 报告 esearch 命中、单批/多批摘要获取进度与候选数；`update_source` 对百分比、命中数与候选数取单调最大值，避免并发来源回退。每次变更通过 `ProgressListener` 回调通知；`CollectorManager` 在手动/定时触发时绑定监听器，由 Tauri 壳层向 WebView 发送 `collector-progress` 事件（含初始快照；运行结束、`running=false` 与报告/状态落盘后发送最终快照）；`get_collector_status` 仍返回最新快照作为状态查询/轮询后备。
 
 ## 定时调度与手动触发
 
 - `scheduler.rs` 按配置的多时间点（Asia/Shanghai）计算下一个运行时刻；`CollectorManager` 维护单任务锁，防止手动与定时并发采集，记录上次运行时间、下一运行时间、最近报告/错误。
 - Tauri 启动后注册后台调度轮询；IPC 命令：`get_collector_status`、`get_collector_schedule`、`update_collector_schedule`、`trigger_collect`、`get_collector_journals`、`save_collector_journals`、`get_collector_history`。`trigger_collect(apply, source)` 支持指定来源，运行中返回冲突/运行状态；设置页/引导显示实时进度与失败来源错误。
-- 采集状态与前端 stores 以 `collector-progress` 事件驱动实时更新：`collector` store 在触发/刷新前确保已注册 `listen` 监听；收到运行中快照立即更新 `running`/`progress`，收到结束快照后去抖调用 `get_collector_status` 刷新最终报告并检查更新。仅当事件监听注册失败或运行状态无法从事件恢复时才回退到 800ms 状态轮询。采集运行中若执行路径迁移会被拒绝（由 API 状态检查）。
+- 采集状态与前端 stores 以 `collector-progress` 事件驱动实时更新：`collector` store 在触发/刷新前确保已注册 `listen` 监听；收到运行中快照立即更新 `running`/`progress`，收到结束快照后去抖调用 `get_collector_status` 刷新最终报告并检查更新。仅当事件监听注册失败或运行状态无法从事件恢复时才回退到 800ms 状态轮询。`trigger` 返回是否成功启动（运行中/启动失败返回 `false`），引导页在启动失败时回滚“已开始采集”状态，避免停留错误的完成态。采集运行中若执行路径迁移会被拒绝（由 API 状态检查）。

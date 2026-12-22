@@ -11,7 +11,7 @@ use url::Url;
 use crate::{
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
-    progress::CollectionProgress,
+    progress::{CollectionProgress, SourceProgressReporter},
     providers::{
         CandidateInput, CollectRequest, MAX_SINGLE_QUERY_URL, build_candidate, extra_object,
         push_unique_issn, resolve_journal,
@@ -26,7 +26,7 @@ const MAX_PARTITION_WORKERS: usize = 4;
 pub struct EuropePmcProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
-    progress: Option<Arc<CollectionProgress>>,
+    progress: SourceProgressReporter,
 }
 
 impl EuropePmcProvider {
@@ -34,25 +34,17 @@ impl EuropePmcProvider {
         Self {
             config,
             fetcher,
-            progress: None,
+            progress: SourceProgressReporter::new("europepmc"),
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
-        self.progress = Some(progress);
+        self.progress = self.progress.with_progress(progress);
         self
     }
 
     fn report_progress(&self, percent: i32, message: String, raw_hits: u32, candidates: u32) {
-        if let Some(progress) = &self.progress {
-            progress.update_source(
-                "europepmc",
-                Some(percent),
-                Some(&message),
-                Some(raw_hits),
-                Some(candidates),
-            );
-        }
+        self.progress.report(percent, message, raw_hits, candidates);
     }
 
     pub fn build_query(&self, since: &str, until: &str, issn_expr: &str) -> String {
@@ -269,20 +261,21 @@ impl EuropePmcProvider {
             .and_then(Value::as_str)
             .map(clean_text)
             .unwrap_or_default();
-        for field in ["journalIssn"] {
+        {
+            let field = "journalIssn";
             if let Some(value) = item.get(field).and_then(Value::as_str) {
                 push_unique_issn(&mut issns, value);
             }
         }
-        if let Some(journal) = journal_node {
-            if let Some(value) = journal.get("issn").and_then(Value::as_str) {
-                push_unique_issn(&mut issns, value);
-            }
+        if let Some(journal) = journal_node
+            && let Some(value) = journal.get("issn").and_then(Value::as_str)
+        {
+            push_unique_issn(&mut issns, value);
         }
-        if let Some(info) = journal_info {
-            if let Some(value) = info.get("issn").and_then(Value::as_str) {
-                push_unique_issn(&mut issns, value);
-            }
+        if let Some(info) = journal_info
+            && let Some(value) = info.get("issn").and_then(Value::as_str)
+        {
+            push_unique_issn(&mut issns, value);
         }
         let raw_journal = if text("journalTitle").is_empty() {
             journal_from_node

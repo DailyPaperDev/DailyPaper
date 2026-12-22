@@ -32,7 +32,7 @@ fn enforces_redirect_limit_and_target_safety() {
         true
     ));
     assert!(redirect_allowed(1, "http://127.0.0.1/next.pdf", false));
-    assert!(DOWNLOAD_TIMEOUT_SECONDS >= 10);
+    const { assert!(DOWNLOAD_TIMEOUT_SECONDS >= 10) };
 }
 
 #[tokio::test]

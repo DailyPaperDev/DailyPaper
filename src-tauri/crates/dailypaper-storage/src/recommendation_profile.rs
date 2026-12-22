@@ -2,9 +2,10 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Row, SqliteConnection};
+use sqlx::Row;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::sql::sqlite_utc_now;
 use crate::{Storage, StorageError};
 
 const PROFILE_ID: &str = "default";
@@ -134,13 +135,6 @@ fn validate_profile_input(
         ));
     }
     Ok((cleaned, description.to_owned(), ai_enabled))
-}
-
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
 }
 
 fn profile_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<RecommendationProfile, StorageError> {

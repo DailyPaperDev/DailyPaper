@@ -111,3 +111,95 @@ export function withAlpha(hex: string, alpha: number): string {
   const blue = value & 255;
   return `rgb(${red} ${green} ${blue} / ${alpha})`;
 }
+
+export interface PdfPointTransform {
+  toPixels(point: { x: number; y: number }): { x: number; y: number };
+}
+
+export interface PdfPageContextLike {
+  transform: PdfPointTransform;
+}
+
+export interface AnnotationRevealRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AnnotationMarkLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export function annotationRevealRect(
+  annotation: PdfAnnotation,
+  pageIndex: number,
+): AnnotationRevealRect | null {
+  const pages = annotationPages(annotation);
+  const page = pages.find((entry) => entry.pageIndex === pageIndex) ?? pages[0];
+  if (!page) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const quad of page.quads) {
+    for (const [x, y] of quadCorners(quad)) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+    return null;
+  }
+  return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
+}
+
+export function annotationQuadPolygon(quad: number[], pageContext: PdfPageContextLike): string {
+  return quadCorners(quad)
+    .map(([x, y]) => {
+      const point = pageContext.transform.toPixels({ x, y });
+      return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+    })
+    .join(" ");
+}
+
+export function annotationMarkLines(
+  annotation: PdfAnnotation,
+  quads: number[][],
+  pageContext: PdfPageContextLike,
+): AnnotationMarkLine[] {
+  const lines: AnnotationMarkLine[] = [];
+  for (const quad of quads) {
+    const corners = quadCorners(quad);
+    if (corners.length !== 4) continue;
+    const [upperLeft, upperRight, lowerRight, lowerLeft] = corners;
+    const start = annotation.kind === "strikeout"
+      ? [(upperLeft[0] + lowerLeft[0]) / 2, (upperLeft[1] + lowerLeft[1]) / 2]
+      : lowerLeft;
+    const end = annotation.kind === "strikeout"
+      ? [(upperRight[0] + lowerRight[0]) / 2, (upperRight[1] + lowerRight[1]) / 2]
+      : lowerRight;
+    const p1 = pageContext.transform.toPixels({ x: start[0], y: start[1] });
+    const p2 = pageContext.transform.toPixels({ x: end[0], y: end[1] });
+    lines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+  }
+  return lines;
+}
+
+export function annotationNoteBadgeTransform(
+  quads: number[][],
+  pageContext: PdfPageContextLike,
+): string {
+  const quad = quads[quads.length - 1] || [];
+  const corners = quadCorners(quad);
+  if (corners.length !== 4) return "translate(0 0)";
+  const upperRight = corners[1];
+  const point = pageContext.transform.toPixels({ x: upperRight[0], y: upperRight[1] });
+  return `translate(${(point.x + 5).toFixed(2)} ${(point.y - 2).toFixed(2)})`;
+}

@@ -125,19 +125,18 @@ pub fn is_due(
         return false;
     };
     let today = time::shanghai_date(now_seconds);
-    if let Some((slot_date, slot)) = last_scheduled_slot {
-        if slot_date == today && slot >= latest_slot {
-            return false;
-        }
+    if let Some((slot_date, slot)) = last_scheduled_slot
+        && slot_date == today
+        && slot >= latest_slot
+    {
+        return false;
     }
-    if let Some(last_run_at) = last_run_at {
-        if let Some(last_seconds) = time::parse_timestamp_seconds(last_run_at) {
-            if time::shanghai_date(last_seconds) == today
-                && time::shanghai_minute_of_day(last_seconds) >= latest_slot
-            {
-                return false;
-            }
-        }
+    if let Some(last_run_at) = last_run_at
+        && let Some(last_seconds) = time::parse_timestamp_seconds(last_run_at)
+        && time::shanghai_date(last_seconds) == today
+        && time::shanghai_minute_of_day(last_seconds) >= latest_slot
+    {
+        return false;
     }
     true
 }

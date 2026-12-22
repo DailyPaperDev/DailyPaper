@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { nextTick, reactive, ref } from "vue";
 import { router } from "../router";
@@ -101,7 +102,7 @@ export const useReadingStore = defineStore("reading", () => {
       chineseFields.add(key);
       ui.showToast(result.cached ? "已切换中文" : "已翻译");
     } catch (error) {
-      ui.showToast(`翻译失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`翻译失败：${errorMessage(error)}`, true);
     } finally {
       translatingIds.delete(paperId);
     }
@@ -144,7 +145,7 @@ export const useReadingStore = defineStore("reading", () => {
       }
       ui.showToast(field === "method" ? "方法解读已生成" : "贡献解读已生成");
     } catch (error) {
-      ui.showToast(`生成失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`生成失败：${errorMessage(error)}`, true);
     } finally {
       generatingInsights.delete(key);
     }

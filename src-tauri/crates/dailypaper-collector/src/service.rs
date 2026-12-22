@@ -211,10 +211,10 @@ pub async fn collect_with_progress(
 ) -> Result<RunReport, CollectError> {
     let started_at = time::utc_now();
     let requested_source = non_empty(options.source.as_deref());
-    if let Some(source) = requested_source {
-        if !KNOWN_SOURCES.contains(&source) {
-            return Err(CollectError::UnknownSource(source.to_owned()));
-        }
+    if let Some(source) = requested_source
+        && !KNOWN_SOURCES.contains(&source)
+    {
+        return Err(CollectError::UnknownSource(source.to_owned()));
     }
     let selected_config = config.with_journals(options.journals.as_deref());
     let latest_run = storage.meta_value("latestRun").await?;

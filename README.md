@@ -33,7 +33,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 ```
 
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，各 crate 通过 `workspace = true` 引用；Rust crate 集成测试位于各 crate 的 `tests/` 目录。
-- 前端只通过 `@tauri-apps/api` typed IPC 调用 Rust 命令（封装在 `src/services/desktop.ts` 及各功能 service 中）；路由固定使用 hash history，不包含浏览器 Web 兼容分支。
+- 前端只通过 `@tauri-apps/api` typed IPC 调用 Rust 命令（封装在 `src/services/desktop.ts` 及各功能 service 中）；路由固定使用 hash history，不包含浏览器 Web 兼容分支。样式分片位于 `src/styles/`，由 `src/styles.css` 按顺序导入。
 - 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
 
 ## 主要功能
@@ -81,6 +81,7 @@ Rust 格式化、检查与完整测试：
 cd src-tauri
 cargo fmt --all -- --check
 cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 

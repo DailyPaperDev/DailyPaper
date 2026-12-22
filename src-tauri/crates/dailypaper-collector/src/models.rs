@@ -12,19 +12,11 @@ pub struct PaperLink {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[derive(Default)]
 pub struct TagRule {
     pub tag: String,
     #[serde(default)]
     pub keywords: Vec<String>,
-}
-
-impl Default for TagRule {
-    fn default() -> Self {
-        Self {
-            tag: String::new(),
-            keywords: Vec::new(),
-        }
-    }
 }
 
 fn empty_object() -> Value {

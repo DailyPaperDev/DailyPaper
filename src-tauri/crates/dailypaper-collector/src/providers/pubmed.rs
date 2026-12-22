@@ -7,7 +7,7 @@ use tokio::task::JoinSet;
 use crate::{
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
-    progress::CollectionProgress,
+    progress::{CollectionProgress, SourceProgressReporter},
     providers::{
         CandidateInput, CollectRequest, build_candidate, extra_object, push_unique_issn,
         resolve_journal,
@@ -22,7 +22,7 @@ const MAX_BATCH_WORKERS: usize = 4;
 pub struct PubMedProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
-    progress: Option<Arc<CollectionProgress>>,
+    progress: SourceProgressReporter,
 }
 
 impl PubMedProvider {
@@ -30,25 +30,17 @@ impl PubMedProvider {
         Self {
             config,
             fetcher,
-            progress: None,
+            progress: SourceProgressReporter::new("pubmed"),
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
-        self.progress = Some(progress);
+        self.progress = self.progress.with_progress(progress);
         self
     }
 
     fn report_progress(&self, percent: i32, message: String, raw_hits: u32, candidates: u32) {
-        if let Some(progress) = &self.progress {
-            progress.update_source(
-                "pubmed",
-                Some(percent),
-                Some(&message),
-                Some(raw_hits),
-                Some(candidates),
-            );
-        }
+        self.progress.report(percent, message, raw_hits, candidates);
     }
 
     fn esearch_url(&self) -> String {
@@ -317,22 +309,22 @@ impl PubMedProvider {
         let journal = resolve_journal(&self.config, &raw_journal, &issns);
         let mut doi = String::new();
         let mut pmcid = String::new();
-        if let Some(pubmed_data) = first_child(article, "PubmedData") {
-            if let Some(id_list) = first_child(pubmed_data, "ArticleIdList") {
-                for id_node in id_list
-                    .children()
-                    .filter(|child| child.is_element() && child.tag_name().name() == "ArticleId")
-                {
-                    let id_type = id_node.attribute("IdType").unwrap_or("");
-                    let value = element_text_clean(id_node);
-                    if value.is_empty() {
-                        continue;
-                    }
-                    if id_type.eq_ignore_ascii_case("doi") && doi.is_empty() {
-                        doi = value;
-                    } else if id_type.eq_ignore_ascii_case("pmc") && pmcid.is_empty() {
-                        pmcid = value;
-                    }
+        if let Some(pubmed_data) = first_child(article, "PubmedData")
+            && let Some(id_list) = first_child(pubmed_data, "ArticleIdList")
+        {
+            for id_node in id_list
+                .children()
+                .filter(|child| child.is_element() && child.tag_name().name() == "ArticleId")
+            {
+                let id_type = id_node.attribute("IdType").unwrap_or("");
+                let value = element_text_clean(id_node);
+                if value.is_empty() {
+                    continue;
+                }
+                if id_type.eq_ignore_ascii_case("doi") && doi.is_empty() {
+                    doi = value;
+                } else if id_type.eq_ignore_ascii_case("pmc") && pmcid.is_empty() {
+                    pmcid = value;
                 }
             }
         }

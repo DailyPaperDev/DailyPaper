@@ -140,10 +140,10 @@ pub async fn save_recommendation_profile(
             },
             Err(message) => RecommendationAiStatus::fallback(message),
         };
-        if status.fallback {
-            if let Some(message) = status.error.as_deref() {
-                let _ = storage.set_recommendation_profile_ai_error(message).await;
-            }
+        if status.fallback
+            && let Some(message) = status.error.as_deref()
+        {
+            let _ = storage.set_recommendation_profile_ai_error(message).await;
         }
         Some(status)
     } else {

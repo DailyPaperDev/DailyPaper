@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 
+use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{Storage, StorageError};
 
 const AUTO_DOWNLOAD_SETTING: &str = "pdf_auto_download";
@@ -58,22 +59,11 @@ fn unknown_paper(paper_id: &str) -> StorageError {
     invalid(format!("未知的论文 id：'{paper_id}'"))
 }
 
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
-}
-
 async fn ensure_paper(
     connection: &mut SqliteConnection,
     paper_id: &str,
 ) -> Result<(), StorageError> {
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
-        .bind(paper_id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    if exists.is_none() {
+    if !paper_exists(connection, paper_id).await? {
         return Err(unknown_paper(paper_id));
     }
     Ok(())

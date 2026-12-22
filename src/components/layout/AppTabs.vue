@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { iconSvg, type IconName } from "../../domain";
+import { iconSvg, readStorage, writeStorage, type IconName } from "../../domain";
 import { useContentStore } from "../../stores/content";
 import { useUiStore } from "../../stores/ui";
 
@@ -13,11 +13,7 @@ const favoriteCount = computed(() => content.favoriteCount);
 const SIDEBAR_STORAGE_KEY = "dailypaper.desktopSidebarCollapsed";
 
 function initialSidebarCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return readStorage(SIDEBAR_STORAGE_KEY) === "1";
 }
 
 const sidebarCollapsed = ref(initialSidebarCollapsed());
@@ -32,11 +28,7 @@ function toggleSidebar(): void {
   const next = !sidebarCollapsed.value;
   sidebarCollapsed.value = next;
   applySidebarState(next);
-  try {
-    localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
-  } catch {
-    // 本地存储不可用时仅保留当前会话状态。
-  }
+  writeStorage(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
 }
 
 function tabTooltip(tab: { id: string; label: string }): string | undefined {

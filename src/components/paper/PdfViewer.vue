@@ -26,7 +26,7 @@ const plugins = [
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
-import type { Kernel, OpenInput, PageContextValue } from "@embedpdf/vue/runtime";
+import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
 import { RenderLayer } from "@embedpdf/vue/render";
 import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
 import type { SelectionCapability } from "@embedpdf/vue/selection";
@@ -35,16 +35,20 @@ import type { StageCapability } from "@embedpdf/vue/stage";
 import {
   PDF_KIND_LABELS,
   PDF_MARK_COLORS,
+  annotationMarkLines,
+  annotationNoteBadgeTransform,
   annotationPageLabel,
   annotationPages,
+  annotationQuadPolygon,
   annotationQuoteLabel,
+  annotationRevealRect,
   annotationsForPage,
-  quadCorners,
   quadNumbers,
-  withAlpha,
 } from "../../domain/pdfAnnotations";
 import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
-import { iconSvg } from "../../domain";
+import { usePdfMarkColor } from "../../composables/usePdfMarkColor";
+import { usePdfNotes } from "../../composables/usePdfNotes";
+import { errorMessage, iconSvg } from "../../domain";
 import {
   parsePdfAnnotationId,
   parsePdfFitWidth,
@@ -70,26 +74,8 @@ interface SelectionPayload {
 const MAX_QUOTE_LENGTH = 4000;
 const SCROLLBAR_MIN_THUMB = 36;
 
-const MARK_COLOR_KEY = "dailypaper.pdfMarkColor";
-
 function isNarrowScreen(): boolean {
   return window.matchMedia("(max-width: 900px)").matches;
-}
-
-function loadMarkColor(): string {
-  try {
-    const stored = window.localStorage.getItem(MARK_COLOR_KEY);
-    if (stored && PDF_MARK_COLORS.some((item) => item.value === stored)) return stored;
-  } catch {
-    // ignore storage failures
-  }
-  return PDF_MARK_COLORS[0].value;
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  return "未知错误";
 }
 
 const route = useRoute();
@@ -108,26 +94,43 @@ const desktopPdfBlobUrl = ref("");
 const url = computed(() => (paperId.value ? desktopPdfBlobUrl.value : ""));
 const fileName = computed(() => pdf.localPdf(paperId.value || "")?.fileName || "dailypaper.pdf");
 
-const markColor = ref<string>(loadMarkColor());
-const activeMarkColor = computed(() => PDF_MARK_COLORS.find((item) => item.value === markColor.value) ?? PDF_MARK_COLORS[0]);
-const selectionPreviewColor = computed(() => withAlpha(markColor.value, 0.32));
-const overlayStyle = computed<Record<string, string>>(() => ({
-  "--epdf-text-selection": selectionPreviewColor.value,
-}));
-const colorPaletteOpen = ref(false);
-const colorPaletteBelow = ref(false);
-const colorPickerRef = ref<HTMLElement | null>(null);
-const colorTriggerRef = ref<HTMLButtonElement | null>(null);
+const {
+  markColor,
+  activeMarkColor,
+  overlayStyle,
+  colorPaletteOpen,
+  colorPaletteBelow,
+  colorPickerRef,
+  colorTriggerRef,
+  closeColorPalette,
+  onColorTriggerClick,
+  onColorPickerPointerEnter,
+  onColorPickerPointerLeave,
+  onColorPickerFocusOut,
+  onColorPickerKeydown,
+  chooseMarkColor,
+} = usePdfMarkColor();
 const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
 const creating = ref(false);
 const deletingIds = reactive(new Set<string>());
-const draftNotes = reactive<Record<string, string>>({});
-const noteDirty = reactive<Record<string, boolean>>({});
-const savedNotice = reactive<Record<string, string>>({});
-const noteTimers = new Map<string, number>();
-const notePending = new Set<string>();
-const noteSaving = reactive<Record<string, boolean>>({});
+const {
+  draftNotes,
+  savedNotice,
+  syncDrafts,
+  clearNoteState,
+  flushNote,
+  onNoteInput,
+  flushAllNotes,
+  cancelPendingNote,
+  removeNoteState,
+  seedCreatedNote,
+} = usePdfNotes({
+  targetPaperId: () => activePaperId.value,
+  annotations: () => pdf.annotations,
+  updateAnnotation: (paperId, annotationId, patch) => pdf.updateAnnotation(paperId, annotationId, patch),
+  onSaveError: (message) => ui.showToast(`保存备注失败：${message}`, true),
+});
 
 const page = ref(0);
 const zoom = ref<number | undefined>(undefined);
@@ -212,7 +215,7 @@ async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
     return { kind: "bytes", id: documentId.value, bytes };
   } catch (error) {
     if (signal.aborted) throw error;
-    loadFailure.value = errorText(error);
+    loadFailure.value = errorMessage(error);
     throw error;
   }
 }
@@ -225,125 +228,12 @@ function teardownViewerBinding(): void {
   kernelRef.value = null;
 }
 
-function syncDrafts(): void {
-  for (const item of pdf.annotations) {
-    if (!(item.id in draftNotes)) draftNotes[item.id] = item.note;
-  }
-}
-
-function clearNoteState(): void {
-  for (const timer of noteTimers.values()) window.clearTimeout(timer);
-  noteTimers.clear();
-  notePending.clear();
-  for (const key of Object.keys(draftNotes)) delete draftNotes[key];
-  for (const key of Object.keys(noteDirty)) delete noteDirty[key];
-  for (const key of Object.keys(savedNotice)) delete savedNotice[key];
-  for (const key of Object.keys(noteSaving)) delete noteSaving[key];
-}
-
-function clearNoteTimer(annotationId: string): void {
-  const timer = noteTimers.get(annotationId);
-  if (timer !== undefined) {
-    window.clearTimeout(timer);
-    noteTimers.delete(annotationId);
-  }
-}
-
-function scheduleNoteSave(annotationId: string): void {
-  clearNoteTimer(annotationId);
-  noteTimers.set(annotationId, window.setTimeout(() => {
-    noteTimers.delete(annotationId);
-    void persistNote(annotationId);
-  }, 650));
-}
-
-async function persistNote(annotationId: string): Promise<void> {
-  const target = activePaperId.value;
-  if (!target) return;
-  if (noteSaving[annotationId]) {
-    notePending.add(annotationId);
-    return;
-  }
-  const annotation = pdf.annotations.find((item) => item.id === annotationId);
-  if (!annotation) return;
-  const draft = draftNotes[annotationId] ?? annotation.note;
-  if (draft.trim() === annotation.note) {
-    noteDirty[annotationId] = false;
-    if (savedNotice[annotationId] === "保存中…") savedNotice[annotationId] = "已保存";
-    return;
-  }
-  noteSaving[annotationId] = true;
-  savedNotice[annotationId] = "保存中…";
-  try {
-    const updated = await pdf.updateAnnotation(target, annotationId, { note: draft });
-    if (!(annotationId in draftNotes)) return;
-    if ((draftNotes[annotationId] ?? "").trim() === updated.note) {
-      noteDirty[annotationId] = false;
-      savedNotice[annotationId] = "已保存";
-    } else {
-      noteDirty[annotationId] = true;
-      savedNotice[annotationId] = "未保存";
-      scheduleNoteSave(annotationId);
-    }
-  } catch (error) {
-    savedNotice[annotationId] = "保存失败";
-    ui.showToast(`保存备注失败：${errorText(error)}`, true);
-  } finally {
-    noteSaving[annotationId] = false;
-    if (notePending.has(annotationId)) {
-      notePending.delete(annotationId);
-      if (noteDirty[annotationId]) void persistNote(annotationId);
-    }
-  }
-}
-
-function flushNote(annotation: PdfAnnotation): void {
-  clearNoteTimer(annotation.id);
-  void persistNote(annotation.id);
-}
-
-function onNoteInput(annotation: PdfAnnotation, event: Event): void {
-  const value = (event.target as HTMLTextAreaElement).value;
-  draftNotes[annotation.id] = value;
-  noteDirty[annotation.id] = true;
-  savedNotice[annotation.id] = "";
-  scheduleNoteSave(annotation.id);
-}
-
-function flushAllNotes(): void {
-  for (const id of [...noteTimers.keys()]) {
-    clearNoteTimer(id);
-    void persistNote(id);
-  }
-}
-
 function focusNoteEditor(annotationId: string): void {
   const editor = document.getElementById(`pdf-note-${annotationId}`) as HTMLTextAreaElement | null;
   editor?.focus();
   editor?.scrollIntoView({ block: "nearest" });
   const card = editor?.closest(".pdf-note-card") as HTMLElement | null;
   card?.scrollIntoView({ block: "nearest" });
-}
-
-function annotationRevealRect(annotation: PdfAnnotation, pageIndex: number): { x: number; y: number; width: number; height: number } | null {
-  const pages = annotationPages(annotation);
-  const page = pages.find((entry) => entry.pageIndex === pageIndex) ?? pages[0];
-  if (!page) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const quad of page.quads) {
-    for (const [x, y] of quadCorners(quad)) {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-    }
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) return null;
-  return { x: minX, y: minY, width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) };
 }
 
 function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?: number): void {
@@ -368,95 +258,18 @@ function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?
 async function deleteAnnotation(annotation: PdfAnnotation): Promise<void> {
   const target = activePaperId.value;
   if (!target || deletingIds.has(annotation.id)) return;
-  clearNoteTimer(annotation.id);
-  notePending.delete(annotation.id);
+  cancelPendingNote(annotation.id);
   deletingIds.add(annotation.id);
   try {
     await pdf.deleteAnnotation(target, annotation.id);
-    delete draftNotes[annotation.id];
-    delete noteDirty[annotation.id];
-    delete savedNotice[annotation.id];
+    removeNoteState(annotation.id);
     if (selectedId.value === annotation.id) selectedId.value = null;
     ui.showToast("已删除标注");
   } catch (error) {
-    ui.showToast(`删除标注失败：${errorText(error)}`, true);
+    ui.showToast(`删除标注失败：${errorMessage(error)}`, true);
   } finally {
     deletingIds.delete(annotation.id);
   }
-}
-
-function selectMarkColor(color: string): void {
-  if (!PDF_MARK_COLORS.some((item) => item.value === color)) return;
-  markColor.value = color;
-  try {
-    window.localStorage.setItem(MARK_COLOR_KEY, color);
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function positionColorPalette(): void {
-  const rect = colorTriggerRef.value?.getBoundingClientRect();
-  colorPaletteBelow.value = Boolean(rect && rect.top < 64);
-}
-
-function openColorPalette(): void {
-  positionColorPalette();
-  colorPaletteOpen.value = true;
-}
-
-function closeColorPalette(restoreFocus = false): void {
-  if (!colorPaletteOpen.value) return;
-  colorPaletteOpen.value = false;
-  if (restoreFocus) void nextTick(() => colorTriggerRef.value?.focus());
-}
-
-function onColorTriggerClick(event: MouseEvent): void {
-  if (event.detail === 0) {
-    if (colorPaletteOpen.value) colorPaletteOpen.value = false;
-    else openColorPalette();
-    return;
-  }
-  if (window.matchMedia("(hover: hover)").matches) {
-    openColorPalette();
-  } else if (colorPaletteOpen.value) {
-    colorPaletteOpen.value = false;
-  } else {
-    openColorPalette();
-  }
-}
-
-function onColorPickerPointerEnter(event: PointerEvent): void {
-  if (event.pointerType === "mouse") openColorPalette();
-}
-
-function onColorPickerPointerLeave(event: PointerEvent): void {
-  if (event.pointerType === "mouse") colorPaletteOpen.value = false;
-}
-
-function onColorPickerFocusOut(event: FocusEvent): void {
-  const next = event.relatedTarget;
-  if (next instanceof Node && colorPickerRef.value?.contains(next)) return;
-  colorPaletteOpen.value = false;
-}
-
-function onColorPickerKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !colorPaletteOpen.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  closeColorPalette(true);
-}
-
-function chooseMarkColor(color: string): void {
-  selectMarkColor(color);
-  closeColorPalette(true);
-}
-
-function onDocumentPointerDown(event: PointerEvent): void {
-  if (!colorPaletteOpen.value) return;
-  const target = event.target;
-  if (target instanceof Node && colorPickerRef.value?.contains(target)) return;
-  colorPaletteOpen.value = false;
 }
 
 function toggleNotes(): void {
@@ -641,9 +454,7 @@ async function markSelection(action: MarkAction): Promise<void> {
     });
     getSelection()?.clear();
     selectedId.value = created.id;
-    draftNotes[created.id] = created.note;
-    noteDirty[created.id] = false;
-    savedNotice[created.id] = "";
+    seedCreatedNote(created);
     if (action === "note") notesOpen.value = true;
     await nextTick();
     if (action === "note") {
@@ -652,57 +463,21 @@ async function markSelection(action: MarkAction): Promise<void> {
       ui.showToast(`已添加${PDF_KIND_LABELS[created.kind]}`);
     }
   } catch (error) {
-    ui.showToast(`添加标注失败：${errorText(error)}`, true);
+    ui.showToast(`添加标注失败：${errorMessage(error)}`, true);
   } finally {
     creating.value = false;
   }
 }
 
-function quadPolygon(quad: number[], pageContext: PageContextValue): string {
-  return quadCorners(quad).map(([x, y]) => {
-    const point = pageContext.transform.toPixels({ x, y });
-    return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
-  }).join(" ");
-}
-
-interface MarkLine {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-function markLines(annotation: PdfAnnotation, quads: number[][], pageContext: PageContextValue): MarkLine[] {
-  const lines: MarkLine[] = [];
-  for (const quad of quads) {
-    const corners = quadCorners(quad);
-    if (corners.length !== 4) continue;
-    const [upperLeft, upperRight, lowerRight, lowerLeft] = corners;
-    const start = annotation.kind === "strikeout"
-      ? [(upperLeft[0] + lowerLeft[0]) / 2, (upperLeft[1] + lowerLeft[1]) / 2]
-      : lowerLeft;
-    const end = annotation.kind === "strikeout"
-      ? [(upperRight[0] + lowerRight[0]) / 2, (upperRight[1] + lowerRight[1]) / 2]
-      : lowerRight;
-    const p1 = pageContext.transform.toPixels({ x: start[0], y: start[1] });
-    const p2 = pageContext.transform.toPixels({ x: end[0], y: end[1] });
-    lines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
-  }
-  return lines;
-}
-
-function noteBadgeTransform(quads: number[][], pageContext: PageContextValue): string {
-  const quad = quads[quads.length - 1] || [];
-  const corners = quadCorners(quad);
-  if (corners.length !== 4) return "translate(0 0)";
-  const upperRight = corners[1];
-  const point = pageContext.transform.toPixels({ x: upperRight[0], y: upperRight[1] });
-  return `translate(${(point.x + 5).toFixed(2)} ${(point.y - 2).toFixed(2)})`;
-}
+const quadPolygon = annotationQuadPolygon;
+const markLines = annotationMarkLines;
+const noteBadgeTransform = annotationNoteBadgeTransform;
 
 watch(paperId, (id) => {
+  // Persist pending notes for the previous tab before switching activePaperId.
+  flushAllNotes();
   clearDesktopPdfBlobUrl();
-  colorPaletteOpen.value = false;
+  closeColorPalette();
   teardownViewerBinding();
   clearNoteState();
   selectedId.value = null;
@@ -820,11 +595,9 @@ watch(() => ui.pdfViewerVisible, (visible) => {
 
 onMounted(() => {
   document.addEventListener("keydown", onKey);
-  document.addEventListener("pointerdown", onDocumentPointerDown, true);
 });
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKey);
-  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   flushAllNotes();
   teardownViewerBinding();
   clearNoteState();
@@ -903,7 +676,7 @@ onBeforeUnmount(() => {
             <template #error="{ error }">
               <div class="pdf-native-fallback" id="pdf-engine-error">
                 <div class="pdf-overlay-hint is-error" role="alert">
-                  PDFium 渲染引擎启动失败，已切换为浏览器内置查看器：{{ errorText(error) }}
+                  PDFium 渲染引擎启动失败，已切换为浏览器内置查看器：{{ errorMessage(error) }}
                   <button type="button" class="text-btn" @click="retryViewer">重试引擎</button>
                 </div>
                 <iframe :src="url || undefined" class="pdf-frame" :title="`PDF：${title}`"></iframe>

@@ -9,6 +9,8 @@ use dailypaper_storage::{
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::validation::clean_paper_id;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteToggleResponse {
@@ -23,14 +25,6 @@ pub struct FavoriteNoteResponse {
     pub ok: bool,
     #[serde(flatten)]
     pub result: FavoriteNoteResult,
-}
-
-fn clean_paper_id(paper_id: &str) -> Result<String, String> {
-    let cleaned = paper_id.trim();
-    if cleaned.is_empty() {
-        return Err("paperId 必须是非空字符串".to_owned());
-    }
-    Ok(cleaned.to_owned())
 }
 
 #[tauri::command]

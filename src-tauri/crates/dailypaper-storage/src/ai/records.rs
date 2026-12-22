@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Row, SqliteConnection};
+use sqlx::Row;
 
+use crate::sql::sqlite_utc_now;
 use crate::{AiFeatures, Storage, StorageError, parse_ai_features};
 
 const AI_FEATURES_KEY: &str = "ai_features";
@@ -60,13 +61,6 @@ pub struct GeneratedInsightRecord {
     pub text: String,
     pub model: String,
     pub generated_at: String,
-}
-
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
 }
 
 impl Storage {

@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import {
@@ -127,7 +128,7 @@ export const useCollectorStore = defineStore("collector", () => {
       if (status.value.running && !listenerReady && pollTimer === null) startPolling();
       if (!status.value.running && pollTimer !== null) stopPolling();
     } catch (error) {
-      if (!silent) ui.showToast(`读取采集状态失败：${error instanceof Error ? error.message : String(error)}`, true);
+      if (!silent) ui.showToast(`读取采集状态失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -138,7 +139,7 @@ export const useCollectorStore = defineStore("collector", () => {
       selectedJournals.value = data.selected;
       journalGroups.value = data.groups || { core: data.available, extended: [] };
     } catch (error) {
-      ui.showToast(`读取期刊列表失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`读取期刊列表失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -154,7 +155,7 @@ export const useCollectorStore = defineStore("collector", () => {
       if (!quiet) ui.showToast(`已保存 ${data.selected.length} 个期刊`);
       return true;
     } catch (error) {
-      ui.showToast(`保存期刊列表失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存期刊列表失败：${errorMessage(error)}`, true);
       return false;
     }
   }
@@ -181,7 +182,7 @@ export const useCollectorStore = defineStore("collector", () => {
       ui.showToast(`采集时间已保存：${data.times.join("、")}`);
       return true;
     } catch (error) {
-      ui.showToast(`保存采集时间失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存采集时间失败：${errorMessage(error)}`, true);
       return false;
     }
   }
@@ -216,10 +217,10 @@ export const useCollectorStore = defineStore("collector", () => {
     }, 800);
   }
 
-  async function trigger(apply: boolean): Promise<void> {
+  async function trigger(apply: boolean): Promise<boolean> {
     if (running.value) {
       ui.showToast("已有采集任务正在运行", true);
-      return;
+      return false;
     }
     try {
       await ensureProgressListener();
@@ -236,8 +237,10 @@ export const useCollectorStore = defineStore("collector", () => {
         await refresh(true);
       }
       if (!listenerReady) startPolling();
+      return true;
     } catch (error) {
-      ui.showToast(`启动采集失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`启动采集失败：${errorMessage(error)}`, true);
+      return false;
     }
   }
 

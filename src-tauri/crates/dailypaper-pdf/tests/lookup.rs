@@ -46,8 +46,8 @@ async fn prefers_openalex_pdf_links_and_falls_back_to_location_lists() {
     let targets = endpoints(&openalex.base_url, &unpaywall.base_url);
 
     let best = lookup_open_access_with_endpoints("10.1000/abc", &targets).await;
-    assert_eq!(best.ok, true);
-    assert_eq!(best.is_oa, true);
+    assert!(best.ok);
+    assert!(best.is_oa);
     assert_eq!(
         best.pdf_url.as_deref(),
         Some("https://example.org/best.pdf")
@@ -57,8 +57,8 @@ async fn prefers_openalex_pdf_links_and_falls_back_to_location_lists() {
     assert_eq!(best.error, None);
 
     let from_locations = lookup_open_access_with_endpoints("10.1000/def", &targets).await;
-    assert_eq!(from_locations.ok, true);
-    assert_eq!(from_locations.is_oa, true);
+    assert!(from_locations.ok);
+    assert!(from_locations.is_oa);
     assert_eq!(
         from_locations.pdf_url.as_deref(),
         Some("https://example.org/from-list.pdf")
@@ -110,8 +110,8 @@ async fn falls_back_to_unpaywall_when_openalex_has_no_links_or_404s() {
     let targets = endpoints(&openalex.base_url, &unpaywall.base_url);
 
     let first = lookup_open_access_with_endpoints("10.1000/missing", &targets).await;
-    assert_eq!(first.ok, true);
-    assert_eq!(first.is_oa, true);
+    assert!(first.ok);
+    assert!(first.is_oa);
     assert_eq!(
         first.pdf_url.as_deref(),
         Some("https://example.org/unpaywall.pdf")
@@ -123,7 +123,7 @@ async fn falls_back_to_unpaywall_when_openalex_has_no_links_or_404s() {
     assert_eq!(first.source.as_deref(), Some("Unpaywall"));
 
     let second = lookup_open_access_with_endpoints("10.1000/landing", &targets).await;
-    assert_eq!(second.ok, true);
+    assert!(second.ok);
     assert_eq!(second.pdf_url, None);
     assert_eq!(
         second.oa_url.as_deref(),

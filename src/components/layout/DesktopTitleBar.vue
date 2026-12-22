@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { iconSvg } from "../../domain";
+import { errorMessage, iconSvg } from "../../domain";
 import { useAppStore } from "../../stores/app";
 import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
@@ -56,7 +56,7 @@ async function minimize(): Promise<void> {
   try {
     await currentWindow.minimize();
   } catch (error) {
-    ui.showToast(`无法最小化窗口：${error instanceof Error ? error.message : String(error)}`, true);
+    ui.showToast(`无法最小化窗口：${errorMessage(error)}`, true);
   }
 }
 
@@ -65,7 +65,7 @@ async function toggleMaximize(): Promise<void> {
     await currentWindow.toggleMaximize();
     await refreshMaximized();
   } catch (error) {
-    ui.showToast(`无法调整窗口：${error instanceof Error ? error.message : String(error)}`, true);
+    ui.showToast(`无法调整窗口：${errorMessage(error)}`, true);
   }
 }
 
@@ -74,7 +74,7 @@ async function close(): Promise<void> {
   try {
     await currentWindow.close();
   } catch (error) {
-    ui.showToast(`无法关闭窗口：${error instanceof Error ? error.message : String(error)}`, true);
+    ui.showToast(`无法关闭窗口：${errorMessage(error)}`, true);
   }
 }
 

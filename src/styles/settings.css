@@ -1,0 +1,46 @@
+/* 设置页：采集时间与数据迁移编辑区 */
+.schedule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.schedule-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.schedule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-row input[type="time"] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--input-bg);
+  font-size: 13px;
+}
+
+.schedule-editor > .settings-label {
+  font-size: 12px;
+}
+
+.migration-progress {
+  max-width: none;
+  margin: 2px 0;
+}
+
+@media (max-width: 390px) {
+  .schedule-times {
+    grid-template-columns: 1fr;
+  }
+}
+

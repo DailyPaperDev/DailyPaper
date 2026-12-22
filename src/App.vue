@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from "./domain";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
@@ -48,7 +49,7 @@ function onDesktopExternalLink(event: MouseEvent): void {
   if (!isExternal) return;
   event.preventDefault();
   void openDesktopExternalUrl(url.href).catch((error) => {
-    ui.showToast(`无法打开链接：${error instanceof Error ? error.message : String(error)}`, true);
+    ui.showToast(`无法打开链接：${errorMessage(error)}`, true);
   });
 }
 

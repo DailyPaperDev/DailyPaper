@@ -13,6 +13,8 @@ use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use tempfile::{Builder as TempBuilder, TempDir};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+use crate::fs_util::{sidecar_path, vacuum_into};
+
 const BACKUP_VERSION: u32 = 1;
 const SCHEMA_VERSION: u32 = 1;
 const DATABASE_ENTRY: &str = "database.sqlite";
@@ -111,10 +113,10 @@ fn expand_tilde(raw: &str) -> PathBuf {
         if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
             return PathBuf::from(home);
         }
-    } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            return PathBuf::from(home).join(rest);
-        }
+    } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home).join(rest);
     }
     PathBuf::from(raw)
 }
@@ -154,12 +156,6 @@ fn validate_archive_name(name: &str) -> bool {
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
 async fn snapshot_database(source: &Path, destination: &Path) -> Result<(), BackupError> {
     if !source.is_file() {
         return Err(BackupError::new(format!(
@@ -172,24 +168,10 @@ async fn snapshot_database(source: &Path, destination: &Path) -> Result<(), Back
             .await
             .map_err(|error| BackupError::new(format!("备份失败，原数据未改动：{error}")))?;
     }
-    let has_wal_sidecars = std_fs::symlink_metadata(sidecar_path(source, "-wal")).is_ok()
-        || std_fs::symlink_metadata(sidecar_path(source, "-shm")).is_ok();
-    let options = SqliteConnectOptions::new()
-        .filename(source)
-        .create_if_missing(false)
-        .read_only(true)
-        .immutable(!has_wal_sidecars);
-    let mut connection = SqliteConnection::connect_with(&options)
+    let destination_text = destination.to_string_lossy();
+    vacuum_into(source, &destination_text)
         .await
-        .map_err(|error| BackupError::new(format!("备份失败，原数据未改动：{error}")))?;
-    let destination_text = destination.to_string_lossy().into_owned();
-    let escaped = destination_text.replace('\'', "''");
-    let result = sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM INTO '{escaped}'")))
-        .execute(&mut connection)
-        .await
-        .map_err(|error| BackupError::new(format!("备份失败，原数据未改动：{error}")));
-    let _ = connection.close().await;
-    result.map(|_| ())
+        .map_err(|error| BackupError::new(format!("备份失败，原数据未改动：{error}")))
 }
 
 async fn collect_pdf_files(

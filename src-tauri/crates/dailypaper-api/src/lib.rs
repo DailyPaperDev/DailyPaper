@@ -15,6 +15,7 @@ mod recommendation;
 mod runtime;
 mod setup;
 mod storage;
+mod validation;
 
 pub use ai::{
     AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,

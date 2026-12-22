@@ -21,6 +21,7 @@ mod daily;
 mod favorites;
 mod favorites_page;
 mod feedback;
+mod fs_util;
 mod legacy_import;
 mod migration;
 mod onboarding;
@@ -29,6 +30,7 @@ mod papers;
 mod pdf_records;
 mod private_files;
 mod recommendation_profile;
+mod sql;
 
 pub use ai::{
     AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret, AiProvidersState,
@@ -335,102 +337,22 @@ impl Storage {
 
     pub async fn run_summaries(&self) -> Result<Vec<RunSummary>, StorageError> {
         let pool = self.pool();
-        let mut runs = Vec::new();
-        for row in sqlx::query(
-            "SELECT date, label, run_at, window_start, window_end, window_label, summary, conclusion, sources_note, checked_journals_json \
-             FROM runs ORDER BY date DESC",
-        )
-        .fetch_all(&pool)
-        .await?
-        {
-            let checked_journals: String = row.try_get("checked_journals_json")?;
-            runs.push(RunSummary {
-                date: row.try_get("date")?,
-                label: row.try_get("label")?,
-                run_at: row.try_get("run_at")?,
-                window: RunWindow {
-                    start: row.try_get("window_start")?,
-                    end: row.try_get("window_end")?,
-                    label: row.try_get("window_label")?,
-                },
-                summary: row.try_get("summary")?,
-                conclusion: row.try_get("conclusion")?,
-                sources_note: row.try_get("sources_note")?,
-                checked_journals: serde_json::from_str(&checked_journals)?,
-            });
-        }
-        Ok(runs)
+        let mut connection = pool.acquire().await?;
+        load_run_summaries(&mut connection).await
     }
 
     pub async fn journal_groups(&self) -> Result<JournalGroups, StorageError> {
         let pool = self.pool();
-        let mut journals = JournalGroups::default();
-        for row in sqlx::query("SELECT name, tier FROM journals ORDER BY position ASC")
-            .fetch_all(&pool)
-            .await?
-        {
-            let name: String = row.try_get("name")?;
-            let tier: String = row.try_get("tier")?;
-            match tier.as_str() {
-                "core" => journals.core.push(name),
-                "extended" => journals.extended.push(name),
-                "flagship" => journals.flagship.push(name),
-                _ => return Err(StorageError::IntegrityCheck),
-            }
-        }
-        Ok(journals)
+        let mut connection = pool.acquire().await?;
+        load_journal_groups(&mut connection).await
     }
 
     pub async fn bootstrap(&self) -> Result<BootstrapData, StorageError> {
         let pool = self.pool();
         let mut transaction = pool.begin().await?;
-        let mut meta = BTreeMap::new();
-        for row in sqlx::query("SELECT key, value FROM meta")
-            .fetch_all(&mut *transaction)
-            .await?
-        {
-            meta.insert(row.try_get("key")?, row.try_get("value")?);
-        }
-
-        let mut journals = JournalGroups::default();
-        for row in sqlx::query("SELECT name, tier FROM journals ORDER BY position ASC")
-            .fetch_all(&mut *transaction)
-            .await?
-        {
-            let name: String = row.try_get("name")?;
-            let tier: String = row.try_get("tier")?;
-            match tier.as_str() {
-                "core" => journals.core.push(name),
-                "extended" => journals.extended.push(name),
-                "flagship" => journals.flagship.push(name),
-                _ => return Err(StorageError::IntegrityCheck),
-            }
-        }
-
-        let mut runs = Vec::new();
-        for row in sqlx::query(
-            "SELECT date, label, run_at, window_start, window_end, window_label, summary, conclusion, sources_note, checked_journals_json \
-             FROM runs ORDER BY date DESC",
-        )
-        .fetch_all(&mut *transaction)
-        .await?
-        {
-            let checked_journals: String = row.try_get("checked_journals_json")?;
-            runs.push(RunSummary {
-                date: row.try_get("date")?,
-                label: row.try_get("label")?,
-                run_at: row.try_get("run_at")?,
-                window: RunWindow {
-                    start: row.try_get("window_start")?,
-                    end: row.try_get("window_end")?,
-                    label: row.try_get("window_label")?,
-                },
-                summary: row.try_get("summary")?,
-                conclusion: row.try_get("conclusion")?,
-                sources_note: row.try_get("sources_note")?,
-                checked_journals: serde_json::from_str(&checked_journals)?,
-            });
-        }
+        let mut meta = load_meta(&mut transaction).await?;
+        let journals = load_journal_groups(&mut transaction).await?;
+        let runs = load_run_summaries(&mut transaction).await?;
         if let Some(latest) = runs.first() {
             meta.insert("latestRun".to_owned(), latest.date.clone());
         }
@@ -576,6 +498,69 @@ impl Storage {
         let pool = self.pool();
         pool.close().await;
     }
+}
+
+async fn load_meta(
+    connection: &mut SqliteConnection,
+) -> Result<BTreeMap<String, String>, StorageError> {
+    let mut meta = BTreeMap::new();
+    for row in sqlx::query("SELECT key, value FROM meta")
+        .fetch_all(&mut *connection)
+        .await?
+    {
+        meta.insert(row.try_get("key")?, row.try_get("value")?);
+    }
+    Ok(meta)
+}
+
+async fn load_journal_groups(
+    connection: &mut SqliteConnection,
+) -> Result<JournalGroups, StorageError> {
+    let mut journals = JournalGroups::default();
+    for row in sqlx::query("SELECT name, tier FROM journals ORDER BY position ASC")
+        .fetch_all(&mut *connection)
+        .await?
+    {
+        let name: String = row.try_get("name")?;
+        let tier: String = row.try_get("tier")?;
+        match tier.as_str() {
+            "core" => journals.core.push(name),
+            "extended" => journals.extended.push(name),
+            "flagship" => journals.flagship.push(name),
+            _ => return Err(StorageError::IntegrityCheck),
+        }
+    }
+    Ok(journals)
+}
+
+async fn load_run_summaries(
+    connection: &mut SqliteConnection,
+) -> Result<Vec<RunSummary>, StorageError> {
+    let mut runs = Vec::new();
+    for row in sqlx::query(
+        "SELECT date, label, run_at, window_start, window_end, window_label, summary, conclusion, sources_note, checked_journals_json \
+         FROM runs ORDER BY date DESC",
+    )
+    .fetch_all(&mut *connection)
+    .await?
+    {
+        let checked_journals: String = row.try_get("checked_journals_json")?;
+        runs.push(RunSummary {
+            date: row.try_get("date")?,
+            label: row.try_get("label")?,
+            run_at: row.try_get("run_at")?,
+            window: RunWindow {
+                start: row.try_get("window_start")?,
+                end: row.try_get("window_end")?,
+                label: row.try_get("window_label")?,
+            },
+            summary: row.try_get("summary")?,
+            conclusion: row.try_get("conclusion")?,
+            sources_note: row.try_get("sources_note")?,
+            checked_journals: serde_json::from_str(&checked_journals)?,
+        });
+    }
+    Ok(runs)
 }
 
 pub fn parse_ai_features(raw: Option<&str>) -> AiFeatures {

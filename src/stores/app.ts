@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { fetchAppData } from "../services/content";
@@ -31,7 +32,7 @@ export const useAppStore = defineStore("app", () => {
       ready.value = true;
       startPolling();
     } catch (error) {
-      fatalError.value = error instanceof Error ? error.message : String(error || "未知错误");
+      fatalError.value = errorMessage(error);
     }
   }
 
@@ -66,7 +67,7 @@ export const useAppStore = defineStore("app", () => {
       const added = fresh.summary.paperCount - oldCount;
       if (!silent) ui.showToast(added > 0 ? `已载入更新：新增 ${added} 篇论文` : "日报内容已更新");
     } catch (error) {
-      if (manual && !silent) ui.showToast(`检查更新失败：${error instanceof Error ? error.message : String(error)}`, true);
+      if (manual && !silent) ui.showToast(`检查更新失败：${errorMessage(error)}`, true);
     } finally {
       updateCheckInFlight.value = false;
     }

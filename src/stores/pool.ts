@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { parseQuery } from "../domain";
@@ -59,10 +60,13 @@ export const usePoolStore = defineStore("pool", () => {
     },
     applyPage: applyResponse,
     onError: (cause) => {
-      error.value = cause instanceof Error ? cause.message : String(cause);
+      error.value = errorMessage(cause);
     },
   });
-  const { page, total, totalPages, loading, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;
+  const {
+    page, total, totalPages, loading, loaded, hasPrev, hasNext, load, cancelPending, resetPage,
+    setPage, setPageSize,
+  } = pager;
 
   function setDate(value: string | null): void {
     date.value = value && value.trim() ? value : null;
@@ -96,6 +100,8 @@ export const usePoolStore = defineStore("pool", () => {
     tokens.value = parseQuery(value);
     resetPage();
     if (queryTimer) window.clearTimeout(queryTimer);
+    // Ignore a response for the previous query before the debounced load starts.
+    cancelPending();
     queryTimer = window.setTimeout(() => {
       queryTimer = undefined;
       void load();

@@ -334,21 +334,20 @@ impl FullTextService {
                 }
             }
         }
-        if let Some(url) = pdf_url {
-            if self
+        if let Some(url) = pdf_url
+            && self
                 .pdf_service
                 .ensure_download(paper_id, &url, false)
                 .await
                 .is_ok()
-                && let Some((cached, record)) = self.local_pdf_markdown(paper_id).await
-            {
-                return Ok(FullTextResult {
-                    text: cached.text,
-                    source: "open_access_pdf".to_owned(),
-                    local_pdf: Some(record),
-                    cache_hit: cached.cache_hit,
-                });
-            }
+            && let Some((cached, record)) = self.local_pdf_markdown(paper_id).await
+        {
+            return Ok(FullTextResult {
+                text: cached.text,
+                source: "open_access_pdf".to_owned(),
+                local_pdf: Some(record),
+                cache_hit: cached.cache_hit,
+            });
         }
         if let Some(text) = self.fetch_europepmc_full_text(&doi).await {
             return Ok(FullTextResult {
@@ -614,7 +613,8 @@ async fn rebuild_markdown_cache(
     let paper_id = paper_id.to_owned();
     let pdf_path = pdf_path.to_path_buf();
     let cache_dir = cache_dir.to_path_buf();
-    let rebuild = tokio::task::spawn_blocking(move || -> Result<CachedMarkdown, FullTextError> {
+
+    tokio::task::spawn_blocking(move || -> Result<CachedMarkdown, FullTextError> {
         fs::create_dir_all(&cache_parent)
             .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
         set_private_dir_permissions(&cache_parent);
@@ -641,6 +641,5 @@ async fn rebuild_markdown_cache(
         result
     })
     .await
-    .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
-    rebuild
+    .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?
 }

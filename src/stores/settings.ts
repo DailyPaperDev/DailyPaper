@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { router } from "../router";
@@ -57,7 +58,7 @@ export const useSettingsStore = defineStore("settings", () => {
       applyProviderState(providerState);
       content.setAiFeatures(featureState.features);
     } catch (error) {
-      ui.showToast(`读取 AI 设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`读取 AI 设置失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -88,7 +89,7 @@ export const useSettingsStore = defineStore("settings", () => {
       ui.showToast(`${enabled ? "已开启" : "已关闭"}：${labels[key]}`);
       return true;
     } catch (error) {
-      ui.showToast(`保存 AI 功能设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存 AI 功能设置失败：${errorMessage(error)}`, true);
       return false;
     } finally {
       featureSaving.value = false;
@@ -102,7 +103,7 @@ export const useSettingsStore = defineStore("settings", () => {
       await refresh();
       ui.showToast("已清除 API Key");
     } catch (error) {
-      ui.showToast(`清除失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`清除失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -112,7 +113,7 @@ export const useSettingsStore = defineStore("settings", () => {
       if (!quiet) ui.showToast("已新增 provider");
       return true;
     } catch (error) {
-      ui.showToast(`新增失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`新增失败：${errorMessage(error)}`, true);
       return false;
     }
   }
@@ -124,7 +125,7 @@ export const useSettingsStore = defineStore("settings", () => {
       await resumePendingTranslation();
       return true;
     } catch (error) {
-      ui.showToast(`保存失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存失败：${errorMessage(error)}`, true);
       return false;
     }
   }
@@ -135,7 +136,7 @@ export const useSettingsStore = defineStore("settings", () => {
       applyProviderState(await deleteProviderApi(id));
       ui.showToast("已删除 provider");
     } catch (error) {
-      ui.showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`删除失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -144,7 +145,7 @@ export const useSettingsStore = defineStore("settings", () => {
       applyProviderState(await setDefaultProviderApi(id));
       ui.showToast("已切换默认 provider");
     } catch (error) {
-      ui.showToast(`切换失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`切换失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -158,7 +159,7 @@ export const useSettingsStore = defineStore("settings", () => {
         ui.showToast(`连接失败（${result.category || "unknown"}）：${result.error || "未知错误"}`, true);
       }
     } catch (error) {
-      ui.showToast(`测试失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`测试失败：${errorMessage(error)}`, true);
     }
   }
 

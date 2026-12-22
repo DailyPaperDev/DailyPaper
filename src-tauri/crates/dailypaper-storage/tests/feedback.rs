@@ -149,8 +149,7 @@ async fn archives_lists_restores_and_deletes_rating_snapshots() {
     let empty = storage
         .archive_feedback(None, true)
         .await
-        .err()
-        .expect("empty archive should fail");
+        .expect_err("empty archive should fail");
     assert_eq!(empty.to_string(), "当前没有可归档的评分");
 
     storage.set_feedback("paper-2", Some(4)).await.unwrap();

@@ -136,7 +136,7 @@ async fn pool_page_paginates_filters_and_slims_related_state() {
             .collect::<Vec<_>>(),
         vec!["p4", "p3"]
     );
-    assert!(second.payload.ratings.get("p4").is_none());
+    assert!(!second.payload.ratings.contains_key("p4"));
     assert_eq!(second.payload.ratings.get("p3"), Some(&3));
     assert_eq!(
         second

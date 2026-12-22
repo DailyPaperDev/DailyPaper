@@ -163,7 +163,8 @@ async function startCollection(): Promise<void> {
   if (collector.running) return;
   onboarding.setCollectionStarted(true);
   onboarding.lastError = "";
-  await collector.trigger(true);
+  const started = await collector.trigger(true);
+  if (!started && !collector.running) onboarding.setCollectionStarted(false);
 }
 
 async function enterApp(): Promise<void> {

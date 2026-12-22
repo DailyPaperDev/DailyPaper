@@ -93,6 +93,39 @@ impl ProgressInner {
     }
 }
 
+/// Optional per-source progress reporter shared by collector providers.
+#[derive(Clone, Default)]
+pub(crate) struct SourceProgressReporter {
+    source: &'static str,
+    progress: Option<Arc<CollectionProgress>>,
+}
+
+impl SourceProgressReporter {
+    pub(crate) fn new(source: &'static str) -> Self {
+        Self {
+            source,
+            progress: None,
+        }
+    }
+
+    pub(crate) fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    pub(crate) fn report(&self, percent: i32, message: String, raw_hits: u32, candidates: u32) {
+        if let Some(progress) = &self.progress {
+            progress.update_source(
+                self.source,
+                Some(percent),
+                Some(&message),
+                Some(raw_hits),
+                Some(candidates),
+            );
+        }
+    }
+}
+
 pub struct CollectionProgress {
     inner: Mutex<ProgressInner>,
     listener: RwLock<Option<ProgressListener>>,

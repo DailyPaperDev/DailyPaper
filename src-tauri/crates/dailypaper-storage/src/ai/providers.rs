@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use url::Url;
 
+use crate::sql::sqlite_utc_now;
 use crate::{Storage, StorageError};
 
 pub const LEGACY_AI_PROVIDER_NAME: &str = "OpenCode Go";
@@ -196,13 +197,6 @@ fn validate_url(value: &str) -> Result<String, StorageError> {
         return Err(invalid("Base URL 必须是合法的 http(s) 地址"));
     }
     Ok(text.trim_end_matches('/').to_owned())
-}
-
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
 }
 
 async fn new_provider_id(connection: &mut SqliteConnection) -> Result<String, StorageError> {

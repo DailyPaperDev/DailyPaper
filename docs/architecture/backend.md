@@ -9,6 +9,7 @@
 - `dailypaper-paths`：`RuntimePaths` 按资源级优先级解析数据/数据库/PDF/配置路径；`DataDirectoryStore` 在 OS app-data 读写私有 `data-location.json`；`PathConfig`/`PathsDescription` 读写 `paths.json`；显式切换后可刷新当前路径。
 - `dailypaper-storage`：全部本地数据管理，使用 SQLx/SQLite：
   - `lib.rs`：`Storage` 共享热切换状态、migrations、完整性检查、健康摘要、轻量 `bootstrap`（元数据、期刊分组、运行摘要、计数、AI 配置/开关与签名）；`open_with_data_dir`/`swap_to`。
+  - `sql.rs` / `fs_util.rs`：内部共享辅助——SQLite UTC 时间与论文存在性检查，数据库 sidecar 判断、`VACUUM INTO` 快照与文件辅助，供备份/迁移/导入与各数据模块复用。
   - `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段）、关键词查询与聚合计数。
   - `collection/mod.rs`：`apply_collection_batch` 事务写入 run/期刊/论文/关键词/来源元信息/meta；关键词 NFKC + 空白折叠 + 小写规范化。
   - `daily.rs`：每日推荐快照列表、幂等插入与替换。
@@ -21,13 +22,13 @@
   - `paper_sources/mod.rs`：每篇论文的来源元信息 upsert/list 查询。
 - `dailypaper-recommend`：
   - `profile.rs`：偏好关键词清理与 `IntentProfile::from_storage`（推荐 AI 功能关闭时清除 AI 扩展词，仅保留本地关键词/描述）。
-  - `engine.rs`：`RecommendationModel` 可解释本地推荐。特征包括中英文标题/标签/未生成解读的方法与贡献/摘要/期刊；评分反馈加权内容与标签、期刊偏好、意图关键词/描述匹配、新鲜度、探索多样性及前 60 候选重排；输出每篇 `score`、`match`、`tone`、`signal`、维度百分比与理由、正/负评分来源、统计与标签偏好。
+  - `engine/{mod,features,ranking}.rs`：`RecommendationModel` 可解释本地推荐。`features.rs` 负责中英文特征与信号提取（标题/标签/未生成解读的方法与贡献/摘要/期刊），`ranking.rs` 负责评分反馈加权内容与标签、期刊偏好、意图关键词/描述匹配、新鲜度、探索多样性及前 60 候选重排，输出每篇 `score`、`match`、`tone`、`signal`、维度百分比与理由、正/负评分来源、统计与标签偏好。
   - `pool.rs`：`pool_day`/`papers_for_day`/`list_days`/`group_ids_by_day`、查询解析（引号短语）、论文全文匹配与 `published`/`published_asc`/`collected`/`interest`/`curated`/`journal` 排序；兴趣排序档位为 5 > 4 > 未评分(3.5) > 3 > 2 > 1，未评分仅在 `hasSignal` 时按推荐分排序。
-  - `pages.rs`：`get_pool_page`、`get_recommendations_page`、`get_preferences`、`ensure_daily_recommendation`、`rebuild_daily_recommendation` 读模型与输入校验（日期 `YYYY-MM-DD`、`page >= 1`、`pageSize` 1–100、查询长度上限）；页面响应只带当前页评分/分数/收藏/本地 PDF。
-- `dailypaper-collector`：配置解析与内嵌 `config/collector.json`、storage 私有文件配置/状态/暂存/期刊选择、模型与规范化/去重、`reqwest` 重试/限速客户端、Europe PMC/PubMed provider（Europe PMC 分页与长查询分批并发、PubMed esearch/EFetch 分批并发与 `spawn_blocking` XML 解析，均通过 `Arc<CollectionProgress>` 上报页/批级进度）、窗口解析/多线程并发编排/dry-run/事务入库、线程安全 `CollectionProgress`/`ProgressListener`/`collector-progress` 事件常量、`CollectorManager` 监听器绑定与调度。Tauri 壳层在初始化时注册 listener，经 `Emitter::emit("collector-progress", snapshot)` 向前端实时推送并在运行结束后发送最终快照。
+  - `pages/{mod,pool,recommendations,preferences,daily}.rs`：`get_pool_page`、`get_recommendations_page`、`get_preferences`、`ensure_daily_recommendation`、`rebuild_daily_recommendation` 读模型与输入校验（日期 `YYYY-MM-DD`、`page >= 1`、`pageSize` 1–100、查询长度上限）；页面响应只带当前页评分/分数/收藏/本地 PDF。
+- `dailypaper-collector`：配置解析与内嵌 `config/collector.json`、storage 私有文件配置/状态/暂存/期刊选择、模型与规范化/去重、`reqwest` 重试/限速客户端（限速器在锁内仅预留下一时间槽、锁外等待，避免持锁阻塞并发请求）、Europe PMC/PubMed provider（Europe PMC 分页与长查询分批并发、PubMed esearch/EFetch 分批并发与 `spawn_blocking` XML 解析，均通过共享 `SourceProgressReporter`/`Arc<CollectionProgress>` 上报页/批级进度）、窗口解析/多线程并发编排/dry-run/事务入库、线程安全 `CollectionProgress`/`ProgressListener`/`collector-progress` 事件常量、`CollectorManager` 监听器绑定与调度。同时启用两个来源时各自使用独立 HTTP 客户端/限流器。Tauri 壳层在初始化时注册 listener，经 `Emitter::emit("collector-progress", snapshot)` 向前端实时推送并在运行结束后发送最终快照。
 - `dailypaper-ai`：provider 类型/URL/字段校验、Key 掩码与 Debug 脱敏、安全错误分类、推荐偏好 JSON 解析；基于 `rig` 的翻译、全文解读与推荐偏好扩展。
 - `dailypaper-pdf`：开放获取 URL 策略、文件命名/路径校验、`%PDF-` 与流式下载、OpenAlex/Unpaywall 查找、`PdfService` 并发锁/幂等下载/自动下载/缓存与字节读取、`FullTextService` 本地/开放获取 PDF 的 `pdf4rag` 解析与 Europe PMC JATS 回退。
-- `dailypaper-api`：薄 Tauri commands，按模块拆分为 `runtime.rs`、`storage.rs`、`pages.rs`、`favorites.rs`、`feedback.rs`、`recommendation.rs`、`pdf.rs`、`collector.rs`、`ai.rs`、`setup.rs`、`paths.rs`、`import.rs`；错误统一转为安全的用户可读字符串。
+- `dailypaper-api`：薄 Tauri commands，按模块拆分为 `runtime.rs`、`storage.rs`、`pages.rs`、`favorites.rs`、`feedback.rs`、`recommendation.rs`、`pdf.rs`、`collector.rs`、`ai.rs`、`setup.rs`、`paths.rs`、`import.rs`，共享 `validation.rs` 做论文/标注 ID 清理；错误统一转为安全的用户可读字符串。
 
 ## 通用约定
 

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 
 use crate::papers::PaperRecord;
+use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{Storage, StorageError};
 
 const DEFAULT_FOLDER: &str = "待精读";
@@ -34,13 +35,6 @@ pub struct FavoriteNoteResult {
     pub favorite_record: Option<FavoriteRecord>,
 }
 
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
-}
-
 fn favorite_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<FavoriteRecord, StorageError> {
     Ok(FavoriteRecord {
         paper_id: row.try_get("paper_id")?,
@@ -63,17 +57,6 @@ async fn load_favorite(
     .fetch_optional(&mut *connection)
     .await?;
     row.as_ref().map(favorite_from_row).transpose()
-}
-
-async fn paper_exists(
-    connection: &mut SqliteConnection,
-    paper_id: &str,
-) -> Result<bool, StorageError> {
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
-        .bind(paper_id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    Ok(exists.is_some())
 }
 
 impl Storage {

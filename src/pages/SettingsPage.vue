@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from "../domain";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
@@ -369,7 +370,7 @@ async function migrateDataDir(): Promise<void> {
     await Promise.all([pdf.refresh(), collector.refresh(true)]);
     ui.showToast(`数据已迁移到 ${result.dataDir}`);
   } catch (error) {
-    pathError.value = error instanceof Error ? error.message : String(error);
+    pathError.value = errorMessage(error);
     ui.showToast(`迁移失败：${pathError.value}`, true);
   } finally {
     migrating.value = false;

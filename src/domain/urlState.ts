@@ -104,6 +104,16 @@ export interface PoolRouteState {
   pageSize: number | null;
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  if (year < 1000 || month < 1 || month > 12 || day < 1) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
 export function parsePoolRouteState(
   dateParam: unknown,
   query: UrlQuery,
@@ -113,7 +123,7 @@ export function parsePoolRouteState(
   const rawJournal = queryValue(query, "journal").trim().slice(0, 200);
   const rawSort = queryValue(query, "sort").trim();
   return {
-    date: rawDate || null,
+    date: isValidIsoDate(rawDate) ? rawDate : null,
     query: queryValue(query, "q").slice(0, 500),
     keyword: queryValue(query, "keyword").trim().slice(0, 200),
     journal: rawJournal && rawJournal !== "all" ? rawJournal : "all",
@@ -140,16 +150,6 @@ export function parseListRouteState(
 
 export interface RecommendRouteState extends ListRouteState {
   date: string | null;
-}
-
-function isValidIsoDate(value: string): boolean {
-  if (!ISO_DATE_PATTERN.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  if (year < 1000 || month < 1 || month > 12 || day < 1) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
 }
 
 export function parseRecommendRouteState(

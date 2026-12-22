@@ -6,6 +6,7 @@ use dailypaper_storage::Storage;
 use tauri::State;
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Mirrors the flat Tauri IPC argument shape.
 pub async fn get_pool_page(
     service: State<'_, Arc<PdfService>>,
     date: Option<String>,

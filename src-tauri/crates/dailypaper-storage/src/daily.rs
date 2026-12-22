@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqliteConnection};
+use sqlx::Row;
 
+use crate::sql::sqlite_utc_now;
 use crate::{Storage, StorageError};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -29,13 +30,6 @@ fn record_from_row(
         target_size: usize::try_from(row.try_get::<i64, _>("target_size")?).unwrap_or(0),
         recommended_ids: ids,
     })
-}
-
-async fn sqlite_utc_now(connection: &mut SqliteConnection) -> Result<String, StorageError> {
-    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-        .fetch_one(&mut *connection)
-        .await?;
-    Ok(now)
 }
 
 impl Storage {

@@ -22,28 +22,28 @@ pub fn html_to_text(value: &str) -> String {
     let mut index = 0;
     while index < decoded.len() {
         let rest = &decoded[index..];
-        if let Some(after_open) = rest.strip_prefix("<!--") {
-            if let Some(end) = after_open.find("-->") {
-                index += 4 + end + 3;
-                continue;
-            }
+        if let Some(after_open) = rest.strip_prefix("<!--")
+            && let Some(end) = after_open.find("-->")
+        {
+            index += 4 + end + 3;
+            continue;
         }
-        if rest.starts_with('<') {
-            if let Some(end) = rest.find('>') {
-                let inner = &rest[1..end];
-                if is_markup_tag(inner) {
-                    let name = inner
-                        .trim_start_matches('/')
-                        .split(|c: char| c.is_whitespace() || c == '/')
-                        .next()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if is_block_tag(&name) {
-                        output.push(' ');
-                    }
-                    index += end + 1;
-                    continue;
+        if rest.starts_with('<')
+            && let Some(end) = rest.find('>')
+        {
+            let inner = &rest[1..end];
+            if is_markup_tag(inner) {
+                let name = inner
+                    .trim_start_matches('/')
+                    .split(|c: char| c.is_whitespace() || c == '/')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if is_block_tag(&name) {
+                    output.push(' ');
                 }
+                index += end + 1;
+                continue;
             }
         }
         if let Some(ch) = rest.chars().next() {

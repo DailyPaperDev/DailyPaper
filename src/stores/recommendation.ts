@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { usePagedRequest } from "../composables/usePagedRequest";
@@ -66,7 +67,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     }),
     applyPage: applyResponse,
     onError: (cause) => {
-      recommendMessage.value = `读取每日推荐失败：${cause instanceof Error ? cause.message : String(cause)}`;
+      recommendMessage.value = `读取每日推荐失败：${errorMessage(cause)}`;
     },
   });
   const { page, total, totalPages, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;
@@ -82,7 +83,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
       await load();
       return Boolean(result.recommendedIds);
     } catch (error) {
-      recommendMessage.value = `生成每日推荐失败：${error instanceof Error ? error.message : String(error)}`;
+      recommendMessage.value = `生成每日推荐失败：${errorMessage(error)}`;
       return false;
     } finally {
       ensureInFlight = false;

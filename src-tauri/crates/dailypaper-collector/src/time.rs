@@ -113,9 +113,7 @@ pub fn parse_timestamp_seconds(value: &str) -> Option<i64> {
     }
     let (year, month, day) = parse_date(&text[..10])?;
     let rest = &text[11..];
-    let offset_index = rest
-        .find(|character| matches!(character, 'Z' | 'z' | '+' | '-'))
-        .unwrap_or(rest.len());
+    let offset_index = rest.find(['Z', 'z', '+', '-']).unwrap_or(rest.len());
     let mut time_part = &rest[..offset_index];
     let offset_part = &rest[offset_index..];
     if let Some(dot) = time_part.find('.') {

@@ -130,7 +130,7 @@ pub fn parse_date(value: &str) -> String {
     String::new()
 }
 
-fn take_component<'a>(rest: &mut &'a str) -> Option<u32> {
+fn take_component(rest: &mut &str) -> Option<u32> {
     if let Some(stripped) = rest.strip_prefix(['-', '/']) {
         *rest = stripped;
     }

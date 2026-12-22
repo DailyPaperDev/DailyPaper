@@ -169,7 +169,7 @@ async fn complete_day_splits_sections_and_respects_hidden_visibility() {
     assert_eq!(payload.total_pages, 1);
     assert_eq!(payload.ratings.len(), 3);
     assert_eq!(payload.ratings.get("p1"), Some(&5));
-    assert!(payload.ratings.get("p4").is_none());
+    assert!(!payload.ratings.contains_key("p4"));
     assert_eq!(
         payload
             .favorites

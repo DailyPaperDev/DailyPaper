@@ -21,7 +21,8 @@ use tokio::{
 };
 
 use crate::{
-    Storage, StorageError, set_private_directory_permissions, set_private_file_permissions,
+    Storage, StorageError, fs_util::vacuum_into, set_private_directory_permissions,
+    set_private_file_permissions,
 };
 
 const DATABASE_FILE: &str = "radar.db";
@@ -377,27 +378,7 @@ fn staging_path(target: &Path) -> Result<PathBuf, ImportError> {
 
 async fn snapshot_database(source: &Path, destination: &Path) -> Result<(), ImportError> {
     let destination_text = destination.to_str().ok_or(ImportError::InvalidPath)?;
-    let sidecar = |suffix: &str| {
-        let mut name = source.as_os_str().to_os_string();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    let has_wal_sidecars = std_fs::symlink_metadata(sidecar("-wal")).is_ok()
-        || std_fs::symlink_metadata(sidecar("-shm")).is_ok();
-    let mut options = SqliteConnectOptions::new()
-        .filename(source)
-        .create_if_missing(false);
-    options = if has_wal_sidecars {
-        options.read_only(true)
-    } else {
-        options.read_only(true).immutable(true)
-    };
-    let mut connection = SqliteConnection::connect_with(&options).await?;
-    let escaped = destination_text.replace('\'', "''");
-    sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM INTO '{escaped}'")))
-        .execute(&mut connection)
-        .await?;
-    connection.close().await?;
+    vacuum_into(source, destination_text).await?;
     Ok(())
 }
 

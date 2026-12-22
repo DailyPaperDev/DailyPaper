@@ -13,6 +13,8 @@ use sha1::{Digest, Sha1};
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use tokio::io::AsyncWriteExt;
 
+use crate::fs_util::vacuum_into;
+
 const DATABASE_FILE: &str = "radar.db";
 const PDF_DIRECTORY: &str = "pdfs";
 const PATHS_CONFIG_FILE: &str = "paths.json";
@@ -182,12 +184,6 @@ pub fn validate_data_dir_migration(
     validate_target(data_to, &source_dir)
 }
 
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
 fn sibling_with_suffix(target: &Path, suffix: &str) -> Result<PathBuf, MigrationError> {
     let name = target
         .file_name()
@@ -224,17 +220,10 @@ async fn snapshot_database(source: &Path, destination: &Path) -> Result<(), Migr
         std_fs::create_dir_all(parent)
             .map_err(|error| MigrationError::new(format!("无法创建数据库目录：{error}")))?;
     }
-    let has_wal_sidecars = std_fs::symlink_metadata(sidecar_path(source, "-wal")).is_ok()
-        || std_fs::symlink_metadata(sidecar_path(source, "-shm")).is_ok();
-    let mut connection = sqlite_connection_read_only(source, !has_wal_sidecars).await?;
-    let destination_text = destination.to_string_lossy().into_owned();
-    let escaped = destination_text.replace('\'', "''");
-    let result = sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM INTO '{escaped}'")))
-        .execute(&mut connection)
+    let destination_text = destination.to_string_lossy();
+    vacuum_into(source, &destination_text)
         .await
-        .map_err(|error| MigrationError::new(format!("数据库迁移失败，原数据未改动：{error}")));
-    let _ = connection.close().await;
-    result.map(|_| ())
+        .map_err(|error| MigrationError::new(format!("数据库迁移失败，原数据未改动：{error}")))
 }
 
 async fn table_counts(path: &Path) -> Result<BTreeMap<String, i64>, MigrationError> {

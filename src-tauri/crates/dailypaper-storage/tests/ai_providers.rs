@@ -372,9 +372,8 @@ async fn switches_defaults_updates_keys_deletes_and_syncs_legacy_setting() {
     assert!(!recreated.providers[0].configured);
     assert!(recreated.providers[0].is_default);
     assert!(recreated.default_id.is_some());
-    assert_eq!(
+    assert!(
         recreated.providers[0].id != remaining_id,
-        true,
         "a fresh empty legacy provider replaces the deleted final provider"
     );
 }

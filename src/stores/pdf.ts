@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
 import { paperAnchorTop, restorePaperAnchor } from "../domain";
@@ -45,7 +46,7 @@ export const usePdfStore = defineStore("pdf", () => {
       autoDownload.value = settings.autoDownload;
       dir.value = settings.dir;
     } catch (error) {
-      ui.showToast(`读取 PDF 设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`读取 PDF 设置失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -56,7 +57,7 @@ export const usePdfStore = defineStore("pdf", () => {
       dir.value = settings.dir;
       ui.showToast(settings.autoDownload ? "已开启自动下载 PDF" : "已关闭自动下载 PDF");
     } catch (error) {
-      ui.showToast(`保存 PDF 设置失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存 PDF 设置失败：${errorMessage(error)}`, true);
     }
   }
 
@@ -74,7 +75,7 @@ export const usePdfStore = defineStore("pdf", () => {
     } catch (error) {
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast(`PDF 下载失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`PDF 下载失败：${errorMessage(error)}`, true);
     } finally {
       downloadingIds.delete(paperId);
     }
@@ -92,7 +93,7 @@ export const usePdfStore = defineStore("pdf", () => {
       annotations.value = sortAnnotations(result.annotations);
     } catch (error) {
       if (seq !== annotationsSeq || annotationPaperId.value !== paperId) return;
-      annotationsError.value = error instanceof Error ? error.message : String(error);
+      annotationsError.value = errorMessage(error);
       ui.showToast(`读取标注失败：${annotationsError.value}`, true);
     } finally {
       if (seq === annotationsSeq) annotationsLoading.value = false;

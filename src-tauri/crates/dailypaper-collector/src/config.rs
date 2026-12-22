@@ -104,17 +104,17 @@ impl<'de> Deserialize<'de> for CollectorSchedule {
         let legacy_hour = parse_schedule_hour(object.get("hour"));
         let mut raw_times = Vec::new();
         let mut valid_times = false;
-        if let Some(values) = object.get("times").and_then(Value::as_array) {
-            if !values.is_empty() {
-                let all_strings = values.iter().all(Value::is_string);
-                if all_strings {
-                    raw_times = values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|value| value.trim().to_owned())
-                        .collect();
-                    valid_times = true;
-                }
+        if let Some(values) = object.get("times").and_then(Value::as_array)
+            && !values.is_empty()
+        {
+            let all_strings = values.iter().all(Value::is_string);
+            if all_strings {
+                raw_times = values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|value| value.trim().to_owned())
+                    .collect();
+                valid_times = true;
             }
         }
         let times = if valid_times {
@@ -316,18 +316,14 @@ impl CollectorConfig {
         };
         let picked: BTreeSet<&str> = selection.iter().map(String::as_str).collect();
         let mut clone = self.clone();
-        clone.journals.core = clone
+        clone
             .journals
             .core
-            .into_iter()
-            .filter(|name| picked.contains(name.as_str()))
-            .collect();
-        clone.journals.extended = clone
+            .retain(|name| picked.contains(name.as_str()));
+        clone
             .journals
             .extended
-            .into_iter()
-            .filter(|name| picked.contains(name.as_str()))
-            .collect();
+            .retain(|name| picked.contains(name.as_str()));
         clone
     }
 

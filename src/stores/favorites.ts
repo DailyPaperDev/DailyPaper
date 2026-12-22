@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
 import { usePagedRequest } from "../composables/usePagedRequest";
@@ -53,7 +54,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
     },
     applyPage: applyResponse,
     onError: (cause) => {
-      error.value = cause instanceof Error ? cause.message : String(cause);
+      error.value = errorMessage(cause);
     },
   });
   const { page, total, totalPages, loading, loaded, hasPrev, hasNext, load, setPage, setPageSize } = pager;
@@ -91,7 +92,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
       restorePaperAnchor(paperId, anchorTop);
       ui.showToast(favorite ? "已收藏" : "已取消收藏");
     } catch (error) {
-      ui.showToast(`收藏操作失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`收藏操作失败：${errorMessage(error)}`, true);
     } finally {
       favoriteBusy.value = false;
     }
@@ -108,7 +109,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
       restorePaperAnchor(paperId, anchorTop);
       ui.showToast("笔记已保存");
     } catch (error) {
-      ui.showToast(`笔记保存失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`笔记保存失败：${errorMessage(error)}`, true);
     } finally {
       favoriteBusy.value = false;
     }
@@ -130,7 +131,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
     await nextTick();
     restorePaperAnchor(paperId, anchorTop);
     if (failure) {
-      ui.showToast(`PDF 查找失败：${failure instanceof Error ? failure.message : String(failure)}`, true);
+      ui.showToast(`PDF 查找失败：${errorMessage(failure)}`, true);
     } else if (result) {
       ui.showToast(result.message || (result.found ? "已找到开放获取资源" : "未找到开放获取 PDF"), false);
     }
@@ -183,7 +184,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       ui.showToast(`已导出 ${totalFavorites.value} 篇收藏为 Markdown`);
     } catch (error) {
-      ui.showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`导出失败：${errorMessage(error)}`, true);
     }
   }
 

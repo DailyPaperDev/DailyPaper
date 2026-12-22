@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
+use crate::validation::{clean_annotation_id, clean_paper_id};
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalPdfsResponse {
@@ -42,22 +44,6 @@ pub struct PdfAnnotationMutationResponse {
 pub struct PdfAnnotationDeleteResponse {
     pub ok: bool,
     pub annotation_id: String,
-}
-
-fn clean_paper_id(paper_id: &str) -> Result<String, String> {
-    let cleaned = paper_id.trim();
-    if cleaned.is_empty() {
-        return Err("paperId 必须是非空字符串".to_owned());
-    }
-    Ok(cleaned.to_owned())
-}
-
-fn clean_annotation_id(annotation_id: &str) -> Result<String, String> {
-    let cleaned = annotation_id.trim();
-    if cleaned.is_empty() {
-        return Err("标注 ID 不能为空".to_owned());
-    }
-    Ok(cleaned.to_owned())
 }
 
 fn ensure_allowed_keys(payload: &Value, allowed: &[&str], label: &str) -> Result<(), String> {

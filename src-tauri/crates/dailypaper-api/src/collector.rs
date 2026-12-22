@@ -48,10 +48,10 @@ pub async fn trigger_collect(
     let source = source
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    if let Some(source) = &source {
-        if !matches!(source.as_str(), "pubmed" | "europepmc") {
-            return Err("source 只能是 pubmed 或 europepmc".to_owned());
-        }
+    if let Some(source) = &source
+        && !matches!(source.as_str(), "pubmed" | "europepmc")
+    {
+        return Err("source 只能是 pubmed 或 europepmc".to_owned());
     }
     let result = manager.trigger(apply.unwrap_or(true), source, None).await;
     if result.ok {

@@ -1,0 +1,26 @@
+/* AI methods/contribution actions and generated-content note. */
+.insight-note {
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.insight-points {
+  margin: 0;
+  padding-left: 1.25em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+
+.insight-points.is-expanded {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.insight-points li + li {
+  margin-top: 2px;
+}
+

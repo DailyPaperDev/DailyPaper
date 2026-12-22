@@ -72,7 +72,7 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     handle.manage(desktop_paths);
     handle.manage(dailypaper_api::DataMigrationState::default());
     handle.manage(dailypaper_api::AiOperationLocks::default());
-    let _ = collector_manager.spawn_scheduler();
+    drop(collector_manager.spawn_scheduler());
     Ok(())
 }
 

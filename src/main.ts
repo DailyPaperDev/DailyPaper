@@ -1,3 +1,4 @@
+import { errorMessage } from "./domain";
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
@@ -12,7 +13,7 @@ async function start(): Promise<void> {
   try {
     await getDesktopRuntimeInfo();
   } catch (error) {
-    desktopError = `桌面后端启动失败：${error instanceof Error ? error.message : String(error)}`;
+    desktopError = `桌面后端启动失败：${errorMessage(error)}`;
   }
 
   initTooltipLayer();

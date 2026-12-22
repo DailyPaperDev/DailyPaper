@@ -112,23 +112,12 @@ pub struct PathMigrationStatusResponse {
     pub error: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct MigrationRuntime {
     running: bool,
     progress: MigrationProgress,
     result: Option<PathMigrationResult>,
     error: Option<String>,
-}
-
-impl Default for MigrationRuntime {
-    fn default() -> Self {
-        Self {
-            running: false,
-            progress: MigrationProgress::default(),
-            result: None,
-            error: None,
-        }
-    }
 }
 
 #[derive(Clone, Default)]

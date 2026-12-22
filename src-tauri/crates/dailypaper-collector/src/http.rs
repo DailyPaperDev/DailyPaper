@@ -94,12 +94,16 @@ impl HttpFetcher {
         if self.inner.rate_limit.is_zero() {
             return;
         }
-        let mut next = self.inner.next_request.lock().await;
-        let now = Instant::now();
-        if *next > now {
-            sleep(*next - now).await;
+        let wait = {
+            let mut next = self.inner.next_request.lock().await;
+            let now = Instant::now();
+            let scheduled = if *next > now { *next } else { now };
+            *next = scheduled + self.inner.rate_limit;
+            scheduled.saturating_duration_since(now)
+        };
+        if !wait.is_zero() {
+            sleep(wait).await;
         }
-        *next = Instant::now() + self.inner.rate_limit;
     }
 
     async fn backoff(&self, attempt: u32) {

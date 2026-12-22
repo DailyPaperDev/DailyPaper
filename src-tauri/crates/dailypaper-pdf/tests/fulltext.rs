@@ -7,8 +7,7 @@ use dailypaper_pdf::{PdfParseOptions, parse_pdf_to_markdown};
 
 fn minimal_pdf(text: &str) -> Vec<u8> {
     let content = format!("BT /F1 24 Tf 72 720 Td ({text}) Tj ET\n");
-    let objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+    let objects = ["<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
         format!(
@@ -16,8 +15,7 @@ fn minimal_pdf(text: &str) -> Vec<u8> {
             content.len(),
             content
         ),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-    ];
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned()];
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {

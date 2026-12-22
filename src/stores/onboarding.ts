@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { changeDataDirApi, completeOnboardingApi, getSetupStatusApi } from "../services/setup";
@@ -26,7 +27,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       lastError.value = "";
       return next;
     } catch (error) {
-      lastError.value = `读取首次设置状态失败：${error instanceof Error ? error.message : String(error)}`;
+      lastError.value = `读取首次设置状态失败：${errorMessage(error)}`;
       ui.showToast(lastError.value, true);
       return null;
     }
@@ -57,7 +58,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       if (result.changed && !quiet) ui.showToast(`数据目录已切换到 ${result.dataDir}`);
       return true;
     } catch (error) {
-      lastError.value = `设置数据目录失败：${error instanceof Error ? error.message : String(error)}`;
+      lastError.value = `设置数据目录失败：${errorMessage(error)}`;
       ui.showToast(lastError.value, true);
       return false;
     } finally {
@@ -76,7 +77,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       step.value = 1;
       collectionStarted.value = false;
     } catch (error) {
-      lastError.value = `保存引导状态失败：${error instanceof Error ? error.message : String(error)}`;
+      lastError.value = `保存引导状态失败：${errorMessage(error)}`;
       ui.showToast(lastError.value, true);
     } finally {
       saving.value = false;

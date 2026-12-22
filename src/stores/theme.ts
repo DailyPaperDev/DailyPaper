@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
+import { readStorage, removeStorage, writeStorage } from "../domain";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -16,27 +17,19 @@ function isPreference(value: string | null): value is ThemePreference {
 }
 
 function loadPreference(): ThemePreference {
-  try {
-    const stored = window.localStorage.getItem(THEME_KEY);
-    if (isPreference(stored)) return stored;
-    const legacy = window.localStorage.getItem(LEGACY_PDF_THEME_KEY);
-    if (legacy === "light" || legacy === "dark") {
-      window.localStorage.setItem(THEME_KEY, legacy);
-      window.localStorage.removeItem(LEGACY_PDF_THEME_KEY);
-      return legacy;
-    }
-  } catch {
-    // localStorage may be unavailable in private contexts.
+  const stored = readStorage(THEME_KEY);
+  if (isPreference(stored)) return stored;
+  const legacy = readStorage(LEGACY_PDF_THEME_KEY);
+  if (legacy === "light" || legacy === "dark") {
+    writeStorage(THEME_KEY, legacy);
+    removeStorage(LEGACY_PDF_THEME_KEY);
+    return legacy;
   }
   return "system";
 }
 
 function persistPreference(value: ThemePreference): void {
-  try {
-    window.localStorage.setItem(THEME_KEY, value);
-  } catch {
-    // ignore storage failures
-  }
+  writeStorage(THEME_KEY, value);
 }
 
 function applyTheme(value: ResolvedTheme): void {

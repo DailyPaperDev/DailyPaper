@@ -66,7 +66,7 @@ fn rejects_invalid_configs() {
 fn parses_bundled_default_config() {
     let bundled = include_str!("../../../../config/collector.json");
     let config = CollectorConfig::from_json_str(bundled).unwrap();
-    assert!(config.keywords.len() >= 1);
+    assert!(!config.keywords.is_empty());
     assert!(config.all_journals().len() >= 10);
     assert!(config.source_enabled("europepmc"));
     assert!(config.source_enabled("pubmed"));
@@ -88,7 +88,7 @@ fn normalizes_and_falls_back_for_schedule_configuration() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(config.schedule.enabled, false);
+    assert!(!config.schedule.enabled);
     assert_eq!(config.schedule.times, vec!["06:00", "07:05", "23:59"]);
     assert_eq!(config.schedule.hour, 6);
     assert_eq!(config.scheduled_hour(), 6);

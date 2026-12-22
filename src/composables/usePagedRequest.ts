@@ -54,6 +54,12 @@ export function usePagedRequest<TPage extends PageInfo>(options: PagedRequestOpt
     page.value = 1;
   }
 
+  /** Ignore an in-flight response, e.g. while a debounced query is typing. */
+  function cancelPending(): void {
+    requestSeq += 1;
+    loading.value = false;
+  }
+
   function setPage(value: number): void {
     const next = Math.max(1, Math.min(totalPages.value, value));
     if (next === page.value) return;
@@ -77,6 +83,7 @@ export function usePagedRequest<TPage extends PageInfo>(options: PagedRequestOpt
     hasPrev,
     hasNext,
     load,
+    cancelPending,
     resetPage,
     setPage,
     setPageSize,

@@ -1,3 +1,4 @@
+import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { nextTick, ref } from "vue";
 import { paperAnchorTop, restorePaperAnchor } from "../domain";
@@ -62,7 +63,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       hiddenCount.value = response.hiddenCount;
       loaded.value = true;
     } catch (error) {
-      ui.showToast(`读取偏好失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`读取偏好失败：${errorMessage(error)}`, true);
     } finally {
       loading.value = false;
     }
@@ -108,7 +109,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       else if (nextRating === 1) ui.showToast("已隐藏");
       else ui.showToast("已保存");
     } catch (error) {
-      ui.showToast(`保存失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`保存失败：${errorMessage(error)}`, true);
     } finally {
       saving.value = false;
     }
@@ -133,7 +134,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       await Promise.all([recommendation.reload(), pool.reload(), refresh()]);
       ui.showToast(`已归档 ${result.archive?.count ?? 0} 条评分，可在下方重新启用`);
     } catch (error) {
-      ui.showToast(`归档失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`归档失败：${errorMessage(error)}`, true);
     } finally {
       saving.value = false;
     }
@@ -159,7 +160,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
           : "已重新启用档案评分",
       );
     } catch (error) {
-      ui.showToast(`启用失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`启用失败：${errorMessage(error)}`, true);
     } finally {
       saving.value = false;
     }
@@ -183,7 +184,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       await refresh();
       ui.showToast("已删除评分档案");
     } catch (error) {
-      ui.showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, true);
+      ui.showToast(`删除失败：${errorMessage(error)}`, true);
     } finally {
       saving.value = false;
     }
@@ -249,7 +250,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
         ui.showToast(base + suffix);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       profileError.value = message;
       ui.showToast(`保存失败：${message}`, true);
     } finally {

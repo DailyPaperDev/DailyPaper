@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { reactive, ref } from "vue";
+import { readStorage, writeStorage } from "../domain";
 import type { ToastState } from "../types/api";
 
 const PAGE_SIZE_KEY = "dailypaper.pageSize";
@@ -7,22 +8,13 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 export const DEFAULT_PAGE_SIZE = 10;
 
 function loadPageSize(): number {
-  try {
-    const raw = window.localStorage.getItem(PAGE_SIZE_KEY);
-    const parsed = Number(raw);
-    if (PAGE_SIZE_OPTIONS.includes(parsed as (typeof PAGE_SIZE_OPTIONS)[number])) return parsed;
-  } catch {
-    // localStorage may be unavailable in private contexts.
-  }
+  const parsed = Number(readStorage(PAGE_SIZE_KEY));
+  if (PAGE_SIZE_OPTIONS.includes(parsed as (typeof PAGE_SIZE_OPTIONS)[number])) return parsed;
   return DEFAULT_PAGE_SIZE;
 }
 
 function savePageSize(value: number): void {
-  try {
-    window.localStorage.setItem(PAGE_SIZE_KEY, String(value));
-  } catch {
-    // ignore storage failures
-  }
+  writeStorage(PAGE_SIZE_KEY, String(value));
 }
 
 export const useUiStore = defineStore("ui", () => {
