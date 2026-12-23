@@ -1,7 +1,8 @@
 /* ---------- 推荐 / 论文池视图切换 ---------- */
-html:not(.onboarding-window-mode) .recommend-view-switch {
+html:not(.onboarding-window-mode) .view-head > .recommend-view-switch {
   display: inline-flex;
   flex: none;
+  flex-direction: row;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -676,7 +677,7 @@ html:not(.onboarding-window-mode) .library-card-row {
 
 html:not(.onboarding-window-mode) .library-row-label {
   display: inline-flex;
-  flex: 0 0 68px;
+  flex: 0 0 82px;
   align-items: center;
   gap: 4px;
   padding-top: 3px;

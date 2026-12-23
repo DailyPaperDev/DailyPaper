@@ -297,6 +297,7 @@ fn create_initial_window(handle: &tauri::AppHandle, label: &str) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[allow(clippy::large_unopt_stack_frames)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())

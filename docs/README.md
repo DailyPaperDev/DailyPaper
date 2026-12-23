@@ -13,12 +13,13 @@
    - [frontend.md](architecture/frontend.md)：桌面端前端分层、页面/组件/store/service/domain 规则、路由、URL 状态同步、主题与 UI 基线。
    - [data.md](architecture/data.md)：SQLx/SQLite 模型、数据目录/路径解析、私有文件与备份安全。
 3. **功能层 `docs/features/`**：按功能撰写行为、IPC 服务、交互不变量与验证点：
-   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态。
-   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、论文池、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签/缩略图侧栏/页码输入/极简独立窗口/快捷键/全屏沉浸阅读。
+   - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态；推荐页内“推荐 / 论文池”视图切换与旧链接兼容。
+   - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签/缩略图侧栏/页码输入/极简独立窗口/快捷键/全屏沉浸阅读。
+   - [library.md](features/library.md)：Zotero 风格 Library 文献库——分组/标签、多 PDF 附件、PDF 导入与 Crossref 元信息搜索、DOI 添加与开放获取 PDF 自动下载、附件阅读器/独立窗口适配。
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、多线程并发重试、规范化去重、来源元信息、实时 `collector-progress` 进度与多时间点调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、两栏设置页与配置中心（应用/外观/论文采集/AI/数据/推荐）、AI provider/功能开关、采集配置、开机自启/托盘与系统文件夹选择器在线数据目录迁移。
    - [data-management.md](features/data-management.md)：数据模型、显式迁移、旧数据导入、校验型 ZIP 备份/恢复与环境变量。
-4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-034`）；不代替长期文档。
+4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-036`）；不代替长期文档。
 5. `docs/architecture.md` 保留为旧链接的兼容跳转页，具体内容已拆分到 `docs/architecture/`。
 
 ## 每次开发后必须更新对应文档

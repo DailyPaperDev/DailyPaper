@@ -45,3 +45,9 @@
 ## DP-031：设置页推荐分区
 
 - 推荐相关设置（评分统计、推荐偏好关键词/描述、AI 辅助开关与评分档案）抽取为 `components/preferences/RecommendationSettings.vue`，在设置页“推荐”分区（`/settings?section=recommend`）内嵌复用；AI 不可用时“去配置 AI”切回设置页 AI 分区。原 `/preferences` 路由重定向到设置页推荐分区（含旧的设置页 AI 参数兼容）；推荐偏好关键词/描述/AI 辅助开关改为防抖自动保存，无需保存按钮。
+
+## DP-036：推荐页内切换推荐 / 论文池
+
+- 原独立论文池页面合并进推荐页（`/recommend`），顶部提供“推荐 / 论文池”分段开关（`view=pool` 切换）；推荐视图保持原每日推荐快照、分组、隐藏与采集空态逻辑，论文池视图复用 `PoolControls`/`pool` store/分页与空态。切换视图通过 URL writer 写入 `view` 并清除共享 `page`，两个视图的筛选状态保留在各自 query 参数中；后台缓存页面不互相请求或写回 URL。
+- 论文池日期由路径参数改为 query `poolDate`，与推荐视图 `date` 隔离；旧 `/daily/:date?`、`/pool/:date?` 与 `/:date(YYYY-MM-DD)` 路由重定向到 `/recommend?view=pool&poolDate=...`。`PaperCard` 的关键词/期刊/发表日期聚合跳转改为 `{ name: "recommend", query: { view: "pool", ... } }`。
+- 导航移除独立论文池页签；`ui.currentPage` 在论文池视图下记为 `"pool"`，评分提示与页面不重载语义与旧论文池一致；`useDocumentTitle` 根据视图切换论文池/每日推荐标题。

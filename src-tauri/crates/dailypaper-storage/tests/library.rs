@@ -132,7 +132,7 @@ async fn manages_collections_and_filters_library_page() {
     assert_eq!(renamed.name, "Methods & Tools");
 
     let assigned = storage
-        .set_library_paper_collections(&first.paper.id, &[collection.id.clone()])
+        .set_library_paper_collections(&first.paper.id, std::slice::from_ref(&collection.id))
         .await
         .unwrap();
     assert_eq!(assigned, vec![collection.id.clone()]);

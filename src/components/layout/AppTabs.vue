@@ -53,7 +53,16 @@ const settingsTab = computed(() => ({ id: "settings", label: t("tabs.settings"),
 
 function go(name: string): void {
   if (ui.pdfViewerId) ui.closePdfViewer();
-  if (route.name !== name) void router.push({ name });
+  if (route.name === name) {
+    if (name === "recommend" && route.query.view === "pool") {
+      const query = { ...route.query };
+      delete query.view;
+      delete query.page;
+      void router.push({ name: "recommend", query });
+    }
+    return;
+  }
+  void router.push({ name });
 }
 
 const showSidebarUpdate = computed(() => app.appUpdateStatus === "downloading"

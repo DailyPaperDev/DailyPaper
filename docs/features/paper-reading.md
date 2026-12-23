@@ -81,3 +81,8 @@
 - **PDF 元信息**：`PdfToolbarControls.vue` 最右新增 info（圆圈 i）按钮，`PdfViewer.vue` 渲染居中元信息弹窗；点击时经 `get_pdf_metadata` IPC 由后端 `dailypaper-pdf::metadata` 用 PDFium 读取并返回标题/作者/主题/关键词/创建程序/生成器/创建时间/修改时间/页数/文件大小/文件名（前端不解析 PDF），支持 loading、失败重试、空文档提示，Escape/点击遮罩/关闭按钮关闭；切换论文/卸载时递增请求序号防止竞态。
 - **缩放胶囊**：移除工具栏上一页/下一页和缩放组，PDF 页面左下角新增 `.pdf-zoom-dock` 胶囊（缩小/百分比/放大），默认半透明、hover/focus-within 不透明；中间百分比为按钮，点击调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图。
 - **多标签保活补充**：每个 PDF 标签常驻独立 `PdfViewer` 实例并按论文隔离标注缓存，隐藏标签不响应快捷键/不污染 URL/不产生重复 DOM ID；标注/备注、滚动、缩放、缩略图状态在切换标签与页面后保留。
+
+## DP-036：Library 多 PDF 附件阅读
+
+- 论文卡片/论文池筛选仍面向采集论文；Library 中的多 PDF 附件通过 `PdfViewer` 的附件选择（`ui.pdfAttachmentByPaper`）按论文打开对应附件，读取字节走 `library_read_attachment`，元信息弹窗走 `library_attachment_metadata`；无附件选择时保持原有 `read_local_pdf`/`get_pdf_metadata` 本地 PDF 路径。
+- 同一论文切换附件会重新加载查看器并按新附件更新 `documentId`；PDF 多标签仍以论文 ID 为键，批注数据沿用 `pdf_annotations.paper_id`。分离独立窗口与还原时 `PdfWindowViewState`/URL query 的 `pdfAttachment` 随页码、缩放、锚点、备注面板与选中标注一起传递并恢复。

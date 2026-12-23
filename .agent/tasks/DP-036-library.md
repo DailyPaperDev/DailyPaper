@@ -1,7 +1,7 @@
 ---
 id: DP-036
 title: Zotero 风格文献库 Library 与推荐/论文池合并
-status: in_progress
+status: done
 priority: P0
 area: library
 created: 2026-12-24
@@ -28,21 +28,27 @@ claimed_at: 2026-12-24
 1. 数据层与 Rust 存储：schema migration、library collections/tags/attachments、library 论文/附件/分组/标签 CRUD、分页查询、DOI 元信息与 PDF 导入/自动下载服务及 IPC。
 2. 前端基础设施：types/services/store、Library API 封装、PDF 读取/多附件打开适配。
 3. 推荐页合并：推荐/论文池页内开关、URL 同步、导航调整与旧 `/daily` 兼容。
-4. Library 页面与组件：分组/标签侧栏、搜索筛选、论文列表（复用 PaperCard）、PDF/DOI 导入与元信息确认、多 PDF 管理。
+4. Library 页面与组件：分组/标签侧栏、搜索筛选、Library 专用双列卡片（复用 PaperCard 的元信息/交互风格与统一控件）、PDF/DOI 导入与元信息确认、多 PDF 管理。
 5. 文档、测试与最终验证。
 
 ## 验收标准
 
-- [ ] 推荐页面可在“推荐 / 论文池”间即时切换，导航不再出现独立论文池项，旧链接仍可访问。
-- [ ] Library 页面支持添加 PDF 并自动匹配/展示元信息，支持多个 PDF 附件关联同一论文并可分别打开/删除。
-- [ ] 支持输入 DOI 自动抓取元信息入库并自动尝试下载开放获取 PDF。
-- [ ] 支持分组创建/重命名/删除与论文加入/移出分组；支持标签添加/移除与按分组/标签/搜索筛选。
-- [ ] 中英文、light/dark、窄窗口可用；离线 Rust 测试与前端 typecheck/build 通过；文档同步。
+- [x] 推荐页面可在“推荐 / 论文池”间即时切换，导航不再出现独立论文池项，旧链接仍可访问。
+- [x] Library 页面支持添加 PDF 并自动匹配/展示元信息，支持多个 PDF 附件关联同一论文并可分别打开/删除。
+- [x] 支持输入 DOI 自动抓取元信息入库并自动尝试下载开放获取 PDF。
+- [x] 支持分组创建/重命名/删除与论文加入/移出分组；支持标签添加/移除与按分组/标签/搜索筛选。
+- [x] 中英文、light/dark、窄窗口可用；离线 Rust 测试与前端 typecheck/build 通过；文档同步。
 
 ## 实现记录
 
-（待实现后补充）
+- 提交拆分为：`2a68239`（认领与 Draft PR #30）、`db5c919`（storage `0004_library.sql`/`library.rs` 与 7 项离线测试）、`2b9f882`（PDF Crossref `paper_metadata.rs` + `dailypaper-api/library.rs` 命令与 `pdf_window` 附件路由）、`185dd62`（Library 页面/组件/store/services/i18n/样式、推荐/论文池合并与文档初稿）；后续提交补充对话框权限、桌面验证修复、架构/功能/任务文档与最终验证。
+- 数据层：新增 `library_collections`/`library_collection_papers`/`library_tags`/`library_paper_tags`/`library_attachments`；`upsert_library_paper` 按 DOI 去重、无 DOI 合成 `local:`、同步作者/关键词来源；`library_page` 支持搜索/分组/标签/排序/分页。
+- 元信息与附件：`paper_metadata.rs` 经 `SharedClient` 调用 Crossref；`library.rs` 实现 PDF 校验/复制到 `pdfs/library/<safe_file_name(attachment_id)>`、Crossref 查找、DOI 导入+开放获取候选链下载、附件字节/元信息读取与删除；`PdfWindowView` 增加 `attachment_id`/`pdfAttachment`。
+- 前端：新增 `LibraryPage.vue`、`LibraryCard.vue`、`stores/library.ts`、`services/library.ts`、`i18n/modules/library.ts`、`styles/library.css` 与 `library` 图标；`PdfViewer`/`PdfWindowPage`/`ui` store/URL 同步支持按论文选择 Library 附件并在分离还原时保持；推荐页内嵌 `PoolView.vue`，旧 `/daily`/`/pool`/日期路由重定向，`PaperCard` 聚合筛选改为推荐页论文池视图；`capabilities/default.json` 增加 `dialog:allow-confirm`/`dialog:allow-message` 以正常显示原生确认框。
+- 文档：新增 `docs/features/library.md`；同步 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/{overview,backend,frontend,data}.md`、`docs/features/{recommendations,paper-reading}.md` 与 `docs/workflows/verification.md`。
 
 ## 验证记录
 
-（待实现后补充）
+- `npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；清除 proxy 环境变量的 `cargo test --workspace --offline` 全部通过（storage library 7、pdf paper_metadata 4、api pdf_window 6 等）。
+- 真实桌面（1360×900 / 1024×768，light/dark）：导航推荐/收藏/Library、推荐↔论文池切换（旧 `/daily`/`/pool`/日期路由重定向由 `router/index.ts` 配置并经类型检查/构建验证，未在桌面内直接导航旧 hash）；Library 分组创建/加入/移除、标签添加/筛选/移除、搜索、摘要展开、多 PDF 导入/打开/元信息/独立窗口分离还原/原生确认删除、全局 PDF 导入内嵌元信息回退、重启持久化均验证；离线 DOI 添加返回安全错误提示且保留输入。联网 DOI 自动下载未在当前无外网环境实测，由 mock HTTP 元信息测试与现有开放获取下载测试覆盖协议层。测试产生的 runtime 记录与附件文件已清理，未提交私有数据。
