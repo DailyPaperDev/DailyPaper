@@ -1,4 +1,5 @@
 import type {
+  CollectRangeRequest,
   CollectorJournalsResponse,
   CollectorProgress,
   CollectorScheduleResponse,
@@ -23,8 +24,12 @@ export function onCollectorProgressApi(
   return onDesktopCollectorProgress(handler);
 }
 
-export function triggerCollectApi(apply: boolean, source: string | null = null): Promise<{ ok: boolean; running: boolean }> {
-  return triggerDesktopCollect(apply, source);
+export function triggerCollectApi(
+  apply: boolean,
+  source: string | null = null,
+  range: CollectRangeRequest | null = null,
+): Promise<{ ok: boolean; running: boolean }> {
+  return triggerDesktopCollect(apply, source, range);
 }
 
 export function getCollectorJournalsApi(): Promise<CollectorJournalsResponse> {

@@ -18,6 +18,13 @@ import { useThemeStore } from "../stores/theme";
 import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
 import AppSelect from "../components/ui/AppSelect.vue";
+import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
+import {
+  collectRangeError,
+  collectRangeRequest,
+  defaultCollectRangeValue,
+  type CollectRangeValue,
+} from "../domain/collectRange";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
@@ -39,6 +46,7 @@ const providerForm = ref({
   apiKey: "",
 });
 const providerEditingId = ref<string | null>(null);
+const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 
 const steps = computed(() => [
   t("onboarding.steps.dataDir"),
@@ -255,8 +263,15 @@ async function startCollection(): Promise<void> {
     onboarding.lastError = t("onboarding.errors.saveSourceFailed", { error: config.lastError || t("common.unknownError") });
     return;
   }
+  const rangeError = collectRangeError(collectRange.value);
+  if (rangeError) {
+    onboarding.lastError = t(`collectRange.errors.${rangeError}`);
+    return;
+  }
+  const range = collectRangeRequest(collectRange.value);
+  if (!range) return;
   onboarding.setCollectionStarted(true);
-  const started = await collector.trigger(true);
+  const started = await collector.trigger(true, range);
   if (!started && !collector.running) onboarding.setCollectionStarted(false);
 }
 
@@ -441,6 +456,13 @@ onBeforeUnmount(stopPageDrag);
                 <span>{{ source.label }}</span>
               </label>
             </div>
+          </div>
+          <div class="onboarding-range-block">
+            <span class="onboarding-kicker">
+              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('calendar')"></span>
+              {{ t("collectRange.title") }}
+            </span>
+            <CollectRangePicker v-model="collectRange" :disabled="collector.running" />
           </div>
           <div v-if="collectionStarted" class="collection-progress" role="status" aria-live="polite">
             <div class="progress-meta">

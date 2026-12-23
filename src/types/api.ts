@@ -349,6 +349,12 @@ export interface ToastState {
   visible: boolean;
 }
 
+export interface CollectRangeRequest {
+  since?: string;
+  until?: string;
+  days?: number;
+}
+
 export interface CollectorSourceStatus {
   source: string;
   ok: boolean;

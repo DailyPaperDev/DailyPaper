@@ -925,6 +925,34 @@ html[data-theme="dark"] .onboarding-page {
   width: 100%;
 }
 
+.onboarding-range-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 480px;
+}
+
+.onboarding-range-block .collect-range {
+  width: 100%;
+  text-align: left;
+}
+
+.onboarding-range-block .collect-range-top {
+  justify-content: center;
+}
+
+.onboarding-range-block .collect-range-presets,
+.onboarding-range-block .collect-range-dates {
+  justify-content: center;
+}
+
+.onboarding-range-block .collect-range-summary,
+.onboarding-range-block .collect-range-hint {
+  text-align: center;
+}
+
 .onboarding-source-list {
   display: flex;
   flex-wrap: wrap;

@@ -1,0 +1,46 @@
+export const collectorMessages = {
+  "zh-CN": {
+    collectRange: {
+      title: "采集范围",
+      modeAria: "时间范围模式",
+      modeDays: "最近天数",
+      modeCustom: "指定日期",
+      daysLabel: "最近",
+      daysUnit: "天",
+      presetsAria: "快速选择最近天数",
+      presetDays: "最近 {days} 天",
+      startLabel: "开始日期",
+      endLabel: "结束日期",
+      rangeSummary: "{since} → {until} · 共 {days} 天",
+      dedupHint: "已入库论文会自动跳过，不会重复添加。",
+      errors: {
+        invalidDays: "请输入 1–3650 之间的整数天数",
+        invalidDates: "请选择有效的开始与结束日期",
+        invalidOrder: "开始日期不能晚于结束日期",
+        rangeTooLong: "时间范围最多 3650 天",
+      },
+    },
+  },
+  "en-US": {
+    collectRange: {
+      title: "Collection range",
+      modeAria: "Time range mode",
+      modeDays: "Last N days",
+      modeCustom: "Date range",
+      daysLabel: "Last",
+      daysUnit: "days",
+      presetsAria: "Quick recent-day presets",
+      presetDays: "Last {days} days",
+      startLabel: "Start date",
+      endLabel: "End date",
+      rangeSummary: "{since} → {until} · {days} days",
+      dedupHint: "Papers already in your library are skipped automatically.",
+      errors: {
+        invalidDays: "Enter a whole number of days between 1 and 3650",
+        invalidDates: "Choose valid start and end dates",
+        invalidOrder: "The start date cannot be later than the end date",
+        rangeTooLong: "The range can cover at most 3650 days",
+      },
+    },
+  },
+} as const;

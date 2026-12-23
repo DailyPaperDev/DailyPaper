@@ -7,6 +7,7 @@ import type {
   AiProvidersResponse,
   AiSettingsResponse,
   BootstrapData,
+  CollectRangeRequest,
   CollectorJournalsResponse,
   CollectorProgress,
   CollectorScheduleResponse,
@@ -240,8 +241,9 @@ export function saveDesktopCollectorSchedule(
 export function triggerDesktopCollect(
   apply: boolean,
   source: string | null = null,
+  range: CollectRangeRequest | null = null,
 ): Promise<DesktopCollectorTriggerResult> {
-  return invoke<DesktopCollectorTriggerResult>("trigger_collect", { apply, source });
+  return invoke<DesktopCollectorTriggerResult>("trigger_collect", { apply, source, range });
 }
 
 export function getDesktopCollectorJournals(): Promise<CollectorJournalsResponse> {

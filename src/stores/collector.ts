@@ -10,6 +10,7 @@ import {
   triggerCollectApi,
 } from "../services/collector";
 import type {
+  CollectRangeRequest,
   CollectorJournalGroups,
   CollectorProgress,
   CollectorSchedule,
@@ -223,7 +224,10 @@ export const useCollectorStore = defineStore("collector", () => {
     }, 800);
   }
 
-  async function trigger(apply: boolean): Promise<boolean> {
+  async function trigger(
+    apply: boolean,
+    range: CollectRangeRequest | null = null,
+  ): Promise<boolean> {
     if (running.value) {
       ui.showToast(t("stores.collector.alreadyRunning"), true);
       return false;
@@ -231,7 +235,7 @@ export const useCollectorStore = defineStore("collector", () => {
     try {
       await ensureProgressListener();
       finalizeHandled = false;
-      const result = await triggerCollectApi(apply);
+      const result = await triggerCollectApi(apply, null, range);
       ui.showToast(apply ? t("stores.collector.started") : t("stores.collector.startedPreview"));
       if (result.running) {
         if (status.value) {
