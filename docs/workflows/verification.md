@@ -122,3 +122,8 @@ git diff --check
 - 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.4.1`；第三方 `0.4.0` 未改动。
 - 前端：`npm run typecheck`、`npm run build`、`git diff --check` 通过；`changelog.json` 具名导入默认采集时间配置后构建产物未包含无关配置字段。
 - Rust：`cargo fmt --all -- --check`、`cargo metadata --offline --no-deps` 通过（本任务仅改版本号与前端/文档，无 Rust 逻辑变更）。
+
+## DP-035 验证补充
+
+- 论文卡片评分：顶部最左侧默认折叠小红花，未评分仅红色描边无填充；点击展开 5 朵可选择，悬停/聚焦预览对应数量高亮，选定后折叠显示对应数量红色填充花朵；点击当前评分取消，外部点击/Escape 收起；中英文 tooltip 与 light/dark 正常。
+- 设置页 AI provider：编辑已有 provider 时 API Key 输入框空值不启用“保存 API Key”，输入新 Key 后按钮启用，点击/回车仅提交一次并清空输入；失焦不保存 Key，修改名称/模型/Base URL 的自动保存不会提交 Key；新建 provider 点击保存 Key 后创建；成功显示“API Key 已保存”。

@@ -156,6 +156,7 @@ let scheduleSaveTimer: number | undefined;
 let journalsSaveTimer: number | undefined;
 let providerSaveTimer: number | undefined;
 const providerSaving = ref(false);
+const canSaveProviderKey = computed(() => !providerSaving.value && Boolean(form.value.apiKey.trim()));
 
 watch(
   () => config.config.collector,
@@ -538,7 +539,7 @@ async function autoSaveProvider(): Promise<void> {
     window.clearTimeout(providerSaveTimer);
     providerSaveTimer = undefined;
   }
-  if (!showProviderForm.value) return;
+  if (!showProviderForm.value || isNew.value) return;
   if (providerSaving.value) {
     scheduleProviderSave();
     return;
@@ -546,13 +547,48 @@ async function autoSaveProvider(): Promise<void> {
   const name = form.value.name.trim();
   const model = form.value.model.trim();
   const baseUrl = form.value.baseUrl.trim();
-  const apiKey = form.value.apiKey.trim();
   if (!name || !model || !baseUrl) return;
   const providerType = form.value.providerType;
   providerSaving.value = true;
   try {
+    if (editing.value) {
+      const ok = await settings.update(editing.value.id, {
+        name,
+        providerType,
+        baseUrl,
+        model,
+        apiKey: "",
+        isDefault: form.value.isDefault,
+      }, true);
+      if (ok) {
+        const updated = settings.providers.find((item) => item.id === editing.value?.id);
+        if (updated) editing.value = updated;
+      }
+    }
+  } finally {
+    providerSaving.value = false;
+  }
+}
+
+async function saveProviderKey(): Promise<void> {
+  if (providerSaveTimer !== undefined) {
+    window.clearTimeout(providerSaveTimer);
+    providerSaveTimer = undefined;
+  }
+  if (!showProviderForm.value || providerSaving.value) return;
+  const name = form.value.name.trim();
+  const model = form.value.model.trim();
+  const baseUrl = form.value.baseUrl.trim();
+  const apiKey = form.value.apiKey.trim();
+  if (!apiKey) return;
+  if (!name || !model || !baseUrl) {
+    ui.showToast(t("settingsPage.toasts.providerFieldsRequired"), true);
+    return;
+  }
+  const providerType = form.value.providerType;
+  providerSaving.value = true;
+  try {
     if (isNew.value) {
-      if (!apiKey) return;
       const knownIds = new Set(settings.providers.map((item) => item.id));
       const ok = await settings.create({
         name,
@@ -585,21 +621,15 @@ async function autoSaveProvider(): Promise<void> {
         apiKey,
         isDefault: form.value.isDefault,
       }, true);
-      if (ok) {
-        form.value.apiKey = "";
-        const updated = settings.providers.find((item) => item.id === editing.value?.id);
-        if (updated) editing.value = updated;
-      }
+      if (!ok) return;
+      form.value.apiKey = "";
+      const updated = settings.providers.find((item) => item.id === editing.value?.id);
+      if (updated) editing.value = updated;
     }
+    ui.showToast(t("settingsPage.toasts.apiKeySaved"));
   } finally {
     providerSaving.value = false;
   }
-}
-
-function commitProviderKey(): void {
-  if (providerSaveTimer !== undefined) window.clearTimeout(providerSaveTimer);
-  providerSaveTimer = undefined;
-  void autoSaveProvider();
 }
 
 function failText(source: { source: string; error: string | null }): string {
@@ -1090,10 +1120,13 @@ async function migrateDataDir(): Promise<void> {
                   {{ t("settingsPage.ai.model") }}
                   <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="scheduleProviderSave">
                 </label>
-                <label>
-                  {{ t("settingsPage.ai.apiKey") }}
-                  <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" :placeholder="editing?.configured ? t('settingsPage.ai.apiKeyConfiguredPlaceholder') : 'API Key'" @change="commitProviderKey" @keydown.enter.prevent="commitProviderKey">
-                </label>
+                <div class="provider-field">
+                  <label for="ai-api-key-input">{{ t("settingsPage.ai.apiKey") }}</label>
+                  <div class="provider-key-field">
+                    <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" :placeholder="editing?.configured ? t('settingsPage.ai.apiKeyConfiguredPlaceholder') : 'API Key'" @keydown.enter.prevent="saveProviderKey">
+                    <button type="button" class="primary-btn" id="ai-save-key-btn" :disabled="!canSaveProviderKey" @click="saveProviderKey">{{ providerSaving ? t("settingsPage.ai.savingApiKey") : t("settingsPage.ai.saveApiKey") }}</button>
+                  </div>
+                </div>
                 <label>
                   {{ t("settingsPage.ai.name") }}
                   <input v-model="form.name" type="text" :placeholder="t('settingsPage.ai.namePlaceholder')" @input="scheduleProviderSave">

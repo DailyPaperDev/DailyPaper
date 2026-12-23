@@ -599,6 +599,8 @@
 .settings-card-head,
 .settings-card-head > div,
 .settings-field,
+.provider-field,
+.provider-key-field,
 .provider-list,
 .provider-row,
 .provider-main,
@@ -693,6 +695,37 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+.provider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.provider-field > label {
+  min-width: 0;
+}
+
+.provider-key-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-card .provider-grid .provider-key-field input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
+
+.provider-key-field .primary-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12px;
 }
 
 .settings-card .settings-range-row {

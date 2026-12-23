@@ -41,7 +41,7 @@
 ## DP-031 追加：移除偏好标签、设置全自动保存与宽度约束
 
 - `AppTabs.vue` 移除“偏好”标签；`router/index.ts` 将旧 `/preferences` 重定向到 `/settings?section=recommend`，`PreferencesPage.vue` 不再被路由引用；推荐偏好/评分档案统一在设置页推荐分区维护。
-- 设置页所有分区改为输入即更新、无需保存按钮：外观/主题/语言/字体/字号/默认侧栏折叠、AI 功能开关、PDF 自动下载、采集并发/单来源篇数/来源开关（输入防抖 + change 提交）、采集时间与启用开关（增删/修改自动保存）、期刊范围勾选/全选/仅核心自动保存、AI provider 表单字段输入/选择/Key 失焦自动创建或更新、推荐偏好关键词/描述/AI 辅助自动保存（防抖，且保存中再次变更会排队重试）。`stores/config.ts` 的保存改为串行队列（合并最新待保存配置，失败回滚到最近成功配置），避免快速修改竞态；`stores/collector.ts` `saveSchedule` 与 `stores/preferences.ts` `saveProfile` 支持静默自动保存。
+- 设置页各分区以输入即更新为主、无通用保存按钮（API Key 显式保存按钮例外）：外观/主题/语言/字体/字号/默认侧栏折叠、AI 功能开关、PDF 自动下载、采集并发/单来源篇数/来源开关（输入防抖 + change 提交）、采集时间与启用开关（增删/修改自动保存）、期刊范围勾选/全选/仅核心自动保存、AI provider 表单非 Key 字段输入/选择自动保存（新 provider 需点击保存 API Key 才创建）；API Key 不随失焦自动保存，仅点击“保存 API Key”按钮或回车显式提交更新；推荐偏好关键词/描述/AI 辅助自动保存（防抖，且保存中再次变更会排队重试）。`stores/config.ts` 的保存改为串行队列（合并最新待保存配置，失败回滚到最近成功配置），避免快速修改竞态；`stores/collector.ts` `saveSchedule` 与 `stores/preferences.ts` `saveProfile` 支持静默自动保存。
 - 数据目录迁移按钮执行前要求连续两次确认（展示目标路径与迁移风险）后才调用 `migrate_data_dir`。
 - `styles/settings.css` 增加 min-width:0 / max-width:100% / overflow-wrap:anywhere / 长路径 code 换行、provider/表单/期刊列表/开关说明换行与窄屏单列等约束，避免任何设置组件超出容器宽度。
 

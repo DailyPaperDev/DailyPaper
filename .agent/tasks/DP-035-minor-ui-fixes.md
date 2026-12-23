@@ -23,7 +23,8 @@ claimed_at: 2026-12-23
 
 1. 论文卡片评分控件：使用红色花朵 SVG（描边无填充默认态、选中态真实红色填充），1–5 分级；默认折叠，点击/聚焦展开选择，选定后按评分数量高亮并折叠；放在卡片最左侧；移除底部文字档位按钮。
 2. 保持现有评分提交/取消/隐藏与可访问性行为，中英文文案与 light/dark 主题同步。
-3. 同步相关文档与任务记录。
+3. 设置页 AI provider 更新 API Key 时提供明确“保存 API Key”按钮，失焦不自动提交 Key，其他字段自动保存不携带未提交 Key。
+4. 同步相关文档与任务记录。
 
 ## 验收标准
 
@@ -37,8 +38,10 @@ claimed_at: 2026-12-23
 - 新增 `src/components/ui/FlowerIcon.vue`（五瓣小红花 SVG，默认仅红色描边/无填充，`.is-filled` 红色花瓣 + 黄色花蕊）。
 - `PaperCard.vue` 评分从底部文字档位迁移到卡片顶部最左侧：折叠态未评分显示单朵描边花、已评分显示对应数量填充花朵；点击展开 5 朵按钮，悬停/聚焦预览数量、点击提交并折叠；支持点击外部/Escape 收起并回焦、当天评分变更同步折叠、`aria-pressed`/tooltip。
 - 移除旧 `.rate-btn` 文字选项及响应式样式，新增小红花样式 token（light/dark `--flower-red`/`--flower-red-deep`/`--flower-yellow`）与 `.entry-head-main` 顶部左侧布局；更新中英文 `paperCard.rating*` 文案。
+- API Key 显式保存：`SettingsPage.vue` 的 API Key 输入旁新增 `#ai-save-key-btn`“保存 API Key”按钮（仅输入非空 Key 时启用），移除 `@change` 自动提交、保留 Enter 提交；`autoSaveProvider` 仅自动保存已有 provider 非 Key 字段且提交 `apiKey: ""`，`saveProviderKey` 负责创建新 provider 或显式更新 Key，成功后清空输入并提示“API Key 已保存”；补充中英文文案与 `.provider-field`/`.provider-key-field` 样式。
 
 ## 验证记录
 
 - `npm run typecheck`、`npm run build`、`git diff --check` 通过。
-- 开发实例截图中确认卡片最左侧未评分单朵描边花与 5 朵展开/高亮花朵渲染正常；后续补充完整交互验证。
+- 开发实例截图中确认卡片最左侧未评分单朵描边花与 5 朵展开/高亮花朵渲染正常。
+- API Key 按钮改动后 `npm run typecheck`、`npm run build`、`git diff --check` 通过。

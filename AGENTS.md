@@ -72,7 +72,7 @@
 | `pages/RecommendPage.vue` | 每日推荐页（日期选择、分组卡片、分页与 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
 | `pages/PaperPoolPage.vue` | 论文池页（日期/期刊/搜索/排序/发表日期精确聚合筛选/分页、URL 同步） |
-| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
+| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`，API Key 使用保存按钮显式提交）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：展开 200px/折叠 52px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、移除内层 `page-width` 使导航/设置/收起项背景占满侧栏宽度（两侧 10px padding）、折叠态 40px 居中圆形按钮、选中仅文字高亮、收藏计数、设置位于底部收起按钮下方、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
