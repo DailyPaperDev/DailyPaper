@@ -21,3 +21,13 @@ export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
   else await disable();
   return isEnabled();
 }
+
+export async function pickPdfFile(title?: string): Promise<string | null> {
+  const result = await open({
+    directory: false,
+    multiple: false,
+    title: title ?? translate("common.selectPdf"),
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  return typeof result === "string" && result.trim() ? result : null;
+}

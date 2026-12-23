@@ -47,7 +47,7 @@ function tabTooltip(tab: { id: string; label: string }): string | undefined {
 const tabs = computed<Array<{ id: string; label: string; icon: IconName }>>(() => [
   { id: "recommend", label: t("tabs.recommend"), icon: "sparkles" },
   { id: "favorites", label: t("tabs.favorites"), icon: "star" },
-  { id: "daily", label: t("tabs.pool"), icon: "library" },
+  { id: "library", label: t("tabs.library"), icon: "library" },
 ]);
 const settingsTab = computed(() => ({ id: "settings", label: t("tabs.settings"), icon: "settings" as IconName }));
 

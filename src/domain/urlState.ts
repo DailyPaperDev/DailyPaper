@@ -7,7 +7,7 @@
  * intentionally never serialized into URLs.
  */
 
-import type { PoolSort } from "../types/api";
+import type { LibrarySort, PoolSort } from "../types/api";
 
 export type UrlQueryValue = string | null | undefined;
 export type UrlQuery = Record<string, UrlQueryValue | UrlQueryValue[]>;
@@ -30,6 +30,7 @@ export const PDF_QUERY_KEYS = [
   "pdfAnnotation",
   "pdfAnchorX",
   "pdfAnchorY",
+  "pdfAttachment",
 ] as const;
 
 export const PDF_DETAIL_QUERY_KEYS = [
@@ -155,8 +156,15 @@ export function parseListRouteState(
   };
 }
 
+export type RecommendView = "recommend" | "pool";
+
 export interface RecommendRouteState extends ListRouteState {
   date: string | null;
+  view: RecommendView;
+}
+
+export function parseRecommendView(query: UrlQuery): RecommendView {
+  return queryValue(query, "view").trim() === "pool" ? "pool" : "recommend";
 }
 
 export function parseRecommendRouteState(
@@ -166,6 +174,42 @@ export function parseRecommendRouteState(
   const rawDate = queryValue(query, "date").trim();
   return {
     date: isValidIsoDate(rawDate) ? rawDate : null,
+    view: parseRecommendView(query),
+    page: parsePositiveInt(queryValue(query, "page"), 1),
+    pageSize: parsePageSizeQuery(query, pageSizeOptions),
+  };
+}
+
+export const LIBRARY_SORTS: readonly LibrarySort[] = [
+  "added",
+  "published",
+  "title",
+  "rating",
+];
+
+export interface LibraryRouteState {
+  query: string;
+  collectionId: string | null;
+  tagId: string | null;
+  sort: LibrarySort;
+  page: number;
+  pageSize: number | null;
+}
+
+export function parseLibraryRouteState(
+  query: UrlQuery,
+  pageSizeOptions: readonly number[] = [10, 20, 50],
+): LibraryRouteState {
+  const rawCollection = queryValue(query, "collection").trim();
+  const rawTag = queryValue(query, "tag").trim();
+  const rawSort = queryValue(query, "sort").trim();
+  return {
+    query: queryValue(query, "q").slice(0, 500),
+    collectionId: ID_PATTERN.test(rawCollection) ? rawCollection : null,
+    tagId: ID_PATTERN.test(rawTag) ? rawTag : null,
+    sort: LIBRARY_SORTS.includes(rawSort as LibrarySort)
+      ? (rawSort as LibrarySort)
+      : "added",
     page: parsePositiveInt(queryValue(query, "page"), 1),
     pageSize: parsePageSizeQuery(query, pageSizeOptions),
   };
@@ -248,6 +292,11 @@ export function parsePdfNotes(query: UrlQuery): boolean | null {
 
 export function parsePdfAnnotationId(query: UrlQuery): string | null {
   const raw = queryValue(query, "pdfAnnotation").trim();
+  return ID_PATTERN.test(raw) ? raw : null;
+}
+
+export function parsePdfAttachmentId(query: UrlQuery): string | null {
+  const raw = queryValue(query, "pdfAttachment").trim();
   return ID_PATTERN.test(raw) ? raw : null;
 }
 

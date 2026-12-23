@@ -67,19 +67,19 @@ const {
 );
 
 function openKeyword(tag: string): void {
-  void router.push({ name: "daily", query: { keyword: tag } });
+  void router.push({ name: "recommend", query: { view: "pool", keyword: tag } });
 }
 
 function openJournal(): void {
   const journal = props.paper.journal.trim();
   if (!journal) return;
-  void router.push({ name: "daily", query: { journal } });
+  void router.push({ name: "recommend", query: { view: "pool", journal } });
 }
 
 function openPublishedDate(): void {
   const published = props.paper.published.trim();
   if (!published) return;
-  void router.push({ name: "daily", query: { published } });
+  void router.push({ name: "recommend", query: { view: "pool", published } });
 }
 
 const localPdf = computed(() => pdf.localPdf(props.paper.id));

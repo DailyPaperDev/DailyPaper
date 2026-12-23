@@ -1,0 +1,258 @@
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import { errorMessage } from "../domain";
+import type { LibraryRouteState } from "../domain/urlState";
+import { usePagedRequest } from "../composables/usePagedRequest";
+import {
+  addLibraryByDoiApi,
+  createLibraryCollectionApi,
+  deleteLibraryAttachmentApi,
+  deleteLibraryCollectionApi,
+  deleteLibraryTagApi,
+  fetchLibraryPageApi,
+  importLibraryPdfApi,
+  renameLibraryCollectionApi,
+  setLibraryPaperCollectionsApi,
+  setLibraryPaperTagsApi,
+} from "../services/library";
+import type {
+  LibraryCollection,
+  LibraryDoiResponse,
+  LibraryPageResponse,
+  LibraryPaperItem,
+  LibraryPdfImportResponse,
+  LibrarySort,
+  LibraryTag,
+} from "../types/api";
+import { useContentStore } from "./content";
+
+export const useLibraryStore = defineStore("library", () => {
+  const content = useContentStore();
+
+  const query = ref("");
+  const collectionId = ref<string | null>(null);
+  const tagId = ref<string | null>(null);
+  const sort = ref<LibrarySort>("added");
+  const collections = ref<LibraryCollection[]>([]);
+  const tags = ref<LibraryTag[]>([]);
+  const allCount = ref(0);
+  const pagePaperIds = ref<string[]>([]);
+  const error = ref("");
+  const importingFor = ref<string | "new" | null>(null);
+  const addingDoi = ref(false);
+  let queryTimer: number | undefined;
+
+  const importing = computed(() => importingFor.value !== null);
+  const visibleItems = computed<LibraryPaperItem[]>(() => pagePaperIds.value
+    .map((id) => content.paperById(id) as LibraryPaperItem | null)
+    .filter((item): item is LibraryPaperItem => Boolean(item)));
+  const activeCollection = computed<LibraryCollection | null>(() => (
+    collections.value.find((collection) => collection.id === collectionId.value) || null
+  ));
+  const activeTag = computed<LibraryTag | null>(() => (
+    tags.value.find((tag) => tag.id === tagId.value) || null
+  ));
+
+  function applyResponse(response: LibraryPageResponse): void {
+    content.applyPage(response);
+    collections.value = response.collections;
+    tags.value = response.tags;
+    allCount.value = response.allCount;
+    query.value = response.query;
+    collectionId.value = response.collectionId;
+    tagId.value = response.tagId;
+    sort.value = response.sort;
+    pagePaperIds.value = response.items.map((item) => item.id);
+  }
+
+  const pager = usePagedRequest<LibraryPageResponse>({
+    fetchPage: (page, pageSize) => {
+      error.value = "";
+      return fetchLibraryPageApi({
+        query: query.value,
+        collectionId: collectionId.value,
+        tagId: tagId.value,
+        sort: sort.value,
+        page,
+        pageSize,
+      });
+    },
+    applyPage: applyResponse,
+    onError: (cause) => {
+      error.value = errorMessage(cause);
+    },
+  });
+  const { page, total, totalPages, loading, loaded, hasPrev, hasNext, load, cancelPending, resetPage, setPage, setPageSize } = pager;
+
+  function clearQueryTimer(): void {
+    if (queryTimer) {
+      window.clearTimeout(queryTimer);
+      queryTimer = undefined;
+    }
+  }
+
+  function applyRouteState(next: LibraryRouteState): void {
+    clearQueryTimer();
+    query.value = next.query;
+    collectionId.value = next.collectionId;
+    tagId.value = next.tagId;
+    sort.value = next.sort;
+    page.value = Math.max(1, next.page);
+    void load();
+  }
+
+  function setQuery(value: string): void {
+    query.value = value;
+    resetPage();
+    clearQueryTimer();
+    cancelPending();
+    queryTimer = window.setTimeout(() => {
+      queryTimer = undefined;
+      void load();
+    }, 180);
+  }
+
+  function setCollection(value: string | null): void {
+    collectionId.value = value && value.trim() ? value.trim() : null;
+    resetPage();
+    void load();
+  }
+
+  function setTag(value: string | null): void {
+    tagId.value = value && value.trim() ? value.trim() : null;
+    resetPage();
+    void load();
+  }
+
+  function setSort(value: LibrarySort): void {
+    sort.value = value;
+    resetPage();
+    void load();
+  }
+
+  function resetFilters(): void {
+    clearQueryTimer();
+    query.value = "";
+    collectionId.value = null;
+    tagId.value = null;
+    sort.value = "added";
+    resetPage();
+    void load();
+  }
+
+  async function reload(): Promise<void> {
+    if (loaded.value) await load();
+  }
+
+  async function refresh(): Promise<void> {
+    await load();
+  }
+
+  async function createCollection(name: string): Promise<LibraryCollection> {
+    const result = await createLibraryCollectionApi(name);
+    await load();
+    return result.collection;
+  }
+
+  async function renameCollection(id: string, name: string): Promise<LibraryCollection> {
+    const result = await renameLibraryCollectionApi(id, name);
+    await load();
+    return result.collection;
+  }
+
+  async function deleteCollection(id: string): Promise<void> {
+    await deleteLibraryCollectionApi(id);
+    if (collectionId.value === id) collectionId.value = null;
+    await load();
+  }
+
+  async function setPaperCollections(paperId: string, ids: string[]): Promise<void> {
+    await setLibraryPaperCollectionsApi(paperId, ids);
+    await load();
+  }
+
+  async function setPaperTags(paperId: string, names: string[]): Promise<void> {
+    await setLibraryPaperTagsApi(paperId, names);
+    await load();
+  }
+
+  async function deleteTag(id: string): Promise<void> {
+    await deleteLibraryTagApi(id);
+    if (tagId.value === id) tagId.value = null;
+    await load();
+  }
+
+  async function importPdf(
+    filePath: string,
+    paperId: string | null = null,
+  ): Promise<LibraryPdfImportResponse> {
+    importingFor.value = paperId ?? "new";
+    try {
+      const result = await importLibraryPdfApi(filePath, paperId);
+      await load();
+      return result;
+    } finally {
+      importingFor.value = null;
+    }
+  }
+
+  async function addByDoi(doi: string): Promise<LibraryDoiResponse> {
+    addingDoi.value = true;
+    try {
+      const result = await addLibraryByDoiApi(doi, true);
+      await load();
+      return result;
+    } finally {
+      addingDoi.value = false;
+    }
+  }
+
+  async function deleteAttachment(attachmentId: string): Promise<void> {
+    await deleteLibraryAttachmentApi(attachmentId);
+    await load();
+  }
+
+  return {
+    query,
+    collectionId,
+    tagId,
+    sort,
+    collections,
+    tags,
+    allCount,
+    page,
+    total,
+    totalPages,
+    loaded,
+    loading,
+    error,
+    importing,
+    importingFor,
+    addingDoi,
+    visibleItems,
+    activeCollection,
+    activeTag,
+    hasPrev,
+    hasNext,
+    load,
+    reload,
+    refresh,
+    applyRouteState,
+    setQuery,
+    setCollection,
+    setTag,
+    setSort,
+    resetFilters,
+    setPage,
+    setPageSize,
+    createCollection,
+    renameCollection,
+    deleteCollection,
+    setPaperCollections,
+    setPaperTags,
+    deleteTag,
+    importPdf,
+    addByDoi,
+    deleteAttachment,
+  };
+});

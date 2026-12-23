@@ -40,6 +40,10 @@ export interface Paper {
   contributionGeneratedAt?: string;
   insightModel?: string;
   supplementaryUrl?: string;
+  authors?: string[];
+  attachments?: LibraryAttachment[];
+  userTags?: LibraryTag[];
+  collectionIds?: string[];
 }
 
 export type InsightField = "method" | "contribution";
@@ -574,6 +578,101 @@ export interface PoolPageResponse extends PageInfo {
   localPdfs: Record<string, LocalPdf>;
 }
 
+export type LibrarySort = "added" | "published" | "title" | "rating";
+
+export interface LibraryCollection {
+  id: string;
+  name: string;
+  paperCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LibraryTag {
+  id: string;
+  name: string;
+  paperCount: number;
+  createdAt: string;
+}
+
+export interface LibraryAttachment {
+  id: string;
+  paperId: string;
+  kind: string;
+  displayName: string;
+  sourceUrl: string;
+  sizeBytes: number;
+  pageCount: number | null;
+  addedAt: string;
+}
+
+export interface LibraryPaperItem extends Paper {
+  authors: string[];
+  attachments: LibraryAttachment[];
+  userTags: LibraryTag[];
+  collectionIds: string[];
+}
+
+export interface LibraryPaperMetadata {
+  doi: string;
+  title: string;
+  authors: string[];
+  journal: string;
+  published: string;
+  abstract?: string | null;
+  url?: string | null;
+  keywords: string[];
+}
+
+export interface MetadataLookup {
+  ok: boolean;
+  found: boolean;
+  metadata: LibraryPaperMetadata | null;
+  source?: string | null;
+  error?: string | null;
+}
+
+export interface LibraryPageResponse extends PageInfo {
+  ok: boolean;
+  items: LibraryPaperItem[];
+  collections: LibraryCollection[];
+  tags: LibraryTag[];
+  allCount: number;
+  query: string;
+  collectionId: string | null;
+  tagId: string | null;
+  sort: LibrarySort;
+  ratings: Record<string, number>;
+  ratingsLabels: Record<string, string>;
+  favorites: Favorite[];
+  localPdfs: Record<string, LocalPdf>;
+}
+
+export interface LibraryCollectionResponse {
+  ok: boolean;
+  collection: LibraryCollection;
+}
+
+export interface LibraryOkResponse {
+  ok: boolean;
+}
+
+export interface LibraryPdfImportResponse {
+  ok: boolean;
+  paperId: string;
+  created: boolean;
+  metadataMatched: boolean;
+  attachment: LibraryAttachment;
+}
+
+export interface LibraryDoiResponse {
+  ok: boolean;
+  paperId: string;
+  created: boolean;
+  attachment: LibraryAttachment | null;
+  downloadError: string | null;
+}
+
 export interface LocalPdfsResponse {
   ok: boolean;
   localPdfs: Record<string, LocalPdf>;
@@ -755,6 +854,7 @@ export interface PdfWindowViewState {
   annotationId?: string | null;
   anchorX?: number | null;
   anchorY?: number | null;
+  attachmentId?: string | null;
 }
 
 export interface PdfWindowResponse {

@@ -101,12 +101,12 @@ export const usePreferencesStore = defineStore("preferences", () => {
           await nextTick();
           restorePaperAnchor(paperId, anchorTop);
         }
-      } else if (ui.currentPage !== "daily") {
+      } else if (ui.currentPage !== "pool") {
         await nextTick();
         restorePaperAnchor(paperId, anchorTop);
       }
       if (nextRating === null) ui.showToast(t("stores.preferences.ratingCleared"));
-      else if (nextRating === 1 && ui.currentPage === "daily") ui.showToast(t("stores.preferences.markedNotInterested"));
+      else if (nextRating === 1 && ui.currentPage === "pool") ui.showToast(t("stores.preferences.markedNotInterested"));
       else if (nextRating === 1) ui.showToast(t("stores.preferences.hidden"));
       else ui.showToast(t("stores.preferences.saved"));
     } catch (error) {

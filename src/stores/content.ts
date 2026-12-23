@@ -7,6 +7,7 @@ import type {
   Favorite,
   FavoriteMutationResponse,
   FavoritePdfResponse,
+  LibraryPageResponse,
   LocalPdf,
   Paper,
   PoolPageResponse,
@@ -144,7 +145,9 @@ export const useContentStore = defineStore("content", () => {
     }
   }
 
-  function applyPage(payload: PoolPageResponse | RecommendationPageResponse | FavoritesPageResponse): void {
+  function applyPage(
+    payload: PoolPageResponse | RecommendationPageResponse | FavoritesPageResponse | LibraryPageResponse,
+  ): void {
     const rawItems = "items" in payload
       ? payload.items
       : payload.sections.flatMap((section) => section.items);
@@ -157,7 +160,7 @@ export const useContentStore = defineStore("content", () => {
       else delete ratings[id];
     }
     if (payload.ratingsLabels) ratingsLabels.value = payload.ratingsLabels;
-    const info = payload.recommendation;
+    const info = "recommendation" in payload ? payload.recommendation : undefined;
     if (info) {
       recommendation.hasSignal = Boolean(info.hasSignal);
       recommendation.stats = info.stats || recommendation.stats;

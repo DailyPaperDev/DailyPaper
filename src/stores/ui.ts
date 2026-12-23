@@ -36,6 +36,7 @@ export const useUiStore = defineStore("ui", () => {
   const pdfViewerId = ref<string | null>(null);
   const pdfViewerVisible = ref(false);
   const pdfTabIds = ref<string[]>([]);
+  const pdfAttachmentByPaper = reactive<Record<string, string>>({});
   const pendingPdfRestore = ref<PdfPendingRestore | null>(null);
   const pageSize = ref<number>(loadPageSize());
   let toastTimer: number | undefined;
@@ -56,6 +57,16 @@ export const useUiStore = defineStore("ui", () => {
     toast.visible = false;
   }
 
+  function setPdfAttachment(paperId: string, attachmentId: string | null | undefined): void {
+    if (!paperId) return;
+    if (attachmentId) pdfAttachmentByPaper[paperId] = attachmentId;
+    else delete pdfAttachmentByPaper[paperId];
+  }
+
+  function pdfAttachmentFor(paperId: string): string | null {
+    return pdfAttachmentByPaper[paperId] || null;
+  }
+
   function openPdfViewer(paperId: string): void {
     if (!pdfTabIds.value.includes(paperId)) {
       pdfTabIds.value = [...pdfTabIds.value, paperId];
@@ -71,6 +82,11 @@ export const useUiStore = defineStore("ui", () => {
   }
 
   function openPdfViewerWithRestore(paperId: string, view: PdfWindowViewState): void {
+    if (typeof view.attachmentId === "string" && view.attachmentId) {
+      setPdfAttachment(paperId, view.attachmentId);
+    } else if (view.attachmentId === null) {
+      setPdfAttachment(paperId, null);
+    }
     pendingPdfRestore.value = {
       paperId,
       page: typeof view.page === "number" ? view.page : null,
@@ -95,6 +111,7 @@ export const useUiStore = defineStore("ui", () => {
   function closePdfTab(paperId: string): void {
     const index = pdfTabIds.value.indexOf(paperId);
     if (index < 0) return;
+    delete pdfAttachmentByPaper[paperId];
     const remaining = pdfTabIds.value.filter((id) => id !== paperId);
     pdfTabIds.value = remaining;
     if (pdfViewerId.value === paperId) {
@@ -125,10 +142,13 @@ export const useUiStore = defineStore("ui", () => {
     pdfViewerId,
     pdfViewerVisible,
     pdfTabIds,
+    pdfAttachmentByPaper,
     pendingPdfRestore,
     pageSize,
     showToast,
     hideToast,
+    setPdfAttachment,
+    pdfAttachmentFor,
     openPdfViewer,
     openPdfViewerWithRestore,
     takePendingPdfRestore,

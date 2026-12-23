@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
-import PoolControls from "../components/pool/PoolControls.vue";
-import PaperCard from "../components/paper/PaperCard.vue";
-import AppSelect from "../components/ui/AppSelect.vue";
-import { applyQueryPatch, useRouteWriter } from "../composables/useUrlQuery";
-import { parsePoolRouteState, type PoolRouteState } from "../domain/urlState";
-import { usePoolStore } from "../stores/pool";
-import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
-import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import PoolControls from "./PoolControls.vue";
+import PaperCard from "../paper/PaperCard.vue";
+import AppSelect from "../ui/AppSelect.vue";
+import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
+import { parsePoolRouteState, type PoolRouteState } from "../../domain/urlState";
+import { usePoolStore } from "../../stores/pool";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../../stores/ui";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -17,6 +16,10 @@ const writer = useRouteWriter();
 const ui = useUiStore();
 const pool = usePoolStore();
 let hydrated = false;
+
+function isPoolView(): boolean {
+  return route.name === "recommend" && route.query.view === "pool";
+}
 
 function sameAsRoute(state: PoolRouteState): boolean {
   return pool.loaded
@@ -30,10 +33,12 @@ function sameAsRoute(state: PoolRouteState): boolean {
 }
 
 function writeRoute(): void {
-  if (!hydrated) return;
+  if (!hydrated || !isPoolView()) return;
   void writer.write((current) => {
-    if (current.name !== "daily") return null;
+    if (current.name !== "recommend" || current.query.view !== "pool") return null;
     const query = applyQueryPatch(current.query, {
+      view: "pool",
+      poolDate: pool.date || null,
       q: pool.query || null,
       keyword: pool.keyword || null,
       journal: pool.journal !== "all" ? pool.journal : null,
@@ -42,13 +47,13 @@ function writeRoute(): void {
       page: pool.page > 1 ? pool.page : null,
       pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
     });
-    return { name: "daily", params: pool.date ? { date: pool.date } : {}, query, hash: current.hash };
+    return currentRouteTarget(current, query);
   });
 }
 
 function syncFromRoute(): void {
-  if (route.name !== "daily") return;
-  const state = parsePoolRouteState(route.params.date, route.query, PAGE_SIZE_OPTIONS);
+  if (!isPoolView()) return;
+  const state = parsePoolRouteState(route.query.poolDate, route.query, PAGE_SIZE_OPTIONS);
   const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
   if (pageSizeChanged) ui.setPageSize(state.pageSize!);
   if (pageSizeChanged || !sameAsRoute(state)) pool.applyRouteState(state);
@@ -74,23 +79,18 @@ function onPageSizeChange(value: string): void {
 }
 
 watch(() => route.fullPath, () => {
-  if (route.name !== "daily" || writer.isWriting()) return;
+  if (!isPoolView() || writer.isWriting()) return;
   syncFromRoute();
 });
-watch(() => [pool.date, pool.query, pool.keyword, pool.journal, pool.published, pool.sort, pool.page, ui.pageSize], () => {
-  writeRoute();
-});
+watch(
+  () => [pool.date, pool.query, pool.keyword, pool.journal, pool.published, pool.sort, pool.page, ui.pageSize],
+  () => writeRoute(),
+);
 onMounted(syncFromRoute);
 </script>
 
 <template>
-  <section class="tab-view" id="daily-view" :aria-label="t('pool.title')">
-    <div class="view-head">
-      <div>
-        <h2 class="section-title" id="pool-title">{{ t("pool.title") }}</h2>
-      </div>
-    </div>
-
+  <div class="recommend-view-body pool-view" id="pool-view" :aria-label="t('pool.title')">
     <PoolControls />
 
     <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" :aria-label="t('pool.paginationAria')">
@@ -143,5 +143,5 @@ onMounted(syncFromRoute);
         <button type="button" class="text-btn" data-action="reset-filters" @click="resetFilters">{{ t("pool.resetFilters") }}</button>
       </div>
     </section>
-  </section>
+  </div>
 </template>

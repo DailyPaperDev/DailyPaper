@@ -33,6 +33,7 @@ pub struct PdfWindowView {
     pub annotation_id: Option<String>,
     pub anchor_x: Option<f64>,
     pub anchor_y: Option<f64>,
+    pub attachment_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -115,6 +116,13 @@ pub fn build_pdf_window_route(paper_id: &str, view: &PdfWindowView, title: Optio
         .filter(|id| valid_annotation_id(id))
     {
         query.append_pair("pdfAnnotation", annotation_id.trim());
+    }
+    if let Some(attachment_id) = view
+        .attachment_id
+        .as_deref()
+        .filter(|id| valid_annotation_id(id))
+    {
+        query.append_pair("pdfAttachment", attachment_id.trim());
     }
     if let (Some(anchor_x), Some(anchor_y)) =
         (valid_anchor(view.anchor_x), valid_anchor(view.anchor_y))

@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import PdfViewer from "../components/paper/PdfViewer.vue";
 import DesktopTitleBar from "../components/layout/DesktopTitleBar.vue";
 import ToastHost from "../components/layout/ToastHost.vue";
-import { parsePdfPaperId, queryValue } from "../domain/urlState";
+import { parsePdfAttachmentId, parsePdfPaperId, queryValue } from "../domain/urlState";
 import { useAppStore } from "../stores/app";
 import { useContentStore } from "../stores/content";
 import { useThemeStore } from "../stores/theme";
@@ -24,10 +24,12 @@ const routeReady = ref(false);
 const missingPaper = ref(false);
 const paperId = computed(() => parsePdfPaperId(route.query));
 const paperTitle = computed(() => queryValue(route.query, "pdfTitle").trim().slice(0, 300));
+const attachmentId = computed(() => parsePdfAttachmentId(route.query));
 
-watch([paperId, paperTitle], ([id, title]) => {
+watch([paperId, paperTitle, attachmentId], ([id, title, attachment]) => {
   if (id && title) content.rememberPaperTitle(id, title);
   if (id) {
+    ui.setPdfAttachment(id, attachment);
     missingPaper.value = false;
     ui.openPdfViewer(id);
   } else if (routeReady.value) {

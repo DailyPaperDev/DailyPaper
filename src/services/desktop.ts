@@ -19,7 +19,14 @@ import type {
   FeedbackMutationResponse,
   InsightField,
   InsightResponse,
+  LibraryCollectionResponse,
+  LibraryDoiResponse,
+  LibraryOkResponse,
+  LibraryPageResponse,
+  LibraryPdfImportResponse,
+  LibrarySort,
   LocalPdfsResponse,
+  MetadataLookup,
   PdfAnnotationCreate,
   PdfAnnotationDeleteResponse,
   PdfAnnotationMutationResponse,
@@ -385,6 +392,92 @@ export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
 
 export function getDesktopPdfMetadata(paperId: string): Promise<PdfMetadataResponse> {
   return invoke<PdfMetadataResponse>("get_pdf_metadata", { paperId });
+}
+
+export interface DesktopLibraryPageQuery {
+  query?: string;
+  collectionId?: string | null;
+  tagId?: string | null;
+  sort?: LibrarySort;
+  page: number;
+  pageSize: number;
+}
+
+export function getDesktopLibraryPage(query: DesktopLibraryPageQuery): Promise<LibraryPageResponse> {
+  return invoke<LibraryPageResponse>("library_get_page", {
+    query: query.query ?? "",
+    collectionId: query.collectionId ?? null,
+    tagId: query.tagId ?? null,
+    sort: query.sort ?? "added",
+    page: query.page,
+    pageSize: query.pageSize,
+  });
+}
+
+export function lookupDesktopLibraryMetadata(options: {
+  doi?: string | null;
+  query?: string | null;
+}): Promise<MetadataLookup> {
+  return invoke<MetadataLookup>("library_lookup_metadata", {
+    doi: options.doi ?? null,
+    query: options.query ?? null,
+  });
+}
+
+export function createDesktopLibraryCollection(name: string): Promise<LibraryCollectionResponse> {
+  return invoke<LibraryCollectionResponse>("library_create_collection", { name });
+}
+
+export function renameDesktopLibraryCollection(
+  collectionId: string,
+  name: string,
+): Promise<LibraryCollectionResponse> {
+  return invoke<LibraryCollectionResponse>("library_rename_collection", { collectionId, name });
+}
+
+export function deleteDesktopLibraryCollection(collectionId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_delete_collection", { collectionId });
+}
+
+export function setDesktopLibraryPaperCollections(
+  paperId: string,
+  collectionIds: string[],
+): Promise<unknown> {
+  return invoke("library_set_paper_collections", { paperId, collectionIds });
+}
+
+export function setDesktopLibraryPaperTags(paperId: string, tags: string[]): Promise<unknown> {
+  return invoke("library_set_paper_tags", { paperId, tags });
+}
+
+export function deleteDesktopLibraryTag(tagId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_delete_tag", { tagId });
+}
+
+export function importDesktopLibraryPdf(
+  filePath: string,
+  paperId: string | null = null,
+): Promise<LibraryPdfImportResponse> {
+  return invoke<LibraryPdfImportResponse>("library_import_pdf", { filePath, paperId });
+}
+
+export function addDesktopLibraryByDoi(
+  doi: string,
+  autoDownloadPdf = true,
+): Promise<LibraryDoiResponse> {
+  return invoke<LibraryDoiResponse>("library_add_by_doi", { doi, autoDownloadPdf });
+}
+
+export function readDesktopLibraryAttachment(attachmentId: string): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("library_read_attachment", { attachmentId });
+}
+
+export function getDesktopLibraryAttachmentMetadata(attachmentId: string): Promise<PdfMetadataResponse> {
+  return invoke<PdfMetadataResponse>("library_attachment_metadata", { attachmentId });
+}
+
+export function deleteDesktopLibraryAttachment(attachmentId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_delete_attachment", { attachmentId });
 }
 
 export function openDesktopPdfWindow(

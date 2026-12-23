@@ -9,6 +9,7 @@ import { pdfMessages } from "./modules/pdf";
 import { settingsMessages } from "./modules/settings";
 import { onboardingMessages } from "./modules/onboarding";
 import { collectorMessages } from "./modules/collector";
+import { libraryMessages } from "./modules/library";
 
 export type AppLocale = "zh-CN" | "en-US";
 
@@ -28,6 +29,7 @@ export const i18n = createI18n({
       ...settingsMessages["zh-CN"],
       ...onboardingMessages["zh-CN"],
       ...collectorMessages["zh-CN"],
+      ...libraryMessages["zh-CN"],
     },
     "en-US": {
       ...enUS,
@@ -39,6 +41,7 @@ export const i18n = createI18n({
       ...settingsMessages["en-US"],
       ...onboardingMessages["en-US"],
       ...collectorMessages["en-US"],
+      ...libraryMessages["en-US"],
     },
   },
 });

@@ -22,6 +22,7 @@ use tauri::State;
 use tokio::fs::{self, File};
 use tokio::io::AsyncReadExt;
 
+use crate::pdf::PdfMetadataResponse;
 use crate::validation::clean_paper_id;
 
 const MAX_FILE_PATH_CHARS: usize = 4096;
@@ -739,6 +740,46 @@ pub async fn library_read_attachment(
         .await
         .map_err(|_| "PDF 附件无法读取".to_owned())?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn library_attachment_metadata(
+    service: State<'_, Arc<PdfService>>,
+    attachment_id: String,
+) -> Result<PdfMetadataResponse, String> {
+    let attachment_id = clean_library_id(&attachment_id, "附件 ID")?;
+    let file = service
+        .storage()
+        .library_attachment_file(&attachment_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "PDF 附件不存在".to_owned())?;
+    let dir = library_pdf_dir(&service);
+    let path = resolve_pdf_path(&dir, &file.file_name).map_err(|error| error.message)?;
+    let metadata = extract_pdf_file_metadata(&path)
+        .await
+        .ok_or_else(|| "无法解析 PDF 元信息".to_owned())?;
+    let file_size = fs::metadata(&path)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(metadata.file_size);
+    Ok(PdfMetadataResponse {
+        ok: true,
+        paper_id: file.attachment.paper_id,
+        file_name: file.attachment.display_name,
+        source_url: file.attachment.source_url,
+        downloaded_at: file.attachment.added_at,
+        file_size,
+        page_count: metadata.page_count,
+        title: metadata.title,
+        author: metadata.author,
+        subject: metadata.subject,
+        keywords: metadata.keywords,
+        creator: metadata.creator,
+        producer: metadata.producer,
+        creation_date: metadata.creation_date,
+        modification_date: metadata.modification_date,
+    })
 }
 
 #[tauri::command]
