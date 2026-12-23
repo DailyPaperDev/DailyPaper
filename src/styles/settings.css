@@ -183,6 +183,19 @@
   font-weight: 680;
 }
 
+.settings-card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.settings-card-heading .schedule-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .settings-card .settings-status {
   margin: 0;
   font-weight: 400;

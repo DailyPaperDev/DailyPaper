@@ -11,7 +11,7 @@
 
 `SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
 
-- **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关；触发手动采集并查看进度/最近报告/来源错误。
+- **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；触发手动采集并查看进度/最近报告/来源错误。
 - **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；本地回环地址始终绕过代理，支持 HTTP(S) 与 SOCKS 代理。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配，重新开启后刷新已加载的推荐/论文池/收藏/偏好。
@@ -32,7 +32,7 @@
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
 - **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口），主窗口标题栏最小化按钮在启用时调用 `window.hide()`。
 - **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
-  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（`domain/changelog.ts`）；仅保留必要标题与动态状态，无说明段落。
+  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
   - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
   - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
@@ -64,3 +64,8 @@
 
 - 设置页“论文采集”分区新增“采集范围（Collection range）”卡片：提供最近 N 天/指定日期模式切换、最近 7/30/90/180 天快捷选项、可编辑天数输入（1–3650）、自定义起止日期、实时范围预览与校验错误；点击“立即采集”时校验并随 `trigger_collect` 发送 `range`。期刊卡片保留期刊筛选，不再重复放置采集按钮。
 - 首次引导第 4 步在来源选择下方提供同一 `CollectRangePicker`，默认选择最近 30 天（可改为其他快捷天数/自定义范围），开始采集前若范围非法则阻止并显示错误；同时继续保存配置中心的采集来源开关。
+
+## DP-034：更新日志 JSON 与默认采集时间展示
+
+- 更新日志迁移到仓库根目录 `changelog.json`（`releases` 按版本倒序，每条含 `version`/`date`/`title`/`items` 的中英文字段）；`domain/changelog.ts` 仅导入 JSON 并按当前 locale 选取文案，`SettingsPage.vue` 不再依赖 i18n 模块中的 changelog 文案。后续发版只需修改 `changelog.json`。
+- 设置页“采集时间”卡片默认折叠时展示当前定时摘要（如“每日 06:00”/“已关闭”），来源为后端状态 `schedule`；状态尚未加载或缺少 `schedule` 时回退读取同名前端打包的 `config/collector.json` 的 `schedule` 默认值。展开后仍可编辑/自动保存。

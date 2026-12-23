@@ -8,30 +8,6 @@ export const domainMessages = {
       modelHintAnthropic: "例如 claude-sonnet-4-5",
       modelHintGemini: "例如 gemini-2.5-flash",
     },
-    changelog: {
-      v040: {
-        title: "稳定桌面阅读与采集",
-        item1: "收藏论文自动查找开放获取 PDF，失败后支持逐次重试",
-        item2: "新增跨平台系统代理自动检测并支持 SOCKS 代理",
-        item3: "AI 服务支持 OpenCode Go 并随代理变化自动重建连接",
-        item4: "优化桌面无边框窗口与 PDF 独立窗口标题栏",
-      },
-      v030: {
-        title: "PDF 阅读器与首次引导",
-        item1: "支持本地 PDF 阅读、文本选区标注与备注",
-        item2: "支持 PDF 分离为独立窗口并恢复阅读视图",
-        item3: "新增首次启动引导与数据目录迁移",
-      },
-      unreleased: {
-        version: "开发中",
-        title: "PDF 阅读与设置中心改进",
-        item1: "PDF 左侧新增页面缩略图侧栏，可拖拽调宽、自动隐藏与拖出",
-        item2: "PDF 页码支持输入数字跳转，工具栏精简移除适应宽度按钮",
-        item3: "数据目录选择改为系统文件夹选择器",
-        item4: "设置页重构为分类导航布局，并新增应用、外观、采集与推荐设置",
-        item5: "支持配置中心、开机自启与最小化到托盘",
-      },
-    },
     annotations: {
       colors: {
         yellow: "黄",
@@ -109,30 +85,6 @@ export const domainMessages = {
       modelHintOpenAI: "e.g. gpt-4o-mini / deepseek-chat",
       modelHintAnthropic: "e.g. claude-sonnet-4-5",
       modelHintGemini: "e.g. gemini-2.5-flash",
-    },
-    changelog: {
-      v040: {
-        title: "Stable desktop reading & collection",
-        item1: "Favorites automatically find open-access PDFs, with per-attempt retries after failures",
-        item2: "Automatic cross-platform system proxy detection with SOCKS support",
-        item3: "AI providers support OpenCode Go and rebuild connections when the proxy changes",
-        item4: "Refined borderless desktop window and detached PDF window title bar",
-      },
-      v030: {
-        title: "PDF reader & first-run onboarding",
-        item1: "Local PDF reading, text-selection annotations, and notes",
-        item2: "Detach PDFs into a standalone window and restore the reading view",
-        item3: "First-run onboarding and data directory migration",
-      },
-      unreleased: {
-        version: "In development",
-        title: "PDF reading & settings center improvements",
-        item1: "Page thumbnail sidebar on the left of PDFs with drag-to-resize, auto-hide, and drag-out",
-        item2: "PDF page number input navigation; simplified toolbar with fit-width button removed",
-        item3: "Data directory selection now uses the system folder picker",
-        item4: "Settings page redesigned with categorized navigation plus App, Appearance, Collection, and Recommendation sections",
-        item5: "Config center, launch at startup, and minimize to tray",
-      },
     },
     annotations: {
       colors: {
