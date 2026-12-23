@@ -46,4 +46,4 @@
 | [DP-029](DP-029-tauri-release-ci.md) | Tauri 发布 CI 与可下载安装包 Release | P1 | done |
 | [DP-030](DP-030-pdf-proxy-ai-fixes.md) | 收藏 PDF 自动获取、动态代理检测与 OpenCode AI 连接修复 | P0 | done |
 | [DP-031](DP-031-pdf-thumbnails-path-picker.md) | PDF 缩略图侧栏、页码跳转、文件夹选择器与设置页配置中心重构 | P1 | done |
-| [DP-032](DP-032-i18n-zh-en.md) | 使用 vue-i18n 完成所有页面中英文适配 | P1 | in_progress |
+| [DP-032](DP-032-i18n-zh-en.md) | 使用 vue-i18n 完成所有页面中英文适配 | P1 | done |
