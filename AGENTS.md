@@ -78,13 +78,14 @@
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：展开 200px/折叠 52px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、移除内层 `page-width` 使导航/设置/收起项背景占满侧栏宽度（两侧 10px padding）、折叠态 40px 居中圆形按钮、选中仅文字高亮、收藏计数、设置位于底部收起按钮下方、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
 | `components/layout/ToastHost.vue` | 全局 toast 提示 |
 | `components/collector/CollectRangePicker.vue` | 采集时间范围选择器（最近 7/30/90/180 天快捷 chip、可编辑最近天数 1–3650、自定义起止日期、实时范围预览与校验、中英文与 light/dark/引导窗口主题），供设置页与首次引导复用 |
-| `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词/期刊/发表日期点击聚合到论文池筛选、英文标签 `Abs.`/`Meth.`/`Contrib.` 简写并在 hover 时以 tooltip 显示完整英文、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、评分折叠展开、收藏、中文翻译与 AI 解读；空字段显示 `—`） |
+| `components/paper/PaperCard.vue` | 统一论文卡片（推荐维度/理由、多行字段、关键词/期刊/发表日期点击聚合到论文池筛选、英文标签 `Abs.`/`Meth.`/`Contrib.` 简写并在 hover 时以 tooltip 显示完整英文、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、顶部最左侧 1–5 朵小红花折叠/展开图形化评分、收藏、中文翻译与 AI 解读；空字段显示 `—`） |
 | `components/paper/FavoriteTools.vue` | 收藏夹工具（PDF 自动获取中进度提示、自动 3 次失败后的逐次重试按钮、直接下载/查找兼容、复制提示词、笔记保存） |
 | `components/preferences/RecommendationSettings.vue` | 推荐设置组件（评分偏好统计、推荐偏好关键词/描述与 AI 辅助自动保存、评分档案；设置页推荐分区复用） |
 | `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（标注与备注、分离/还原切换、最右 info 元信息查看按钮；已移除上一页/下一页、缩放组与适应宽度按钮），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
 | `components/paper/PdfPageInput.vue` | PDF 页码输入胶囊（输入数字 + `/ 总页数`，Enter/失焦夹取跳转、非法恢复、Escape 恢复且不冒泡），主覆盖层与独立窗口共用 |
 | `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器（支持 `paperId`/`active` 多实例常驻，隐藏实例保留 DOM/滚动/缩放状态且隔离快捷键、全屏、URL 与 DOM ID）：EmbedPDF/PDFium WASM 渲染、左侧页面缩略图侧栏（`RenderCapability.renderThumbnail` 2 worker 并发生成/URL revoke、按自然比例无黑边显示、点击跳页、仅框选预览图、当前页高亮、右边缘拖拽调宽 96–360px、低于阈值自动隐藏、最左细条拖出、宽度持久化）、`PdfPageInput` 扁平页码输入跳转、左下角半透明缩放胶囊（hover/focus 不透明、点击百分比恢复 100%）、最右 info 元信息弹窗（按需经 `get_pdf_metadata` 后端提取并展示 loading/失败重试/空态/字段列表）、跨页文本选区标记与四色调色板/选区预览、标记点击定位备注卡片、无备注仅显示引文+右下角铅笔按需编辑、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页码输入放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 获取字节并生成/回收 Blob URL |
 | `components/ui/AppSelect.vue` | 统一自定义下拉组件（Teleport 到 body 的 fixed 菜单、视口/翻转定位、light/dark 选项与蓝色选中对勾、点击外部/Escape/方向键/Home/End/Enter 键盘操作与 ARIA，替换全站原生 `<select>`） |
+| `components/ui/FlowerIcon.vue` | 小红花五瓣 SVG 图标（描边无填充默认态、`.is-filled` 红色花瓣与黄色花蕊填充态），供论文卡片评分使用 |
 | `components/pool/PoolControls.vue` | 论文池日期/期刊/搜索/排序筛选（自定义 `AppSelect`）、关键词/期刊/发表日期聚合 chip 与单独清除 |
 | `stores/app.ts` | 应用初始化、内容定时同步与 GitHub Release 自动更新（启动延迟/每 6 小时检查、后台下载进度、就绪/错误状态、安装重启与重试） |
 | `stores/pool.ts` | 论文池筛选/排序/分页状态（`usePagedRequest` + 路由同步） |

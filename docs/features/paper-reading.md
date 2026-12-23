@@ -6,7 +6,7 @@
 
 - 关键词可点击跳转论文池 `?keyword=<词>`；论文池顶部显示关键词筛选条并可清除。
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。
-- 评分折叠交互与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
+- 卡片顶部最左侧为 1–5 朵小红花图形化评分（`components/ui/FlowerIcon.vue`；默认折叠、未选仅红色描边、选中红色填充高亮对应数量，点击展开/外部点击或 Escape 收起）；与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
 - 补充材料仅在存在已验证直达链接时显示 `附` 图标，不显示重复回落入口。
 
 ## 论文池与分页

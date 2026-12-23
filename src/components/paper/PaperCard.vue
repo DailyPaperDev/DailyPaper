@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   RATE_LEVELS,
@@ -17,6 +17,7 @@ import { usePreferencesStore } from "../../stores/preferences";
 import { useReadingStore } from "../../stores/reading";
 import type { Paper } from "../../types/api";
 import FavoriteTools from "./FavoriteTools.vue";
+import FlowerIcon from "../ui/FlowerIcon.vue";
 import { useI18n } from "vue-i18n";
 
 const { t, locale } = useI18n();
@@ -112,13 +113,62 @@ const generatingMethod = computed(() => reading.isGeneratingInsight(props.paper.
 const generatingContribution = computed(() => reading.isGeneratingInsight(props.paper.id, "contribution"));
 
 const ratingExpanded = ref(false);
+const previewRating = ref<number | null>(null);
+const rateRoot = ref<HTMLElement | null>(null);
+const rateToggleRef = ref<HTMLButtonElement | null>(null);
 const hasRating = computed(() => currentRating.value !== null);
-const ratingCollapsed = computed(() => hasRating.value && !ratingExpanded.value);
-let lastRatePointerDownAt = 0;
+const collapsedFlowerCount = computed(() => currentRating.value ?? 1);
+const previewFlowerCount = computed(() => previewRating.value ?? currentRating.value ?? 0);
+const ratingToggleLabel = computed(() => {
+  if (currentRating.value === null) {
+    return t("paperCard.ratingToggleUnrated", { title: shortTitleOf(props.paper) });
+  }
+  return t("paperCard.ratingToggleRated", {
+    level: currentRating.value,
+    label: t(`rate.${currentRating.value}`),
+  });
+});
 
 watch(currentRating, () => {
   ratingExpanded.value = false;
+  previewRating.value = null;
 });
+
+function onRateDocumentPointerDown(event: PointerEvent): void {
+  const root = rateRoot.value;
+  if (root && event.target instanceof Node && !root.contains(event.target)) {
+    closeRating();
+  }
+}
+
+watch(ratingExpanded, (open) => {
+  if (open) document.addEventListener("pointerdown", onRateDocumentPointerDown, true);
+  else document.removeEventListener("pointerdown", onRateDocumentPointerDown, true);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onRateDocumentPointerDown, true);
+});
+
+function openRating(): void {
+  previewRating.value = null;
+  ratingExpanded.value = true;
+}
+
+async function closeRating(returnFocus = false): Promise<void> {
+  previewRating.value = null;
+  ratingExpanded.value = false;
+  if (returnFocus) {
+    await nextTick();
+    rateToggleRef.value?.focus();
+  }
+}
+
+function onRateKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !ratingExpanded.value) return;
+  event.stopPropagation();
+  void closeRating(true);
+}
 
 function ratingAriaLabel(level: number): string {
   return t("paperCard.ratingAria", {
@@ -131,67 +181,21 @@ function ratingAriaLabel(level: number): string {
 function ratingTitle(level: number): string {
   const base = t("paperCard.ratingTitle", { level, label: t(`rate.${level}`) });
   if (currentRating.value !== level) return base;
-  if (ratingCollapsed.value) {
-    return t("paperCard.ratingTitleSelectedCollapsed", { base });
-  }
   return t("paperCard.ratingTitleSelected", { base });
 }
 
-function onRatePointerEnter(event: PointerEvent): void {
-  if (event.pointerType === "mouse" && hasRating.value) {
-    ratingExpanded.value = true;
-  }
+function onRateHover(level: number, event: PointerEvent): void {
+  if (event.pointerType === "mouse") previewRating.value = level;
 }
 
-function onRatePointerLeave(event: PointerEvent): void {
-  if (event.pointerType !== "mouse") return;
-  const active = document.activeElement;
-  if (
-    active instanceof HTMLElement
-    && active.matches(":focus-visible")
-    && (event.currentTarget as HTMLElement).contains(active)
-  ) {
-    return;
-  }
-  ratingExpanded.value = false;
-}
-
-function onRatePointerDown(): void {
-  lastRatePointerDownAt = Date.now();
-}
-
-function onRateFocusIn(event: FocusEvent): void {
-  const target = event.target;
-  if (!hasRating.value || !(target instanceof HTMLElement)) return;
-  if (Date.now() - lastRatePointerDownAt < 500) return;
-  if (target.matches(":focus-visible")) {
-    ratingExpanded.value = true;
-  }
-}
-
-function onRateFocusOut(event: FocusEvent): void {
-  const next = event.relatedTarget;
-  if (!(next instanceof Node) || !(event.currentTarget as HTMLElement).contains(next)) {
-    ratingExpanded.value = false;
-  }
-}
-
-function onRateKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !hasRating.value) return;
-  ratingExpanded.value = false;
-  const selected = (event.currentTarget as HTMLElement)
-    .querySelector<HTMLElement>(".rate-btn[aria-pressed='true']");
-  selected?.focus();
+function onRateLeave(event: PointerEvent): void {
+  if (event.pointerType === "mouse") previewRating.value = null;
 }
 
 async function onRateClick(level: number): Promise<void> {
   if (preferences.saving) return;
-  if (currentRating.value !== null && !ratingExpanded.value && currentRating.value === level) {
-    // Touch has no hover: first tap expands the collapsed rating for reselection.
-    ratingExpanded.value = true;
-    return;
-  }
   await preferences.submitRating(props.paper.id, level);
+  previewRating.value = null;
   ratingExpanded.value = false;
 }
 </script>
@@ -199,7 +203,54 @@ async function onRateClick(level: number): Promise<void> {
 <template>
   <article class="paper-entry" :data-paper-id="paper.id">
     <div class="entry-head">
-      <div class="entry-meta">
+      <div class="entry-head-main">
+        <div
+          ref="rateRoot"
+          class="entry-rate"
+          role="group"
+          :aria-label="t('paperCard.rateGroup', { title: shortTitleOf(paper) })"
+          @keydown="onRateKeydown"
+        >
+          <button
+            v-if="!ratingExpanded"
+            ref="rateToggleRef"
+            type="button"
+            class="rate-toggle"
+            :aria-label="ratingToggleLabel"
+            :aria-expanded="'false'"
+            :data-tooltip="ratingToggleLabel"
+            @click="openRating"
+          >
+            <FlowerIcon
+              v-for="index in collapsedFlowerCount"
+              :key="index"
+              class="rate-flower"
+              :class="{ 'is-filled': hasRating }"
+            />
+          </button>
+          <div v-else class="rate-options">
+            <button
+              v-for="level in RATE_LEVELS"
+              :key="level"
+              type="button"
+              class="rate-flower-btn"
+              :class="{ 'is-filled': level <= previewFlowerCount }"
+              :data-paper-id="paper.id"
+              :data-rating="level"
+              :aria-pressed="currentRating === level ? 'true' : 'false'"
+              :aria-label="ratingAriaLabel(level)"
+              :data-tooltip="ratingTitle(level)"
+              @pointerenter="onRateHover(level, $event)"
+              @pointerleave="onRateLeave"
+              @focus="previewRating = level"
+              @blur="previewRating = null"
+              @click="onRateClick(level)"
+            >
+              <FlowerIcon class="rate-flower" />
+            </button>
+          </div>
+        </div>
+        <div class="entry-meta">
         <button
           v-if="paper.journal.trim()"
           type="button"
@@ -223,6 +274,7 @@ async function onRateClick(level: number): Promise<void> {
           @click="openPublishedDate"
         >{{ paper.published }}</button>
         <span v-else class="entry-date">—</span>
+        </div>
       </div>
       <div v-if="tags.length" class="entry-tags" role="group" :aria-label="t('paperCard.tagsGroup')">
         <template v-for="(tag, index) in tags" :key="`${tag}-${index}`">
@@ -438,38 +490,6 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div class="entry-actions">
-      <div
-        class="entry-rate"
-        :class="{ 'is-collapsed': ratingCollapsed }"
-        role="group"
-        :aria-label="t('paperCard.rateGroup', { title: shortTitleOf(paper) })"
-        @pointerdown="onRatePointerDown"
-        @pointerenter="onRatePointerEnter"
-        @pointerleave="onRatePointerLeave"
-        @focusin="onRateFocusIn"
-        @focusout="onRateFocusOut"
-        @keydown="onRateKeydown"
-      >
-        <div class="rate-options">
-          <button
-            v-for="level in RATE_LEVELS"
-            :key="level"
-            type="button"
-            class="rate-btn"
-            :class="[`rate-${level}`, { 'is-hidden-option': ratingCollapsed && currentRating !== level }]"
-            :data-paper-id="paper.id"
-            :data-rating="level"
-            :tabindex="ratingCollapsed && currentRating !== level ? -1 : 0"
-            :aria-hidden="ratingCollapsed && currentRating !== level ? 'true' : undefined"
-            :aria-pressed="currentRating === level ? 'true' : 'false'"
-            :aria-expanded="currentRating === level ? (ratingCollapsed ? 'false' : 'true') : undefined"
-            :aria-label="ratingAriaLabel(level)"
-            :title="ratingTitle(level)"
-            @click="onRateClick(level)"
-          >{{ t(`rate.${level}`) }}</button>
-        </div>
-      </div>
-
       <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
         <button
           v-if="localPdf"

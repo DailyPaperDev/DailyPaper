@@ -34,8 +34,11 @@ claimed_at: 2026-12-23
 
 ## 实现记录
 
-（待实现后补充）
+- 新增 `src/components/ui/FlowerIcon.vue`（五瓣小红花 SVG，默认仅红色描边/无填充，`.is-filled` 红色花瓣 + 黄色花蕊）。
+- `PaperCard.vue` 评分从底部文字档位迁移到卡片顶部最左侧：折叠态未评分显示单朵描边花、已评分显示对应数量填充花朵；点击展开 5 朵按钮，悬停/聚焦预览数量、点击提交并折叠；支持点击外部/Escape 收起并回焦、当天评分变更同步折叠、`aria-pressed`/tooltip。
+- 移除旧 `.rate-btn` 文字选项及响应式样式，新增小红花样式 token（light/dark `--flower-red`/`--flower-red-deep`/`--flower-yellow`）与 `.entry-head-main` 顶部左侧布局；更新中英文 `paperCard.rating*` 文案。
 
 ## 验证记录
 
-（待实现后补充）
+- `npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- 开发实例截图中确认卡片最左侧未评分单朵描边花与 5 朵展开/高亮花朵渲染正常；后续补充完整交互验证。
