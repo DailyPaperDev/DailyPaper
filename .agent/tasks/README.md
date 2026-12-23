@@ -50,3 +50,4 @@
 | [DP-033](DP-033-collector-date-range.md) | 论文采集器支持时间范围采集与去重 | P1 | done |
 | [DP-034](DP-034-release-v0.4.1.md) | 准备并发布 v0.4.1 | P1 | done |
 | [DP-035](DP-035-minor-ui-fixes.md) | 小红花图形化论文评分与 UI 细节修复 | P1 | done |
+| [DP-036](DP-036-library.md) | Zotero 风格文献库 Library 与推荐/论文池合并 | P0 | in_progress |
