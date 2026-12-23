@@ -54,7 +54,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 - 设置页两栏分类布局（应用/外观/论文采集/AI/数据/推荐）：检查更新、开机自启、最小化到托盘、GitHub 入口、更新日志（读取 `changelog.json`）、主题/语言/默认侧栏折叠、采集并发与来源、期刊（默认展开）与时间（默认展示当前定时），AI 设置、数据目录选择与迁移、推荐偏好与评分档案；配置中心位于 `dailypaper-core`，持久化于 `config/app.json`。统一 UI kit 提供暖纸张浅色与冷调中性深色主题、扁平无阴影控件与自定义下拉选择。
 - AI provider 支持 OpenAI-compatible / Anthropic / Gemini；OpenCode Go（`opencode.ai`）自动通过 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，AI 请求随系统代理开关实时恢复连接。
 - 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、采集进度、窗口控制）、可折叠侧栏（展开 200px / 折叠 52px 居中圆形图标）、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
-- 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；设置页“检查更新”也可手动触发。
+- 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；设置页“检查更新”也可手动触发，下载完成后同一按钮变为“重启更新”，点击即安装并重启。
 
 ## 快速开始
 
@@ -104,7 +104,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 
 仓库 Secrets 需配置 `TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或文件路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥以内容形式写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`。
 
-设置页“检查更新”和启动后的自动检查均使用该更新源；Linux 自动更新使用 AppImage 版本（`.deb` 用户请手动下载新版安装包），仓库为私有仓库时匿名访问 Release 资产会失败，自动更新需要将仓库公开或改为可匿名访问的镜像/代理更新源。
+设置页“检查更新”和启动后的自动检查均使用该更新源（下载完成后设置页按钮变为“重启更新”，点击安装并重启）；发布版（release）页面禁用右键与浏览器调试快捷键/检查器，开发模式保留调试能力；Linux 自动更新使用 AppImage 版本（`.deb` 用户请手动下载新版安装包），仓库为私有仓库时匿名访问 Release 资产会失败，自动更新需要将仓库公开或改为可匿名访问的镜像/代理更新源。
 
 首次启动会在数据目录中创建 SQLite schema 与引导状态，并在独立固定尺寸引导窗口（816×540，无边框、可拖动）中显示引导流程（选择数据目录、期刊范围、可选 AI provider/API Key、来源手动选择并开始采集或跳过）。不预置论文语料；没有 API Key 也可使用采集、推荐、评分、收藏与 PDF 功能，仅 AI 翻译/解读/偏好扩展需要配置 provider。
 

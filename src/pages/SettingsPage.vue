@@ -150,6 +150,12 @@ const updateStatusText = computed(() => {
         : t("settingsPage.updates.checkPrompt");
   }
 });
+const updateActionLabel = computed(() => {
+  if (app.appUpdateStatus === "ready") return t("settingsPage.updates.restartUpgrade");
+  if (app.appUpdateStatus === "error") return t("settingsPage.updates.retry");
+  return t("settingsPage.updates.check");
+});
+const updateActionIsPrimary = computed(() => app.appUpdateStatus === "ready" || app.appUpdateStatus === "error");
 let urlHydrated = false;
 let collectorPrefsTimer: number | undefined;
 let scheduleSaveTimer: number | undefined;
@@ -171,6 +177,18 @@ watch(
 async function checkUpdates(): Promise<void> {
   await app.checkForUpdates(false);
   await app.checkAppUpdate(true);
+}
+
+async function onUpdateAction(): Promise<void> {
+  if (app.appUpdateStatus === "ready") {
+    await app.installAppUpdate();
+    return;
+  }
+  if (app.appUpdateStatus === "error") {
+    await app.retryAppUpdate();
+    return;
+  }
+  await checkUpdates();
 }
 
 function writeUrlState(): void {
@@ -863,25 +881,12 @@ async function migrateDataDir(): Promise<void> {
               <h3 class="settings-card-title">{{ t("settingsPage.updates.cardTitle") }}</h3>
               <div class="settings-card-actions">
                 <button
-                  v-if="app.appUpdateStatus === 'ready'"
                   type="button"
-                  class="primary-btn"
-                  id="settings-install-update-btn"
-                  @click="app.installAppUpdate()"
-                >{{ t("settingsPage.updates.restartUpgrade") }}</button>
-                <button
-                  v-else-if="app.appUpdateStatus === 'error'"
-                  type="button"
-                  class="primary-btn"
-                  @click="app.retryAppUpdate()"
-                >{{ t("settingsPage.updates.retry") }}</button>
-                <button
-                  type="button"
-                  class="text-btn"
+                  :class="updateActionIsPrimary ? 'primary-btn' : 'text-btn'"
                   id="refresh-button"
                   :disabled="app.appUpdateBusy"
-                  @click="checkUpdates"
-                >{{ app.appUpdateBusy ? t("settingsPage.updates.checking") : t("settingsPage.updates.check") }}</button>
+                  @click="onUpdateAction"
+                >{{ app.appUpdateBusy ? t("settingsPage.updates.checking") : updateActionLabel }}</button>
               </div>
             </div>
             <p class="settings-status">{{ updateStatusText }}</p>

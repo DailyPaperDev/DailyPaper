@@ -47,7 +47,7 @@
 | `Cargo.toml` | workspace 成员与 `[workspace.dependencies]` 集中依赖版本/特性；所有成员通过 `workspace = true` 引用 |
 | `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json` | 依赖锁定、Tauri 构建脚本、无原生边框无阴影主窗口（label `main`）与独立首次引导窗口（label `onboarding`，816×540 固定居中无边框/无阴影）、`bundle.createUpdaterArtifacts`、macOS ad-hoc 签名、GitHub Release updater 公钥/端点与最小权限能力（`onboarding` 加入默认能力窗口列表，含 `updater:default`/`process:default`） |
 | `icons/` | 由 `public/favicon.svg` 生成的应用图标集（PNG/ICO/ICNS 与 Windows Store 标志） |
-| `src/main.rs`, `src/lib.rs` | 应用入口（WSLg 默认 `GDK_BACKEND=x11`）：注册 `tauri-plugin-updater`/`tauri-plugin-process`/`tauri-plugin-dialog`/`tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`；在异步后台任务中初始化 runtime/storage/paths/配置中心/迁移、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService` 与调度轮询后，按 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口（`open_onboarding_window`/`finish_onboarding_window` 与销毁事件恢复主窗口、Wayland CSD 边距补偿），并注册全部异步 `dailypaper-api` 命令 |
+| `src/main.rs`, `src/lib.rs` | 应用入口（WSLg 默认 `GDK_BACKEND=x11`）：注册 `tauri-plugin-updater`/`tauri-plugin-process`/`tauri-plugin-dialog`/`tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`（窗口创建/独立 PDF 窗口在 release 构建 `.devtools(false)`，开发构建保留检查器）；在异步后台任务中初始化 runtime/storage/paths/配置中心/迁移、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService` 与调度轮询后，按 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口（`open_onboarding_window`/`finish_onboarding_window` 与销毁事件恢复主窗口、Wayland CSD 边距补偿），并注册全部异步 `dailypaper-api` 命令 |
 | `crates/dailypaper-core/` | workspace 共享错误、核心领域类型与配置中心（`config.rs`：`AppConfig` general/appearance/collector、默认值、校验与线程安全 `ConfigCenter`） |
 | `crates/dailypaper-net/` | 共享网络层：环境变量/Windows 注册表/macOS `scutil`/Linux `gsettings` 代理自动检测、2 秒后台刷新与 TTL、`SharedClient` 代理变化重建、loopback `NO_PROXY`、SOCKS 支持；单元测试与伪代理动态切换集成测试 |
 | `crates/dailypaper-runtime/` | 桌面运行时初始化、数据/日志目录解析与创建、tracing、`RuntimeInfo` API；`ExternalUrl` 安全校验与 `open_external_url` 系统浏览器启动 |
@@ -66,13 +66,13 @@
 | --- | --- |
 | `App.vue` | 应用初始化、全局主题与 URL 状态同步、HTTP(S) 外链捕获并调用 `open_external_url` IPC、主窗口/独立 `onboarding` 窗口（label 判断）渲染、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存、按 `ui.pdfTabIds` 为每个 PDF 标签常驻挂载独立 `PdfViewer` 实例（`active` 控制可见性，切换不卸载/不重载）、PDF 覆盖层与背景滚动锁、收藏 PDF 进度事件监听与启动恢复、回到顶部按钮 |
 | `src/i18n/` | `vue-i18n` 初始化、`zh-CN`/`en-US` 基础消息与按功能拆分模块（paper/pdf/settings/onboarding/stores/domain/poolPages/collector），`setAppLocale` 同步 `documentElement.lang`/`data-language`；全站 UI 文案、状态、错误与 aria/tooltip 中英文切换 |
-| `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、splash 后并行预加载 runtime/配置/bootstrap/引导状态与初始路由 chunk、Tauri runtime 检查、类型声明 |
+| `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、splash 后并行预加载 runtime/配置/bootstrap/引导状态与初始路由 chunk、Tauri runtime 检查、release 模式全局右键/调试快捷键拦截、类型声明 |
 | `router/index.ts` | 桌面 hash history 路由表、旧日期链接重定向、当前页签同步 |
 | `pages/OnboardingPage.vue` | 独立引导窗口 Apple 风格扁平单层引导页（816×540 居中无边框/阴影，无卡片背景直接置于窗口，整页非交互区拖动、禁选中/右键，主题/语言切换与关闭，只读数据目录+文件夹选择器、期刊复选框、AI provider `AppSelect`、来源复选框 + `CollectRangePicker` 时间范围（默认最近 30 天，可快捷/自定义）手动开始采集/跳过，URL 步骤同步） |
 | `pages/RecommendPage.vue` | 每日推荐页（日期选择、分组卡片、分页与 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
 | `pages/PaperPoolPage.vue` | 论文池页（日期/期刊/搜索/排序/发表日期精确聚合筛选/分页、URL 同步） |
-| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`，API Key 使用保存按钮显式提交）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
+| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无通用保存按钮；更新按钮在下载完成后变为“重启更新”、失败变为重试/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`，API Key 使用保存按钮显式提交）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：展开 200px/折叠 52px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、移除内层 `page-width` 使导航/设置/收起项背景占满侧栏宽度（两侧 10px padding）、折叠态 40px 居中圆形按钮、选中仅文字高亮、收藏计数、设置位于底部收起按钮下方、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
