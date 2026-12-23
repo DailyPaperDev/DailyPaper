@@ -118,11 +118,6 @@ mark {
   .entry-actions {
     align-items: flex-start;
   }
-
-  .rate-btn {
-    padding: 4px 6px;
-    font-size: 12px;
-  }
 }
 
 @media (max-width: 390px) {
@@ -133,11 +128,6 @@ mark {
 
   .entry-title {
     font-size: 16.5px;
-  }
-
-  .rate-btn {
-    padding-left: 4px;
-    padding-right: 4px;
   }
 }
 

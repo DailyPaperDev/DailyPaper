@@ -38,7 +38,7 @@
 - SQLite 数据以 storage API 为唯一来源；不删除或重建既有数据库，schema 只做增量 migrations；迁移/恢复失败保持原库/原目标。
 - 私有文件路径由数据目录解析并校验；不写绝对路径到数据库/响应；不向日志、URL 或错误输出 API Key、笔记、全文等私有内容。
 - 前端不直接调用 `@tauri-apps/api` 散布到页面/组件；`src/services/desktop.ts` 封装 IPC，页面经 Pinia stores 与 services 交互。
-- Tauri 壳层注册 `tauri-plugin-updater` 与 `tauri-plugin-process`；`src-tauri/tauri.conf.json` 启用 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名（`bundle.macOS.signingIdentity: "-"`）与 `plugins.updater`（公钥 + GitHub Release `latest.json` 端点），主窗口 `capabilities/default.json` 授予 `updater:default` 与 `process:default`；发布 CI 通过 `TAURI_SIGNING_PRIVATE_KEY` 为 Linux AppImage、Windows NSIS 与 macOS `.app.tar.gz` 生成更新签名及 `latest.json`。
+- Tauri 壳层注册 `tauri-plugin-updater` 与 `tauri-plugin-process`，创建主窗口/引导窗口与 `pdf_window.rs` 创建独立 PDF 窗口时统一 `.devtools(cfg!(debug_assertions))`（release 关闭 WebView 检查器）；`src-tauri/tauri.conf.json` 启用 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名（`bundle.macOS.signingIdentity: "-"`）与 `plugins.updater`（公钥 + GitHub Release `latest.json` 端点），主窗口 `capabilities/default.json` 授予 `updater:default` 与 `process:default`；发布 CI 通过 `TAURI_SIGNING_PRIVATE_KEY` 为 Linux AppImage、Windows NSIS 与 macOS `.app.tar.gz` 生成更新签名及 `latest.json`。
 - 添加/修改后端行为时同步更新对应 crate `tests/` 的离线测试（临时数据库、合成论文、mock HTTP）。
 
 

@@ -153,6 +153,7 @@ fn build_window(app: &AppHandle, label: &str, route: &str, title: &str) -> Resul
         .shadow(false)
         .center()
         .focused(true)
+        .devtools(cfg!(debug_assertions))
         .build()
         .map(|_| ())
         .map_err(|error| format!("无法创建 PDF 独立窗口：{error}"))

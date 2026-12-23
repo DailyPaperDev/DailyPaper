@@ -12,7 +12,24 @@ import { useOnboardingStore } from "./stores/onboarding";
 import { i18n, translate } from "./i18n";
 import "./styles.css";
 
+function installReleaseGuards(): void {
+  if (!import.meta.env.PROD) return;
+  document.addEventListener("contextmenu", (event) => event.preventDefault(), true);
+  document.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    const modifier = event.ctrlKey || event.metaKey;
+    const devToolsShortcut = event.key === "F12"
+      || (modifier && event.shiftKey && (key === "i" || key === "j" || key === "c"))
+      || (event.metaKey && event.altKey && (key === "i" || key === "j" || key === "c"))
+      || (modifier && key === "u");
+    if (!devToolsShortcut) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+}
+
 async function start(): Promise<void> {
+  installReleaseGuards();
   let pdfWindow = false;
   try {
     pdfWindow = getCurrentWindow().label.startsWith("pdf-");

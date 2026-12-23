@@ -230,7 +230,7 @@ fn create_window(handle: &tauri::AppHandle, label: &str) -> Result<(), String> {
     handle
         .run_on_main_thread(move || {
             let result = tauri::WebviewWindowBuilder::from_config(&window_handle, &config)
-                .and_then(|builder| builder.build())
+                .and_then(|builder| builder.devtools(cfg!(debug_assertions)).build())
                 .map(|window| {
                     let _ = window.center();
                 })

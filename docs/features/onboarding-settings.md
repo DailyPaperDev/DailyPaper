@@ -12,7 +12,7 @@
 `SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
 
 - **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；触发手动采集并查看进度/最近报告/来源错误。
-- **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
+- **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；本地回环地址始终绕过代理，支持 HTTP(S) 与 SOCKS 代理。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配，重新开启后刷新已加载的推荐/论文池/收藏/偏好。
 - **本地数据与路径**：显示当前 data/db/pdf/config 路径；在线数据目录迁移（`migrate_data_dir` + `get_path_migration_status`）后台执行、轮询进度、成功后更新位置指针并热切换 storage/PDF/采集配置；迁移中阻止采集触发；失败保留原目录与配置。
@@ -32,7 +32,7 @@
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
 - **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口），主窗口标题栏最小化按钮在启用时调用 `window.hide()`。
 - **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
-  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
+  - 应用：版本/更新按钮（空闲/检查/下载时为“检查更新”，下载完成后同一按钮变为主按钮“重启更新”并调用安装+重启，失败时变为“重试”）、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
   - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
   - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
@@ -43,7 +43,7 @@
 
 ## DP-031 追加：自动保存、无保存按钮与迁移二次确认
 
-- 设置页六个分区全部采用输入即保存，不再提供“保存采集参数/保存时间/保存期刊/保存偏好/保存 provider 修改”按钮：文本/数字输入防抖保存或 change 时保存，开关/选择/复选框立即保存；保存失败仅提示错误并保持/回滚原值。AI provider 新建在名称、模型、Base URL 与 API Key 完整后自动创建并切换为编辑态，后续修改自动更新。推荐偏好文本修改防抖自动保存并刷新推荐；自动保存使用静默模式避免刷屏 toast。
+- 设置页六个分区全部采用输入即保存，不再提供“保存采集参数/保存时间/保存期刊/保存偏好/保存 provider 修改”按钮：文本/数字输入防抖保存或 change 时保存，开关/选择/复选框立即保存；保存失败仅提示错误并保持/回滚原值。AI provider 新建在名称、模型、Base URL 与 API Key 完整后点击“保存 API Key”创建并切换为编辑态，后续非 Key 字段修改自动更新；API Key 更新必须点击保存按钮，失焦不会提交。推荐偏好文本修改防抖自动保存并刷新推荐；自动保存使用静默模式避免刷屏 toast。
 - 数据目录迁移前连续弹出两次确认（第一次展示目标路径与备份说明，第二次为不可逆操作二次确认），两次都确认后才开始迁移；取消任一确认不产生任何修改。
 - 偏好标签页已从侧栏移除，旧 `/preferences` 链接自动重定向到设置页“推荐”分区；推荐设置与评分档案统一入口。
 
@@ -64,6 +64,14 @@
 
 - 设置页“论文采集”分区新增“采集范围（Collection range）”卡片：提供最近 N 天/指定日期模式切换、最近 7/30/90/180 天快捷选项、可编辑天数输入（1–3650）、自定义起止日期、实时范围预览与校验错误；点击“立即采集”时校验并随 `trigger_collect` 发送 `range`。期刊卡片保留期刊筛选，不再重复放置采集按钮。
 - 首次引导第 4 步在来源选择下方提供同一 `CollectRangePicker`，默认选择最近 30 天（可改为其他快捷天数/自定义范围），开始采集前若范围非法则阻止并显示错误；同时继续保存配置中心的采集来源开关。
+
+## DP-035：小红花评分、API Key 显式保存与发布保护
+
+- 应用更新卡片只保留一个动作按钮：空闲/检查/下载中显示“检查更新/检查中…”（过程中禁用），下载完成后同一按钮变为主按钮“重启更新”，点击调用 updater `install()` 并 `relaunch()`；失败时变为“重试”。
+- release 模式全局保护：`main.ts` 在 `import.meta.env.PROD` 下捕获 `contextmenu` 禁止右键并拦截 F12 / Ctrl(⌘)+Shift+I/J/C / Ctrl(⌘)+U / macOS Option+⌘+I/J/C 等调试快捷键；Tauri 主窗口、引导窗口与独立 PDF 窗口使用 `.devtools(cfg!(debug_assertions))`，release 构建关闭 WebView 检查器，开发模式保留右键与调试。
+
+- 论文卡片评分改为顶部最左侧 1–5 朵小红花图形化评分（默认折叠、未选仅红色描边、点击展开选择并红色填充高亮对应数量，详见 DP-035 任务记录与 recommendations.md）。
+- 设置页 AI provider 的 API Key 输入旁新增“保存 API Key”按钮：失焦不自动保存 Key，按钮仅在输入了新 Key 时启用，点击或回车提交并清空输入框、显示“API Key 已保存”toast；新建 provider 经该按钮创建；其他 provider 字段继续自动保存且不会带走未提交的 Key。
 
 ## DP-034：更新日志 JSON 与默认采集时间展示
 
