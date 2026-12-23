@@ -19,7 +19,7 @@ import type { Paper } from "../../types/api";
 import FavoriteTools from "./FavoriteTools.vue";
 import { useI18n } from "vue-i18n";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const props = withDefaults(defineProps<{
   paper: Paper;
@@ -268,7 +268,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div class="entry-line entry-abstract">
-      <span class="entry-label is-method">{{ t("paperCard.abstract") }}</span>
+      <span
+        class="entry-label is-method"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.abstract') : undefined"
+      >{{ t("paperCard.abstractShort") }}</span>
       <div class="entry-text">
         <span
           v-if="shownAbstract"
@@ -321,7 +324,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div v-if="insightsEnabled" class="entry-line">
-      <span class="entry-label is-method">{{ t("paperCard.method") }}</span>
+      <span
+        class="entry-label is-method"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.method') : undefined"
+      >{{ t("paperCard.methodShort") }}</span>
       <div class="entry-text">
         <ul
           v-if="methodPoints.length"
@@ -375,7 +381,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div v-if="insightsEnabled" class="entry-line">
-      <span class="entry-label is-contribution">{{ t("paperCard.contribution") }}</span>
+      <span
+        class="entry-label is-contribution"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.contribution') : undefined"
+      >{{ t("paperCard.contributionShort") }}</span>
       <div class="entry-text">
         <ul
           v-if="contributionPoints.length"

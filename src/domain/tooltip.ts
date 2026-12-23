@@ -6,9 +6,21 @@
  * `title` attributes are intentionally not used for icon-only controls.
  */
 
+const HOVER_DELAY_MS = 2000;
+
 let initialized = false;
 let tipEl: HTMLDivElement | null = null;
 let activeTarget: HTMLElement | null = null;
+let pendingTarget: HTMLElement | null = null;
+let pendingTimer: number | null = null;
+
+function clearPending(): void {
+  if (pendingTimer !== null) {
+    window.clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  pendingTarget = null;
+}
 
 function ensureTip(): HTMLDivElement {
   if (tipEl) return tipEl;
@@ -23,11 +35,24 @@ function ensureTip(): HTMLDivElement {
 }
 
 function hideTooltip(): void {
+  clearPending();
   if (tipEl) tipEl.classList.remove("is-visible");
   activeTarget = null;
 }
 
+function scheduleTooltip(target: HTMLElement): void {
+  if (target === activeTarget || target === pendingTarget) return;
+  clearPending();
+  pendingTarget = target;
+  pendingTimer = window.setTimeout(() => {
+    pendingTimer = null;
+    pendingTarget = null;
+    if (target.isConnected) showTooltip(target);
+  }, HOVER_DELAY_MS);
+}
+
 function showTooltip(target: HTMLElement): void {
+  clearPending();
   const text = (target.dataset.tooltip || "").trim();
   if (!text) return;
   const el = ensureTip();
@@ -61,15 +86,14 @@ export function initTooltipLayer(): void {
   initialized = true;
   document.addEventListener("pointerover", (event) => {
     const target = closestTipTarget(event.target);
-    if (!target || target === activeTarget) return;
-    showTooltip(target);
+    if (!target) return;
+    scheduleTooltip(target);
   });
   document.addEventListener("pointerout", (event) => {
-    if (!activeTarget) return;
-    const related = event.relatedTarget;
-    if (related instanceof Node && activeTarget.contains(related)) return;
     const from = closestTipTarget(event.target);
-    if (from !== activeTarget) return;
+    if (!from || (from !== activeTarget && from !== pendingTarget)) return;
+    const related = event.relatedTarget;
+    if (related instanceof Node && from.contains(related)) return;
     hideTooltip();
   });
   document.addEventListener("pointerdown", hideTooltip, true);
