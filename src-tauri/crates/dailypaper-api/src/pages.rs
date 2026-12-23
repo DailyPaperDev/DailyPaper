@@ -13,6 +13,7 @@ pub async fn get_pool_page(
     query: Option<String>,
     keyword: Option<String>,
     journal: Option<String>,
+    published: Option<String>,
     sort: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
@@ -21,7 +22,7 @@ pub async fn get_pool_page(
         .local_pdfs_state()
         .await
         .map_err(|error| error.to_string())?;
-    recommend::get_pool_page(
+    recommend::get_pool_page_with_published(
         service.storage().as_ref(),
         &local_pdfs,
         date,
@@ -31,6 +32,7 @@ pub async fn get_pool_page(
         sort.as_deref().unwrap_or(recommend::DEFAULT_POOL_SORT),
         page.unwrap_or(1),
         page_size.unwrap_or(recommend::DEFAULT_PAGE_SIZE as i64),
+        published.as_deref().unwrap_or(""),
     )
     .await
     .map_err(|error| error.to_string())

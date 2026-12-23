@@ -209,7 +209,6 @@
   border: 1px solid var(--line-panel);
   border-radius: 6px;
   background: var(--paper);
-  box-shadow: var(--shadow-panel);
   text-align: left;
 }
 
@@ -262,7 +261,6 @@
   line-height: 1.55;
   text-align: left;
   overflow-wrap: anywhere;
-  box-shadow: var(--shadow-tooltip);
   pointer-events: none;
   opacity: 0;
   visibility: hidden;

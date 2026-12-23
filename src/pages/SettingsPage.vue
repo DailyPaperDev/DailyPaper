@@ -12,10 +12,11 @@ import {
   switchProviderDefaults,
   type ProviderType,
 } from "../domain/providers";
-import { openDesktopExternalUrl } from "../services/desktop";
+import { openDesktopExternalUrl, openDesktopOnboardingWindow } from "../services/desktop";
 import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "../services/paths";
 import { pickDirectory } from "../services/system";
 import RecommendationSettings from "../components/preferences/RecommendationSettings.vue";
+import AppSelect from "../components/ui/AppSelect.vue";
 import { useAppStore } from "../stores/app";
 import { useCollectorStore } from "../stores/collector";
 import { useConfigStore } from "../stores/config";
@@ -71,10 +72,9 @@ const ui = useUiStore();
 
 const activeSection = ref<SettingsSection>("app");
 const currentSection = computed(() => NAV_ITEMS.find((item) => item.id === activeSection.value) || NAV_ITEMS[0]);
-const showJournals = ref(false);
+const showJournals = ref(true);
 const showSchedule = ref(false);
 const providerAdvancedOpen = ref(false);
-const techOpen = ref(false);
 const changelogOpen = ref(false);
 const scheduleDraft = ref<string[]>([]);
 const scheduleEnabled = ref(true);
@@ -157,12 +157,11 @@ function writeUrlState(): void {
     if (current.name !== "settings") return null;
     const query = applyQueryPatch(current.query, {
       section: activeSection.value !== "app" ? activeSection.value : null,
-      journals: showJournals.value ? "1" : null,
+      journals: activeSection.value === "collector" && showJournals.value ? "1" : null,
       schedule: showSchedule.value ? "1" : null,
       paths: showPathEditor.value ? "1" : null,
       provider: showProviderForm.value ? (editing.value?.id ?? "new") : null,
       advanced: showProviderForm.value && providerAdvancedOpen.value ? "1" : null,
-      tech: techOpen.value ? "1" : null,
     });
     return currentRouteTarget(current, query);
   });
@@ -179,7 +178,9 @@ function applyUrlState(): void {
   if (route.name !== "settings") return;
   const state = parseSettingsRouteState(route.query);
   if (activeSection.value !== state.section) activeSection.value = state.section;
-  if (showJournals.value !== state.journals) showJournals.value = state.journals;
+  if (activeSection.value === "collector") {
+    if (state.journals) showJournals.value = true;
+  }
 
   if (state.paths) {
     if (!showPathEditor.value) {
@@ -199,8 +200,6 @@ function applyUrlState(): void {
   } else if (showSchedule.value) {
     showSchedule.value = false;
   }
-
-  if (techOpen.value !== state.tech) techOpen.value = state.tech;
 
   if (state.provider === null) {
     if (showProviderForm.value) cancelForm();
@@ -229,7 +228,6 @@ watch(
     showProviderForm.value,
     editing.value?.id ?? null,
     providerAdvancedOpen.value,
-    techOpen.value,
   ],
   () => {
     if (urlHydrated) writeUrlState();
@@ -295,6 +293,14 @@ async function onMinimizeToTrayChange(event: Event): Promise<void> {
     }
   } finally {
     trayBusy.value = false;
+  }
+}
+
+async function reopenOnboarding(): Promise<void> {
+  try {
+    await openDesktopOnboardingWindow();
+  } catch (error) {
+    ui.showToast(`无法打开首次引导：${errorMessage(error)}`, true);
   }
 }
 
@@ -477,15 +483,9 @@ function onProviderDetailsToggle(event: Event): void {
   }
 }
 
-function onTechDetailsToggle(event: Event): void {
-  const target = event.target;
-  if (target instanceof HTMLDetailsElement && target.open !== techOpen.value) {
-    techOpen.value = target.open;
-  }
-}
-
-function onProviderTypeChange(): void {
-  const next = form.value.providerType;
+function onProviderTypeChange(value: string): void {
+  const next = value as ProviderType;
+  form.value.providerType = next;
   const defaults = switchProviderDefaults(previousType.value, next, form.value.baseUrl, form.value.model);
   form.value.baseUrl = defaults.baseUrl;
   form.value.model = defaults.model;
@@ -785,7 +785,7 @@ async function migrateDataDir(): Promise<void> {
           </button>
         </nav>
         <div class="settings-nav-foot">
-          <button type="button" class="text-btn" id="onboarding-reopen-btn" @click="onboarding.open()">重新运行首次引导</button>
+          <button type="button" class="text-btn" id="onboarding-reopen-btn" @click="reopenOnboarding">重新运行首次引导</button>
         </div>
       </aside>
 
@@ -925,7 +925,6 @@ async function migrateDataDir(): Promise<void> {
         <div v-else-if="activeSection === 'collector'" class="settings-panel" id="collector-settings">
           <div class="settings-card">
             <h3 class="settings-card-title">采集参数</h3>
-            <p class="settings-status" id="collector-status">{{ collector.statusText }}</p>
             <div class="settings-grid-2">
               <label class="settings-field" for="collector-concurrency">
                 <span class="settings-field-label">并发数</span>
@@ -952,7 +951,6 @@ async function migrateDataDir(): Promise<void> {
               <h3 class="settings-card-title">采集时间</h3>
               <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? "收起" : "设置" }}</button>
             </div>
-            <p class="settings-status">自动采集：{{ collector.scheduleSummary }} · 北京时间</p>
             <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
               <label class="provider-check">
                 <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox" @change="onScheduleCommit">
@@ -1011,7 +1009,6 @@ async function migrateDataDir(): Promise<void> {
         <div v-else-if="activeSection === 'ai'" class="settings-panel" id="ai-settings-form">
           <div class="settings-card">
             <h3 class="settings-card-title">AI 功能</h3>
-            <p class="settings-status" id="ai-settings-status">{{ settings.statusText }}</p>
             <div class="ai-feature-toggles" id="ai-feature-toggles" role="group" aria-label="AI 功能开关">
               <label class="provider-check ai-feature-toggle" for="ai-feature-translation">
                 <input id="ai-feature-translation" type="checkbox" :checked="content.aiFeatures.translation" :disabled="settings.featureSaving" @change="onFeatureChange('translation', $event)">
@@ -1051,21 +1048,22 @@ async function migrateDataDir(): Promise<void> {
               </div>
             </div>
             <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent>
-              <h3 class="provider-form-title">{{ isNew ? "AI 服务" : editing?.name }}</h3>
               <div class="provider-grid">
                 <label>
                   服务类型
-                  <select v-model="form.providerType" class="provider-select" @change="onProviderTypeChange">
-                    <option v-for="option in PROVIDER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-                  </select>
+                  <AppSelect
+                    :model-value="form.providerType"
+                    :options="PROVIDER_OPTIONS"
+                    @update:model-value="onProviderTypeChange"
+                  />
                 </label>
                 <label>
                   模型
                   <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="scheduleProviderSave">
                 </label>
                 <label>
-                  API Key{{ editing?.configured ? "（留空保留）" : "" }}
-                  <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API Key" @change="commitProviderKey" @keydown.enter.prevent="commitProviderKey">
+                  API Key
+                  <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" :placeholder="editing?.configured ? '已配置，留空保留' : 'API Key'" @change="commitProviderKey" @keydown.enter.prevent="commitProviderKey">
                 </label>
                 <label>
                   名称
@@ -1136,12 +1134,6 @@ async function migrateDataDir(): Promise<void> {
                 <button type="button" class="text-btn" :disabled="migrating" @click="closePathEditor">取消</button>
               </div>
             </div>
-            <details class="advanced-details" :open="techOpen" @toggle="onTechDetailsToggle">
-              <summary>技术信息</summary>
-              <p class="settings-status" id="paths-db">数据库：{{ localPaths?.dbPath || "-" }}</p>
-              <p class="settings-status" id="paths-pdf">PDF 目录：{{ localPaths?.pdfDir || "-" }}</p>
-              <p class="settings-status">路径配置：{{ localPaths?.configPath || "-" }}</p>
-            </details>
           </div>
         </div>
 

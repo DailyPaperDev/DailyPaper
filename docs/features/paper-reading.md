@@ -65,3 +65,11 @@
 - 新增 `PdfPageInput.vue` 替换主覆盖层与独立窗口的只读页码：显示可输入页码 + `/ 总页数`，Enter/失焦提交并夹取到 `1..pageCount`，非法值恢复当前页，Escape 恢复并停止冒泡（不关闭 PDF/退出全屏），焦点时全选；页码变化经 `goToPage(n - 1)` 驱动及 URL 同步。
 - 数据目录选择：引导页与设置页不再提供手动路径输入，改为只读路径展示 + “选择文件夹”按钮，通过 `tauri-plugin-dialog` 的 `open({ directory: true, multiple: false })` 选择绝对路径。
 - 验证记录：`npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline` 全部通过。
+
+
+## DP-031 追加：卡片聚合筛选、PDF 标注与视觉细化
+
+- **论文卡片聚合**：期刊名与发表日期均为按钮（`data-action="aggregate-journal"` / `aggregate-published"`），点击分别进入论文池按 `journal` 精确期刊或 `published` 精确发表日期聚合筛选；论文池后端 `get_pool_page` 新增 `published` 参数（`get_pool_page_with_published`）与响应 `published` 字段，空白去除、最长 32 字符，按 `paper.published.trim() == published` 精确过滤；日期筛选与关键词/期刊一样支持 URL 同步和聚合 chip 单独清除。
+- **缩略图与页码**：缩略图按页面原始宽高比自然显示，不设固定比例/黑底/默认边框，选中态仅用蓝色描边框住预览图本身而不包含页码标签；页码输入保持扁平透明无边框、足够宽度显示完整页码与总页数（`PdfPageInput` 与独立窗口共用）。
+- **标注与备注**：高亮区域移除选中黑色描边且可点击；下划线/删除线追加透明加宽 hit line（`pdf-mark-hit`），任意标记点击后打开备注面板并滚动定位到对应 `.pdf-note-card`；备注卡片移除左侧颜色条/色块，仅显示页码、类型与引文；无备注时隐藏文本框并在右下角显示铅笔按钮（`domain/icons.ts` 新增 `pencil`，`editingNoteId` 控制按需展开编辑区），失焦保存且空备注自动收起。
+- **PDF 局部样式**：标注工具栏按钮展开/激活态改为中性浅底 + 蓝色图标（不再整块蓝色填充）；备注面板无圆角（仅左侧细分隔线）；独立窗口标题栏 PDF 关闭按钮 hover 仅加深叉号颜色，不显示文字 tooltip；主/独立窗口 reader 布局与全屏沉浸保持不变。

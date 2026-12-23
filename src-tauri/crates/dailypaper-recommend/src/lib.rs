@@ -13,8 +13,9 @@ pub use pages::{
     DEFAULT_PAGE_SIZE, DailyMutationResponse, DailyRecommendationPageRecord, PagePayload,
     PoolDateOption, PoolJournalOption, PoolPageResponse, PreferencesRecommendation,
     PreferencesResponse, RecommendError, RecommendationPageResponse, RecommendationRecordSummary,
-    RecommendationSection, ensure_daily_recommendation, get_pool_page, get_preferences,
-    get_recommendations_page, rating_labels, rebuild_daily_recommendation,
+    RecommendationSection, ensure_daily_recommendation, get_pool_page,
+    get_pool_page_with_published, get_preferences, get_recommendations_page, rating_labels,
+    rebuild_daily_recommendation,
 };
 pub use pool::{
     DEFAULT_POOL_SORT, POOL_SORTS, group_ids_by_day, list_days, matches_tokens, paper_text,

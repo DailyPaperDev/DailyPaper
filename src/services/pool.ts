@@ -6,6 +6,7 @@ export interface PoolQuery {
   q?: string;
   keyword?: string;
   journal?: string;
+  published?: string;
   sort?: PoolSort;
   page: number;
   pageSize: number;

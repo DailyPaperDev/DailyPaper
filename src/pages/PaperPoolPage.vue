@@ -3,6 +3,7 @@ import { onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import PoolControls from "../components/pool/PoolControls.vue";
 import PaperCard from "../components/paper/PaperCard.vue";
+import AppSelect from "../components/ui/AppSelect.vue";
 import { applyQueryPatch, useRouteWriter } from "../composables/useUrlQuery";
 import { parsePoolRouteState, type PoolRouteState } from "../domain/urlState";
 import { usePoolStore } from "../stores/pool";
@@ -20,6 +21,7 @@ function sameAsRoute(state: PoolRouteState): boolean {
     && pool.query === state.query
     && pool.keyword === state.keyword
     && pool.journal === state.journal
+    && pool.published === state.published
     && pool.sort === state.sort
     && pool.page === state.page;
 }
@@ -32,6 +34,7 @@ function writeRoute(): void {
       q: pool.query || null,
       keyword: pool.keyword || null,
       journal: pool.journal !== "all" ? pool.journal : null,
+      published: pool.published || null,
       sort: pool.sort !== "published" ? pool.sort : null,
       page: pool.page > 1 ? pool.page : null,
       pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
@@ -58,15 +61,17 @@ function resetFilters(): void {
   pool.resetFilters();
 }
 
-function onPageSizeChange(event: Event): void {
-  pool.setPageSize(Number((event.target as HTMLSelectElement).value));
+const pageSizeOptions = PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `${size} 篇` }));
+
+function onPageSizeChange(value: string): void {
+  pool.setPageSize(Number(value));
 }
 
 watch(() => route.fullPath, () => {
   if (route.name !== "daily" || writer.isWriting()) return;
   syncFromRoute();
 });
-watch(() => [pool.date, pool.query, pool.keyword, pool.journal, pool.sort, pool.page, ui.pageSize], () => {
+watch(() => [pool.date, pool.query, pool.keyword, pool.journal, pool.published, pool.sort, pool.page, ui.pageSize], () => {
   writeRoute();
 });
 onMounted(syncFromRoute);
@@ -84,15 +89,14 @@ onMounted(syncFromRoute);
 
     <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" aria-label="论文池分页">
       <label class="pagination-size" for="archive-page-size">每页</label>
-      <select
+      <AppSelect
         id="archive-page-size"
-        class="control-select"
+        class="is-page-size is-compact"
+        :model-value="ui.pageSize"
+        :options="pageSizeOptions"
         aria-label="每页显示篇数"
-        :value="ui.pageSize"
-        @change="onPageSizeChange"
-      >
-        <option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :value="size">{{ size }} 篇</option>
-      </select>
+        @update:model-value="onPageSizeChange"
+      />
       <span class="pagination-info">第 {{ pool.page }} / {{ pool.totalPages }} 页 · 共 {{ pool.total }} 篇</span>
       <button
         type="button"
@@ -110,19 +114,6 @@ onMounted(syncFromRoute);
       >下一页</button>
     </div>
 
-    <div class="summary-row">
-      <p id="result-line" aria-live="polite">
-        显示 <strong>{{ pool.total }}</strong> / {{ pool.baseTotal }} 篇
-        <template v-if="pool.keyword"> · 关键词聚合：<strong>#{{ pool.keyword }}</strong></template>
-        <template v-if="pool.tokens.length">
-          · 搜索：<template v-for="(token, index) in pool.tokens" :key="index"><template v-if="index"> + </template>“{{ token }}”</template>
-        </template>
-        <template v-if="pool.sort === 'published'"> · 按发表时间排序</template>
-        <template v-else-if="pool.sort === 'published_asc'"> · 按发表时间升序</template>
-        <template v-else-if="pool.sort === 'interest'"> · 按兴趣程度排序</template>
-      </p>
-      <p id="run-line">{{ pool.runLine }}</p>
-    </div>
     <p v-if="pool.error" class="settings-status settings-error" role="alert">{{ pool.error }}</p>
 
     <section v-if="pool.visiblePapers.length" class="paper-list" id="paper-list" aria-live="polite">

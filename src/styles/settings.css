@@ -295,7 +295,6 @@
   height: 16px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   content: "";
   transition: transform 140ms ease;
 }
@@ -347,7 +346,6 @@
   background: var(--paper);
   color: var(--accent-dark);
   font-weight: 680;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .settings-panel .settings-field {

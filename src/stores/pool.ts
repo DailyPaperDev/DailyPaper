@@ -15,6 +15,7 @@ export const usePoolStore = defineStore("pool", () => {
   const query = ref("");
   const keyword = ref("");
   const journal = ref("all");
+  const published = ref("");
   const sort = ref<PoolSort>("published");
   const tokens = ref<string[]>([]);
   const baseTotal = ref(0);
@@ -35,6 +36,7 @@ export const usePoolStore = defineStore("pool", () => {
     query.value = response.query;
     keyword.value = response.keyword || "";
     journal.value = response.journal;
+    published.value = response.published || "";
     sort.value = response.sort;
     tokens.value = response.tokens;
     content.applyPage(response);
@@ -53,6 +55,7 @@ export const usePoolStore = defineStore("pool", () => {
         q: query.value,
         keyword: keyword.value,
         journal: journal.value,
+        published: published.value,
         sort: sort.value,
         page,
         pageSize,
@@ -83,6 +86,7 @@ export const usePoolStore = defineStore("pool", () => {
     query.value = next.query;
     keyword.value = next.keyword;
     journal.value = next.journal;
+    published.value = next.published;
     sort.value = next.sort;
     tokens.value = parseQuery(next.query);
     page.value = Math.max(1, next.page);
@@ -114,6 +118,12 @@ export const usePoolStore = defineStore("pool", () => {
     void load();
   }
 
+  function setPublished(value: string): void {
+    published.value = value.trim();
+    resetPage();
+    void load();
+  }
+
   function setSort(value: PoolSort): void {
     sort.value = value;
     resetPage();
@@ -129,6 +139,7 @@ export const usePoolStore = defineStore("pool", () => {
     keyword.value = "";
     tokens.value = [];
     journal.value = "all";
+    published.value = "";
     sort.value = "published";
     resetPage();
     void load();
@@ -143,6 +154,7 @@ export const usePoolStore = defineStore("pool", () => {
     query,
     keyword,
     journal,
+    published,
     sort,
     tokens,
     page,
@@ -163,6 +175,7 @@ export const usePoolStore = defineStore("pool", () => {
     applyRouteState,
     setQuery,
     setJournal,
+    setPublished,
     setSort,
     setPage,
     setPageSize,

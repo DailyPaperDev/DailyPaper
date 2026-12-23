@@ -50,3 +50,13 @@
 
 - **引导窗口**：`App.vue` 在首次运行引导激活时隐藏自绘标题栏，通过 Tauri window API 切换原生装饰并调整窗口为 780×580（最小 640×500）、居中、标题 `DailyPaper 设置`；结束引导后恢复无边框与 1024×680 最小尺寸及原窗口大小/位置（居中）。`OnboardingPage.vue` 采用 Apple 风格扁平界面（文字/按钮/控件直接置于窗口背景上、无卡片或内部分层、无阴影、系统字体、胶囊按钮），并支持在非交互区域按住拖动窗口。
 - **设置页精简**：去掉静态重复解释文字与卡片描述；左侧 `settings-nav` 无背景无边框，选中项仅高亮文字颜色/字重；外观分区移除字体族与字体大小控件，仅保留主题、语言（中文 / English 两个分段按钮）和默认侧栏折叠。推荐设置同样去掉说明性提示，仅保留标签、状态与操作。
+
+
+## DP-031 追加：独立引导窗口、统一 UI kit、侧栏与自定义下拉
+
+- **独立引导窗口**：首次运行（未完成引导且无论文）时 Tauri 壳直接创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`），不再切换主窗口装饰；设置页“重新运行首次引导”经 `open_onboarding_window` 打开该窗口并隐藏主窗口，完成/跳过经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；关闭引导窗口事件恢复主窗口。WSLg 默认改用 XWayland（`GDK_BACKEND=x11`）以精确居中，Wayland 下为 onboarding 无边框窗口补偿 GTK CSD 边距。
+- **统一 UI kit**：新增 `src/styles/ui-kit.css` 作为 `styles.css` 最后导入的分片，统一扁平、去装饰阴影的控件/页面样式；`src/styles/base.css` 浅色改为暖纸张色板（暖米底、纸面、暖墨、保留彩色资源/评分/链接强调），深色改为冷调中性深色主色板（`#151517` 背景、`#1c1d1f` 纸面、`#2c2c2e` hover、`#8ab4f8` 蓝），引导页与 PDF 深色同步；非论文内容的界面文字统一禁止选中，输入框/论文正文仍可选择。
+- **自定义下拉 `AppSelect.vue`**：新增 `src/components/ui/AppSelect.vue` 并用其替换全站原生 `<select>`（论文池日期/期刊/排序/每页数量，推荐日期/每页数量，收藏每页数量，设置与引导 provider 类型）；Teleport 到 body 的 fixed 菜单按触发器矩形与最长选项估算宽度、自动上下翻转/横向夹取、滚动或 resize 重新定位，支持点击外部/Escape/Arrow/Home/End/Enter/Space 键盘操作与 `aria-*`；light/dark 选中项、hover/active、蓝色对勾，引导页专用 46px 透明圆角样式（不再叠加旧 `.provider-select` 边框）。
+- **侧栏 `AppTabs.vue`**：展开宽 200px、折叠宽 52px 图标栏；移除内层 `.page-width` 约束，侧栏内容占满 200px 宽并在两侧各留 10px padding，所有导航项、底部设置与收起侧栏项 hover/active 背景铺满剩余宽度；展开时“设置”位于底部收起按钮下方；折叠态 40px 居中圆形按钮、图标 18px 居中；展开/折叠下设置与收起项均可操作，更新提示逻辑保持。
+- **设置与引导细节**：采集设置“期刊范围”默认展开，`journals` 参数仅在采集分区展开时写入；数据分区移除“技术信息”折叠块，只保留数据目录及迁移操作；列表/设置复选框选中对号采用绝对居中背景图标（light/dark 对比色），`details` summary 文字与右侧箭头垂直居中；引导页 AI 步骤使用统一 `AppSelect`。
+- **论文聚合筛选**：`PaperCard` 期刊名与发表日期改为可点击聚合入口，分别跳转 `/daily?journal=<期刊>` 与 `/daily?published=<YYYY-MM-DD>`；`PaperPoolPage`/`PoolControls`/`pool` store/URL 状态新增 `published` 精确发表日期筛选，聚合筛选条展示关键词、期刊、日期 chip 并可单独清除；空字段显示 `—`，移除“在线发表”和“AI 生成 · 仅供参考”冗余文案。

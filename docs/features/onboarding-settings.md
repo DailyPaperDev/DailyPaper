@@ -36,9 +36,9 @@
   - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
   - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
-  - 数据：PDF 自动下载、数据目录展示、系统文件夹选择器+迁移、技术信息。
+  - 数据：PDF 自动下载、数据目录展示与系统文件夹选择器迁移；已移除“技术信息”折叠块，不展示数据库/PDF/路径配置详情。
   - 推荐：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
-- 数据目录选择：引导页与设置页不显示路径输入框，仅提供“选择文件夹”按钮，选择后以只读文本展示已选路径；设置页迁移前仍校验非空路径并保留二次确认、进度、失败回滚与阻塞采集。翻译/解读未配置时跳转设置页改为 `/settings?section=ai` 并聚焦 API Key。
+- 设置页精简：移除字体/字号控件及大段静态解释文字；左侧目录无背景、选中仅高亮文字；语言仅保留“中文 / English”分段切换；论文采集分区“期刊范围”默认展开；数据分区只保留数据目录与迁移操作（移除技术信息）；设置开关圆点上下居中、期刊复选框对号严格居中、更新日志 summary 文字与箭头垂直居中。
 
 
 ## DP-031 追加：自动保存、无保存按钮与迁移二次确认
@@ -48,9 +48,8 @@
 - 偏好标签页已从侧栏移除，旧 `/preferences` 链接自动重定向到设置页“推荐”分区；推荐设置与评分档案统一入口。
 
 
-## DP-031 追加：首次运行原生引导窗口
+## DP-031 追加：独立首次运行引导窗口
 
-- `App.vue` 监测首次运行引导状态（`onboarding.active && status.firstRun`）：进入时隐藏自绘 `DesktopTitleBar`，将主窗口切换为原生窗口装饰（`setDecorations(true)`）、标题 `DailyPaper 设置`、最小尺寸 640×500、尺寸 780×580 并居中，同时添加 `html.onboarding-window-mode`；完成/跳过引导后恢复无边框、1024×680 最小尺寸与原窗口尺寸并居中（保存物理外框尺寸恢复）。
-- 新增权限：`core:window:allow-set-size`、`allow-set-min-size`、`allow-set-max-size`、`allow-set-resizable`、`allow-set-decorations`、`allow-set-title`、`allow-center`、`allow-unmaximize`。
-- 引导界面升级为 Apple 风格扁平单层界面：内容直接放置在窗口背景上的无卡片布局（透明无边框的 `onboarding-panel` 仅作为布局容器，宽 720px，无背景/圆角/阴影/卡片层，无内部卡片堆叠），顶部品牌与跳过按钮、左侧对齐标题与步骤、细进度条、Apple 系统字体栈、圆角胶囊主按钮与填充式表单控件；整个引导页空白区域支持按住拖动窗口（`onPagePointerDown` 调 `startDragging`，输入/按钮/期刊列表等交互区不触发拖动）。
-- 设置页精简：移除字体/字号控件及大段静态解释文字；左侧目录无背景、选中仅高亮文字；语言仅保留“中文 / English”分段切换。
+- **窗口生命周期**：首次运行（未完成引导且无论文）时 Tauri 壳创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`）；`App.vue` 以窗口 label `onboarding` 渲染引导页并添加 `html.onboarding-window-mode`。完成/跳过引导经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开独立窗口并隐藏主窗口；关闭引导窗口恢复主窗口。WSLg 下默认以 `GDK_BACKEND=x11` 启动保证居中，Wayland 下补偿无边框 GTK CSD 边距以保持 816×540 可见内容区。
+- **引导界面**：Apple 风格扁平单层界面，内容直接置于窗口背景上的无卡片布局（`onboarding-panel` 仅作布局容器，无背景/圆角/阴影/嵌套卡片），系统字体、居中标题与进度步骤、主题切换/语言切换/关闭按钮、圆角胶囊主按钮与填充式控件；整个引导页非交互区域支持按住拖动窗口（`onPagePointerDown` -> `startDragging`），禁用文字选择与右键菜单。
+- **步骤与控件**：数据目录步骤只读展示路径 + 系统文件夹选择按钮；期刊步骤复选框可选/全选/仅核心/清空；AI 步骤使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置；采集步骤以来源复选框（Europe PMC/PubMed/bioRxiv）选择来源，仅点击“开始采集”才触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。

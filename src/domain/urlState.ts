@@ -103,6 +103,7 @@ export interface PoolRouteState {
   query: string;
   keyword: string;
   journal: string;
+  published: string;
   sort: PoolSort;
   page: number;
   pageSize: number | null;
@@ -125,12 +126,14 @@ export function parsePoolRouteState(
 ): PoolRouteState {
   const rawDate = typeof dateParam === "string" ? dateParam.trim().slice(0, 32) : "";
   const rawJournal = queryValue(query, "journal").trim().slice(0, 200);
+  const rawPublished = queryValue(query, "published").trim().slice(0, 32);
   const rawSort = queryValue(query, "sort").trim();
   return {
     date: isValidIsoDate(rawDate) ? rawDate : null,
     query: queryValue(query, "q").slice(0, 500),
     keyword: queryValue(query, "keyword").trim().slice(0, 200),
     journal: rawJournal && rawJournal !== "all" ? rawJournal : "all",
+    published: rawPublished,
     sort: POOL_SORTS.includes(rawSort as PoolSort) ? (rawSort as PoolSort) : "published",
     page: parsePositiveInt(queryValue(query, "page"), 1),
     pageSize: parsePageSizeQuery(query, pageSizeOptions),

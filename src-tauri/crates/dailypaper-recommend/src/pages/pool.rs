@@ -40,6 +40,7 @@ pub struct PoolPageResponse {
     pub tokens: Vec<String>,
     pub keyword: String,
     pub journal: String,
+    pub published: String,
     pub sort: String,
     pub base_total: usize,
     pub pool_total: usize,
@@ -63,6 +64,25 @@ pub async fn get_pool_page(
     page: i64,
     page_size: i64,
 ) -> Result<PoolPageResponse, RecommendError> {
+    get_pool_page_with_published(
+        storage, local_pdfs, date, query, keyword, journal, sort, page, page_size, "",
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn get_pool_page_with_published(
+    storage: &Storage,
+    local_pdfs: &BTreeMap<String, LocalPdfRecord>,
+    date: Option<String>,
+    query: &str,
+    keyword: &str,
+    journal: &str,
+    sort: &str,
+    page: i64,
+    page_size: i64,
+    published: &str,
+) -> Result<PoolPageResponse, RecommendError> {
     let (page_num, size) = parse_page(page, page_size)?;
     let sort_value = if POOL_SORTS.contains(&sort) {
         sort.to_owned()
@@ -73,6 +93,7 @@ pub async fn get_pool_page(
     let query_value = clean_optional_str(query, "query", 500)?;
     let keyword_text = clean_optional_str(keyword, "keyword", 200)?;
     let keyword_norm = normalize_keyword(&keyword_text);
+    let published_filter = clean_optional_str(published, "published", 32)?;
     let journal_text = clean_optional_str(journal, "journal", 200)?;
     let journal_input = if journal_text.is_empty() {
         "all".to_owned()
@@ -195,6 +216,9 @@ pub async fn get_pool_page(
             if journal_value != "all" && paper.journal != journal_value {
                 return false;
             }
+            if !published_filter.is_empty() && paper.published.trim() != published_filter {
+                return false;
+            }
             matches_tokens(&tokens, &paper_text(paper))
         })
         .collect();
@@ -245,6 +269,7 @@ pub async fn get_pool_page(
         tokens,
         keyword: keyword_value,
         journal: journal_value,
+        published: published_filter,
         sort: sort_value,
         base_total,
         pool_total: papers.len(),

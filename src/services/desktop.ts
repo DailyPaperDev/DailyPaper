@@ -148,6 +148,7 @@ export interface DesktopPoolPageQuery {
   q?: string;
   keyword?: string;
   journal?: string;
+  published?: string;
   sort?: PoolSort;
   page: number;
   pageSize: number;
@@ -159,6 +160,7 @@ export function getDesktopPoolPage(query: DesktopPoolPageQuery): Promise<PoolPag
     query: query.q ?? "",
     keyword: query.keyword ?? "",
     journal: query.journal ?? "all",
+    published: query.published ?? "",
     sort: query.sort ?? "published",
     page: query.page,
     pageSize: query.pageSize,
@@ -419,6 +421,14 @@ export function saveDesktopAppConfig(config: AppConfig): Promise<AppConfig> {
 
 export function setDesktopMinimizeToTray(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_minimize_to_tray", { enabled });
+}
+
+export function openDesktopOnboardingWindow(): Promise<void> {
+  return invoke<null>("open_onboarding_window").then(() => undefined);
+}
+
+export function finishDesktopOnboardingWindow(): Promise<void> {
+  return invoke<null>("finish_onboarding_window").then(() => undefined);
 }
 
 export function getDesktopLocalPaths(): Promise<PathsResponse> {

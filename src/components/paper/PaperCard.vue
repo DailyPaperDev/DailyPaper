@@ -67,6 +67,18 @@ function openKeyword(tag: string): void {
   void router.push({ name: "daily", query: { keyword: tag } });
 }
 
+function openJournal(): void {
+  const journal = props.paper.journal.trim();
+  if (!journal) return;
+  void router.push({ name: "daily", query: { journal } });
+}
+
+function openPublishedDate(): void {
+  const published = props.paper.published.trim();
+  if (!published) return;
+  void router.push({ name: "daily", query: { published } });
+}
+
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
 const remotePdfUrl = computed(() => props.paper.pdfUrl || props.paper.oaUrl || "");
 const fit = computed(() => {
@@ -182,9 +194,29 @@ async function onRateClick(level: number): Promise<void> {
   <article class="paper-entry" :data-paper-id="paper.id">
     <div class="entry-head">
       <div class="entry-meta">
-        <span class="entry-journal" v-html="highlightText(paper.journal, tokens)"></span>
+        <button
+          v-if="paper.journal.trim()"
+          type="button"
+          class="entry-journal entry-link is-journal"
+          data-action="aggregate-journal"
+          :data-journal="paper.journal"
+          :data-tooltip="`按期刊筛选：${paper.journal}`"
+          :aria-label="`按期刊筛选：${paper.journal}`"
+          @click="openJournal"
+        ><span v-html="highlightText(paper.journal, tokens)"></span></button>
+        <span v-else class="entry-journal">—</span>
         <span class="entry-sep" aria-hidden="true">·</span>
-        <span>在线发表 {{ paper.published }}</span>
+        <button
+          v-if="paper.published.trim()"
+          type="button"
+          class="entry-date entry-link is-date"
+          data-action="aggregate-published"
+          :data-published="paper.published"
+          :data-tooltip="`按日期筛选：${paper.published}`"
+          :aria-label="`按日期筛选：${paper.published}`"
+          @click="openPublishedDate"
+        >{{ paper.published }}</button>
+        <span v-else class="entry-date">—</span>
       </div>
       <div v-if="tags.length" class="entry-tags" role="group" aria-label="主题关键词">
         <template v-for="(tag, index) in tags" :key="`${tag}-${index}`">
@@ -238,7 +270,7 @@ async function onRateClick(level: number): Promise<void> {
           :class="{ 'is-expanded': expanded }"
           v-html="highlightText(shownAbstract, tokens)"
         ></span>
-        <span v-else class="entry-placeholder">暂无公开摘要，可查看下方方法与贡献</span>
+        <span v-else class="entry-placeholder">—</span>
         <div v-if="longAbstract || (abstractText && translationEnabled)" class="abstract-actions">
           <button
             v-if="longAbstract"
@@ -292,7 +324,7 @@ async function onRateClick(level: number): Promise<void> {
         >
           <li v-for="(point, pointIndex) in methodPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
         </ul>
-        <span v-else class="entry-placeholder">尚未精编，暂无结构化方法说明</span>
+        <span v-else class="entry-placeholder">—</span>
         <div v-if="reading.isLong(methodText) || !methodText || paper.methodGeneratedAt" class="abstract-actions">
           <button
             v-if="reading.isLong(methodText)"
@@ -332,11 +364,6 @@ async function onRateClick(level: number): Promise<void> {
               v-html="iconSvg(generatingMethod ? 'loader-circle' : 'sparkles')"
             ></span>
           </button>
-          <span
-            v-if="paper.methodGeneratedAt"
-            class="insight-note"
-            :title="paper.insightModel ? `由 ${paper.insightModel} 根据论文全文生成，仅供参考` : '由 AI 根据论文全文生成，仅供参考'"
-          >AI 生成 · 仅供参考</span>
         </div>
       </div>
     </div>
@@ -351,7 +378,7 @@ async function onRateClick(level: number): Promise<void> {
         >
           <li v-for="(point, pointIndex) in contributionPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
         </ul>
-        <span v-else class="entry-placeholder">尚未精编，暂无结构化贡献说明</span>
+        <span v-else class="entry-placeholder">—</span>
         <div v-if="reading.isLong(contributionText) || !contributionText || paper.contributionGeneratedAt" class="abstract-actions">
           <button
             v-if="reading.isLong(contributionText)"
@@ -391,11 +418,6 @@ async function onRateClick(level: number): Promise<void> {
               v-html="iconSvg(generatingContribution ? 'loader-circle' : 'sparkles')"
             ></span>
           </button>
-          <span
-            v-if="paper.contributionGeneratedAt"
-            class="insight-note"
-            :title="paper.insightModel ? `由 ${paper.insightModel} 根据论文全文生成，仅供参考` : '由 AI 根据论文全文生成，仅供参考'"
-          >AI 生成 · 仅供参考</span>
         </div>
       </div>
     </div>

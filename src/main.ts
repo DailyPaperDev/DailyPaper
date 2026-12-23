@@ -25,6 +25,13 @@ async function start(): Promise<void> {
     pdfWindow = window.location.hash.startsWith("#/pdf-window");
   }
   if (pdfWindow) document.documentElement.classList.add("pdf-window-mode");
+  let onboardingWindow = false;
+  try {
+    onboardingWindow = getCurrentWindow().label === "onboarding";
+  } catch {
+    onboardingWindow = false;
+  }
+  if (onboardingWindow) document.documentElement.classList.add("onboarding-window-mode");
 
   initTooltipLayer();
   const pinia = createPinia();

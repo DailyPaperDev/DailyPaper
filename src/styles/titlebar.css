@@ -253,7 +253,7 @@ html .sticky-bar .view-tabs {
 }
 
 html[data-sidebar="collapsed"] {
-  --desktop-sidebar-width: 64px;
+  --desktop-sidebar-width: 52px;
 }
 
 html .sticky-bar .view-tab {
@@ -470,7 +470,6 @@ html .sidebar-update-dot {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--paper);
 }
 
 html .sidebar-update-rail[data-status="error"] .sidebar-update-dot {
@@ -556,10 +555,6 @@ html #app > .collection-banner.page-width {
   margin: 16px auto 0 calc(
     var(--desktop-sidebar-width) + max(32px, (100vw - var(--desktop-sidebar-width) - 1040px) / 2)
   );
-}
-
-html .onboarding-page {
-  min-height: calc(100vh - var(--desktop-titlebar-height));
 }
 
 html .pdf-overlay {

@@ -535,6 +535,7 @@ export interface PoolPageResponse extends PageInfo {
   tokens: string[];
   keyword: string;
   journal: string;
+  published: string;
   sort: PoolSort;
   baseTotal: number;
   poolTotal: number;

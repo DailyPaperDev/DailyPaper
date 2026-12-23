@@ -138,7 +138,6 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="desktop-pdf-tab-close"
-          :data-tooltip="`关闭 ${tab.title}`"
           :aria-label="`关闭 ${tab.title}`"
           @click="ui.closePdfTab(tab.id)"
         >

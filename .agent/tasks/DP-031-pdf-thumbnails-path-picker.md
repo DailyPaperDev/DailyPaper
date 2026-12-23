@@ -33,7 +33,7 @@ claimed_at: 2026-12-22
 ## 验收标准
 
 - [x] PDF 工具栏不再显示宽屏/适应宽度按钮。
-- [ ] 首次引导与设置页路径选择调用系统文件管理器，无手动路径输入框。
+- [x] 首次引导与设置页路径选择调用系统文件管理器，无手动路径输入框。
 - [x] PDF 左侧缩略图侧栏可滚动、点击跳页、高亮当前页；拖拽右边缘调宽，缩小到阈值自动隐藏，隐藏后可从左侧拖出。
 - [x] 主窗口与独立 PDF 窗口页码支持输入数字跳转，非法/越界值安全处理。
 - [x] 设置页宽度与论文页面一致，左侧目录可切换应用/外观/论文采集/AI/数据/推荐分区，右侧显示对应设置并同步 URL；偏好标签页移除，旧 /preferences 重定向设置页推荐分区。
@@ -48,9 +48,12 @@ claimed_at: 2026-12-22
 - Tauri 注册 `tauri-plugin-dialog`、`tauri-plugin-autostart`，启用托盘特性并实现 `TrayController`/`set_minimize_to_tray`；权限补充 `core:window:allow-hide`、`dialog:allow-open`、`autostart:default`。
 - 前端新增 `stores/config.ts`、`services/system.ts`、`domain/changelog.ts`、`PdfPageInput.vue`、`components/preferences/RecommendationSettings.vue`；重构 `SettingsPage.vue` 为左侧目录 + 右侧六分区双栏布局；引导页/设置页路径改为文件夹选择器；标题栏托盘最小化与侧栏默认折叠接入配置中心；PDF 移除适应宽度按钮、增加缩略图侧栏（拖拽/自动隐藏/左边缘拖出/宽度持久化/URL 释放）与页码输入跳转。
 - 迁移/旧数据导入同步复制 `config/app.json`；同步更新 README、AGENTS、架构（backend/frontend/data）、功能（paper-reading/onboarding-settings/collection/recommendations）与验证文档。
+- 追加完成统一 UI 收口：`styles/ui-kit.css` + 暖纸张浅色/冷调中性深色主题、`components/ui/AppSelect.vue` 替换全部原生下拉、独立 `onboarding` 窗口（816×540、无边框/阴影、独立窗口生命周期与 WSLg/Wayland 兼容）、侧栏展开 200px/折叠 52px 全宽背景与居中圆形按钮/底部设置、设置页精简（期刊默认展开、移除技术信息、居中复选框对号与 details 箭头）、论文卡片期刊/日期聚合筛选（后端 `get_pool_page_with_published` + `published` 参数/响应与测试）、PDF 缩略图自然比例无黑边/仅框选预览图、标注点击定位备注与铅笔按需编辑、扁平页码输入、标注按钮/备注面板/关闭按钮样式细化。
+- 文档最终同步：`README.md`、`AGENTS.md`、`docs/architecture/frontend.md`、`docs/architecture/backend.md`、`docs/features/paper-reading.md`、`docs/features/onboarding-settings.md` 及本任务记录。
 
 ## 验证记录
 
-- `npm run typecheck` 通过；`npm run build` 成功。
+- `npm run typecheck` 通过；`npm run build` 成功；`git diff --check` 通过。
 - `cargo fmt --all -- --check` 通过；`cargo check --workspace --all-targets --offline` 通过；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo test --workspace --offline` 全部通过（含 dailypaper-core 配置中心单测）。
-- 未执行真实桌面交互验证：本轮截至要求时间内完成实现与离线自动验证，桌面中的托盘/文件夹选择器/缩略图交互留待启动应用后人工核对。
+- 最终追加修改后复跑 `cargo fmt --all -- --check`、`cargo check -p dailypaper-api -p dailypaper-recommend --offline` 与 `cargo test -p dailypaper-recommend --test pool_page --offline`（含新增 `filters_by_exact_published_date`）通过。
+- 在临时数据目录开发实例中完成真实桌面交互与视觉检查（引导窗口、设置页、论文池/推荐/收藏、PDF 缩略图与标注备注、浅色/深色主题与自定义下拉），用户人工检查确认 UI 效果后进入提交合并流程。

@@ -134,6 +134,7 @@ const {
 } = usePdfMarkColor();
 const notesOpen = ref(false);
 const selectedId = ref<string | null>(null);
+const editingNoteId = ref<string | null>(null);
 const creating = ref(false);
 const deletingIds = reactive(new Set<string>());
 const fullscreen = ref(false);
@@ -402,12 +403,42 @@ function teardownViewerBinding(): void {
   kernelRef.value = null;
 }
 
+function noteDraftValue(annotation: PdfAnnotation): string {
+  return draftNotes[annotation.id] ?? annotation.note;
+}
+
+function hasNote(annotation: PdfAnnotation): boolean {
+  return Boolean(noteDraftValue(annotation).trim());
+}
+
+function showNoteInput(annotation: PdfAnnotation): boolean {
+  return hasNote(annotation) || editingNoteId.value === annotation.id;
+}
+
+function scrollNoteCardIntoView(annotationId: string): void {
+  const card = document.querySelector<HTMLElement>(
+    `.pdf-notes-list .pdf-note-card[data-annotation-id="${annotationId}"]`,
+  );
+  card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 function focusNoteEditor(annotationId: string): void {
   const editor = document.getElementById(`pdf-note-${annotationId}`) as HTMLTextAreaElement | null;
   editor?.focus();
   editor?.scrollIntoView({ block: "nearest" });
   const card = editor?.closest(".pdf-note-card") as HTMLElement | null;
   card?.scrollIntoView({ block: "nearest" });
+}
+
+function startNoteEdit(annotation: PdfAnnotation): void {
+  editingNoteId.value = annotation.id;
+  if (!(annotation.id in draftNotes)) draftNotes[annotation.id] = annotation.note;
+  void nextTick(() => focusNoteEditor(annotation.id));
+}
+
+function onNoteBlur(annotation: PdfAnnotation): void {
+  flushNote(annotation);
+  if (!hasNote(annotation)) editingNoteId.value = null;
 }
 
 function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?: number): void {
@@ -425,8 +456,15 @@ function focusAnnotation(annotation: PdfAnnotation, editNote = false, pageIndex?
   }
   if (editNote) {
     notesOpen.value = true;
-    void nextTick(() => focusNoteEditor(annotation.id));
+    if (!showNoteInput(annotation)) startNoteEdit(annotation);
+    else void nextTick(() => focusNoteEditor(annotation.id));
   }
+}
+
+function openAnnotationNote(annotation: PdfAnnotation, pageIndex?: number): void {
+  focusAnnotation(annotation, false, pageIndex);
+  notesOpen.value = true;
+  void nextTick(() => scrollNoteCardIntoView(annotation.id));
 }
 
 async function deleteAnnotation(annotation: PdfAnnotation): Promise<void> {
@@ -438,6 +476,7 @@ async function deleteAnnotation(annotation: PdfAnnotation): Promise<void> {
     await pdf.deleteAnnotation(target, annotation.id);
     removeNoteState(annotation.id);
     if (selectedId.value === annotation.id) selectedId.value = null;
+    if (editingNoteId.value === annotation.id) editingNoteId.value = null;
     ui.showToast("已删除标注");
   } catch (error) {
     ui.showToast(`删除标注失败：${errorMessage(error)}`, true);
@@ -573,6 +612,7 @@ function retryViewer(): void {
   toolbar.ready = false;
   toolbar.pageCount = 0;
   selectedId.value = null;
+  editingNoteId.value = null;
   pendingView = readRouteView(activePaperId.value);
   pendingAnnotationId = pendingView.annotationId;
   viewRestored = false;
@@ -880,7 +920,10 @@ async function markSelection(action: MarkAction): Promise<void> {
     getSelection()?.clear();
     selectedId.value = created.id;
     seedCreatedNote(created);
-    if (action === "note") notesOpen.value = true;
+    if (action === "note") {
+      notesOpen.value = true;
+      editingNoteId.value = created.id;
+    }
     await nextTick();
     if (action === "note") {
       focusNoteEditor(created.id);
@@ -930,6 +973,7 @@ watch(paperId, (id) => {
   teardownViewerBinding();
   clearNoteState();
   selectedId.value = null;
+  editingNoteId.value = null;
   nativeFallback.value = false;
   loadFailure.value = "";
   toolbar.ready = false;
@@ -1394,6 +1438,7 @@ onBeforeUnmount(() => {
                       class="pdf-mark"
                       :class="{ 'is-selected': selectedId === mark.annotation.id }"
                       :data-annotation-id="mark.annotation.id"
+                      @click.stop="openAnnotationNote(mark.annotation, pageContext.pageIndex)"
                     >
                       <template v-if="mark.annotation.kind === 'highlight'">
                         <polygon
@@ -1414,6 +1459,15 @@ onBeforeUnmount(() => {
                           :x2="line.x2"
                           :y2="line.y2"
                           :stroke="mark.annotation.color"
+                        />
+                        <line
+                          v-for="(line, lineIndex) in markLines(mark.annotation, mark.quads, pageContext)"
+                          :key="`hit-${lineIndex}`"
+                          class="pdf-mark-hit"
+                          :x1="line.x1"
+                          :y1="line.y1"
+                          :x2="line.x2"
+                          :y2="line.y2"
                         />
                       </template>
                       <g
@@ -1532,10 +1586,11 @@ onBeforeUnmount(() => {
               >
                 <button type="button" class="pdf-note-card-head" @click="focusAnnotation(annotation)">
                   <span class="pdf-note-page">{{ annotationPageLabel(annotation) }}</span>
-                  <span class="pdf-note-kind" :style="{ '--kind-color': annotation.color }">{{ PDF_KIND_LABELS[annotation.kind] }}</span>
+                  <span class="pdf-note-kind">{{ PDF_KIND_LABELS[annotation.kind] }}</span>
                 </button>
                 <p class="pdf-note-quote">{{ annotationQuoteLabel(annotation) }}</p>
                 <textarea
+                  v-if="showNoteInput(annotation)"
                   :id="`pdf-note-${annotation.id}`"
                   class="pdf-note-input"
                   :value="draftNotes[annotation.id] ?? annotation.note"
@@ -1543,20 +1598,32 @@ onBeforeUnmount(() => {
                   rows="3"
                   :aria-label="`${annotationPageLabel(annotation)}标注备注`"
                   @input="onNoteInput(annotation, $event)"
-                  @blur="flushNote(annotation)"
+                  @blur="onNoteBlur(annotation)"
                 ></textarea>
                 <div class="pdf-note-foot">
                   <span class="pdf-note-status" :class="{ 'is-error': savedNotice[annotation.id] === '保存失败' }">{{ savedNotice[annotation.id] || "" }}</span>
-                  <button
-                    type="button"
-                    class="pdf-note-delete pdf-icon-btn"
-                    data-tooltip="删除标注"
-                    aria-label="删除标注"
-                    :disabled="deletingIds.has(annotation.id)"
-                    @click="deleteAnnotation(annotation)"
-                  >
-                    <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
-                  </button>
+                  <div class="pdf-note-actions">
+                    <button
+                      v-if="!showNoteInput(annotation)"
+                      type="button"
+                      class="pdf-note-edit pdf-icon-btn"
+                      data-tooltip="添加备注"
+                      aria-label="添加备注"
+                      @click.stop="startNoteEdit(annotation)"
+                    >
+                      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('pencil')"></span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pdf-note-delete pdf-icon-btn"
+                      data-tooltip="删除标注"
+                      aria-label="删除标注"
+                      :disabled="deletingIds.has(annotation.id)"
+                      @click="deleteAnnotation(annotation)"
+                    >
+                      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
+                    </button>
+                  </div>
                 </div>
               </li>
             </ul>

@@ -48,3 +48,9 @@
 - `dailypaper-collector`：`CollectorConfig.concurrency` 默认 16（1–32），`providers` 三个来源用配置并发替代固定常量；`config_store::save_collector_preferences_config` 仅更新并发/上限/来源 enabled 并保留其余用户字段。
 - Tauri 壳 `src-tauri/src/lib.rs`：注册 `tauri-plugin-dialog` 与 `tauri-plugin-autostart`（LaunchAgent）；启用 `tauri` `tray-icon`/`image-png` 特性并实现 `TrayController`（动态创建/销毁托盘、显示主窗口/退出菜单与左键显示）及 `set_minimize_to_tray` 命令；启动时将配置中心 collector 偏好应用到采集配置。`capabilities/default.json` 增加 `core:window:allow-hide`、`dialog:allow-open`、`autostart:default`；`Cargo.toml` workspace 集中声明 `tauri-plugin-dialog`/`tauri-plugin-autostart` 与 tauri 托盘特性。
 - 测试：`dailypaper-core` 单元测试覆盖默认配置、非法值/未知来源清理、失败不覆盖旧快照；采集测试补齐 `concurrency` 字段，全 workspace 测试与 clippy 通过。
+
+## DP-031 追加：独立引导窗口与论文池发表日期过滤
+
+- **论文池日期聚合**：`dailypaper-recommend::pages::pool` 新增 `get_pool_page_with_published(..., published: &str)` 与响应字段 `published`，`clean_optional_str` 校验长度不超过 32 后按 `paper.published.trim() == published` 精确过滤；旧 `get_pool_page` 以空日期调用新函数保持兼容。`dailypaper-api::pages::get_pool_page` 增加可选 `published` 参数并转发；`tests/pool_page.rs` 新增 `filters_by_exact_published_date` 覆盖。
+- **独立引导窗口**：`tauri.conf.json` 增加 `label: onboarding` 配置（816×540 固定、居中、无边框、无阴影、不可最大化），主窗口也显式声明 `label: main` 且 `shadow: false`；`pdf_window.rs` 创建 PDF 窗口时 `.shadow(false)`。Tauri 壳启动时 `should_open_onboarding` 根据引导元数据与空库判断创建 `onboarding` 或 `main`；新增 IPC `finish_onboarding_window`（重载并显示主窗口、关闭引导窗口）与 `open_onboarding_window`（设置页重放引导，隐藏主窗口）；`on_window_event` 在引导窗口销毁时恢复主窗口。`capabilities/default.json` 窗口列表加入 `onboarding`。
+- **窗口兼容**：`src-tauri/src/main.rs` 在 WSL/WSLg 且未显式设置 `GDK_BACKEND` 时默认使用 `x11` 以便窗口精确居中；`lib.rs::create_window` 在 Linux Wayland 下为无边框 onboarding 窗口补偿 GTK CSD 边距（52px），确保可见内容区仍为配置尺寸。

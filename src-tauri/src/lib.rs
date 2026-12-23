@@ -165,7 +165,118 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    } else if let Some(window) = app.get_webview_window("onboarding") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
     }
+}
+
+async fn should_open_onboarding(handle: &tauri::AppHandle) -> bool {
+    let storage = handle.state::<Storage>();
+    let Ok(meta) = storage.onboarding_meta().await else {
+        return false;
+    };
+    if meta.completed {
+        return false;
+    }
+    match storage.health().await {
+        Ok(health) => health.paper_count == 0,
+        Err(_) => true,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn uses_wayland_backend() -> bool {
+    match std::env::var("GDK_BACKEND") {
+        Ok(value) if !value.trim().is_empty() => {
+            value.split(',').any(|backend| backend.trim() == "wayland")
+        }
+        _ => std::env::var_os("WAYLAND_DISPLAY").is_some(),
+    }
+}
+
+fn create_window(handle: &tauri::AppHandle, label: &str) -> Result<(), String> {
+    let mut config = handle
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == label)
+        .cloned()
+        .ok_or_else(|| format!("missing {label} window configuration"))?;
+    // 无边框窗口在 Wayland/GTK 下会启用 CSD 阴影边距（每边 26px），
+    // 创建时补回该尺寸，保证引导窗口的可见内容区仍为配置的 816×540。
+    #[cfg(target_os = "linux")]
+    if label == "onboarding" && !config.decorations && uses_wayland_backend() {
+        const CSD_MARGIN_TOTAL: f64 = 52.0;
+        config.width += CSD_MARGIN_TOTAL;
+        config.height += CSD_MARGIN_TOTAL;
+        if let Some(value) = config.min_width.as_mut() {
+            *value += CSD_MARGIN_TOTAL;
+        }
+        if let Some(value) = config.min_height.as_mut() {
+            *value += CSD_MARGIN_TOTAL;
+        }
+        if let Some(value) = config.max_width.as_mut() {
+            *value += CSD_MARGIN_TOTAL;
+        }
+        if let Some(value) = config.max_height.as_mut() {
+            *value += CSD_MARGIN_TOTAL;
+        }
+    }
+    let window_handle = handle.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    handle
+        .run_on_main_thread(move || {
+            let result = tauri::WebviewWindowBuilder::from_config(&window_handle, &config)
+                .and_then(|builder| builder.build())
+                .map(|window| {
+                    let _ = window.center();
+                })
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .map_err(|_| format!("创建 {label} 窗口超时"))?
+}
+
+#[tauri::command]
+async fn finish_onboarding_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval("window.location.reload()");
+        main.show().map_err(|error| error.to_string())?;
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    } else {
+        create_window(&app, "main")?;
+    }
+    if let Some(onboarding) = app.get_webview_window("onboarding") {
+        let _ = onboarding.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_onboarding_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(onboarding) = app.get_webview_window("onboarding") {
+        let _ = onboarding.show();
+        let _ = onboarding.unminimize();
+        let _ = onboarding.set_focus();
+        return Ok(());
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.hide();
+    }
+    if let Err(error) = create_window(&app, "onboarding") {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -178,26 +289,11 @@ fn set_minimize_to_tray(
     Ok(enabled)
 }
 
-fn create_main_window(handle: &tauri::AppHandle) -> Result<(), String> {
-    let config = handle
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .cloned()
-        .ok_or_else(|| "missing main window configuration".to_owned())?;
-    let window_handle = handle.clone();
-    handle
-        .run_on_main_thread(move || {
-            let result = tauri::WebviewWindowBuilder::from_config(&window_handle, &config)
-                .and_then(|builder| builder.build());
-            if let Err(error) = result {
-                eprintln!("failed to create DailyPaper window: {error}");
-                window_handle.exit(1);
-            }
-        })
-        .map_err(|error| error.to_string())
+fn create_initial_window(handle: &tauri::AppHandle, label: &str) {
+    if let Err(error) = create_window(handle, label) {
+        eprintln!("failed to create DailyPaper window: {error}");
+        handle.exit(1);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -276,25 +372,41 @@ pub fn run() {
             dailypaper_api::save_favorite_note,
             dailypaper_api::get_favorites_page,
             dailypaper_api::list_favorites,
-            set_minimize_to_tray
+            set_minimize_to_tray,
+            open_onboarding_window,
+            finish_onboarding_window
         ])
+        .on_window_event(|window, event| {
+            if !matches!(event, tauri::WindowEvent::Destroyed) {
+                return;
+            }
+            if window.label() == "onboarding" {
+                let app = window.app_handle();
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.unminimize();
+                    let _ = main.set_focus();
+                } else {
+                    app.exit(0);
+                }
+            }
+        })
         .setup(|app| {
             app.manage(TrayController::default());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match initialize_backend(&handle).await {
                     Ok(()) => {
-                        if let Err(error) = create_main_window(&handle) {
-                            eprintln!("failed to create DailyPaper window: {error}");
-                            handle.exit(1);
-                        }
+                        let label = if should_open_onboarding(&handle).await {
+                            "onboarding"
+                        } else {
+                            "main"
+                        };
+                        create_initial_window(&handle, label);
                     }
                     Err(error) => {
                         eprintln!("DailyPaper backend initialization failed: {error}");
-                        if let Err(window_error) = create_main_window(&handle) {
-                            eprintln!("failed to create DailyPaper window: {window_error}");
-                            handle.exit(1);
-                        }
+                        create_initial_window(&handle, "main");
                     }
                 }
             });

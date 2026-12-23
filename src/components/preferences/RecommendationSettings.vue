@@ -197,17 +197,10 @@ function archiveSourceLabel(source: string): string {
           @click="emit('configure-ai')"
         >去配置 AI</button>
       </div>
-      <p v-if="aiFeatureEnabled && profile?.aiSummary" class="pref-line pref-ai-summary">
-        AI 解析：{{ profile.aiSummary }}
-      </p>
-      <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiKeywords.length" class="pref-line">
-        AI 扩展词：{{ profile.aiKeywords.join("、") }}
-      </p>
       <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiError" class="pref-line pref-error" role="alert">
-        AI 解析未生效：{{ profile.aiError }}
+        {{ profile.aiError }}
       </p>
       <p v-if="profileErrorText" class="pref-line pref-error" role="alert">{{ profileErrorText }}</p>
-      <p v-if="preferences.profileSaving" class="pref-hint" role="status">保存中…</p>
     </div>
 
     <div v-if="archives.length" class="settings-card pref-section" id="rating-archives">
@@ -217,7 +210,7 @@ function archiveSourceLabel(source: string): string {
           <div class="archive-main">
             <span class="archive-title">{{ archive.label }}</span>
             <span class="archive-meta">
-              {{ formatArchiveTime(archive.createdAt) }} · {{ archiveSourceLabel(archive.source) }} · {{ archive.count }} 条评分 · 正向 {{ archive.stats.positive }} / 负向 {{ archive.stats.negative }}
+              {{ formatArchiveTime(archive.createdAt) }} · {{ archiveSourceLabel(archive.source) }} · {{ archive.count }} 条 · +{{ archive.stats.positive }} / -{{ archive.stats.negative }}
             </span>
           </div>
           <div class="archive-actions">

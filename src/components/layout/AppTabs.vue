@@ -46,8 +46,8 @@ const tabs: Array<{ id: string; label: string; icon: IconName }> = [
   { id: "recommend", label: "每日推荐", icon: "sparkles" },
   { id: "favorites", label: "收藏夹", icon: "star" },
   { id: "daily", label: "论文池", icon: "library" },
-  { id: "settings", label: "设置", icon: "settings" },
 ];
+const settingsTab = { id: "settings", label: "设置", icon: "settings" as IconName };
 
 function go(name: string): void {
   if (ui.pdfViewerId) ui.closePdfViewer();
@@ -85,7 +85,7 @@ function activateSidebarUpdate(): void {
 
 <template>
   <div class="sticky-bar" id="sticky-bar">
-    <div class="page-width sticky-bar-inner">
+    <div class="sticky-bar-inner">
       <nav class="view-tabs" aria-label="主要视图">
         <button
           v-for="tab in tabs"
@@ -189,6 +189,20 @@ function activateSidebarUpdate(): void {
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg(sidebarCollapsed ? 'chevron-right' : 'chevron-left')"></span>
           <span class="sidebar-collapse-label">收起侧栏</span>
+        </button>
+        <button
+          type="button"
+          class="view-tab sidebar-settings-btn"
+          :class="{ 'is-active': route.name === settingsTab.id }"
+          id="sidebar-settings-tab"
+          data-tab="settings"
+          :data-tooltip="tabTooltip(settingsTab)"
+          :aria-label="sidebarCollapsed ? tabTooltip(settingsTab) : undefined"
+          :aria-current="route.name === settingsTab.id ? 'page' : 'false'"
+          @click="go(settingsTab.id)"
+        >
+          <span class="tab-icon icon-svg" aria-hidden="true" v-html="iconSvg(settingsTab.icon)"></span>
+          <span class="tab-label">{{ settingsTab.label }}</span>
         </button>
       </div>
     </div>
