@@ -1,7 +1,7 @@
 ---
 id: DP-035
 title: 小红花图形化论文评分与 UI 细节修复
-status: in_progress
+status: done
 priority: P1
 area: frontend
 created: 2026-12-23
@@ -30,10 +30,10 @@ claimed_at: 2026-12-23
 
 ## 验收标准
 
-- [ ] 卡片最左侧默认折叠显示小红花，未评分仅有红色描边、无填充。
-- [ ] 点击展开 1–5 朵小红花，选择/悬停可预览高亮数量；选定评分后高亮对应数量花朵。
-- [ ] 保留再次点击取消评分、1 档隐藏与键盘/读屏可访问性；中英文与 light/dark 正常。
-- [ ] 前端 typecheck/build 与 `git diff --check` 通过，文档同步。
+- [x] 卡片最左侧默认折叠显示小红花，未评分仅有红色描边、无填充。
+- [x] 点击展开 1–5 朵小红花，选择/悬停可预览高亮数量；选定评分后高亮对应数量花朵。
+- [x] 保留再次点击取消评分、1 档隐藏与键盘/读屏可访问性；中英文与 light/dark 正常。
+- [x] API Key 更新提供保存按钮；检查更新下载完成后同一按钮变为重启更新；release 模式禁用右键与调试；前端 typecheck/build、Rust cargo check 与 `git diff --check` 通过，文档同步。
 
 ## 实现记录
 
