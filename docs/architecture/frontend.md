@@ -67,6 +67,13 @@
 - **国际化**：新增 `src/i18n/` 与 `vue-i18n`（Composition API、默认 `zh-CN`，消息合并基础与 `paper/pdf/settings/onboarding/stores/domain/poolPages` 模块）；`stores/config.ts` 应用配置时调用 `setAppLocale` 同步 i18n locale、`documentElement.lang` 与 `data-language`，所有页面、组件、弹层、tooltip、placeholder、aria 与动态 store 文案即时切换并随设置持久化。`html[data-language="en-US"]` 作为英文专用布局样式钩子。
 - **启动过渡**：`index.html` 在 `#app` 中内联主题化 splash（随配置前主题脚本即时着色），`main.ts` 在挂载 Vue 前并行加载初始路由/应用 chunk、runtime info、配置中心、bootstrap 与引导状态，再替换 splash 并挂载应用，避免白屏与首屏空态闪烁。
 - **PDF 多标签保活**：`App.vue` 按 `ui.pdfTabIds` 为每个标签常驻渲染独立 `<PdfViewer :paper-id="tabId" :active="...">`，非活动实例通过 `.pdf-overlay.is-hidden` 保留 DOM/Stage/滚动/缩放/缩略图状态；`PdfViewer` 以 `overlayVisible` 隔离快捷键、全屏、URL 同步、全局 class/DOM ID（`domId`）与标注请求；`stores/pdf.ts` 改为按论文隔离的 `annotationCache`，避免多标签标注串台。
-- **全局 tooltip 延迟**：`domain/tooltip.ts` 的 hover 触发增加 2000ms 延迟（移出/按下/滚动/视口变化/Escape 会取消待显示定时器），键盘 `:focus-visible` 仍即时显示完整说明。
-- **论文卡片英文标签**：`PaperCard.vue` 英文模式使用 `Abs.` / `Meth.` / `Contrib.`（`paperCard.*Short`）节省第一列宽度，`html[data-language="en-US"] .entry-line` 列宽收窄为 `4.4em`；label 提供 `data-tooltip` 在 hover 2 秒后显示完整词 `Abstract` / `Method` / `Contribution`，中文仍使用两字标签。
+- **全局 tooltip 延迟**：`domain/tooltip.ts` 的 hover 触发增加 1000ms 延迟（用户按手动体验确认）（移出/按下/滚动/视口变化/Escape 会取消待显示定时器），键盘 `:focus-visible` 仍即时显示完整说明。
+- **论文卡片英文标签**：`PaperCard.vue` 英文模式使用 `Abs.` / `Meth.` / `Contrib.`（`paperCard.*Short`）节省第一列宽度，`html[data-language="en-US"] .entry-line` 列宽收窄为 `4.4em`；label 提供 `data-tooltip` 在 hover 1 秒后显示完整词 `Abstract` / `Method` / `Contribution`，中文仍使用两字标签。
 - **PDF 元信息与缩放胶囊**：工具栏最右 info 按钮打开居中 `pdf-metadata-backdrop` 弹窗，经 `get_pdf_metadata` IPC 由后端 PDFium 提取元信息（不在前端解析 PDF），支持 loading/失败重试/空文档提示与 Escape/点击背景/关闭按钮关闭；缩放组从工具栏移到页面左下角 `pdf-zoom-dock`，默认 `opacity: .45`、hover/focus-within 恢复 1，点击中间百分比按钮调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图状态。
+
+## DP-033：采集时间范围选择与前后端联动
+
+- 新增 `domain/collectRange.ts`：`CollectRangeValue`（`days` / `custom` 模式、最近天数、起止日期）、快捷预设 `7/30/90/180`、最大 `3650` 天、`collectRangeError`（非法天数/日期/顺序/超长）、`collectRangePreview`（基于 Asia/Shanghai 今日计算最近 N 天并给出起止与总天数）与 `collectRangeRequest`（构造 `{ days }` 或 `{ since, until }` IPC 请求）。
+- 新增 `components/collector/CollectRangePicker.vue` 与 `styles/collect-range.css`：模式切换（“最近天数 / 指定日期”）、快捷天数 chip、可编辑天数输入、自定义起止日期输入、实时范围摘要与去重提示；支持 disabled、`aria-pressed`/`aria-live`、中英文文案及设置页 light/dark 与引导窗口 `--ob-*` 主题。
+- `SettingsPage.vue` 论文采集分区新增“采集范围”卡片，`collectNow()` 校验范围后通过 `collector.trigger(true, range)` 触发；`OnboardingPage.vue` 第 4 步在来源区块下方复用同一选择器（默认最近 30 天），开始采集前校验并透传范围。`types/api.ts` 增加 `CollectRangeRequest`，`services/desktop.ts`/`services/collector.ts` 透传 `range`，`stores/collector.ts` 的 `trigger(apply, range?)` 调用 `trigger_collect`。
+- 新增 `i18n/modules/collector.ts` 的 `collectRange` 中英文消息并合并到 `src/i18n/index.ts`；`domain/tooltip.ts` hover 延迟按用户手动调整保持 1000ms。
