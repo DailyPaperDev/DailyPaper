@@ -48,8 +48,9 @@ pub use scheduler::{
     SchedulerError, TriggerResult, is_due, latest_due_slot, next_run_at, schedule_state,
 };
 pub use service::{
-    CollectError, CollectOptions, CollectionWindow, RunReport, collect, collect_with_progress,
-    deduplicate, resolve_window, resolve_window_at,
+    CollectError, CollectOptions, CollectRange, CollectionWindow, MAX_COLLECT_RANGE_DAYS,
+    ResolvedCollectRange, RunReport, collect, collect_with_progress, deduplicate, resolve_window,
+    resolve_window_at,
 };
 pub use state::{
     CollectorHistory, CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, history,

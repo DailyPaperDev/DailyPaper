@@ -74,6 +74,15 @@ pub fn shift_date(value: &str, delta_days: i64) -> Option<String> {
     Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
+pub fn days_between(start: &str, end: &str) -> Option<i64> {
+    let (start_year, start_month, start_day) = parse_date(start)?;
+    let (end_year, end_month, end_day) = parse_date(end)?;
+    Some(
+        days_from_civil(end_year, end_month, end_day)
+            - days_from_civil(start_year, start_month, start_day),
+    )
+}
+
 pub fn format_timestamp(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     let seconds_of_day = seconds.rem_euclid(86_400);

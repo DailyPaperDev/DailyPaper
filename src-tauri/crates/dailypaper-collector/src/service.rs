@@ -23,6 +23,7 @@ use crate::{
 };
 
 const KNOWN_SOURCES: [&str; 3] = ["europepmc", "pubmed", "biorxiv"];
+pub const MAX_COLLECT_RANGE_DAYS: u32 = 3650;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -38,6 +39,79 @@ pub struct CollectOptions {
     pub seen_keys: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CollectRange {
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub days: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedCollectRange {
+    pub since: String,
+    pub until: String,
+}
+
+impl CollectRange {
+    /// Resolve an explicit manual collection range against Asia/Shanghai
+    /// `today`. `days` means the inclusive recent-day window ending today.
+    pub fn resolve(&self, today: &str) -> Result<Option<ResolvedCollectRange>, CollectError> {
+        if !time::is_valid_date(today) {
+            return Err(CollectError::InvalidRange("当前日期无效".to_owned()));
+        }
+        let since = self
+            .since
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let until = self
+            .until
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        match (self.days, since, until) {
+            (Some(days), None, None) => {
+                if days == 0 || days > MAX_COLLECT_RANGE_DAYS {
+                    return Err(CollectError::InvalidRange(format!(
+                        "采集天数需在 1–{MAX_COLLECT_RANGE_DAYS} 之间"
+                    )));
+                }
+                let until = today.to_owned();
+                let since = time::shift_date(today, -(i64::from(days) - 1))
+                    .unwrap_or_else(|| today.to_owned());
+                Ok(Some(ResolvedCollectRange { since, until }))
+            }
+            (None, Some(since), Some(until)) => {
+                if !time::is_valid_date(since) || !time::is_valid_date(until) {
+                    return Err(CollectError::InvalidRange(
+                        "采集日期需为有效日期（YYYY-MM-DD）".to_owned(),
+                    ));
+                }
+                if since > until {
+                    return Err(CollectError::InvalidRange(
+                        "采集开始日期不能晚于结束日期".to_owned(),
+                    ));
+                }
+                let span = time::days_between(since, until).unwrap_or(0);
+                if span < 0 || span + 1 > i64::from(MAX_COLLECT_RANGE_DAYS) {
+                    return Err(CollectError::InvalidRange(format!(
+                        "采集时间范围最多 {MAX_COLLECT_RANGE_DAYS} 天"
+                    )));
+                }
+                Ok(Some(ResolvedCollectRange {
+                    since: since.to_owned(),
+                    until: until.to_owned(),
+                }))
+            }
+            (None, None, None) => Ok(None),
+            _ => Err(CollectError::InvalidRange(
+                "请选择最近天数或填写完整的开始与结束日期".to_owned(),
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CollectionWindow {
     pub since: String,
@@ -51,6 +125,8 @@ pub enum CollectError {
     UnknownSource(String),
     #[error("采集窗口 start 晚于 end")]
     InvalidWindow,
+    #[error("{0}")]
+    InvalidRange(String),
     #[error("来源未在配置中启用：{0}")]
     SourceNotEnabled(String),
     #[error("没有启用的采集来源，请检查 config/collector.json")]
@@ -254,6 +330,17 @@ pub async fn collect_with_progress(
             progress.begin_source(name);
         }
     }
+    let mut saved_state = state::load_state(storage).await;
+    let mut existing = BTreeSet::new();
+    for key in saved_state.seen_keys.iter().chain(options.seen_keys.iter()) {
+        if !key.trim().is_empty() {
+            existing.insert(key.clone());
+        }
+    }
+    for paper in storage.existing_paper_keys().await? {
+        existing.extend(dedup_keys(&paper.doi, &paper.title));
+    }
+    let known_keys = Arc::new(existing.clone());
     let request = CollectRequest {
         since: window.since.clone(),
         until: window.until.clone(),
@@ -273,24 +360,28 @@ pub async fn collect_with_progress(
         let config = selected_config.clone();
         let request = request.clone();
         let progress = progress.clone();
+        let known_keys = Arc::clone(&known_keys);
         tasks.spawn(async move {
             let report = match name.as_str() {
                 "europepmc" => {
-                    let mut provider = EuropePmcProvider::new(config, fetcher);
+                    let mut provider =
+                        EuropePmcProvider::new(config, fetcher).with_known_keys(known_keys);
                     if let Some(progress) = progress {
                         provider = provider.with_progress(progress);
                     }
                     provider.collect(&request).await
                 }
                 "pubmed" => {
-                    let mut provider = PubMedProvider::new(config, fetcher);
+                    let mut provider =
+                        PubMedProvider::new(config, fetcher).with_known_keys(known_keys);
                     if let Some(progress) = progress {
                         provider = provider.with_progress(progress);
                     }
                     provider.collect(&request).await
                 }
                 "biorxiv" => {
-                    let mut provider = BioRxivProvider::new(config, fetcher);
+                    let mut provider =
+                        BioRxivProvider::new(config, fetcher).with_known_keys(known_keys);
                     if let Some(progress) = progress {
                         provider = provider.with_progress(progress);
                     }
@@ -329,21 +420,16 @@ pub async fn collect_with_progress(
     let raw_hits = reports
         .iter()
         .fold(0u32, |total, report| total.saturating_add(report.raw_hits));
-    let mut saved_state = state::load_state(storage).await;
-    let mut existing = BTreeSet::new();
-    for key in saved_state.seen_keys.iter().chain(options.seen_keys.iter()) {
-        if !key.trim().is_empty() {
-            existing.insert(key.clone());
-        }
-    }
-    for paper in storage.existing_paper_keys().await? {
-        existing.extend(dedup_keys(&paper.doi, &paper.title));
-    }
     let all_candidates = reports
         .iter()
         .flat_map(|report| report.candidates.iter().cloned())
         .collect::<Vec<_>>();
-    let (new_candidates, deduplicated) = deduplicate(all_candidates, existing);
+    let (new_candidates, duplicates) = deduplicate(all_candidates, existing);
+    let skipped_known = reports
+        .iter()
+        .map(|report| report.skipped_known as usize)
+        .sum::<usize>();
+    let deduplicated = skipped_known + duplicates;
 
     let mut report = RunReport {
         dry_run: !options.apply,

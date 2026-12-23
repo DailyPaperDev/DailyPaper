@@ -88,6 +88,8 @@ pub struct ProviderReport {
     #[serde(default)]
     pub raw_hits: u32,
     #[serde(default)]
+    pub skipped_known: u32,
+    #[serde(default)]
     pub candidates: Vec<CollectedPaper>,
     #[serde(default)]
     pub error: Option<String>,
@@ -104,6 +106,7 @@ impl ProviderReport {
             "ok": self.ok(),
             "requests": self.requests,
             "rawHits": self.raw_hits,
+            "skippedKnown": self.skipped_known,
             "newCandidates": self.candidates.len(),
             "error": self.error,
         })

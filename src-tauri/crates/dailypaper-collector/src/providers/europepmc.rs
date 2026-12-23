@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
@@ -14,18 +14,20 @@ use crate::{
     progress::{CollectionProgress, SourceProgressReporter},
     providers::{
         CandidateInput, CollectRequest, MAX_SINGLE_QUERY_URL, build_candidate, extra_object,
-        push_unique_issn, resolve_journal,
+        is_known_paper, push_unique_issn, resolve_journal,
     },
     text::clean_text,
 };
 
 const PARTITION_SIZE: usize = 20;
+const MAX_SEARCH_PAGES: u32 = 50;
 
 #[derive(Clone)]
 pub struct EuropePmcProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
     progress: SourceProgressReporter,
+    known_keys: Arc<BTreeSet<String>>,
 }
 
 impl EuropePmcProvider {
@@ -34,11 +36,17 @@ impl EuropePmcProvider {
             config,
             fetcher,
             progress: SourceProgressReporter::new("europepmc"),
+            known_keys: Arc::new(BTreeSet::new()),
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
         self.progress = self.progress.with_progress(progress);
+        self
+    }
+
+    pub fn with_known_keys(mut self, known_keys: Arc<BTreeSet<String>>) -> Self {
+        self.known_keys = known_keys;
         self
     }
 
@@ -104,7 +112,7 @@ impl EuropePmcProvider {
         let page_size = limit.min(100);
         let first_url = self.search_url(&query, 1, page_size)?;
         if first_url.len() > MAX_SINGLE_QUERY_URL {
-            let (candidates, requests, raw_hits, partial_error) = self
+            let (candidates, requests, raw_hits, skipped_known, partial_error) = self
                 .collect_partitioned(
                     &request.since,
                     &request.until,
@@ -115,6 +123,7 @@ impl EuropePmcProvider {
             report.candidates = candidates;
             report.requests = requests;
             report.raw_hits = raw_hits;
+            report.skipped_known = skipped_known;
             report.error = partial_error;
             return Ok(());
         }
@@ -123,14 +132,15 @@ impl EuropePmcProvider {
             .fetch_pages(&query, limit, &request.collected_date, true)
             .await
         {
-            Ok((candidates, requests, raw_hits)) => {
+            Ok((candidates, requests, raw_hits, skipped_known)) => {
                 report.candidates = candidates;
                 report.requests = requests;
                 report.raw_hits = raw_hits;
+                report.skipped_known = skipped_known;
                 Ok(())
             }
             Err(_) => {
-                let (candidates, requests, raw_hits, partial_error) = self
+                let (candidates, requests, raw_hits, skipped_known, partial_error) = self
                     .collect_partitioned(
                         &request.since,
                         &request.until,
@@ -141,6 +151,7 @@ impl EuropePmcProvider {
                 report.candidates = candidates;
                 report.requests = requests;
                 report.raw_hits = raw_hits;
+                report.skipped_known = skipped_known;
                 report.error = partial_error;
                 Ok(())
             }
@@ -153,14 +164,15 @@ impl EuropePmcProvider {
         limit: usize,
         collected_date: &str,
         report_progress: bool,
-    ) -> Result<(Vec<CollectedPaper>, u32, u32), CollectorHttpError> {
+    ) -> Result<(Vec<CollectedPaper>, u32, u32, u32), CollectorHttpError> {
         let page_size = limit.min(100);
         let mut candidates = Vec::new();
         let mut requests = 0u32;
         let mut raw_hits = 0u32;
+        let mut skipped_known = 0u32;
         let mut seen_ids = HashSet::new();
         let mut page = 1u32;
-        while candidates.len() < limit {
+        while candidates.len() < limit && page <= MAX_SEARCH_PAGES {
             if report_progress {
                 let percent = 12 + ((candidates.len() * 78 / limit.max(1)) as i32).min(78);
                 self.report_progress(
@@ -207,6 +219,10 @@ impl EuropePmcProvider {
                     continue;
                 }
                 if let Some(paper) = self.parse_item(item, collected_date) {
+                    if is_known_paper(&self.known_keys, &paper.doi, &paper.title) {
+                        skipped_known = skipped_known.saturating_add(1);
+                        continue;
+                    }
                     candidates.push(paper);
                     if candidates.len() >= limit {
                         break;
@@ -232,7 +248,7 @@ impl EuropePmcProvider {
             }
             page += 1;
         }
-        Ok((candidates, requests, raw_hits))
+        Ok((candidates, requests, raw_hits, skipped_known))
     }
 
     fn parse_item(
@@ -412,7 +428,7 @@ impl EuropePmcProvider {
         until: &str,
         limit: usize,
         collected_date: &str,
-    ) -> Result<(Vec<CollectedPaper>, u32, u32, Option<String>), CollectorHttpError> {
+    ) -> Result<(Vec<CollectedPaper>, u32, u32, u32, Option<String>), CollectorHttpError> {
         let issns = self.partitioned_issns();
         let chunks = issns
             .chunks(PARTITION_SIZE)
@@ -452,7 +468,7 @@ impl EuropePmcProvider {
                 (index, result)
             });
         }
-        let mut results: BTreeMap<usize, (Vec<CollectedPaper>, u32, u32)> = BTreeMap::new();
+        let mut results: BTreeMap<usize, (Vec<CollectedPaper>, u32, u32, u32)> = BTreeMap::new();
         let mut errors = Vec::new();
         let mut completed_chunks = 0usize;
         let mut completed_raw_hits = 0u32;
@@ -490,9 +506,13 @@ impl EuropePmcProvider {
         let mut seen_paper_ids = HashSet::new();
         let mut requests = 0u32;
         let mut raw_hits = 0u32;
-        for (chunk_candidates, chunk_requests, chunk_raw_hits) in results.into_values() {
+        let mut skipped_known = 0u32;
+        for (chunk_candidates, chunk_requests, chunk_raw_hits, chunk_skipped_known) in
+            results.into_values()
+        {
             requests += chunk_requests;
             raw_hits += chunk_raw_hits;
+            skipped_known = skipped_known.saturating_add(chunk_skipped_known);
             for paper in chunk_candidates {
                 if !seen_paper_ids.insert(paper.id.clone()) {
                     continue;
@@ -513,7 +533,7 @@ impl EuropePmcProvider {
                 errors[0].1
             ))
         };
-        Ok((candidates, requests, raw_hits, partial_error))
+        Ok((candidates, requests, raw_hits, skipped_known, partial_error))
     }
 }
 

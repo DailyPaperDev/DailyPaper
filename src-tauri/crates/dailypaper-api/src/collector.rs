@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use dailypaper_collector::{
-    CollectorHistory, CollectorJournals, CollectorManager, CollectorScheduleResponse,
+    CollectRange, CollectorHistory, CollectorJournals, CollectorManager, CollectorScheduleResponse,
     CollectorStatus, TriggerResult,
 };
 use tauri::State;
@@ -41,6 +41,7 @@ pub async fn trigger_collect(
     migration: State<'_, DataMigrationState>,
     apply: Option<bool>,
     source: Option<String>,
+    range: Option<CollectRange>,
 ) -> Result<TriggerResult, String> {
     if migration.is_running() {
         return Err("数据目录迁移中，请稍后再采集".to_owned());
@@ -53,7 +54,9 @@ pub async fn trigger_collect(
     {
         return Err("source 只能是 europepmc、pubmed 或 biorxiv".to_owned());
     }
-    let result = manager.trigger(apply.unwrap_or(true), source, None).await;
+    let result = manager
+        .trigger_with_range(apply.unwrap_or(true), source, None, range)
+        .await;
     if result.ok {
         Ok(result)
     } else {

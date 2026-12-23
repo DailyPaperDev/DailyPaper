@@ -407,3 +407,54 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
         .unwrap();
     assert_eq!(last_source.percent, 90);
 }
+
+#[tokio::test]
+async fn skips_already_known_candidates_and_continues_paging() {
+    use std::collections::BTreeSet;
+
+    use dailypaper_collector::dedup_keys;
+
+    let abstract_text = "A long enough abstract describing nanopore genome variant calling methods and results for testing.";
+    let page = json!({"resultList": {"result": [
+        {
+            "id": "KNOWN",
+            "title": "Known paper",
+            "doi": "10.1000/known",
+            "journalTitle": "Nature",
+            "firstPublicationDate": "2026-12-20",
+            "abstractText": abstract_text
+        },
+        {
+            "id": "NEW",
+            "title": "New paper",
+            "doi": "10.1000/new",
+            "journalTitle": "Nature",
+            "firstPublicationDate": "2026-12-19",
+            "abstractText": abstract_text
+        }
+    ]}});
+    let server = MockServer::start(vec![MockResponse::json(200, page.to_string())]).await;
+    let mut known = BTreeSet::new();
+    known.extend(dedup_keys("10.1000/known", "Known paper"));
+    let provider = EuropePmcProvider::new(
+        config(
+            &format!("{}/search", server.base_url),
+            &[("Nature", "0028-0836")],
+        ),
+        fetcher(),
+    )
+    .with_known_keys(Arc::new(known));
+    let report = provider
+        .collect(&CollectRequest {
+            since: "2026-12-01".to_owned(),
+            until: "2026-12-21".to_owned(),
+            limit: 1,
+            collected_date: "2026-12-21".to_owned(),
+        })
+        .await;
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.skipped_known, 1);
+    assert_eq!(report.raw_hits, 2);
+    assert_eq!(report.candidates.len(), 1);
+    assert_eq!(report.candidates[0].doi, "10.1000/new");
+}

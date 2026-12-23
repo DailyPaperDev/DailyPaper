@@ -491,3 +491,146 @@ async fn collects_biorxiv_preprints_and_persists_extended_group() {
     let journals = storage.journal_groups().await.unwrap();
     assert!(journals.extended.contains(&"bioRxiv".to_owned()));
 }
+
+#[test]
+fn resolves_and_validates_explicit_collect_ranges() {
+    use dailypaper_collector::{CollectRange, MAX_COLLECT_RANGE_DAYS, ResolvedCollectRange};
+
+    let today = "2026-12-23";
+    let recent = CollectRange {
+        days: Some(30),
+        ..Default::default()
+    }
+    .resolve(today)
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        recent,
+        ResolvedCollectRange {
+            since: "2026-11-24".to_owned(),
+            until: "2026-12-23".to_owned(),
+        }
+    );
+    let one_day = CollectRange {
+        days: Some(1),
+        ..Default::default()
+    }
+    .resolve(today)
+    .unwrap()
+    .unwrap();
+    assert_eq!(one_day.since, "2026-12-23");
+    assert_eq!(one_day.until, "2026-12-23");
+
+    let custom = CollectRange {
+        since: Some(" 2026-12-01 ".to_owned()),
+        until: Some("2026-12-23".to_owned()),
+        days: None,
+    }
+    .resolve(today)
+    .unwrap()
+    .unwrap();
+    assert_eq!(custom.since, "2026-12-01");
+    assert_eq!(custom.until, "2026-12-23");
+
+    assert!(CollectRange::default().resolve(today).unwrap().is_none());
+    for invalid in [
+        CollectRange {
+            days: Some(0),
+            ..Default::default()
+        },
+        CollectRange {
+            days: Some(MAX_COLLECT_RANGE_DAYS + 1),
+            ..Default::default()
+        },
+        CollectRange {
+            since: Some("2026-12-23".to_owned()),
+            until: Some("2026-12-01".to_owned()),
+            days: None,
+        },
+        CollectRange {
+            since: Some("2026-02-30".to_owned()),
+            until: Some("2026-03-01".to_owned()),
+            days: None,
+        },
+        CollectRange {
+            since: Some("2026-12-01".to_owned()),
+            until: None,
+            days: None,
+        },
+        CollectRange {
+            since: Some("2026-12-01".to_owned()),
+            until: Some("2026-12-23".to_owned()),
+            days: Some(30),
+        },
+        CollectRange {
+            since: Some("2010-01-01".to_owned()),
+            until: Some("2026-12-23".to_owned()),
+            days: None,
+        },
+    ] {
+        assert!(matches!(
+            invalid.resolve(today),
+            Err(CollectError::InvalidRange(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn overlapping_range_collection_skips_known_and_does_not_duplicate() {
+    let first_server = MockServer::start(vec![MockResponse::json(
+        200,
+        epmc_payload(vec![epmc_result(
+            "PPR1",
+            "10.1000/overlap",
+            "Overlap paper",
+            "Nature",
+        )]),
+    )])
+    .await;
+    let second_server = MockServer::start(vec![MockResponse::json(
+        200,
+        epmc_payload(vec![
+            epmc_result(
+                "PPR1",
+                "https://doi.org/10.1000/OVERLAP",
+                "Overlap paper.",
+                "Nature",
+            ),
+            epmc_result("PPR2", "10.1000/new", "New paper", "Nature"),
+        ]),
+    )])
+    .await;
+    let (_temp, storage) = new_storage().await;
+    let mut cfg = config(&first_server.base_url, "");
+    let mut first = options_for("2026-12-21");
+    first.apply = true;
+    first.limit = Some(5);
+    let first_report = collect(&cfg, &storage, &first).await.unwrap();
+    assert_eq!(first_report.applied, 1);
+    assert_eq!(first_report.new_candidates.len(), 1);
+
+    cfg.sources.insert(
+        "europepmc".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: second_server.base_url.clone(),
+        },
+    );
+    let mut second = options_for("2026-12-21");
+    second.since = Some("2026-12-01".to_owned());
+    second.until = Some("2026-12-25".to_owned());
+    second.apply = true;
+    second.limit = Some(5);
+    let second_report = collect(&cfg, &storage, &second).await.unwrap();
+    assert_eq!(second_report.since, "2026-12-01");
+    assert_eq!(second_report.until, "2026-12-25");
+    assert_eq!(second_report.deduplicated, 1);
+    assert_eq!(second_report.new_candidates.len(), 1);
+    assert_eq!(second_report.new_candidates[0].doi, "10.1000/new");
+    assert_eq!(second_report.applied, 1);
+    assert_eq!(storage.existing_paper_keys().await.unwrap().len(), 2);
+    let requests = second_server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].target.contains("2026-12-01"));
+    assert!(requests[0].target.contains("2026-12-25"));
+}
