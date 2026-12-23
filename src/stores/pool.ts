@@ -7,6 +7,7 @@ import { usePagedRequest } from "../composables/usePagedRequest";
 import { fetchPoolPageApi } from "../services/pool";
 import type { Paper, PoolDateOption, PoolPageResponse, PoolSort } from "../types/api";
 import { useContentStore } from "./content";
+import { translate as t } from "../i18n";
 
 export const usePoolStore = defineStore("pool", () => {
   const content = useContentStore();
@@ -19,8 +20,22 @@ export const usePoolStore = defineStore("pool", () => {
   const sort = ref<PoolSort>("published");
   const tokens = ref<string[]>([]);
   const baseTotal = ref(0);
-  const dateOptions = ref<PoolDateOption[]>([{ value: "", label: "全部日期（0）", count: 0 }]);
-  const journalOptions = ref<Array<{ value: string; label: string }>>([{ value: "all", label: "全部期刊（0）" }]);
+  const dateOptions = ref<PoolDateOption[]>([{ value: "", label: "", count: 0 }]);
+  const journalOptions = ref<Array<{ value: string; label: string }>>([{ value: "all", label: "" }]);
+  const localizedDateOptions = computed(() => dateOptions.value.map((option) => ({
+    ...option,
+    label: option.value
+      ? t("pool.dateOption", { date: option.value, count: option.count })
+      : t("pool.allDates", { count: option.count }),
+  })));
+  const localizedJournalOptions = computed(() => journalOptions.value.map((option) => {
+    if (option.value === "all") {
+      return { ...option, label: t("pool.allJournals", { count: baseTotal.value }) };
+    }
+    const match = /（(\d+)）$/.exec(option.label);
+    const count = match ? Number.parseInt(match[1], 10) : 0;
+    return { ...option, label: t("pool.journalOption", { journal: option.value, count }) };
+  }));
   const runLine = ref("");
   const pagePaperIds = ref<string[]>([]);
   const error = ref("");
@@ -163,6 +178,8 @@ export const usePoolStore = defineStore("pool", () => {
     baseTotal,
     dateOptions,
     journalOptions,
+    localizedDateOptions,
+    localizedJournalOptions,
     runLine,
     loaded,
     loading,

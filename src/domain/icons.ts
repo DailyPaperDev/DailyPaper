@@ -1,3 +1,4 @@
+import { translate } from "../i18n";
 /**
  * Static inline icon paths (no runtime network/CDN requests and no icon package dependency).
  *
@@ -208,6 +209,42 @@ export function iconSvg(name: IconName): string {
 
 
 
+const RESOURCE_TYPE_KEYS: Record<string, string> = {
+  "GitHub 代码仓库": "github",
+  "GitLab 代码仓库": "gitlab",
+  "Gitee 代码仓库": "gitee",
+  "Bitbucket 代码仓库": "bitbucket",
+  "Hugging Face 模型/数据集": "huggingface",
+  "Kaggle 数据集/代码": "kaggle",
+  "Zenodo 数据集": "zenodo",
+  "Figshare 数据集": "figshare",
+  "OSF 项目": "osf",
+  "Mendeley Data 数据集": "mendeley",
+  "ORCID 主页": "orcid",
+  "arXiv 预印本": "arxiv",
+  "PubMed 文献": "pubmed",
+  "外部资源": "external",
+  "NCBI 数据资源": "ncbiData",
+  "Dryad 数据集": "dryad",
+  "补充材料": "supplement",
+  "软件包": "package",
+  "代码仓库": "codeRepo",
+  "公开数据集": "dataset",
+  "文档与网站": "docsWebsite",
+};
+
+function resourceTypeLabel(zh: string): string {
+  const key = RESOURCE_TYPE_KEYS[zh];
+  return key ? translate(`resources.types.${key}`) : zh;
+}
+
+function resourceBadgeLabel(zh: string): string {
+  if (zh === "数") return translate("resources.badges.data");
+  if (zh === "链") return translate("resources.badges.link");
+  if (zh === "附") return translate("resources.badges.supplement");
+  return zh;
+}
+
 interface BrandRule {
   host: RegExp;
   icon: BrandIconName;
@@ -216,19 +253,19 @@ interface BrandRule {
 }
 
 const BRAND_HOST_RULES: BrandRule[] = [
-  { host: /(^|\.)github(gist)?\.com$|(^|\.)githubusercontent\.com$/, icon: "github", color: "github", typeLabel: "GitHub 代码仓库" },
-  { host: /(^|\.)gitlab\.com$/, icon: "gitlab", color: "gitlab", typeLabel: "GitLab 代码仓库" },
-  { host: /(^|\.)gitee\.com$/, icon: "gitee", color: "gitee", typeLabel: "Gitee 代码仓库" },
-  { host: /(^|\.)bitbucket\.org$/, icon: "bitbucket", color: "bitbucket", typeLabel: "Bitbucket 代码仓库" },
-  { host: /(^|\.)huggingface\.co$/, icon: "huggingface", color: "huggingface", typeLabel: "Hugging Face 模型/数据集" },
-  { host: /(^|\.)kaggle\.com$/, icon: "kaggle", color: "kaggle", typeLabel: "Kaggle 数据集/代码" },
-  { host: /(^|\.)zenodo\.org$/, icon: "zenodo", color: "zenodo", typeLabel: "Zenodo 数据集" },
-  { host: /(^|\.)figshare\.com$/, icon: "figshare", color: "figshare", typeLabel: "Figshare 数据集" },
-  { host: /(^|\.)osf\.io$/, icon: "osf", color: "osf", typeLabel: "OSF 项目" },
-  { host: /(^|\.)mendeley\.com$/, icon: "mendeley", color: "mendeley", typeLabel: "Mendeley Data 数据集" },
-  { host: /(^|\.)orcid\.org$/, icon: "orcid", color: "orcid", typeLabel: "ORCID 主页" },
-  { host: /(^|\.)arxiv\.org$/, icon: "arxiv", color: "arxiv", typeLabel: "arXiv 预印本" },
-  { host: /^pubmed\.ncbi\.nlm\.nih\.gov$/, icon: "pubmed", color: "pubmed", typeLabel: "PubMed 文献" },
+  { host: /(^|\.)github(gist)?\.com$|(^|\.)githubusercontent\.com$/, icon: "github", color: "github", typeLabel: resourceTypeLabel("GitHub 代码仓库") },
+  { host: /(^|\.)gitlab\.com$/, icon: "gitlab", color: "gitlab", typeLabel: resourceTypeLabel("GitLab 代码仓库") },
+  { host: /(^|\.)gitee\.com$/, icon: "gitee", color: "gitee", typeLabel: resourceTypeLabel("Gitee 代码仓库") },
+  { host: /(^|\.)bitbucket\.org$/, icon: "bitbucket", color: "bitbucket", typeLabel: resourceTypeLabel("Bitbucket 代码仓库") },
+  { host: /(^|\.)huggingface\.co$/, icon: "huggingface", color: "huggingface", typeLabel: resourceTypeLabel("Hugging Face 模型/数据集") },
+  { host: /(^|\.)kaggle\.com$/, icon: "kaggle", color: "kaggle", typeLabel: resourceTypeLabel("Kaggle 数据集/代码") },
+  { host: /(^|\.)zenodo\.org$/, icon: "zenodo", color: "zenodo", typeLabel: resourceTypeLabel("Zenodo 数据集") },
+  { host: /(^|\.)figshare\.com$/, icon: "figshare", color: "figshare", typeLabel: resourceTypeLabel("Figshare 数据集") },
+  { host: /(^|\.)osf\.io$/, icon: "osf", color: "osf", typeLabel: resourceTypeLabel("OSF 项目") },
+  { host: /(^|\.)mendeley\.com$/, icon: "mendeley", color: "mendeley", typeLabel: resourceTypeLabel("Mendeley Data 数据集") },
+  { host: /(^|\.)orcid\.org$/, icon: "orcid", color: "orcid", typeLabel: resourceTypeLabel("ORCID 主页") },
+  { host: /(^|\.)arxiv\.org$/, icon: "arxiv", color: "arxiv", typeLabel: resourceTypeLabel("arXiv 预印本") },
+  { host: /^pubmed\.ncbi\.nlm\.nih\.gov$/, icon: "pubmed", color: "pubmed", typeLabel: resourceTypeLabel("PubMed 文献") },
 ];
 
 const DOI_PREFIX_RULES: Array<{
@@ -238,10 +275,10 @@ const DOI_PREFIX_RULES: Array<{
   color: ResourceColorKey;
   typeLabel: string;
 }> = [
-  { pattern: /10\.5281\/zenodo\./i, icon: "zenodo", color: "zenodo", typeLabel: "Zenodo 数据集" },
-  { pattern: /10\.6084\/m9\.figshare\./i, icon: "figshare", color: "figshare", typeLabel: "Figshare 数据集" },
-  { pattern: /10\.17605\/osf\.io\//i, icon: "osf", color: "osf", typeLabel: "OSF 项目" },
-  { pattern: /10\.5061\/dryad\./i, badge: "数", color: "dryad", typeLabel: "Dryad 数据集" },
+  { pattern: /10\.5281\/zenodo\./i, icon: "zenodo", color: "zenodo", typeLabel: resourceTypeLabel("Zenodo 数据集") },
+  { pattern: /10\.6084\/m9\.figshare\./i, icon: "figshare", color: "figshare", typeLabel: resourceTypeLabel("Figshare 数据集") },
+  { pattern: /10\.17605\/osf\.io\//i, icon: "osf", color: "osf", typeLabel: resourceTypeLabel("OSF 项目") },
+  { pattern: /10\.5061\/dryad\./i, badge: resourceBadgeLabel("数"), color: "dryad", typeLabel: resourceTypeLabel("Dryad 数据集") },
 ];
 
 const BRAND_KEYWORD_RULES: Array<{
@@ -250,19 +287,19 @@ const BRAND_KEYWORD_RULES: Array<{
   color: ResourceColorKey;
   typeLabel: string;
 }> = [
-  { pattern: /github/i, icon: "github", color: "github", typeLabel: "GitHub 代码仓库" },
-  { pattern: /gitlab/i, icon: "gitlab", color: "gitlab", typeLabel: "GitLab 代码仓库" },
-  { pattern: /gitee/i, icon: "gitee", color: "gitee", typeLabel: "Gitee 代码仓库" },
-  { pattern: /bitbucket/i, icon: "bitbucket", color: "bitbucket", typeLabel: "Bitbucket 代码仓库" },
-  { pattern: /hugging\s*face|huggingface/i, icon: "huggingface", color: "huggingface", typeLabel: "Hugging Face 模型/数据集" },
-  { pattern: /kaggle/i, icon: "kaggle", color: "kaggle", typeLabel: "Kaggle 数据集/代码" },
-  { pattern: /zenodo/i, icon: "zenodo", color: "zenodo", typeLabel: "Zenodo 数据集" },
-  { pattern: /figshare/i, icon: "figshare", color: "figshare", typeLabel: "Figshare 数据集" },
-  { pattern: /\bosf\b/i, icon: "osf", color: "osf", typeLabel: "OSF 项目" },
-  { pattern: /mendeley/i, icon: "mendeley", color: "mendeley", typeLabel: "Mendeley Data 数据集" },
-  { pattern: /orcid/i, icon: "orcid", color: "orcid", typeLabel: "ORCID 主页" },
-  { pattern: /arxiv/i, icon: "arxiv", color: "arxiv", typeLabel: "arXiv 预印本" },
-  { pattern: /pubmed/i, icon: "pubmed", color: "pubmed", typeLabel: "PubMed 文献" },
+  { pattern: /github/i, icon: "github", color: "github", typeLabel: resourceTypeLabel("GitHub 代码仓库") },
+  { pattern: /gitlab/i, icon: "gitlab", color: "gitlab", typeLabel: resourceTypeLabel("GitLab 代码仓库") },
+  { pattern: /gitee/i, icon: "gitee", color: "gitee", typeLabel: resourceTypeLabel("Gitee 代码仓库") },
+  { pattern: /bitbucket/i, icon: "bitbucket", color: "bitbucket", typeLabel: resourceTypeLabel("Bitbucket 代码仓库") },
+  { pattern: /hugging\s*face|huggingface/i, icon: "huggingface", color: "huggingface", typeLabel: resourceTypeLabel("Hugging Face 模型/数据集") },
+  { pattern: /kaggle/i, icon: "kaggle", color: "kaggle", typeLabel: resourceTypeLabel("Kaggle 数据集/代码") },
+  { pattern: /zenodo/i, icon: "zenodo", color: "zenodo", typeLabel: resourceTypeLabel("Zenodo 数据集") },
+  { pattern: /figshare/i, icon: "figshare", color: "figshare", typeLabel: resourceTypeLabel("Figshare 数据集") },
+  { pattern: /\bosf\b/i, icon: "osf", color: "osf", typeLabel: resourceTypeLabel("OSF 项目") },
+  { pattern: /mendeley/i, icon: "mendeley", color: "mendeley", typeLabel: resourceTypeLabel("Mendeley Data 数据集") },
+  { pattern: /orcid/i, icon: "orcid", color: "orcid", typeLabel: resourceTypeLabel("ORCID 主页") },
+  { pattern: /arxiv/i, icon: "arxiv", color: "arxiv", typeLabel: resourceTypeLabel("arXiv 预印本") },
+  { pattern: /pubmed/i, icon: "pubmed", color: "pubmed", typeLabel: resourceTypeLabel("PubMed 文献") },
 ];
 
 export interface ResourceIconInfo {
@@ -337,7 +374,7 @@ export function resolveResourceIcon(link: { label?: string; url?: string }): Res
   const searchable = `${rawLabel} ${rawUrl}`;
   if (!host) {
     return buildResourceInfo(
-      { icon: null, badge: "链", color: "link", typeLabel: "外部资源" },
+      { icon: null, badge: resourceBadgeLabel("链"), color: "link", typeLabel: resourceTypeLabel("外部资源") },
       rawLabel,
       rawUrl,
     );
@@ -377,14 +414,14 @@ export function resolveResourceIcon(link: { label?: string; url?: string }): Res
       icon: "database",
       badge: "",
       color: "data",
-      typeLabel: "NCBI 数据资源",
+      typeLabel: resourceTypeLabel("NCBI 数据资源"),
     },
     {
       pattern: /ncbi\.nlm\.nih\.gov\/(pubmed|pmc)/i,
       icon: "pubmed",
       badge: "",
       color: "pubmed",
-      typeLabel: "PubMed 文献",
+      typeLabel: resourceTypeLabel("PubMed 文献"),
     },
   ];
   for (const rule of pathRules) {
@@ -398,7 +435,7 @@ export function resolveResourceIcon(link: { label?: string; url?: string }): Res
   }
   if (/(^|\.)(data)?dryad\.org$|datadryad\.org$/.test(host) || /dryad/i.test(rawLabel)) {
     return buildResourceInfo(
-      { icon: null, badge: "数", color: "dryad", typeLabel: "Dryad 数据集" },
+      { icon: null, badge: resourceBadgeLabel("数"), color: "dryad", typeLabel: resourceTypeLabel("Dryad 数据集") },
       rawLabel,
       rawUrl,
     );
@@ -414,41 +451,41 @@ export function resolveResourceIcon(link: { label?: string; url?: string }): Res
   }
   if (/补充|附件|supplement|supporting|appendix|attachment/i.test(searchable)) {
     return buildResourceInfo(
-      { icon: null, badge: "附", color: "supplement", typeLabel: "补充材料" },
+      { icon: null, badge: resourceBadgeLabel("附"), color: "supplement", typeLabel: resourceTypeLabel("补充材料") },
       rawLabel,
       rawUrl,
     );
   }
   if (/bioconda|bioconductor|anaconda\.org|pypi\.org|npmjs\.com/i.test(searchable)) {
     return buildResourceInfo(
-      { icon: "code", badge: "", color: "code", typeLabel: "软件包" },
+      { icon: "code", badge: "", color: "code", typeLabel: resourceTypeLabel("软件包") },
       rawLabel,
       rawUrl,
     );
   }
   if (/代码|源码|\bcode\b|repository|\brepo\b/i.test(searchable)) {
     return buildResourceInfo(
-      { icon: "code", badge: "", color: "code", typeLabel: "代码仓库" },
+      { icon: "code", badge: "", color: "code", typeLabel: resourceTypeLabel("代码仓库") },
       rawLabel,
       rawUrl,
     );
   }
   if (/数据|\bdata\b|dataset|data set|数据仓|dataverse|\bgeo\b|gse\d+|\bsra\b|bioproject|genbank/i.test(searchable)) {
     return buildResourceInfo(
-      { icon: "database", badge: "", color: "data", typeLabel: "公开数据集" },
+      { icon: "database", badge: "", color: "data", typeLabel: resourceTypeLabel("公开数据集") },
       rawLabel,
       rawUrl,
     );
   }
   if (/文档|官网|网站|主页|docs?|homepage|documentation/i.test(searchable)) {
     return buildResourceInfo(
-      { icon: "external-link", badge: "", color: "link", typeLabel: "文档与网站" },
+      { icon: "external-link", badge: "", color: "link", typeLabel: resourceTypeLabel("文档与网站") },
       rawLabel,
       rawUrl,
     );
   }
   return buildResourceInfo(
-    { icon: "external-link", badge: "", color: "link", typeLabel: "外部资源" },
+    { icon: "external-link", badge: "", color: "link", typeLabel: resourceTypeLabel("外部资源") },
     rawLabel,
     rawUrl,
   );

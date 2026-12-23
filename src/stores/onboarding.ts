@@ -4,6 +4,7 @@ import { ref } from "vue";
 import { changeDataDirApi, completeOnboardingApi, getSetupStatusApi } from "../services/setup";
 import type { SetupStatusResponse } from "../types/api";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const useOnboardingStore = defineStore("onboarding", () => {
   const ui = useUiStore();
@@ -27,7 +28,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       lastError.value = "";
       return next;
     } catch (error) {
-      lastError.value = `读取首次设置状态失败：${errorMessage(error)}`;
+      lastError.value = t("stores.onboarding.readStateFailed", { error: errorMessage(error) });
       ui.showToast(lastError.value, true);
       return null;
     }
@@ -55,10 +56,10 @@ export const useOnboardingStore = defineStore("onboarding", () => {
     try {
       const result = await changeDataDirApi(path);
       status.value = result;
-      if (result.changed && !quiet) ui.showToast(`数据目录已切换到 ${result.dataDir}`);
+      if (result.changed && !quiet) ui.showToast(t("stores.onboarding.dataDirSwitched", { path: result.dataDir }));
       return true;
     } catch (error) {
-      lastError.value = `设置数据目录失败：${errorMessage(error)}`;
+      lastError.value = t("stores.onboarding.dataDirFailed", { error: errorMessage(error) });
       ui.showToast(lastError.value, true);
       return false;
     } finally {
@@ -77,7 +78,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
       step.value = 1;
       collectionStarted.value = false;
     } catch (error) {
-      lastError.value = `保存引导状态失败：${errorMessage(error)}`;
+      lastError.value = t("stores.onboarding.saveStateFailed", { error: errorMessage(error) });
       ui.showToast(lastError.value, true);
     } finally {
       saving.value = false;

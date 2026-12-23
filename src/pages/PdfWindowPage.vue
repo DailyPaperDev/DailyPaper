@@ -9,6 +9,9 @@ import { useAppStore } from "../stores/app";
 import { useContentStore } from "../stores/content";
 import { useThemeStore } from "../stores/theme";
 import { useUiStore } from "../stores/ui";
+import { useI18n } from "vue-i18n";
+
+const { t } = useI18n();
 
 const route = useRoute();
 const router = useRouter();
@@ -46,7 +49,7 @@ onMounted(async () => {
     <PdfViewer v-if="ui.pdfViewerId" standalone />
     <template #fallback>
       <div class="pdf-overlay is-standalone" role="status" aria-live="polite">
-        <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
+        <div class="pdf-overlay-hint">{{ t("pdfViewer.loadingViewer") }}</div>
       </div>
     </template>
   </Suspense>
@@ -57,7 +60,7 @@ onMounted(async () => {
     role="alert"
   >
     <div class="pdf-overlay-hint" :class="{ 'is-error': missingPaper || app.fatalError }">
-      {{ app.fatalError || (missingPaper ? "未找到要打开的 PDF 论文。" : "正在加载 PDF 阅读器…") }}
+      {{ app.fatalError || (missingPaper ? t("pdfViewer.missingPaper") : t("pdfViewer.loadingViewer")) }}
     </div>
   </div>
   <ToastHost />

@@ -20,6 +20,7 @@ import type {
 } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const useFavoritesStore = defineStore("favorites", () => {
   const content = useContentStore();
@@ -45,7 +46,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
     return papers;
   });
   const meta = computed<string>(() => (
-    totalFavorites.value ? `已收藏 ${totalFavorites.value} 篇` : "还没有收藏论文"
+    totalFavorites.value
+      ? t("favorites.metaCount", { count: totalFavorites.value })
+      : t("favorites.metaEmpty")
   ));
 
   function emptyPdfState(paperId: string): FavoritePdfAttemptState {
@@ -153,9 +156,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
       }
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast(favorite ? "已收藏" : "已取消收藏");
+      ui.showToast(favorite ? t("favorites.marked") : t("favorites.unmarked"));
     } catch (error) {
-      ui.showToast(`收藏操作失败：${errorMessage(error)}`, true);
+      ui.showToast(t("favorites.toggleFailed", { error: errorMessage(error) }), true);
     } finally {
       favoriteBusy.value = false;
     }
@@ -170,9 +173,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
       content.applyFavoriteMutation(result);
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast("笔记已保存");
+      ui.showToast(t("favorites.noteSaved"));
     } catch (error) {
-      ui.showToast(`笔记保存失败：${errorMessage(error)}`, true);
+      ui.showToast(t("favorites.noteSaveFailed", { error: errorMessage(error) }), true);
     } finally {
       favoriteBusy.value = false;
     }
@@ -181,7 +184,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
   async function lookupFavoritePdf(paperId: string): Promise<void> {
     if (pdfLoadingIds.has(paperId)) return;
     pdfLoadingIds.add(paperId);
-    pdfProgressById[paperId] = "正在重试获取 PDF…";
+    pdfProgressById[paperId] = t("favorites.retryingPdf");
     const anchorTop = paperAnchorTop(paperId);
     let result: FavoritePdfResponse | null = null;
     let failure: unknown = null;
@@ -197,12 +200,12 @@ export const useFavoritesStore = defineStore("favorites", () => {
     await nextTick();
     restorePaperAnchor(paperId, anchorTop);
     if (failure) {
-      ui.showToast(`PDF 获取失败：${errorMessage(failure)}`, true);
+      ui.showToast(t("favorites.pdfLookupFailed", { error: errorMessage(failure) }), true);
     } else if (result) {
       if (result.localPdf) {
-        ui.showToast("PDF 已下载到本地");
+        ui.showToast(t("favorites.pdfDownloaded"));
       } else {
-        ui.showToast(result.downloadError || result.message || "未找到开放获取 PDF", true);
+        ui.showToast(result.downloadError || result.message || t("favorites.oaNotFound"), true);
       }
     }
   }
@@ -225,14 +228,14 @@ export const useFavoritesStore = defineStore("favorites", () => {
       case "ready":
         pdfLoadingIds.delete(paperId);
         delete pdfProgressById[paperId];
-        ui.showToast("PDF 已自动下载到本地");
+        ui.showToast(t("favorites.pdfAutoDownloaded"));
         break;
       case "failed": {
         pdfLoadingIds.delete(paperId);
         delete pdfProgressById[paperId];
         const attempts = progress.state?.attempts ?? progress.maxAttempts ?? 3;
-        const reason = progress.state?.lastError || progress.message || "未知错误";
-        ui.showToast(`PDF 自动获取失败（已尝试 ${attempts} 次）：${reason}`, true);
+        const reason = progress.state?.lastError || progress.message || t("common.unknownError");
+        ui.showToast(t("favorites.pdfAutoFailed", { attempts, reason }), true);
         break;
       }
       case "cancelled":
@@ -280,7 +283,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
         copied = false;
       }
     }
-    ui.showToast(copied ? "已复制解读提示词" : "复制失败", !copied);
+    ui.showToast(copied ? t("favorites.promptCopied") : t("favorites.copyFailed"), !copied);
   }
 
   async function exportFavoritesMarkdown(): Promise<void> {
@@ -297,9 +300,9 @@ export const useFavoritesStore = defineStore("favorites", () => {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      ui.showToast(`已导出 ${totalFavorites.value} 篇收藏为 Markdown`);
+      ui.showToast(t("favorites.exported", { count: totalFavorites.value }));
     } catch (error) {
-      ui.showToast(`导出失败：${errorMessage(error)}`, true);
+      ui.showToast(t("favorites.exportFailed", { error: errorMessage(error) }), true);
     }
   }
 

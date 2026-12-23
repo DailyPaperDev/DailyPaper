@@ -15,6 +15,7 @@ import {
 import type { LocalPdf, PdfAnnotation, PdfAnnotationCreate } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const usePdfStore = defineStore("pdf", () => {
   const content = useContentStore();
@@ -24,7 +25,9 @@ export const usePdfStore = defineStore("pdf", () => {
   const dir = ref("");
   const downloadingIds = reactive(new Set<string>());
   const statusText = computed(() => (
-    `自动下载${autoDownload.value ? "已开启" : "已关闭"} · ${dir.value || "默认目录"}`
+    t(autoDownload.value ? "stores.pdf.statusOn" : "stores.pdf.statusOff", {
+      dir: dir.value || t("stores.pdf.defaultDir"),
+    })
   ));
   const annotationPaperId = ref<string | null>(null);
   const annotations = ref<PdfAnnotation[]>([]);
@@ -46,7 +49,7 @@ export const usePdfStore = defineStore("pdf", () => {
       autoDownload.value = settings.autoDownload;
       dir.value = settings.dir;
     } catch (error) {
-      ui.showToast(`读取 PDF 设置失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.pdf.readFailed", { error: errorMessage(error) }), true);
     }
   }
 
@@ -55,9 +58,9 @@ export const usePdfStore = defineStore("pdf", () => {
       const settings = await savePdfSettingsApi(enabled);
       autoDownload.value = settings.autoDownload;
       dir.value = settings.dir;
-      ui.showToast(settings.autoDownload ? "已开启自动下载 PDF" : "已关闭自动下载 PDF");
+      ui.showToast(settings.autoDownload ? t("stores.pdf.autoEnabled") : t("stores.pdf.autoDisabled"));
     } catch (error) {
-      ui.showToast(`保存 PDF 设置失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.pdf.saveFailed", { error: errorMessage(error) }), true);
     }
   }
 
@@ -70,12 +73,12 @@ export const usePdfStore = defineStore("pdf", () => {
       if (result.localPdf) content.setLocalPdf(paperId, result.localPdf);
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast(result.cached ? "本地 PDF 已存在" : "PDF 已下载到本地");
+      ui.showToast(result.cached ? t("stores.pdf.alreadyLocal") : t("stores.pdf.downloaded"));
       if (result.localPdf) ui.openPdfViewer(paperId);
     } catch (error) {
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
-      ui.showToast(`PDF 下载失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.pdf.downloadFailed", { error: errorMessage(error) }), true);
     } finally {
       downloadingIds.delete(paperId);
     }
@@ -94,7 +97,7 @@ export const usePdfStore = defineStore("pdf", () => {
     } catch (error) {
       if (seq !== annotationsSeq || annotationPaperId.value !== paperId) return;
       annotationsError.value = errorMessage(error);
-      ui.showToast(`读取标注失败：${annotationsError.value}`, true);
+      ui.showToast(t("stores.pdf.annotationsReadFailed", { error: annotationsError.value }), true);
     } finally {
       if (seq === annotationsSeq) annotationsLoading.value = false;
     }

@@ -9,7 +9,9 @@ import { useCollectorStore } from "../stores/collector";
 import { usePreferencesStore } from "../stores/preferences";
 import { useRecommendationStore } from "../stores/recommendation";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const writer = useRouteWriter();
@@ -66,9 +68,16 @@ onMounted(async () => {
 
 const dateOptions = computed(() => recommendation.records.map((item) => ({
   value: item.date,
-  label: `${item.date} · ${item.poolCount} 篇`,
+  label: t("recommend.dateOption", { date: item.date, count: item.poolCount }),
 })));
-const pageSizeOptions = PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `每页 ${size} 篇` }));
+const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
+  value: size,
+  label: t("pager.pageSizeOption", { size }),
+})));
+
+function sectionTitle(section: { key: string }): string {
+  return section.key === "others" ? t("recommend.groupOthers") : t("recommend.groupToday");
+}
 
 async function onDateChange(value: string): Promise<void> {
   await recommendation.setDailyDate(value);
@@ -80,50 +89,50 @@ function onPageSizeChange(value: string): void {
 </script>
 
 <template>
-  <section class="tab-view" id="recommend-view" aria-label="每日推荐">
+  <section class="tab-view" id="recommend-view" :aria-label="t('recommend.aria')">
     <div class="view-head">
       <div>
         <h2 class="section-title" id="recommend-title">{{ recommendation.title }}</h2>
         <div class="view-tools">
-          <label class="sr-only" for="daily-date-select">选择推荐日期</label>
+          <label class="sr-only" for="daily-date-select">{{ t("recommend.selectDateLabel") }}</label>
           <AppSelect
             id="daily-date-select"
             class="is-date-select"
             :model-value="recommendation.record?.date || ''"
             :options="dateOptions"
-            aria-label="选择推荐日期"
+            :aria-label="t('recommend.selectDateAria')"
             :disabled="recommendation.records.length <= 1"
             @update:model-value="onDateChange"
           />
-          <label class="sr-only" for="recommend-page-size">每页显示篇数</label>
+          <label class="sr-only" for="recommend-page-size">{{ t("pager.perPageAria") }}</label>
           <AppSelect
             id="recommend-page-size"
             class="is-page-size"
             :model-value="ui.pageSize"
             :options="pageSizeOptions"
-            aria-label="每页显示篇数"
+            :aria-label="t('pager.perPageAria')"
             @update:model-value="onPageSizeChange"
           />
         </div>
       </div>
     </div>
 
-    <div v-if="recommendation.total > 0" class="pagination-bar" id="recommend-pagination" aria-label="每日推荐分页">
-      <span class="pagination-info">第 {{ recommendation.page }} / {{ recommendation.totalPages }} 页 · 共 {{ recommendation.total }} 篇</span>
+    <div v-if="recommendation.total > 0" class="pagination-bar" id="recommend-pagination" :aria-label="t('recommend.paginationAria')">
+      <span class="pagination-info">{{ t("pager.info", { page: recommendation.page, totalPages: recommendation.totalPages, total: recommendation.total }) }}</span>
       <button
         type="button"
         class="text-btn"
         data-action="prev-page"
         :disabled="!recommendation.hasPrev"
         @click="recommendation.setPage(recommendation.page - 1)"
-      >上一页</button>
+      >{{ t("pager.prev") }}</button>
       <button
         type="button"
         class="text-btn"
         data-action="next-page"
         :disabled="!recommendation.hasNext"
         @click="recommendation.setPage(recommendation.page + 1)"
-      >下一页</button>
+      >{{ t("pager.next") }}</button>
     </div>
 
     <div class="recommend-groups" id="recommend-list" aria-live="polite" :hidden="!recommendation.hasGroups">
@@ -132,7 +141,7 @@ function onPageSizeChange(value: string): void {
           <PaperCard v-for="paper in section.items" :key="paper.id" :paper="paper" />
         </section>
         <section v-else-if="section.items.length" class="recommend-group">
-          <h3 class="rec-group-title">{{ section.title }}</h3>
+          <h3 class="rec-group-title">{{ sectionTitle(section) }}</h3>
           <section class="paper-list">
             <PaperCard v-for="paper in section.items" :key="paper.id" :paper="paper" />
           </section>
@@ -142,7 +151,7 @@ function onPageSizeChange(value: string): void {
 
     <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty">
       <template v-if="recommendation.emptyKind === 'no-papers'">
-        <p class="empty-title">还没有论文</p>
+        <p class="empty-title">{{ t("recommend.noPapers") }}</p>
         <div class="settings-actions">
           <button
             type="button"
@@ -150,18 +159,18 @@ function onPageSizeChange(value: string): void {
             id="first-run-collect-button"
             :disabled="collector.running"
             @click="collector.trigger(true)"
-          >{{ collector.running ? "正在采集…" : "开始采集论文" }}</button>
-          <button type="button" class="text-btn" @click="router.push({ name: 'settings' })">采集设置</button>
+          >{{ collector.running ? t("recommend.collecting") : t("recommend.startCollect") }}</button>
+          <button type="button" class="text-btn" @click="router.push({ name: 'settings' })">{{ t("recommend.collectSettings") }}</button>
         </div>
         <div v-if="collector.running" class="collection-progress" role="status" aria-live="polite">
           <div class="progress-meta">
-            <span>{{ collector.progressMessage || "正在采集…" }}</span>
+            <span>{{ collector.progressMessage || t("recommend.collectingFallback") }}</span>
             <strong>{{ collector.percent }}%</strong>
           </div>
           <div
             class="progress-track"
             role="progressbar"
-            aria-label="采集进度"
+            :aria-label="t('recommend.collectProgress')"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="collector.percent"
@@ -183,33 +192,33 @@ function onPageSizeChange(value: string): void {
           :key="source.source"
           class="settings-status settings-error"
           role="status"
-        >{{ source.source }} 采集失败：{{ source.error || "未知错误" }}</p>
+        >{{ t("recommend.collectFailed", { source: source.source, error: source.error || t("common.unknownError") }) }}</p>
       </template>
       <template v-else-if="recommendation.emptyKind === 'no-record' || !recommendation.record">
-        <p class="empty-title">{{ recommendation.recommendMessage || "暂时没有可推荐的论文。" }}</p>
+        <p class="empty-title">{{ recommendation.recommendMessage || t("recommend.emptyNoRecord") }}</p>
       </template>
       <template v-else-if="recommendation.emptyKind === 'pending' || !recommendation.hasRecommended">
-        <p class="empty-title">{{ recommendation.recommendMessage || "正在准备这一天的每日推荐…" }}</p>
+        <p class="empty-title">{{ recommendation.recommendMessage || t("recommend.emptyPending") }}</p>
       </template>
       <template v-else-if="recommendation.emptyKind === 'incomplete-hidden'">
-        <p class="empty-title">今日推荐的论文当前都已隐藏。</p>
+        <p class="empty-title">{{ t("recommend.incompleteHidden") }}</p>
         <button
           v-if="recommendation.hiddenRecommended"
           type="button"
           class="text-btn"
           data-action="show-hidden"
           @click="preferences.toggleHidden"
-        >显示已隐藏的 {{ recommendation.hiddenRecommended }} 篇</button>
+        >{{ t("recommend.showHidden", { count: recommendation.hiddenRecommended }) }}</button>
       </template>
       <template v-else>
-        <p class="empty-title">论文池中的论文当前都已隐藏。</p>
+        <p class="empty-title">{{ t("recommend.poolHidden") }}</p>
         <button
           v-if="recommendation.hiddenAll"
           type="button"
           class="text-btn"
           data-action="show-hidden"
           @click="preferences.toggleHidden"
-        >显示已隐藏的 {{ recommendation.hiddenAll }} 篇</button>
+        >{{ t("recommend.showHidden", { count: recommendation.hiddenAll }) }}</button>
       </template>
     </div>
   </section>

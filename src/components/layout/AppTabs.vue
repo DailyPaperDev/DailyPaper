@@ -6,7 +6,9 @@ import { useAppStore } from "../../stores/app";
 import { useConfigStore } from "../../stores/config";
 import { useContentStore } from "../../stores/content";
 import { useUiStore } from "../../stores/ui";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const app = useAppStore();
@@ -42,12 +44,12 @@ function tabTooltip(tab: { id: string; label: string }): string | undefined {
   if (tab.id === "favorites" && favoriteCount.value) return `${tab.label} ${favoriteCount.value}`;
   return tab.label;
 }
-const tabs: Array<{ id: string; label: string; icon: IconName }> = [
-  { id: "recommend", label: "每日推荐", icon: "sparkles" },
-  { id: "favorites", label: "收藏夹", icon: "star" },
-  { id: "daily", label: "论文池", icon: "library" },
-];
-const settingsTab = { id: "settings", label: "设置", icon: "settings" as IconName };
+const tabs = computed<Array<{ id: string; label: string; icon: IconName }>>(() => [
+  { id: "recommend", label: t("tabs.recommend"), icon: "sparkles" },
+  { id: "favorites", label: t("tabs.favorites"), icon: "star" },
+  { id: "daily", label: t("tabs.pool"), icon: "library" },
+]);
+const settingsTab = computed(() => ({ id: "settings", label: t("tabs.settings"), icon: "settings" as IconName }));
 
 function go(name: string): void {
   if (ui.pdfViewerId) ui.closePdfViewer();
@@ -58,7 +60,9 @@ const showSidebarUpdate = computed(() => app.appUpdateStatus === "downloading"
   || app.appUpdateStatus === "ready"
   || app.appUpdateStatus === "installing"
   || app.appUpdateStatus === "error");
-const updateTitle = computed(() => app.appUpdateVersion ? `新版本 v${app.appUpdateVersion}` : "应用更新");
+const updateTitle = computed(() => app.appUpdateVersion
+  ? t("tabs.updateTitle", { version: app.appUpdateVersion })
+  : t("tabs.updateTitleGeneric"));
 const updateIcon = computed<IconName>(() => {
   if (app.appUpdateStatus === "downloading") return "download";
   if (app.appUpdateStatus === "error") return "refresh-cw";
@@ -67,11 +71,13 @@ const updateIcon = computed<IconName>(() => {
 });
 const updateStatusText = computed(() => {
   if (app.appUpdateStatus === "downloading") {
-    return app.appUpdateProgress === null ? "正在后台下载…" : `正在后台下载 ${app.appUpdateProgress}%`;
+    return app.appUpdateProgress === null
+      ? t("tabs.downloadingUnknown")
+      : t("tabs.downloadingPercent", { percent: app.appUpdateProgress });
   }
-  if (app.appUpdateStatus === "installing") return "正在重启并应用更新…";
-  if (app.appUpdateStatus === "ready") return "下载完成，重启后更新";
-  if (app.appUpdateStatus === "error") return app.appUpdateError || "更新下载失败";
+  if (app.appUpdateStatus === "installing") return t("tabs.installing");
+  if (app.appUpdateStatus === "ready") return t("tabs.ready");
+  if (app.appUpdateStatus === "error") return app.appUpdateError || t("tabs.updateFailed");
   return "";
 });
 const updateTooltip = computed(() => `${updateTitle.value} · ${updateStatusText.value}`);
@@ -86,7 +92,7 @@ function activateSidebarUpdate(): void {
 <template>
   <div class="sticky-bar" id="sticky-bar">
     <div class="sticky-bar-inner">
-      <nav class="view-tabs" aria-label="主要视图">
+      <nav class="view-tabs" :aria-label="t('tabs.navLabel')">
         <button
           v-for="tab in tabs"
           :key="tab.id"
@@ -127,20 +133,20 @@ function activateSidebarUpdate(): void {
               class="sidebar-update-action"
               id="sidebar-app-update-restart"
               @click="app.installAppUpdate()"
-            >重启更新</button>
+            >{{ t("tabs.restartUpdate") }}</button>
             <button
               v-else-if="app.appUpdateStatus === 'error'"
               type="button"
               class="sidebar-update-action"
               id="sidebar-app-update-retry"
               @click="app.retryAppUpdate()"
-            >重试</button>
+            >{{ t("common.retry") }}</button>
           </div>
           <div
             v-if="app.appUpdateStatus === 'downloading'"
             class="sidebar-update-progress"
             role="progressbar"
-            aria-label="更新下载进度"
+            :aria-label="t('tabs.updateProgressLabel')"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="app.appUpdateProgress ?? 0"
@@ -182,13 +188,13 @@ function activateSidebarUpdate(): void {
           type="button"
           class="sidebar-collapse-btn"
           id="sidebar-collapse-toggle"
-          :data-tooltip="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :data-tooltip="sidebarCollapsed ? t('tabs.expandSidebar') : t('tabs.collapseSidebar')"
+          :aria-label="sidebarCollapsed ? t('tabs.expandSidebar') : t('tabs.collapseSidebar')"
           :aria-expanded="!sidebarCollapsed"
           @click="toggleSidebar"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg(sidebarCollapsed ? 'chevron-right' : 'chevron-left')"></span>
-          <span class="sidebar-collapse-label">收起侧栏</span>
+          <span class="sidebar-collapse-label">{{ t("tabs.collapseSidebar") }}</span>
         </button>
         <button
           type="button"

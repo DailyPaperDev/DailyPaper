@@ -19,8 +19,10 @@ import { useFavoritesStore } from "./stores/favorites";
 import { useOnboardingStore } from "./stores/onboarding";
 import { useThemeStore } from "./stores/theme";
 import { useUiStore } from "./stores/ui";
+import { useI18n } from "vue-i18n";
 import type { FavoritePdfProgress, PdfWindowViewState } from "./types/api";
 
+const { t } = useI18n();
 const route = useRoute();
 const app = useAppStore();
 const ui = useUiStore();
@@ -68,7 +70,7 @@ function onDesktopExternalLink(event: MouseEvent): void {
   if (!isExternal) return;
   event.preventDefault();
   void openDesktopExternalUrl(url.href).catch((error) => {
-    ui.showToast(`无法打开链接：${errorMessage(error)}`, true);
+    ui.showToast(t("app.openLinkFailed", { error: errorMessage(error) }), true);
   });
 }
 
@@ -176,20 +178,20 @@ function reload(): void {
 <template>
   <template v-if="isOnboardingWindow">
     <div v-if="app.fatalError" class="onboarding-window-state" role="alert">
-      <strong>桌面后端启动失败。</strong>
+      <strong>{{ t("app.backendStartFailedTitle") }}</strong>
       <span>{{ app.fatalError }}</span>
     </div>
     <OnboardingPage v-else-if="app.ready && onboarding.loaded" />
-    <div v-else class="onboarding-window-state">正在准备首次设置…</div>
+    <div v-else class="onboarding-window-state">{{ t("app.preparingSetup") }}</div>
   </template>
   <template v-else>
     <DesktopTitleBar />
     <div v-if="app.fatalError" class="page-width">
       <div id="app-state" role="alert">
-        <strong>桌面后端启动失败。</strong><br>
+        <strong>{{ t("app.backendStartFailedTitle") }}</strong><br>
         {{ app.fatalError }}<br>
-        请重新启动 DailyPaper，或检查本地数据目录与日志。
-        <br><button type="button" class="text-btn" id="retry-button" @click="reload">重新加载</button>
+        {{ t("app.backendStartFailedDetail") }}
+        <br><button type="button" class="text-btn" id="retry-button" @click="reload">{{ t("app.reload") }}</button>
       </div>
     </div>
     <template v-else-if="app.ready && onboarding.loaded">
@@ -198,13 +200,13 @@ function reload(): void {
         <AppTabs />
         <div v-if="collector.running" class="page-width collection-banner" role="status" aria-live="polite">
           <div class="progress-meta">
-            <span>{{ collector.progressMessage || "正在采集论文…" }}</span>
+            <span>{{ collector.progressMessage || t("app.collectingPapers") }}</span>
             <strong>{{ collector.percent }}%</strong>
           </div>
           <div
             class="progress-track"
             role="progressbar"
-            aria-label="采集进度"
+            :aria-label="t('app.collectionProgress')"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="collector.percent"
@@ -225,8 +227,8 @@ function reload(): void {
         type="button"
         class="back-to-top"
         data-action="back-to-top"
-        data-tooltip="回到顶部"
-        aria-label="回到顶部"
+        :data-tooltip="t('app.backToTop')"
+        :aria-label="t('app.backToTop')"
         @click="scrollToTop"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
@@ -236,11 +238,11 @@ function reload(): void {
         <PdfViewer v-if="ui.pdfViewerId" />
         <template #fallback>
           <div v-if="pdfOpen" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
-            <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
+            <div class="pdf-overlay-hint">{{ t("app.loadingPdfViewer") }}</div>
           </div>
         </template>
       </Suspense>
     </template>
-    <div v-else class="page-width app-loading">正在启动桌面后端…</div>
+    <div v-else class="page-width app-loading">{{ t("app.startingBackend") }}</div>
   </template>
 </template>

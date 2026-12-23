@@ -4,6 +4,7 @@ import { usePoolStore } from "../stores/pool";
 import { useContentStore } from "../stores/content";
 import { useFavoritesStore } from "../stores/favorites";
 import { useRecommendationStore } from "../stores/recommendation";
+import { translate as t } from "../i18n";
 
 export function useDocumentTitle(): void {
   const route = useRoute();
@@ -14,33 +15,33 @@ export function useDocumentTitle(): void {
 
   watchEffect(() => {
     if (!content.ready) {
-      document.title = "DailyPaper · 论文日报";
+      document.title = t("titles.defaultPage");
       return;
     }
     switch (String(route.name || "")) {
       case "recommend":
         document.title = recommendation.record
-          ? `每日推荐 · ${recommendation.record.date} · 论文日报`
-          : "每日推荐 · 论文日报";
+          ? `${t("titles.recommend")} · ${recommendation.record.date} · ${t("titles.app")}`
+          : `${t("titles.recommend")} · ${t("titles.app")}`;
         break;
       case "favorites": {
         const count = content.favoriteCount || favorites.totalFavorites;
-        document.title = `收藏夹${count ? `（${count}）` : ""} · 论文日报`;
+        document.title = `${count ? t("titles.favoritesWithCount", { count }) : t("titles.favorites")} · ${t("titles.app")}`;
         break;
       }
       case "daily":
         document.title = pool.date
-          ? `${pool.date} 论文池 · 论文日报`
-          : "论文池 · 论文日报";
+          ? `${t("titles.poolWithDate", { date: pool.date })} · ${t("titles.app")}`
+          : `${t("titles.pool")} · ${t("titles.app")}`;
         break;
       case "preferences":
-        document.title = "偏好 · 论文日报";
+        document.title = `${t("titles.preferences")} · ${t("titles.app")}`;
         break;
       case "settings":
-        document.title = "设置 · 论文日报";
+        document.title = `${t("titles.settings")} · ${t("titles.app")}`;
         break;
       default:
-        document.title = "DailyPaper · 论文日报";
+        document.title = t("titles.defaultPage");
     }
   });
 }

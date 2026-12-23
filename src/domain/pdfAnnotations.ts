@@ -1,17 +1,21 @@
 import type { PdfAnnotation, PdfAnnotationKind, PdfAnnotationPage } from "../types/api";
+import { joinList, translate as t } from "../i18n";
 
 export const PDF_MARK_COLORS = [
-  { value: "#ffd84d", name: "黄" },
-  { value: "#7fd68a", name: "绿" },
-  { value: "#71b7ff", name: "蓝" },
-  { value: "#ff8fb3", name: "粉" },
+  { value: "#ffd84d", colorKey: "yellow" },
+  { value: "#7fd68a", colorKey: "green" },
+  { value: "#71b7ff", colorKey: "blue" },
+  { value: "#ff8fb3", colorKey: "pink" },
 ] as const;
 
-export const PDF_KIND_LABELS: Record<PdfAnnotationKind, string> = {
-  highlight: "高亮",
-  underline: "下划线",
-  strikeout: "删除线",
-};
+export function markColorName(value: string): string {
+  const color = PDF_MARK_COLORS.find((item) => item.value === value) ?? PDF_MARK_COLORS[0];
+  return t(`annotations.colors.${color.colorKey}`);
+}
+
+export function pdfKindLabel(kind: PdfAnnotationKind): string {
+  return t(`annotations.kind.${kind}`);
+}
 
 export interface TextQuadLike {
   upperLeft: { x: number; y: number };
@@ -60,10 +64,17 @@ export function annotationPageIndexes(annotation: PdfAnnotation): number[] {
 
 export function annotationPageLabel(annotation: PdfAnnotation): string {
   const indexes = annotationPageIndexes(annotation);
-  if (indexes.length <= 1) return `第 ${(indexes[0] ?? annotation.pageIndex) + 1} 页`;
+  if (indexes.length <= 1) return t("annotations.page", { page: (indexes[0] ?? annotation.pageIndex) + 1 });
   const contiguous = indexes.every((value, index) => index === 0 || value === indexes[index - 1] + 1);
-  if (contiguous) return `第 ${indexes[0] + 1}–${indexes[indexes.length - 1] + 1} 页`;
-  return `第 ${indexes.map((index) => index + 1).join("、")} 页`;
+  if (contiguous) {
+    return t("annotations.pageRange", {
+      start: indexes[0] + 1,
+      end: indexes[indexes.length - 1] + 1,
+    });
+  }
+  return t("annotations.pageList", {
+    pages: joinList(indexes.map((index) => String(index + 1))),
+  });
 }
 
 export function sortAnnotations(items: PdfAnnotation[]): PdfAnnotation[] {
@@ -98,7 +109,7 @@ export function annotationsForPage(items: PdfAnnotation[], pageIndex: number): A
 
 export function annotationQuoteLabel(annotation: PdfAnnotation): string {
   const quote = annotation.quote.replace(/\s+/g, " ").trim();
-  if (!quote) return `${annotationPageLabel(annotation)}选区`;
+  if (!quote) return t("annotations.selection", { page: annotationPageLabel(annotation) });
   return quote.length > 120 ? `${quote.slice(0, 117)}…` : quote;
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { translate } from "../../i18n";
 
 defineOptions({ inheritAttrs: false });
 
@@ -19,7 +20,7 @@ const props = withDefaults(defineProps<{
   id: undefined,
   ariaLabel: undefined,
   disabled: false,
-  placeholder: "请选择",
+  placeholder: undefined,
 });
 
 const emit = defineEmits<{
@@ -39,7 +40,7 @@ let listenersAttached = false;
 
 const selectedIndex = computed(() => props.options.findIndex((option) => String(option.value) === String(props.modelValue)));
 const selectedOption = computed(() => selectedIndex.value >= 0 ? props.options[selectedIndex.value] : null);
-const displayLabel = computed(() => selectedOption.value?.label || props.placeholder);
+const displayLabel = computed(() => selectedOption.value?.label || props.placeholder || translate("common.select"));
 
 function positionMenu(): void {
   const trigger = triggerRef.value;

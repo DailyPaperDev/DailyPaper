@@ -4,8 +4,8 @@ import { errorMessage, iconSvg, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  PROVIDER_OPTIONS,
   providerOption,
+  providerOptions,
   switchProviderDefaults,
   type ProviderType,
 } from "../domain/providers";
@@ -18,6 +18,9 @@ import { useThemeStore } from "../stores/theme";
 import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
 import AppSelect from "../components/ui/AppSelect.vue";
+import { useI18n } from "vue-i18n";
+
+const { t } = useI18n();
 
 const router = useRouter();
 const onboarding = useOnboardingStore();
@@ -37,7 +40,13 @@ const providerForm = ref({
 });
 const providerEditingId = ref<string | null>(null);
 
-const steps = ["数据目录", "选择期刊", "AI 翻译", "开始采集"];
+const steps = computed(() => [
+  t("onboarding.steps.dataDir"),
+  t("onboarding.steps.journals"),
+  t("onboarding.steps.ai"),
+  t("onboarding.steps.collect"),
+]);
+const providerSelectOptions = computed(() => providerOptions());
 const ONBOARDING_SOURCES = [
   { id: "europepmc", label: "Europe PMC" },
   { id: "pubmed", label: "PubMed" },
@@ -71,7 +80,7 @@ function hydrateProvider(): void {
   if (!active) {
     providerEditingId.value = null;
     providerForm.value = {
-      name: "AI 翻译",
+      name: t("onboarding.defaultProviderName"),
       providerType: "openai-compatible",
       baseUrl: providerOption("openai-compatible").baseUrl,
       model: "",
@@ -134,11 +143,11 @@ async function pickDataDir(): Promise<void> {
   try {
     const picked = await pickDirectory(
       dataDirInput.value.trim() || onboarding.status?.dataDir,
-      "选择 DailyPaper 数据目录",
+      t("onboarding.pickerTitle"),
     );
     if (picked) dataDirInput.value = picked;
   } catch (error) {
-    onboarding.lastError = `无法打开文件夹选择器：${errorMessage(error)}`;
+    onboarding.lastError = t("onboarding.errors.pickerFailed", { error: errorMessage(error) });
   }
 }
 
@@ -158,7 +167,7 @@ async function submitDataDir(): Promise<void> {
 async function submitJournals(): Promise<void> {
   onboarding.lastError = "";
   if (selectedCount.value === 0) {
-    onboarding.lastError = "至少需要选择一个期刊";
+    onboarding.lastError = t("onboarding.errors.needJournal");
     return;
   }
   const ok = await collector.saveJournals(true);
@@ -170,11 +179,11 @@ async function submitProvider(): Promise<void> {
   onboarding.lastError = "";
   const form = providerForm.value;
   if (!form.apiKey.trim() && !providerConfigured.value) {
-    onboarding.lastError = "请输入 API Key，或选择稍后配置";
+    onboarding.lastError = t("onboarding.errors.needApiKey");
     return;
   }
   if (!form.name.trim() || !form.model.trim() || !form.baseUrl.trim()) {
-    onboarding.lastError = "请填写名称、模型与 Base URL（可在高级设置中修改）";
+    onboarding.lastError = t("onboarding.errors.needFields");
     return;
   }
   const input: ProviderInput = {
@@ -208,7 +217,7 @@ async function toggleSource(id: string): Promise<void> {
       sources: { ...sources, [id]: !sources[id] },
     },
   });
-  if (!ok) onboarding.lastError = `保存采集来源失败：${config.lastError || "未知错误"}`;
+  if (!ok) onboarding.lastError = t("onboarding.errors.saveSourceFailed", { error: config.lastError || t("common.unknownError") });
 }
 
 async function finishOnboardingFlow(): Promise<void> {
@@ -216,7 +225,7 @@ async function finishOnboardingFlow(): Promise<void> {
     try {
       await finishDesktopOnboardingWindow();
     } catch (error) {
-      onboarding.lastError = `无法进入应用：${errorMessage(error)}`;
+      onboarding.lastError = t("onboarding.errors.cannotEnter", { error: errorMessage(error) });
     }
     return;
   }
@@ -233,7 +242,7 @@ async function startCollection(): Promise<void> {
   if (collector.running) return;
   onboarding.lastError = "";
   if (!hasSelectedSources.value) {
-    onboarding.lastError = "至少选择一个采集来源";
+    onboarding.lastError = t("onboarding.errors.needSource");
     return;
   }
   const saved = await config.update({
@@ -243,7 +252,7 @@ async function startCollection(): Promise<void> {
     },
   });
   if (!saved) {
-    onboarding.lastError = `保存采集来源失败：${config.lastError || "未知错误"}`;
+    onboarding.lastError = t("onboarding.errors.saveSourceFailed", { error: config.lastError || t("common.unknownError") });
     return;
   }
   onboarding.setCollectionStarted(true);
@@ -258,10 +267,10 @@ async function enterApp(): Promise<void> {
 }
 
 function failureText(): string {
-  if (collector.status?.lastError) return `采集失败：${collector.status.lastError}`;
+  if (collector.status?.lastError) return t("onboarding.errors.collectFailed", { error: collector.status.lastError });
   if (collector.failedSources.length) {
     return collector.failedSources
-      .map((source) => `${source.source} 采集失败：${source.error || "未知错误"}`)
+      .map((source) => t("onboarding.errors.sourceFailed", { source: source.source, error: source.error || t("common.unknownError") }))
       .join("；");
   }
   return "";
@@ -300,7 +309,7 @@ onBeforeUnmount(stopPageDrag);
 </script>
 
 <template>
-  <section class="onboarding-page" aria-label="首次设置" @pointerdown="onPagePointerDown" @contextmenu.prevent>
+  <section class="onboarding-page" :aria-label="t('onboarding.aria')" @pointerdown="onPagePointerDown" @contextmenu.prevent>
     <div class="onboarding-panel">
       <header class="onboarding-header">
         <div class="onboarding-heading">
@@ -312,19 +321,19 @@ onBeforeUnmount(stopPageDrag);
             type="button"
             class="onboarding-icon-btn"
             id="onboarding-theme-toggle"
-            :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+            :aria-label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
             @click="toggleTheme"
           >
             <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
           </button>
-          <div class="onboarding-lang-switch" role="group" aria-label="语言">
-            <button type="button" class="onboarding-lang-btn" :class="{ 'is-active': config.config.general.language === 'zh-CN' }" :aria-pressed="config.config.general.language === 'zh-CN'" @click="chooseLanguage('zh-CN')">中文</button>
+          <div class="onboarding-lang-switch" role="group" :aria-label="t('onboarding.languageAria')">
+            <button type="button" class="onboarding-lang-btn" :class="{ 'is-active': config.config.general.language === 'zh-CN' }" :aria-pressed="config.config.general.language === 'zh-CN'" @click="chooseLanguage('zh-CN')">{{ t("language.zh") }}</button>
             <button type="button" class="onboarding-lang-btn" :class="{ 'is-active': config.config.general.language === 'en-US' }" :aria-pressed="config.config.general.language === 'en-US'" @click="chooseLanguage('en-US')">EN</button>
           </div>
           <button
             type="button"
             class="onboarding-icon-btn onboarding-close-btn"
-            aria-label="关闭窗口"
+            :aria-label="t('titlebar.closeWindow')"
             @click="closeOnboardingWindow"
           >
             <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
@@ -339,24 +348,24 @@ onBeforeUnmount(stopPageDrag);
           <div class="onboarding-path-block">
             <span class="onboarding-kicker">
               <span class="icon-svg" aria-hidden="true" v-html="iconSvg('database')"></span>
-              当前数据目录
+              {{ t("onboarding.currentDataDir") }}
             </span>
-            <p class="onboarding-current">{{ onboarding.status?.dataDir || "读取中…" }}</p>
-            <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">已选择：{{ dataDirInput }}</p>
+            <p class="onboarding-current">{{ onboarding.status?.dataDir || t("onboarding.readingDataDir") }}</p>
+            <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">{{ t("onboarding.pickedPath", { path: dataDirInput }) }}</p>
           </div>
-          <button type="button" class="text-btn onboarding-pick-dir" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">选择文件夹</button>
+          <button type="button" class="text-btn onboarding-pick-dir" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">{{ t("onboarding.selectFolder") }}</button>
         </div>
 
         <div v-else-if="step === 2" key="2" class="onboarding-step onboarding-step-journals">
           <div class="onboarding-journal-actions">
-            <button type="button" class="text-btn" @click="collector.selectAll()">全选</button>
-            <button type="button" class="text-btn" @click="collector.selectCore()">仅核心</button>
-            <button type="button" class="text-btn" @click="collector.clearJournals()">清空</button>
+            <button type="button" class="text-btn" @click="collector.selectAll()">{{ t("onboarding.selectAll") }}</button>
+            <button type="button" class="text-btn" @click="collector.selectCore()">{{ t("onboarding.selectCore") }}</button>
+            <button type="button" class="text-btn" @click="collector.clearJournals()">{{ t("onboarding.clear") }}</button>
             <span class="onboarding-count">{{ selectedCount }} / {{ collector.availableJournals.length }}</span>
           </div>
           <div class="onboarding-journals">
             <div v-if="coreJournals.length" class="journal-group">
-              <p class="journal-group-title">核心期刊</p>
+              <p class="journal-group-title">{{ t("onboarding.coreJournals") }}</p>
               <div class="collector-journal-list">
                 <label v-for="name in coreJournals" :key="name" class="collector-journal-item">
                   <input type="checkbox" :value="name" v-model="collector.selectedJournals">
@@ -365,7 +374,7 @@ onBeforeUnmount(stopPageDrag);
               </div>
             </div>
             <div v-if="extendedJournals.length" class="journal-group">
-              <p class="journal-group-title">扩展期刊</p>
+              <p class="journal-group-title">{{ t("onboarding.extendedJournals") }}</p>
               <div class="collector-journal-list">
                 <label v-for="name in extendedJournals" :key="name" class="collector-journal-item">
                   <input type="checkbox" :value="name" v-model="collector.selectedJournals">
@@ -380,27 +389,27 @@ onBeforeUnmount(stopPageDrag);
           <div class="onboarding-provider-inner">
           <div class="provider-grid">
             <label>
-              服务类型
+              {{ t("onboarding.serviceType") }}
               <AppSelect
                 :model-value="providerForm.providerType"
-                :options="PROVIDER_OPTIONS"
+                :options="providerSelectOptions"
                 @update:model-value="onProviderTypeChange"
               />
             </label>
             <label>
-              模型
+              {{ t("onboarding.model") }}
               <input v-model="providerForm.model" type="text" spellcheck="false" :placeholder="modelHint">
             </label>
             <label class="onboarding-wide">
-              API Key {{ providerConfigured ? "（留空保留）" : "" }}
+              API Key{{ providerConfigured ? t("onboarding.apiKeyKeep") : "" }}
               <input id="onboarding-api-key-input" v-model="providerForm.apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API Key">
             </label>
           </div>
           <details class="advanced-details">
-            <summary>高级设置</summary>
+            <summary>{{ t("onboarding.advanced") }}</summary>
             <label>
-              显示名称
-              <input v-model="providerForm.name" type="text" placeholder="名称">
+              {{ t("onboarding.displayName") }}
+              <input v-model="providerForm.name" type="text" :placeholder="t('onboarding.namePlaceholder')">
             </label>
             <label>
               Base URL
@@ -414,9 +423,9 @@ onBeforeUnmount(stopPageDrag);
           <div class="onboarding-source-block">
             <span class="onboarding-kicker">
               <span class="icon-svg" aria-hidden="true" v-html="iconSvg('library')"></span>
-              采集来源
+              {{ t("onboarding.collectSources") }}
             </span>
-            <div class="onboarding-source-list" role="group" aria-label="采集来源">
+            <div class="onboarding-source-list" role="group" :aria-label="t('onboarding.collectSourcesAria')">
               <label
                 v-for="source in ONBOARDING_SOURCES"
                 :key="source.id"
@@ -435,10 +444,10 @@ onBeforeUnmount(stopPageDrag);
           </div>
           <div v-if="collectionStarted" class="collection-progress" role="status" aria-live="polite">
             <div class="progress-meta">
-              <span>{{ collector.running ? collector.progressMessage : collectionDone ? "采集完成" : "采集状态" }}</span>
+              <span>{{ collector.running ? collector.progressMessage : collectionDone ? t("onboarding.collectDone") : t("onboarding.collectStatus") }}</span>
               <strong>{{ collector.percent }}%</strong>
             </div>
-            <div class="progress-track" role="progressbar" aria-label="采集进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="collector.percent">
+            <div class="progress-track" role="progressbar" :aria-label="t('onboarding.collectProgressAria')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="collector.percent">
               <div class="progress-fill" :class="{ 'is-error': collectionFailed }" :style="{ width: `${collector.percent}%` }"></div>
             </div>
             <ul v-if="collector.running && collector.progress?.sources?.length" class="progress-sources">
@@ -455,26 +464,26 @@ onBeforeUnmount(stopPageDrag);
       <footer class="onboarding-footer">
         <div class="onboarding-actions">
           <template v-if="step === 1">
-            <button type="button" class="text-btn" data-action="skip-onboarding" @click="skipOnboarding">跳过</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitDataDir">{{ onboarding.saving ? "检查中…" : "继续" }}</button>
+            <button type="button" class="text-btn" data-action="skip-onboarding" @click="skipOnboarding">{{ t("onboarding.skip") }}</button>
+            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitDataDir">{{ onboarding.saving ? t("onboarding.checking") : t("onboarding.continue") }}</button>
           </template>
           <template v-else-if="step === 2">
-            <button type="button" class="text-btn" @click="onboarding.go(1)">上一步</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitJournals">继续</button>
+            <button type="button" class="text-btn" @click="onboarding.go(1)">{{ t("onboarding.previous") }}</button>
+            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitJournals">{{ t("onboarding.continue") }}</button>
           </template>
           <template v-else-if="step === 3">
-            <button type="button" class="text-btn" @click="onboarding.go(2)">上一步</button>
-            <button type="button" class="text-btn" @click="skipProvider">稍后配置</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitProvider">{{ onboarding.saving ? "保存中…" : "继续" }}</button>
+            <button type="button" class="text-btn" @click="onboarding.go(2)">{{ t("onboarding.previous") }}</button>
+            <button type="button" class="text-btn" @click="skipProvider">{{ t("onboarding.later") }}</button>
+            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitProvider">{{ onboarding.saving ? t("onboarding.saving") : t("onboarding.continue") }}</button>
           </template>
           <template v-else>
-            <button type="button" class="text-btn" @click="onboarding.go(3)">上一步</button>
+            <button type="button" class="text-btn" @click="onboarding.go(3)">{{ t("onboarding.previous") }}</button>
             <template v-if="!collectionStarted || collectionFailed">
-              <button type="button" class="text-btn" @click="enterApp">先进入</button>
-              <button type="button" class="primary-btn" :disabled="collector.running || !hasSelectedSources" @click="startCollection">{{ collector.running ? "正在采集…" : collectionFailed ? "重试" : "开始采集" }}</button>
+              <button type="button" class="text-btn" @click="enterApp">{{ t("onboarding.enterFirst") }}</button>
+              <button type="button" class="primary-btn" :disabled="collector.running || !hasSelectedSources" @click="startCollection">{{ collector.running ? t("onboarding.collecting") : collectionFailed ? t("onboarding.retrying") : t("onboarding.startCollect") }}</button>
             </template>
-            <button v-else-if="collectionDone" type="button" class="primary-btn" @click="enterApp">进入应用</button>
-            <button v-else type="button" class="text-btn" @click="enterApp">后台继续</button>
+            <button v-else-if="collectionDone" type="button" class="primary-btn" @click="enterApp">{{ t("onboarding.enterApp") }}</button>
+            <button v-else type="button" class="text-btn" @click="enterApp">{{ t("onboarding.continueBackground") }}</button>
           </template>
         </div>
       </footer>

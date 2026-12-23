@@ -7,6 +7,7 @@ import { translatePaperApi } from "../services/translation";
 import type { InsightField } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 /** Stable field names shared by card layout, expansion state and translation cache. */
 export type CardField = "abstract" | "method" | "contribution";
@@ -77,12 +78,12 @@ export const useReadingStore = defineStore("reading", () => {
       return;
     }
     if (!paper.abstract) {
-      ui.showToast("这篇论文暂无公开摘要可翻译", true);
+      ui.showToast(t("stores.reading.noAbstract"), true);
       return;
     }
     if (!content.aiConfigured) {
       pendingTranslationPaperId.value = paperId;
-      ui.showToast("请先配置 API Key");
+      ui.showToast(t("stores.reading.needKey"));
       await router.push({ name: "settings", query: { section: "ai" } });
       await nextTick();
       document.getElementById("ai-api-key-input")?.focus();
@@ -92,7 +93,7 @@ export const useReadingStore = defineStore("reading", () => {
     translatingIds.add(paperId);
     try {
       const result = await translatePaperApi(paperId, "abstract");
-      if (!result.text) throw new Error("没有返回译文");
+      if (!result.text) throw new Error(t("stores.reading.noTranslation"));
       const fresh = content.paperById(paperId);
       if (fresh) {
         fresh.abstractZh = result.text;
@@ -100,9 +101,9 @@ export const useReadingStore = defineStore("reading", () => {
         fresh.translatedAt = new Date().toISOString();
       }
       chineseFields.add(key);
-      ui.showToast(result.cached ? "已切换中文" : "已翻译");
+      ui.showToast(result.cached ? t("stores.reading.switchedChinese") : t("stores.reading.translated"));
     } catch (error) {
-      ui.showToast(`翻译失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.reading.translateFailed", { error: errorMessage(error) }), true);
     } finally {
       translatingIds.delete(paperId);
     }
@@ -121,7 +122,7 @@ export const useReadingStore = defineStore("reading", () => {
     if (generatingInsights.has(key)) return;
     if (!content.aiConfigured) {
       pendingInsight.value = { paperId, field };
-      ui.showToast("请先配置 API Key");
+      ui.showToast(t("stores.reading.needKey"));
       await router.push({ name: "settings", query: { section: "ai" } });
       await nextTick();
       document.getElementById("ai-settings-form")?.scrollIntoView({ block: "center" });
@@ -130,7 +131,7 @@ export const useReadingStore = defineStore("reading", () => {
     generatingInsights.add(key);
     try {
       const result = await generateInsightApi(paperId, field);
-      if (!result.text?.trim()) throw new Error("没有返回解读内容");
+      if (!result.text?.trim()) throw new Error(t("stores.reading.noInsight"));
       if (result.localPdf) content.setLocalPdf(paperId, result.localPdf);
       const fresh = content.paperById(paperId);
       if (fresh) {
@@ -143,9 +144,9 @@ export const useReadingStore = defineStore("reading", () => {
         }
         if (result.model) fresh.insightModel = result.model;
       }
-      ui.showToast(field === "method" ? "方法解读已生成" : "贡献解读已生成");
+      ui.showToast(field === "method" ? t("stores.reading.methodGenerated") : t("stores.reading.contributionGenerated"));
     } catch (error) {
-      ui.showToast(`生成失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.reading.generateFailed", { error: errorMessage(error) }), true);
     } finally {
       generatingInsights.delete(key);
     }

@@ -8,6 +8,7 @@ import { initTooltipLayer } from "./domain/tooltip";
 import { getDesktopRuntimeInfo } from "./services/desktop";
 import { useAppStore } from "./stores/app";
 import { useConfigStore } from "./stores/config";
+import { i18n, translate } from "./i18n";
 import "./styles.css";
 
 async function start(): Promise<void> {
@@ -15,7 +16,7 @@ async function start(): Promise<void> {
   try {
     await getDesktopRuntimeInfo();
   } catch (error) {
-    desktopError = `桌面后端启动失败：${errorMessage(error)}`;
+    desktopError = translate("errors.desktopBackendStart", { error: errorMessage(error) });
   }
 
   let pdfWindow = false;
@@ -45,6 +46,7 @@ async function start(): Promise<void> {
   const app = createApp(root);
   app.use(pinia);
   app.use(router);
+  app.use(i18n);
   app.mount("#app");
 }
 

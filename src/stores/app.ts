@@ -11,6 +11,7 @@ import { useFavoritesStore } from "./favorites";
 import { usePreferencesStore } from "./preferences";
 import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export type AppUpdateStatus = "idle" | "checking" | "downloading" | "ready" | "installing" | "error";
 
@@ -64,7 +65,7 @@ export const useAppStore = defineStore("app", () => {
     try {
       const fresh = await fetchAppData();
       if (fresh.signature === content.signature) {
-        if (manual && !silent) ui.showToast(`已是最新 · 共 ${fresh.summary.paperCount} 篇论文`);
+        if (manual && !silent) ui.showToast(t("stores.app.latestCount", { count: fresh.summary.paperCount }));
         return;
       }
       const oldCount = content.summary?.paperCount ?? 0;
@@ -88,9 +89,9 @@ export const useAppStore = defineStore("app", () => {
       if (favorites.loaded) await favorites.reload();
       if (preferences.loaded) await preferences.refresh();
       const added = fresh.summary.paperCount - oldCount;
-      if (!silent) ui.showToast(added > 0 ? `已载入更新：新增 ${added} 篇论文` : "日报内容已更新");
+      if (!silent) ui.showToast(added > 0 ? t("stores.app.loadedUpdate", { count: added }) : t("stores.app.contentUpdated"));
     } catch (error) {
-      if (manual && !silent) ui.showToast(`检查更新失败：${errorMessage(error)}`, true);
+      if (manual && !silent) ui.showToast(t("stores.app.checkFailed", { error: errorMessage(error) }), true);
     } finally {
       updateCheckInFlight.value = false;
     }
@@ -120,16 +121,16 @@ export const useAppStore = defineStore("app", () => {
     if (appUpdateInFlight) {
       if (!manual) return;
       if (appUpdateStatus.value === "ready") {
-        ui.showToast(`新版本 v${appUpdateVersion.value} 已下载，请在侧栏点击“重启更新”`);
+        ui.showToast(t("stores.app.updateReadySidebar", { version: appUpdateVersion.value }));
       } else if (appUpdateStatus.value === "downloading") {
         ui.showToast(appUpdateProgress.value === null
-          ? `正在下载新版本 v${appUpdateVersion.value}…`
-          : `正在下载新版本 v${appUpdateVersion.value}（${appUpdateProgress.value}%）`);
+          ? t("stores.app.downloadingVersion", { version: appUpdateVersion.value })
+          : t("stores.app.downloadingVersionPercent", { version: appUpdateVersion.value, progress: appUpdateProgress.value }));
       }
       return;
     }
     if (manual && appUpdateStatus.value === "ready") {
-      ui.showToast(`新版本 v${appUpdateVersion.value} 已下载，请在侧栏点击“重启更新”`);
+      ui.showToast(t("stores.app.updateReadySidebar", { version: appUpdateVersion.value }));
       return;
     }
     if (!manual && import.meta.env.DEV) return;
@@ -151,7 +152,7 @@ export const useAppStore = defineStore("app", () => {
         appUpdateStatus.value = "idle";
         if (manual) {
           const version = await currentAppVersion();
-          ui.showToast(version ? `应用已是最新版本 v${version}` : "应用已是最新版本");
+          ui.showToast(version ? t("stores.app.upToDateVersion", { version }) : t("stores.app.upToDate"));
         }
         return;
       }
@@ -159,7 +160,7 @@ export const useAppStore = defineStore("app", () => {
       appUpdateVersion.value = update.version;
       appUpdateStatus.value = "downloading";
       startedDownload = true;
-      if (manual) ui.showToast(`发现新版本 v${update.version}，正在后台下载…`);
+      if (manual) ui.showToast(t("stores.app.updateFound", { version: update.version }));
       let contentLength = 0;
       let downloaded = 0;
       await update.download((event) => {
@@ -178,7 +179,7 @@ export const useAppStore = defineStore("app", () => {
       });
       appUpdateProgress.value = 100;
       appUpdateStatus.value = "ready";
-      ui.showToast(`新版本 v${update.version} 已下载，重启应用即可更新`);
+      ui.showToast(t("stores.app.updateDownloaded", { version: update.version }));
     } catch (error) {
       const message = errorMessage(error);
       await releasePendingUpdate();
@@ -188,7 +189,7 @@ export const useAppStore = defineStore("app", () => {
       } else {
         appUpdateStatus.value = "idle";
       }
-      if (manual) ui.showToast(`检查更新失败：${message}`, true);
+      if (manual) ui.showToast(t("stores.app.checkFailed", { error: message }), true);
     } finally {
       appUpdateInFlight = false;
       if (appUpdateStatus.value === "checking") appUpdateStatus.value = "idle";
@@ -200,13 +201,13 @@ export const useAppStore = defineStore("app", () => {
     const update = pendingUpdate;
     appUpdateStatus.value = "installing";
     appUpdateError.value = "";
-    ui.showToast(`正在重启并更新到 v${appUpdateVersion.value}…`);
+    ui.showToast(t("stores.app.restartingUpdate", { version: appUpdateVersion.value }));
     try {
       await update.install();
       await relaunch();
     } catch (error) {
       appUpdateStatus.value = "ready";
-      ui.showToast(`安装更新失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.app.installFailed", { error: errorMessage(error) }), true);
     }
   }
 

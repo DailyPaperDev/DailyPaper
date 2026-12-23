@@ -8,6 +8,7 @@ import {
 } from "../services/desktop";
 import { isAutostartEnabled, setAutostartEnabled } from "../services/system";
 import type { AppConfig } from "../types/api";
+import { setAppLocale } from "../i18n";
 import { useThemeStore } from "./theme";
 
 export function defaultAppConfig(): AppConfig {
@@ -46,8 +47,7 @@ export const useConfigStore = defineStore("config", () => {
     theme.setPreference(value.appearance.theme);
     const root = document.documentElement;
     root.dataset.font = value.appearance.fontFamily;
-    root.dataset.language = value.general.language;
-    root.lang = value.general.language;
+    setAppLocale(value.general.language);
     root.style.setProperty("--app-font-size", `${value.appearance.fontSize}px`);
     root.style.setProperty(
       "--app-font-family",
