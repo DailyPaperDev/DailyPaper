@@ -4,6 +4,7 @@ import type {
   PdfAnnotationMutationResponse,
   PdfAnnotationsResponse,
   PdfDownloadResponse,
+  PdfMetadataResponse,
   PdfSettingsResponse,
   PdfWindowResponse,
   PdfWindowViewState,
@@ -12,6 +13,7 @@ import {
   createDesktopAnnotation,
   deleteDesktopAnnotation,
   downloadDesktopPaperPdf,
+  getDesktopPdfMetadata,
   getDesktopPdfSettings,
   openDesktopPdfWindow,
   listDesktopAnnotations,
@@ -46,6 +48,10 @@ export function restorePdfWindowApi(
   view: PdfWindowViewState,
 ): Promise<void> {
   return restoreDesktopPdfWindow(paperId, view);
+}
+
+export function getPdfMetadataApi(paperId: string): Promise<PdfMetadataResponse> {
+  return getDesktopPdfMetadata(paperId);
 }
 
 export async function readLocalPdfBytes(

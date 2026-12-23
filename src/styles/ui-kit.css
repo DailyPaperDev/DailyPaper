@@ -903,6 +903,10 @@ html:not(.onboarding-window-mode) .entry-line {
   line-height: 1.75;
 }
 
+html[data-language="en-US"]:not(.onboarding-window-mode) .entry-line {
+  grid-template-columns: 4.4em minmax(0, 1fr);
+}
+
 html:not(.onboarding-window-mode) .entry-label {
   padding-top: 2px;
   color: var(--muted);
@@ -1894,18 +1898,6 @@ html:not(.onboarding-window-mode) .pdf-tool-btn:hover,
 html:not(.onboarding-window-mode) .pdf-icon-btn:hover {
   background: var(--surface-hover);
   color: var(--ink);
-}
-
-html:not(.onboarding-window-mode) .pdf-zoom-group {
-  border: 1px solid var(--line-soft);
-  border-radius: var(--ui-radius-pill);
-  background: var(--surface-subtle);
-}
-
-html:not(.onboarding-window-mode) .pdf-zoom-level {
-  color: var(--ink);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 html:not(.onboarding-window-mode) .pdf-menu,

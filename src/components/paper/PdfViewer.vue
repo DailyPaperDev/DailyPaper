@@ -52,7 +52,7 @@ import {
 import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { usePdfMarkColor } from "../../composables/usePdfMarkColor";
 import { usePdfNotes } from "../../composables/usePdfNotes";
-import { errorMessage, iconSvg, readStorage, writeStorage } from "../../domain";
+import { errorMessage, formatBytes, iconSvg, readStorage, writeStorage } from "../../domain";
 import {
   parsePdfAnchorX,
   parsePdfAnchorY,
@@ -63,7 +63,12 @@ import {
   parsePdfPaperId,
   parsePdfZoomPercent,
 } from "../../domain/urlState";
-import { openPdfWindowApi, readLocalPdfBytes, restorePdfWindowApi } from "../../services/pdf";
+import {
+  getPdfMetadataApi,
+  openPdfWindowApi,
+  readLocalPdfBytes,
+  restorePdfWindowApi,
+} from "../../services/pdf";
 import { useContentStore } from "../../stores/content";
 import { usePdfStore } from "../../stores/pdf";
 import { useUiStore } from "../../stores/ui";
@@ -73,6 +78,7 @@ import type {
   PdfAnnotation,
   PdfAnnotationKind,
   PdfAnnotationPage,
+  PdfMetadataResponse,
   PdfWindowViewState,
 } from "../../types/api";
 
@@ -148,6 +154,11 @@ const {
   chooseMarkColor,
 } = usePdfMarkColor();
 const notesOpen = ref(false);
+const infoOpen = ref(false);
+const pdfMetadata = ref<PdfMetadataResponse | null>(null);
+const metadataLoading = ref(false);
+const metadataError = ref("");
+let metadataRequest = 0;
 const selectedId = ref<string | null>(null);
 const editingNoteId = ref<string | null>(null);
 const creating = ref(false);
@@ -366,8 +377,48 @@ const loadFailure = ref("");
 let selectionStash: Promise<SelectionPayload | null> | null = null;
 
 const zoomPercent = computed(() => Math.round((typeof zoom.value === "number" ? zoom.value : toolbar.zoomLevel) * 100));
-const canPrevPage = computed(() => toolbar.ready && page.value > 0);
-const canNextPage = computed(() => toolbar.ready && page.value + 1 < toolbar.pageCount);
+
+interface MetadataRow {
+  key: string;
+  label: string;
+  value: string;
+}
+
+const metadataRows = computed<MetadataRow[]>(() => {
+  const info = pdfMetadata.value;
+  if (!info) return [];
+  const rows: MetadataRow[] = [];
+  const add = (key: string, label: string, value: string | null | undefined): void => {
+    const text = value?.trim();
+    if (text) rows.push({ key, label, value: text });
+  };
+  add("title", t("pdfViewer.metadata.title"), info.title);
+  add("author", t("pdfViewer.metadata.author"), info.author);
+  add("subject", t("pdfViewer.metadata.subject"), info.subject);
+  add("keywords", t("pdfViewer.metadata.keywords"), info.keywords);
+  add("creator", t("pdfViewer.metadata.creator"), info.creator);
+  add("producer", t("pdfViewer.metadata.producer"), info.producer);
+  add("creationDate", t("pdfViewer.metadata.creationDate"), info.creationDate);
+  add("modificationDate", t("pdfViewer.metadata.modificationDate"), info.modificationDate);
+  rows.push({ key: "pageCount", label: t("pdfViewer.metadata.pageCount"), value: String(info.pageCount) });
+  rows.push({ key: "fileSize", label: t("pdfViewer.metadata.fileSize"), value: formatBytes(info.fileSize) });
+  add("fileName", t("pdfViewer.metadata.fileName"), info.fileName);
+  return rows;
+});
+const metadataHasDocumentFields = computed(() => {
+  const info = pdfMetadata.value;
+  if (!info) return false;
+  return [
+    info.title,
+    info.author,
+    info.subject,
+    info.keywords,
+    info.creator,
+    info.producer,
+    info.creationDate,
+    info.modificationDate,
+  ].some((value) => Boolean(value?.trim()));
+});
 
 const initialDocuments = [{ source: loadPdfSource }];
 
@@ -506,6 +557,43 @@ function toggleNotes(): void {
   notesOpen.value = !notesOpen.value;
 }
 
+function resetMetadataState(): void {
+  metadataRequest += 1;
+  infoOpen.value = false;
+  pdfMetadata.value = null;
+  metadataLoading.value = false;
+  metadataError.value = "";
+}
+
+async function loadMetadata(): Promise<void> {
+  const target = activePaperId.value;
+  if (!target) return;
+  const request = ++metadataRequest;
+  metadataLoading.value = true;
+  metadataError.value = "";
+  try {
+    const result = await getPdfMetadataApi(target);
+    if (request !== metadataRequest || activePaperId.value !== target) return;
+    pdfMetadata.value = result;
+  } catch (error) {
+    if (request !== metadataRequest || activePaperId.value !== target) return;
+    metadataError.value = t("pdfViewer.metadata.failed", { error: errorMessage(error) });
+  } finally {
+    if (request === metadataRequest) metadataLoading.value = false;
+  }
+}
+
+function toggleMetadata(): void {
+  infoOpen.value = !infoOpen.value;
+  if (infoOpen.value && !pdfMetadata.value && !metadataLoading.value) {
+    void loadMetadata();
+  }
+}
+
+function closeMetadata(): void {
+  infoOpen.value = false;
+}
+
 function getStage(): StageCapability | null {
   const kernel = kernelRef.value;
   const docId = documentId.value;
@@ -604,6 +692,13 @@ function zoomOut(): void {
   const stage = getStage();
   if (!stage) return;
   stage.zoomOut();
+  window.requestAnimationFrame(refreshDocState);
+}
+
+function resetZoom(): void {
+  const stage = getStage();
+  if (!stage) return;
+  stage.zoomTo(1);
   window.requestAnimationFrame(refreshDocState);
 }
 
@@ -984,6 +1079,7 @@ watch(page, async (current) => {
 watch(paperId, (id) => {
   // Persist pending notes for the previous tab before switching activePaperId.
   flushAllNotes();
+  resetMetadataState();
   clearDesktopPdfBlobUrl();
   clearThumbnails();
   thumbnailsHidden.value = false;
@@ -1127,6 +1223,11 @@ function onKey(event: KeyboardEvent): void {
   }
   if (event.key === "Escape") {
     if (!props.standalone && !overlayVisible.value) return;
+    if (infoOpen.value) {
+      event.preventDefault();
+      closeMetadata();
+      return;
+    }
     if (colorPaletteOpen.value) {
       event.preventDefault();
       closeColorPalette(true);
@@ -1143,6 +1244,7 @@ function onKey(event: KeyboardEvent): void {
     return;
   }
   if (!props.standalone && !overlayVisible.value) return;
+  if (infoOpen.value) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
   switch (event.key) {
@@ -1190,6 +1292,7 @@ watch(overlayVisible, (visible) => {
   }
   flushAllNotes();
   colorPaletteOpen.value = false;
+  infoOpen.value = false;
   if (!props.standalone && fullscreen.value) void exitFullscreenIfNeeded();
 });
 
@@ -1217,6 +1320,7 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
+  metadataRequest += 1;
   document.removeEventListener("keydown", onKey);
   document.removeEventListener("focusin", onDocumentFocusIn);
   document.removeEventListener("focusout", onDocumentFocusOut);
@@ -1284,19 +1388,13 @@ onBeforeUnmount(() => {
       </div>
       <PdfToolbarControls
         :active="overlayVisible"
-        :ready="toolbar.ready"
-        :can-prev-page="canPrevPage"
-        :can-next-page="canNextPage"
-        :zoom-percent="zoomPercent"
         :notes-open="notesOpen"
+        :info-open="infoOpen"
         :moving-window="movingPdfWindow"
         :window-standalone="standalone"
         :can-toggle-window="Boolean(activePaperId)"
-        @prev-page="goToPage(page - 1)"
-        @next-page="goToPage(page + 1)"
-        @zoom-out="zoomOut"
-        @zoom-in="zoomIn"
         @toggle-notes="toggleNotes"
+        @toggle-info="toggleMetadata"
         @toggle-window="togglePdfWindow"
       />
     </div>
@@ -1313,19 +1411,13 @@ onBeforeUnmount(() => {
       >
         <PdfToolbarControls
           :active="true"
-          :ready="toolbar.ready"
-          :can-prev-page="canPrevPage"
-          :can-next-page="canNextPage"
-          :zoom-percent="zoomPercent"
           :notes-open="notesOpen"
+          :info-open="infoOpen"
           :moving-window="movingPdfWindow"
           :window-standalone="standalone"
           :can-toggle-window="Boolean(activePaperId)"
-          @prev-page="goToPage(page - 1)"
-          @next-page="goToPage(page + 1)"
-          @zoom-out="zoomOut"
-          @zoom-in="zoomIn"
           @toggle-notes="toggleNotes"
+          @toggle-info="toggleMetadata"
           @toggle-window="togglePdfWindow"
         />
       </div>
@@ -1582,6 +1674,39 @@ onBeforeUnmount(() => {
               </Stage>
             </DocumentGate>
           </Viewer>
+          <div class="pdf-zoom-dock" role="group" :aria-label="t('pdfToolbar.zoomAria')">
+            <button
+              type="button"
+              class="pdf-zoom-dock-btn"
+              :id="domId('pdf-zoom-out')"
+              :disabled="!toolbar.ready"
+              :data-tooltip="t('pdfToolbar.zoomOutTip')"
+              :aria-label="t('pdfToolbar.zoomOut')"
+              @click.stop="zoomOut"
+            >
+              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
+            </button>
+            <button
+              type="button"
+              class="pdf-zoom-dock-level"
+              :id="domId('pdf-zoom-level')"
+              :disabled="!toolbar.ready"
+              :data-tooltip="t('pdfToolbar.zoomResetTip')"
+              :aria-label="t('pdfToolbar.zoomReset')"
+              @click.stop="resetZoom"
+            >{{ zoomPercent }}%</button>
+            <button
+              type="button"
+              class="pdf-zoom-dock-btn"
+              :id="domId('pdf-zoom-in')"
+              :disabled="!toolbar.ready"
+              :data-tooltip="t('pdfToolbar.zoomInTip')"
+              :aria-label="t('pdfToolbar.zoomIn')"
+              @click.stop="zoomIn"
+            >
+              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('plus')"></span>
+            </button>
+          </div>
         </div>
         <aside class="pdf-notes-panel" :class="{ 'is-open': notesOpen }" :id="domId('pdf-notes-panel')" :aria-label="t('pdfViewer.notesPanelAria')">
           <div class="pdf-notes-head">
@@ -1655,5 +1780,48 @@ onBeforeUnmount(() => {
         </aside>
       </div>
     </div>
+    <div
+      v-if="infoOpen"
+      class="pdf-metadata-backdrop"
+      @click="closeMetadata"
+    ></div>
+    <section
+      v-if="infoOpen"
+      class="pdf-metadata-dialog"
+      :id="domId('pdf-metadata-panel')"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="t('pdfViewer.metadata.panelTitle')"
+    >
+      <header class="pdf-metadata-head">
+        <strong>{{ t("pdfViewer.metadata.panelTitle") }}</strong>
+        <button
+          type="button"
+          class="pdf-icon-btn pdf-metadata-close"
+          :id="domId('pdf-metadata-close')"
+          :data-tooltip="t('common.close')"
+          :aria-label="t('common.close')"
+          @click="closeMetadata"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+        </button>
+      </header>
+      <div class="pdf-metadata-body">
+        <div v-if="metadataLoading" class="pdf-overlay-hint" role="status">{{ t("pdfViewer.metadata.loading") }}</div>
+        <div v-else-if="metadataError" class="pdf-overlay-hint is-error" role="alert">
+          {{ metadataError }}
+          <button type="button" class="text-btn" @click="loadMetadata">{{ t("common.retry") }}</button>
+        </div>
+        <template v-else-if="pdfMetadata">
+          <p v-if="!metadataHasDocumentFields" class="pdf-metadata-empty">{{ t("pdfViewer.metadata.empty") }}</p>
+          <dl class="pdf-metadata-list">
+            <div v-for="row in metadataRows" :key="row.key" class="pdf-metadata-row" :data-metadata-key="row.key">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            </div>
+          </dl>
+        </template>
+      </div>
+    </section>
   </div>
 </template>

@@ -291,18 +291,88 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   height: 16px;
 }
 
-.pdf-zoom-group {
+.pdf-zoom-dock {
+  position: absolute;
+  left: 14px;
+  bottom: 26px;
+  z-index: 12;
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--pdf-line-soft);
+  border-radius: 999px;
+  background: var(--pdf-panel-bg);
+  opacity: 0.45;
+  transition: opacity 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
 }
 
-.pdf-zoom-level {
+.pdf-zoom-dock:hover,
+.pdf-zoom-dock:focus-within {
+  opacity: 1;
+}
+
+.pdf-zoom-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--pdf-body);
+  cursor: pointer;
+}
+
+.pdf-zoom-dock-btn:hover:not(:disabled) {
+  background: var(--pdf-control-hover);
+  color: var(--pdf-ink);
+}
+
+.pdf-zoom-dock-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pdf-zoom-dock-btn .icon-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+}
+
+.pdf-zoom-dock-level {
   min-width: 42px;
-  text-align: center;
-  color: var(--pdf-muted);
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pdf-ink);
+  font: inherit;
   font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}
+
+.pdf-zoom-dock-level:hover:not(:disabled) {
+  background: var(--pdf-control-hover);
+}
+
+.pdf-zoom-dock-level:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-zoom-dock {
+    transition: none;
+  }
 }
 
 .pdf-overlay-body {
@@ -987,12 +1057,6 @@ html .desktop-titlebar-pdf-tools .pdf-tool-btn.is-active {
   color: var(--pdf-accent-ink);
 }
 
-html .desktop-titlebar-pdf-tools .pdf-zoom-level {
-  min-width: 34px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
 /* PDF 独立窗口与全屏沉浸模式 */
 html.pdf-window-mode body {
   min-width: 0;
@@ -1279,4 +1343,104 @@ html.pdf-thumbnail-resizing * {
   .pdf-thumbnails-reveal {
     display: none !important;
   }
+}
+
+/* PDF 元信息弹窗 */
+.pdf-metadata-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.2);
+}
+
+:root[data-theme="dark"] .pdf-metadata-backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.pdf-metadata-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100% - 32px));
+  max-height: min(620px, calc(100% - 40px));
+  border: 1px solid var(--pdf-line);
+  border-radius: 10px;
+  background: var(--pdf-panel-bg);
+  color: var(--pdf-ink);
+  transform: translate(-50%, -50%);
+}
+
+.pdf-metadata-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px 16px;
+  border-bottom: 1px solid var(--pdf-line-soft);
+}
+
+.pdf-metadata-head strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pdf-metadata-close {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pdf-muted);
+  cursor: pointer;
+}
+
+.pdf-metadata-close:hover {
+  background: var(--pdf-control-hover);
+  color: var(--pdf-ink);
+}
+
+.pdf-metadata-body {
+  padding: 12px 16px 16px;
+  overflow: auto;
+}
+
+.pdf-metadata-empty {
+  margin: 0 0 12px;
+  color: var(--pdf-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.pdf-metadata-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.pdf-metadata-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.pdf-metadata-row dt {
+  color: var(--pdf-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.pdf-metadata-row dd {
+  margin: 0;
+  color: var(--pdf-body);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
