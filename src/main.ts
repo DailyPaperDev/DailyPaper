@@ -1,5 +1,5 @@
 import { errorMessage } from "./domain";
-import { createPinia } from "pinia";
+import { createPinia, setActivePinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
 import { router } from "./router";
@@ -7,6 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTooltipLayer } from "./domain/tooltip";
 import { getDesktopRuntimeInfo } from "./services/desktop";
 import { useAppStore } from "./stores/app";
+import { useConfigStore } from "./stores/config";
 import "./styles.css";
 
 async function start(): Promise<void> {
@@ -24,10 +25,22 @@ async function start(): Promise<void> {
     pdfWindow = window.location.hash.startsWith("#/pdf-window");
   }
   if (pdfWindow) document.documentElement.classList.add("pdf-window-mode");
+  let onboardingWindow = false;
+  try {
+    onboardingWindow = getCurrentWindow().label === "onboarding";
+  } catch {
+    onboardingWindow = false;
+  }
+  if (onboardingWindow) document.documentElement.classList.add("onboarding-window-mode");
 
   initTooltipLayer();
   const pinia = createPinia();
-  if (desktopError) useAppStore(pinia).fatalError = desktopError;
+  setActivePinia(pinia);
+  if (desktopError) {
+    useAppStore(pinia).fatalError = desktopError;
+  } else {
+    await useConfigStore(pinia).init();
+  }
   const root = pdfWindow ? (await import("./pages/PdfWindowPage.vue")).default : App;
   const app = createApp(root);
   app.use(pinia);

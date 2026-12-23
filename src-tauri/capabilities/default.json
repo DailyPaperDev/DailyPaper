@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "enables the default permissions",
   "windows": [
-    "main"
+    "main",
+    "onboarding"
   ],
   "permissions": [
     "core:default",
@@ -14,6 +15,17 @@
     "core:window:allow-set-focus",
     "core:window:allow-set-fullscreen",
     "updater:default",
-    "process:default"
+    "process:default",
+    "core:window:allow-hide",
+    "dialog:allow-open",
+    "autostart:default",
+    "core:window:allow-set-size",
+    "core:window:allow-set-min-size",
+    "core:window:allow-set-max-size",
+    "core:window:allow-set-resizable",
+    "core:window:allow-set-decorations",
+    "core:window:allow-set-title",
+    "core:window:allow-center",
+    "core:window:allow-unmaximize"
   ]
 }

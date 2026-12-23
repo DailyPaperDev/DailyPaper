@@ -27,7 +27,7 @@
 - 未完成时只显示“今日推荐”（`incomplete` 分组，无标题）；当天推荐全部评分后自动显示“今日推荐”和“其他论文 · 按感兴趣程度”，两组不重复，覆盖所有非 1 档论文（`showHidden` 时可包含 1 档）。分组顺序与分页由服务端计算，同一页可跨组展示。
 - 评分后当前卡片原地更新，不因评分跳动：完成态变化、取消完成评分或 1 档隐藏时才重新加载当前页；论文池评分不重新请求且 1 档仍留在原位；收藏夹评分不重新请求，1 档本地隐藏。
 - 评分控件：未评分显示五档；选中后折叠为当前档，桌面 hover/focus 动画展开以重选，触屏首次点击展开、再次选择；点击当前档取消评分；支持 `aria-pressed`/`aria-expanded` 与 `prefers-reduced-motion`；展开不改变卡片高度/排序/图标对齐。
-- 1 档论文默认隐藏；偏好页可展开；`hidden=1` 同步 URL，`recommend/favorites/preferences` 共用 `ui.showHidden` 并在跨页保留。
+- 1 档论文默认隐藏；设置页“推荐”分区可展开；`hidden=1` 同步 URL，推荐/收藏/设置页共用 `ui.showHidden` 并在跨页保留。
 - 修改偏好保存后，仅刷新未完成快照；已完成快照保持冻结。
 
 ## 自定义推荐偏好与 AI 辅助
@@ -40,3 +40,8 @@
 
 - 评分值 1–5，0/null 表示取消；`save_feedback` / `save_feedback_bulk`（跳过未知论文与非法值，可替换或合并）、`reset_feedback` 先归档再清空，避免静默丢失历史。
 - `archive_feedback(label?, clear?)`：当前评分快照归档（空评分报错，标签 ≤80 字符，空标签自动生成含本地时间的名称）；`list_feedback_archives` 倒序返回含统计与评分的档案；`restore_feedback_archive` 重新启用档案（当前不同评分先自动归档）；`delete_feedback_archive` 删除档案（显式确认）。
+
+
+## DP-031：设置页推荐分区
+
+- 推荐相关设置（评分统计、推荐偏好关键词/描述、AI 辅助开关与评分档案）抽取为 `components/preferences/RecommendationSettings.vue`，在设置页“推荐”分区（`/settings?section=recommend`）内嵌复用；AI 不可用时“去配置 AI”切回设置页 AI 分区。原 `/preferences` 路由重定向到设置页推荐分区（含旧的设置页 AI 参数兼容）；推荐偏好关键词/描述/AI 辅助开关改为防抖自动保存，无需保存按钮。

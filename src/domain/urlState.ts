@@ -103,6 +103,7 @@ export interface PoolRouteState {
   query: string;
   keyword: string;
   journal: string;
+  published: string;
   sort: PoolSort;
   page: number;
   pageSize: number | null;
@@ -125,12 +126,14 @@ export function parsePoolRouteState(
 ): PoolRouteState {
   const rawDate = typeof dateParam === "string" ? dateParam.trim().slice(0, 32) : "";
   const rawJournal = queryValue(query, "journal").trim().slice(0, 200);
+  const rawPublished = queryValue(query, "published").trim().slice(0, 32);
   const rawSort = queryValue(query, "sort").trim();
   return {
     date: isValidIsoDate(rawDate) ? rawDate : null,
     query: queryValue(query, "q").slice(0, 500),
     keyword: queryValue(query, "keyword").trim().slice(0, 200),
     journal: rawJournal && rawJournal !== "all" ? rawJournal : "all",
+    published: rawPublished,
     sort: POOL_SORTS.includes(rawSort as PoolSort) ? (rawSort as PoolSort) : "published",
     page: parsePositiveInt(queryValue(query, "page"), 1),
     pageSize: parsePageSizeQuery(query, pageSizeOptions),
@@ -273,7 +276,11 @@ export function parseOnboardingCollectionStarted(query: UrlQuery): boolean {
   return queryFlag(query, "collect");
 }
 
+export const SETTINGS_SECTIONS = ["app", "appearance", "collector", "ai", "data", "recommend"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
 export interface SettingsRouteState {
+  section: SettingsSection;
   journals: boolean;
   schedule: boolean;
   paths: boolean;
@@ -282,12 +289,22 @@ export interface SettingsRouteState {
   tech: boolean;
 }
 
+function parseSettingsSection(query: UrlQuery): SettingsSection {
+  const raw = queryValue(query, "section").trim();
+  if ((SETTINGS_SECTIONS as readonly string[]).includes(raw)) return raw as SettingsSection;
+  if (queryFlag(query, "paths") || queryFlag(query, "tech")) return "data";
+  if (queryValue(query, "provider").trim() || queryFlag(query, "advanced")) return "ai";
+  if (queryFlag(query, "journals") || queryFlag(query, "schedule")) return "collector";
+  return "app";
+}
+
 export function parseSettingsRouteState(query: UrlQuery): SettingsRouteState {
   const rawProvider = queryValue(query, "provider").trim();
   const provider = rawProvider === "new" || ID_PATTERN.test(rawProvider)
     ? rawProvider
     : null;
   return {
+    section: parseSettingsSection(query),
     journals: queryFlag(query, "journals"),
     schedule: queryFlag(query, "schedule"),
     paths: queryFlag(query, "paths"),

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import PaperCard from "../components/paper/PaperCard.vue";
+import AppSelect from "../components/ui/AppSelect.vue";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseListRouteState } from "../domain/urlState";
 import { useFavoritesStore } from "../stores/favorites";
@@ -56,8 +57,10 @@ onMounted(() => {
   syncFromRoute(true);
 });
 
-function onPageSizeChange(event: Event): void {
-  favorites.setPageSize(Number((event.target as HTMLSelectElement).value));
+const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `${size} 篇` })));
+
+function onPageSizeChange(value: string): void {
+  favorites.setPageSize(Number(value));
 }
 </script>
 
@@ -66,7 +69,6 @@ function onPageSizeChange(event: Event): void {
     <div class="view-head">
       <div>
         <h2 class="section-title">收藏夹</h2>
-        <p class="recommend-meta" id="favorites-meta">{{ favorites.meta }}</p>
       </div>
       <button
         type="button"
@@ -79,15 +81,14 @@ function onPageSizeChange(event: Event): void {
 
     <div v-if="favorites.total > 0" class="pagination-bar" id="favorites-pagination" aria-label="收藏夹分页">
       <label class="pagination-size" for="favorites-page-size">每页</label>
-      <select
+      <AppSelect
         id="favorites-page-size"
-        class="control-select"
+        class="is-page-size is-compact"
+        :model-value="ui.pageSize"
+        :options="pageSizeOptions"
         aria-label="每页显示篇数"
-        :value="ui.pageSize"
-        @change="onPageSizeChange"
-      >
-        <option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :value="size">{{ size }} 篇</option>
-      </select>
+        @update:model-value="onPageSizeChange"
+      />
       <span class="pagination-info">第 {{ favorites.page }} / {{ favorites.totalPages }} 页 · 共 {{ favorites.total }} 篇</span>
       <button
         type="button"
@@ -118,7 +119,6 @@ function onPageSizeChange(event: Event): void {
     <div v-else id="favorites-empty" aria-live="polite">
       <div v-if="favorites.totalFavorites === 0 && !favorites.loading" class="empty-state">
         <p class="empty-title">收藏夹还是空的。</p>
-        <p>点“☆ 收藏”加入。</p>
       </div>
       <div v-else-if="!favorites.loading" class="empty-state">
         <p class="empty-title">收藏的论文当前都被隐藏。</p>

@@ -11,10 +11,7 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     normalize::normalize_doi,
     progress::{CollectionProgress, SourceProgressReporter},
-    providers::{
-        CandidateInput, CollectRequest, MAX_CONCURRENT_WORKERS, build_preprint_candidate,
-        extra_object,
-    },
+    providers::{CandidateInput, CollectRequest, build_preprint_candidate, extra_object},
     text::{clean_text, html_to_text},
 };
 
@@ -114,7 +111,7 @@ impl BioRxivProvider {
 
         let mut tasks = JoinSet::new();
         let semaphore = Arc::new(Semaphore::new(
-            MAX_CONCURRENT_WORKERS.min(selected_pages as usize),
+            self.config.concurrency.min(selected_pages as usize),
         ));
         for page_index in start_page..end_page {
             if include_first && page_index == 0 {

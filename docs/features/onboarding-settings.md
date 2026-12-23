@@ -21,3 +21,35 @@
 ## 可访问性与交互基线
 
 设置面板默认精简，按需展开；表单输入/按钮/开关具备可读标签与焦点样式；API Key 输入不回显已保存 Key；会话草稿不写入 URL。关闭/刷新面板后 URL 参数清理干净并保留无关状态。
+
+
+## DP-031：配置中心与设置页重构
+
+- **配置中心** `dailypaper-core::config`：新增 `AppConfig`（`general` / `appearance` / `collector`）、默认值、`normalized()` 校验与 `ConfigCenter`（`RwLock<AppConfig>`，校验失败不覆盖旧快照）：
+  - `general`：`language`（`zh-CN`/`en-US`）、`minimizeToTray`、`launchAtStartup`。
+  - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
+  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv` 至少启用一个）。
+- 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
+- **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口），主窗口标题栏最小化按钮在启用时调用 `window.hide()`。
+- **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
+  - 应用：版本/检查更新/安装重试、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（`domain/changelog.ts`）；仅保留必要标题与动态状态，无说明段落。
+  - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
+  - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
+  - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
+  - 数据：PDF 自动下载、数据目录展示与系统文件夹选择器迁移；已移除“技术信息”折叠块，不展示数据库/PDF/路径配置详情。
+  - 推荐：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
+- 设置页精简：移除字体/字号控件及大段静态解释文字；左侧目录无背景、选中仅高亮文字；语言仅保留“中文 / English”分段切换；论文采集分区“期刊范围”默认展开；数据分区只保留数据目录与迁移操作（移除技术信息）；设置开关圆点上下居中、期刊复选框对号严格居中、更新日志 summary 文字与箭头垂直居中。
+
+
+## DP-031 追加：自动保存、无保存按钮与迁移二次确认
+
+- 设置页六个分区全部采用输入即保存，不再提供“保存采集参数/保存时间/保存期刊/保存偏好/保存 provider 修改”按钮：文本/数字输入防抖保存或 change 时保存，开关/选择/复选框立即保存；保存失败仅提示错误并保持/回滚原值。AI provider 新建在名称、模型、Base URL 与 API Key 完整后自动创建并切换为编辑态，后续修改自动更新。推荐偏好文本修改防抖自动保存并刷新推荐；自动保存使用静默模式避免刷屏 toast。
+- 数据目录迁移前连续弹出两次确认（第一次展示目标路径与备份说明，第二次为不可逆操作二次确认），两次都确认后才开始迁移；取消任一确认不产生任何修改。
+- 偏好标签页已从侧栏移除，旧 `/preferences` 链接自动重定向到设置页“推荐”分区；推荐设置与评分档案统一入口。
+
+
+## DP-031 追加：独立首次运行引导窗口
+
+- **窗口生命周期**：首次运行（未完成引导且无论文）时 Tauri 壳创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`）；`App.vue` 以窗口 label `onboarding` 渲染引导页并添加 `html.onboarding-window-mode`。完成/跳过引导经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开独立窗口并隐藏主窗口；关闭引导窗口恢复主窗口。WSLg 下默认以 `GDK_BACKEND=x11` 启动保证居中，Wayland 下补偿无边框 GTK CSD 边距以保持 816×540 可见内容区。
+- **引导界面**：Apple 风格扁平单层界面，内容直接置于窗口背景上的无卡片布局（`onboarding-panel` 仅作布局容器，无背景/圆角/阴影/嵌套卡片），系统字体、居中标题与进度步骤、主题切换/语言切换/关闭按钮、圆角胶囊主按钮与填充式控件；整个引导页非交互区域支持按住拖动窗口（`onPagePointerDown` -> `startDragging`），禁用文字选择与右键菜单。
+- **步骤与控件**：数据目录步骤只读展示路径 + 系统文件夹选择按钮；期刊步骤复选框可选/全选/仅核心/清空；AI 步骤使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置；采集步骤以来源复选框（Europe PMC/PubMed/bioRxiv）选择来源，仅点击“开始采集”才触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。

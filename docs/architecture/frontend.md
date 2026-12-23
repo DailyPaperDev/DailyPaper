@@ -14,15 +14,49 @@
 ## 路由与 URL 状态同步
 
 - `src/router/index.ts` 固定 `createWebHashHistory()`；`/` 重定向到推荐页，`/daily/:date?` 为论文池，旧 `/:date(YYYY-MM-DD)` 重定向到论文池日期。
-- 页面与操作状态同步到 query/hash：推荐 `date/page/pageSize`，收藏 `page/pageSize`，论文池日期、`q/keyword/journal/sort/page/pageSize`，全局 `hidden=1`、卡片 `open/zh`，PDF `pdf` 及页码/缩放/适合宽度/侧栏/选中标注/分离窗口锚点与标题 `pdfTitle`，设置 `journals/schedule/paths/provider/advanced/tech`，引导 `onboarding/collect`。刷新、深链、前进/后退恢复同一状态；关闭覆盖层/面板清理相关参数并保留底层列表参数；无效/越界/重复/恶意 query 被忽略或规范化（论文池与推荐路径日期须为有效 ISO 日期，否则归一为 `null`）；API Key、路径输入、笔记/偏好草稿不写入 URL。
+- 路由：/preferences 重定向到 /settings?section=recommend，左侧导航已移除“偏好”标签页。
+- 页面与操作状态同步到 query/hash：推荐 `date/page/pageSize`，收藏 `page/pageSize`，论文池日期、`q/keyword/journal/sort/page/pageSize`，全局 `hidden=1`、卡片 `open/zh`，PDF `pdf` 及页码/缩放/适合宽度/侧栏/选中标注/分离窗口锚点与标题 `pdfTitle`，设置 `section/journals/schedule/paths/provider/advanced/tech`，引导 `onboarding/collect`。刷新、深链、前进/后退恢复同一状态；关闭覆盖层/面板清理相关参数并保留底层列表参数；无效/越界/重复/恶意 query 被忽略或规范化（论文池与推荐路径日期须为有效 ISO 日期，否则归一为 `null`）；API Key、路径输入、笔记/偏好草稿不写入 URL。
 
 ## 桌面 UI 基线
 
 - **自绘标题栏** `DesktopTitleBar`：无原生边框，仅应用图标（不显示 DailyPaper 文字或当前页面名）；拖动、双击最大化/还原、最小化/最大化还原/关闭；light/dark 切换；采集进度胶囊（不提供检查更新按钮）；Chrome 风格 PDF 多标签条随标签数量自动缩短宽度、选中仅文字高亮/无背景色块、悬停背景加深、点击切换/关闭（关闭选中切相邻标签，关闭最后一个隐藏覆盖层）；独立 PDF 窗口（`pdf-window` 属性）复用同一标题栏，标签关闭按钮关闭该独立窗口。
 - **可折叠侧栏** `AppTabs`：图标导航、可折叠为 64px 图标栏并本地持久化，选中仅高亮文字（无背景块），折叠时 tooltip/aria-label 完整；切换页面隐藏 PDF 覆盖层但保留标签与阅读器状态；收藏项显示计数。
 - **应用更新提示**：侧栏最下方 `AppTabs` 在存在新版本/下载/就绪/错误状态时显示紧凑更新提示。展开态为无边框卡片的版本标题、状态文字、下载细进度条与“重启更新”/“重试”文字操作；64px 折叠态为无边框图标按钮，下载中在图标下方显示细进度条，就绪/失败显示小提示点，tooltip 与 aria-label 包含版本与状态，点击就绪/失败图标执行安装重启或重试。就绪后不阻塞当前操作，用户确认后调用 updater `install()` 并在 macOS/Linux 调用 `relaunch()`（Windows 安装器自动退出并重启）。
-- **主题**：全局 light/dark `system/light/dark` 持久化 `dailypaper.theme`（兼容迁移旧 `dailypaper.pdfTheme`），跟随系统 `prefers-color-scheme` 实时变化；全部界面使用 `src/styles.css` 引用的 `src/styles/*.css` 语义颜色 token（按 base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/insights/utilities 分片并保持导入顺序），PDF 纸面保持白底原色。
+- **主题与语言**：全局 light/dark `system/light/dark` 持久化 `dailypaper.theme`（兼容迁移旧 `dailypaper.pdfTheme`），跟随系统 `prefers-color-scheme` 实时变化；全部界面使用 `src/styles.css` 引用的 `src/styles/*.css` 语义颜色 token（按 base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/insights/utilities 分片并保持导入顺序），PDF 纸面保持白底原色。
 - **外链**：捕获 HTTP(S) 链接左键/中键点击，阻止 WebView 内导航，经 `open_external_url` IPC 由系统默认浏览器打开；非 HTTP(S) 或带凭据非法链接拒绝并提示。
 - **PDF 覆盖层与独立窗口**：隐藏时通过 `z-index/opacity/visibility/pointer-events` 与 `inert` 保持挂载而不遮挡其他页面；背景滚动锁定仅在可见时生效；缩放瓦片、跨页选区预览与标记、备注自动保存（切换 PDF 标签前先 flush 当前防抖草稿，失败/仍 dirty 的备注在下次 flush 重试）、自定义滚动条、iframe 兼容降级、URL 视图恢复。`main.ts` 根据当前窗口标签 `pdf-*`（或 hash 回退）决定挂载 `App.vue` 或 `PdfWindowPage.vue`；独立窗口根页面渲染 `DesktopTitleBar` + 单实例 `PdfViewer standalone` + `ToastHost`，路由 `/pdf-window` 携带 `pdf`/`pdfTitle`/视图参数。`PdfToolbarControls` 复用精简 PDF 控件（翻页/缩放/适应宽度/标注备注/分离还原切换；无全屏、下载、主题或关闭重复按钮，关闭用标题栏按钮，主题用全局标题栏按钮）。`PdfViewer` 支持键盘快捷键（PageUp/←、PageDown/→ 翻页，↑/↓ 平滑滚动，+/- 缩放，0 适应宽度，F11 切换全屏，Escape 退出全屏/主覆盖层返回，输入框聚焦时不拦截）。独立窗口通过 `Teleport defer` 将精简控件放入 `DesktopTitleBar` 的 `#desktop-titlebar-pdf-tools`、页数放入文件名后的 `#desktop-titlebar-pdf-status`，页面本身不渲染工具栏；标题栏极简模式不显示 PDF 标签/采集进度，显示省略号截断的 PDF 文件名与页数胶囊及 light/dark、窗口控制。分离/还原会保存并恢复页码、缩放/适合宽度、页面内锚点位置、备注侧栏与选中标注，并在关闭/还原前等待备注完整落库。全屏沉浸通过窗口 fullscreen API（仅 F11 触发）与 `html.pdf-immersive` 样式隐藏标题栏/侧栏、让 PDF 铺满视口；主覆盖层工具栏自动隐藏并在顶部/聚焦时唤起，独立窗口在全屏下自动隐藏自绘标题栏并在顶部/聚焦时以 `pdf-titlebar-visible` 唤起；Escape 优先退出全屏且独立窗口普通模式不使用 Escape 关闭窗口；独立窗口普通模式占用 `pdf-window-mode` 类，覆盖层位于自绘标题栏下方。
 - **滚动容器**：`html/body` 禁止滚动，页面内容由 `#app` 作为独立滚动容器（顶部位于自绘标题栏下方），竖向滚动条不进入/包含标题栏；回到顶部、卡片锚点恢复、每日推荐切换日期回顶与 PDF 背景滚动锁定/恢复均经 `appScroller()` 作用于 `#app`，标题栏与侧栏保持固定。
 - **响应式**：桌面窗口最小宽度 960px；在常见桌面尺寸下无横向溢出、tooltip 不被指针遮挡/不超出视口、键盘焦点可见；PDF 工具栏与弹层在小窗口下仍可操作。
+
+
+## DP-031：配置中心、设置页重构与 PDF 交互
+
+- **Stores**：新增 `stores/config.ts`（`useConfigStore`）管理配置中心 `AppConfig`：启动加载校验、主题/字体/字号/语言同步、`update` 保存与失败回滚、`setLaunchAtStartup`（调用 `@tauri-apps/plugin-autostart` 并在配置保存失败时回滚 OS 设置）、`setMinimizeToTray`（保存并通过 `set_minimize_to_tray` 同步托盘状态）、`syncThemeFromStore` 供标题栏主题切换回写。`main.ts` 在挂载前初始化配置中心（独立 PDF 窗口同样生效）。`AppTabs` 初始折叠状态在无显式 `localStorage` 记录时使用 `appearance.sidebarCollapsedByDefault`；`DesktopTitleBar` 最小化在启用 `minimizeToTray` 且非 PDF 独立窗口时调用 `window.hide()`。
+- **Services / Domain**：新增 `services/system.ts` 封装 `@tauri-apps/plugin-dialog` 文件夹选择（`pickDirectory`）与 `@tauri-apps/plugin-autostart`（查询/开关）；`services/desktop.ts` 新增 `getDesktopAppConfig`/`saveDesktopAppConfig`/`setDesktopMinimizeToTray`；`domain/changelog.ts` 提供更新日志静态数据；`types/api.ts` 新增 `AppConfig` 系列类型；`domain/urlState.ts` 设置状态新增 `section` 分区并兼容旧参数。
+- **设置页** `pages/SettingsPage.vue`：宽度沿用 `.page-width`，`.settings-layout` 两栏（左侧 `settings-nav` 目录、右侧 `settings-content` 分区卡片）；六个分区“应用/外观/论文采集/AI/数据/推荐”，包含更新与托盘/自启/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置、系统文件夹选择器数据迁移、复用 `RecommendationSettings.vue` 推荐设置；URL `section` 与旧 flags 同步；旧 `.settings-stack`/面板单列布局仅保留样式兜底。
+- **引导/翻译跳转**：`OnboardingPage` 数据目录步骤不显示输入框，仅提供文件夹选择按钮并以只读文本展示已选路径；`stores/reading.ts` 未配置 AI 时跳转 `settings?section=ai`。
+- **PDF**：`PdfToolbarControls.vue` 删除适应宽度按钮/事件/`zoomMode`；新增 `PdfPageInput.vue` 支持页码输入跳转（Enter/失焦夹取、非法恢复、Escape 恢复不冒泡）；`PdfViewer.vue` 新增 `shellRef`、缩略图 `RenderCapability` 并发生成（2 worker、URL revoke、失败占位）、`#pdf-thumbnails-panel`/`#pdf-thumbnails-resizer`/`#pdf-thumbnails-reveal` 拖拽调宽（180 默认/96 最小/360 最大/低于 96 自动隐藏并可从左侧拖出）、宽度 `dailypaper.pdfThumbnailWidth` 持久化、当前页高亮自动滚动；主覆盖层与独立窗口共用 `PdfPageInput` 和缩略图布局。`styles/pdf.css` 新增相应 light/dark 与独立窗口样式；`styles/settings.css` 新增设置双栏与卡片/开关/分段/字体控件样式；`styles/base.css` 字体使用 `--app-font-family`/`--app-font-size`。
+
+
+## DP-031 追加：移除偏好标签、设置全自动保存与宽度约束
+
+- `AppTabs.vue` 移除“偏好”标签；`router/index.ts` 将旧 `/preferences` 重定向到 `/settings?section=recommend`，`PreferencesPage.vue` 不再被路由引用；推荐偏好/评分档案统一在设置页推荐分区维护。
+- 设置页所有分区改为输入即更新、无需保存按钮：外观/主题/语言/字体/字号/默认侧栏折叠、AI 功能开关、PDF 自动下载、采集并发/单来源篇数/来源开关（输入防抖 + change 提交）、采集时间与启用开关（增删/修改自动保存）、期刊范围勾选/全选/仅核心自动保存、AI provider 表单字段输入/选择/Key 失焦自动创建或更新、推荐偏好关键词/描述/AI 辅助自动保存（防抖，且保存中再次变更会排队重试）。`stores/config.ts` 的保存改为串行队列（合并最新待保存配置，失败回滚到最近成功配置），避免快速修改竞态；`stores/collector.ts` `saveSchedule` 与 `stores/preferences.ts` `saveProfile` 支持静默自动保存。
+- 数据目录迁移按钮执行前要求连续两次确认（展示目标路径与迁移风险）后才调用 `migrate_data_dir`。
+- `styles/settings.css` 增加 min-width:0 / max-width:100% / overflow-wrap:anywhere / 长路径 code 换行、provider/表单/期刊列表/开关说明换行与窄屏单列等约束，避免任何设置组件超出容器宽度。
+
+
+## DP-031 追加：引导原生窗口与设置页精简
+
+- **引导窗口**：`App.vue` 在首次运行引导激活时隐藏自绘标题栏，通过 Tauri window API 切换原生装饰并调整窗口为 780×580（最小 640×500）、居中、标题 `DailyPaper 设置`；结束引导后恢复无边框与 1024×680 最小尺寸及原窗口大小/位置（居中）。`OnboardingPage.vue` 采用 Apple 风格扁平界面（文字/按钮/控件直接置于窗口背景上、无卡片或内部分层、无阴影、系统字体、胶囊按钮），并支持在非交互区域按住拖动窗口。
+- **设置页精简**：去掉静态重复解释文字与卡片描述；左侧 `settings-nav` 无背景无边框，选中项仅高亮文字颜色/字重；外观分区移除字体族与字体大小控件，仅保留主题、语言（中文 / English 两个分段按钮）和默认侧栏折叠。推荐设置同样去掉说明性提示，仅保留标签、状态与操作。
+
+
+## DP-031 追加：独立引导窗口、统一 UI kit、侧栏与自定义下拉
+
+- **独立引导窗口**：首次运行（未完成引导且无论文）时 Tauri 壳直接创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`），不再切换主窗口装饰；设置页“重新运行首次引导”经 `open_onboarding_window` 打开该窗口并隐藏主窗口，完成/跳过经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；关闭引导窗口事件恢复主窗口。WSLg 默认改用 XWayland（`GDK_BACKEND=x11`）以精确居中，Wayland 下为 onboarding 无边框窗口补偿 GTK CSD 边距。
+- **统一 UI kit**：新增 `src/styles/ui-kit.css` 作为 `styles.css` 最后导入的分片，统一扁平、去装饰阴影的控件/页面样式；`src/styles/base.css` 浅色改为暖纸张色板（暖米底、纸面、暖墨、保留彩色资源/评分/链接强调），深色改为冷调中性深色主色板（`#151517` 背景、`#1c1d1f` 纸面、`#2c2c2e` hover、`#8ab4f8` 蓝），引导页与 PDF 深色同步；非论文内容的界面文字统一禁止选中，输入框/论文正文仍可选择。
+- **自定义下拉 `AppSelect.vue`**：新增 `src/components/ui/AppSelect.vue` 并用其替换全站原生 `<select>`（论文池日期/期刊/排序/每页数量，推荐日期/每页数量，收藏每页数量，设置与引导 provider 类型）；Teleport 到 body 的 fixed 菜单按触发器矩形与最长选项估算宽度、自动上下翻转/横向夹取、滚动或 resize 重新定位，支持点击外部/Escape/Arrow/Home/End/Enter/Space 键盘操作与 `aria-*`；light/dark 选中项、hover/active、蓝色对勾，引导页专用 46px 透明圆角样式（不再叠加旧 `.provider-select` 边框）。
+- **侧栏 `AppTabs.vue`**：展开宽 200px、折叠宽 52px 图标栏；移除内层 `.page-width` 约束，侧栏内容占满 200px 宽并在两侧各留 10px padding，所有导航项、底部设置与收起侧栏项 hover/active 背景铺满剩余宽度；展开时“设置”位于底部收起按钮下方；折叠态 40px 居中圆形按钮、图标 18px 居中；展开/折叠下设置与收起项均可操作，更新提示逻辑保持。
+- **设置与引导细节**：采集设置“期刊范围”默认展开，`journals` 参数仅在采集分区展开时写入；数据分区移除“技术信息”折叠块，只保留数据目录及迁移操作；列表/设置复选框选中对号采用绝对居中背景图标（light/dark 对比色），`details` summary 文字与右侧箭头垂直居中；引导页 AI 步骤使用统一 `AppSelect`。
+- **论文聚合筛选**：`PaperCard` 期刊名与发表日期改为可点击聚合入口，分别跳转 `/daily?journal=<期刊>` 与 `/daily?published=<YYYY-MM-DD>`；`PaperPoolPage`/`PoolControls`/`pool` store/URL 状态新增 `published` 精确发表日期筛选，聚合筛选条展示关键词、期刊、日期 chip 并可单独清除；空字段显示 `—`，移除“在线发表”和“AI 生成 · 仅供参考”冗余文案。

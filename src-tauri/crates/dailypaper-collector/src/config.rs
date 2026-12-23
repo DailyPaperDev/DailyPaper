@@ -31,6 +31,10 @@ fn default_max_per_source() -> usize {
     25
 }
 
+fn default_concurrency() -> usize {
+    16
+}
+
 fn default_window_days() -> u32 {
     7
 }
@@ -214,6 +218,8 @@ pub struct CollectorConfig {
     pub rate_limit_seconds: f64,
     #[serde(default = "default_max_per_source")]
     pub max_per_source: usize,
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
     #[serde(default = "default_window_days")]
     pub window_days: u32,
     #[serde(default = "default_min_abstract_chars")]
@@ -271,7 +277,8 @@ impl CollectorConfig {
             self.user_agent = DEFAULT_USER_AGENT.to_owned();
         }
         self.timeout_seconds = self.timeout_seconds.max(1);
-        self.max_per_source = self.max_per_source.max(1);
+        self.max_per_source = self.max_per_source.clamp(1, 200);
+        self.concurrency = self.concurrency.clamp(1, 32);
         self.window_days = self.window_days.max(1);
         self.min_abstract_chars = self.min_abstract_chars.max(1);
         self.backoff_seconds = self.backoff_seconds.max(0.0);

@@ -51,6 +51,11 @@ export const useUiStore = defineStore("ui", () => {
     }, 2600);
   }
 
+  function hideToast(): void {
+    window.clearTimeout(toastTimer);
+    toast.visible = false;
+  }
+
   function openPdfViewer(paperId: string): void {
     if (!pdfTabIds.value.includes(paperId)) {
       pdfTabIds.value = [...pdfTabIds.value, paperId];
@@ -123,6 +128,7 @@ export const useUiStore = defineStore("ui", () => {
     pendingPdfRestore,
     pageSize,
     showToast,
+    hideToast,
     openPdfViewer,
     openPdfViewerWithRestore,
     takePendingPdfRestore,

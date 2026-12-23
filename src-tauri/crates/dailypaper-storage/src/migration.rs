@@ -20,6 +20,7 @@ const PDF_DIRECTORY: &str = "pdfs";
 const PATHS_CONFIG_FILE: &str = "paths.json";
 const OPTIONAL_CONFIG_FILES: [&str; 2] = ["collector-journals.json", "collector-state.json"];
 const COLLECTOR_CONFIG_FILE: &str = "config/collector.json";
+const APP_CONFIG_FILE: &str = "config/app.json";
 
 const KEY_TABLES: [(&str, &str); 11] = [
     ("meta", "SELECT COUNT(*) FROM meta"),
@@ -483,6 +484,11 @@ pub async fn migrate_data_dir_with_progress(
                 copy_file_verified(&source_file, &staging.join(name)).await?;
                 copied.push(name.to_owned());
             }
+        }
+        let source_app_config = source_dir.join(APP_CONFIG_FILE);
+        if source_app_config.is_file() {
+            copy_file_verified(&source_app_config, &staging.join(APP_CONFIG_FILE)).await?;
+            copied.push(APP_CONFIG_FILE.to_owned());
         }
         let staged_paths = staging.join(PATHS_CONFIG_FILE);
         let target_config = PathConfig::for_paths(

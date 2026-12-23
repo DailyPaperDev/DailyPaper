@@ -118,14 +118,14 @@ watch(() => props.favorite.note, (note) => {
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('copy')"></span>
       </button>
     </div>
-    <label class="fav-note-label" :for="noteId">笔记</label>
     <textarea
       :id="noteId"
       v-model="noteDraft"
       class="favorite-note"
       :data-note-for="paper.id"
       rows="3"
-      placeholder="记下要精读的问题，或把 PDF 交给 AI 后得到的解读粘贴在这里…"
+      aria-label="笔记"
+      placeholder="写点笔记…"
     ></textarea>
     <div class="favorite-note-actions">
       <button

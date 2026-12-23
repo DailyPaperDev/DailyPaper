@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import PaperCard from "../components/paper/PaperCard.vue";
+import AppSelect from "../components/ui/AppSelect.vue";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseRecommendRouteState } from "../domain/urlState";
 import { useCollectorStore } from "../stores/collector";
@@ -63,12 +64,18 @@ onMounted(async () => {
   syncFromRoute(true);
 });
 
-async function onDateChange(event: Event): Promise<void> {
-  await recommendation.setDailyDate((event.target as HTMLSelectElement).value);
+const dateOptions = computed(() => recommendation.records.map((item) => ({
+  value: item.date,
+  label: `${item.date} · ${item.poolCount} 篇`,
+})));
+const pageSizeOptions = PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `每页 ${size} 篇` }));
+
+async function onDateChange(value: string): Promise<void> {
+  await recommendation.setDailyDate(value);
 }
 
-function onPageSizeChange(event: Event): void {
-  recommendation.setPageSize(Number((event.target as HTMLSelectElement).value));
+function onPageSizeChange(value: string): void {
+  recommendation.setPageSize(Number(value));
 }
 </script>
 
@@ -77,31 +84,26 @@ function onPageSizeChange(event: Event): void {
     <div class="view-head">
       <div>
         <h2 class="section-title" id="recommend-title">{{ recommendation.title }}</h2>
-        <p class="recommend-meta" id="recommend-meta">{{ recommendation.meta }}</p>
         <div class="view-tools">
           <label class="sr-only" for="daily-date-select">选择推荐日期</label>
-          <select
+          <AppSelect
             id="daily-date-select"
-            class="control-select"
+            class="is-date-select"
+            :model-value="recommendation.record?.date || ''"
+            :options="dateOptions"
             aria-label="选择推荐日期"
-            :value="recommendation.record?.date || ''"
             :disabled="recommendation.records.length <= 1"
-            @change="onDateChange"
-          >
-            <option v-for="item in recommendation.records" :key="item.date" :value="item.date">
-              {{ item.date }} · {{ item.poolCount }} 篇
-            </option>
-          </select>
+            @update:model-value="onDateChange"
+          />
           <label class="sr-only" for="recommend-page-size">每页显示篇数</label>
-          <select
+          <AppSelect
             id="recommend-page-size"
-            class="control-select"
+            class="is-page-size"
+            :model-value="ui.pageSize"
+            :options="pageSizeOptions"
             aria-label="每页显示篇数"
-            :value="ui.pageSize"
-            @change="onPageSizeChange"
-          >
-            <option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :value="size">每页 {{ size }} 篇</option>
-          </select>
+            @update:model-value="onPageSizeChange"
+          />
         </div>
       </div>
     </div>
@@ -141,7 +143,6 @@ function onPageSizeChange(event: Event): void {
     <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty">
       <template v-if="recommendation.emptyKind === 'no-papers'">
         <p class="empty-title">还没有论文</p>
-        <p>从 Europe PMC 与 PubMed 采集首批公开论文，无需配置 AI。</p>
         <div class="settings-actions">
           <button
             type="button"
@@ -183,9 +184,6 @@ function onPageSizeChange(event: Event): void {
           class="settings-status settings-error"
           role="status"
         >{{ source.source }} 采集失败：{{ source.error || "未知错误" }}</p>
-        <p v-if="collector.status?.lastReport && !collector.status.lastReport.applied" class="settings-status">
-          最近一次采集没有新增论文，可调整期刊后重试。
-        </p>
       </template>
       <template v-else-if="recommendation.emptyKind === 'no-record' || !recommendation.record">
         <p class="empty-title">{{ recommendation.recommendMessage || "暂时没有可推荐的论文。" }}</p>

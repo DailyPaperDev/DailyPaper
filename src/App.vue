@@ -8,6 +8,7 @@ import ToastHost from "./components/layout/ToastHost.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
 import { useUrlStateSync } from "./composables/useUrlStateSync";
 import { FAVORITE_PDF_EVENT, openDesktopExternalUrl, PDF_RESTORE_EVENT } from "./services/desktop";
@@ -26,9 +27,15 @@ const ui = useUiStore();
 const onboarding = useOnboardingStore();
 const collector = useCollectorStore();
 const favorites = useFavoritesStore();
-useDocumentTitle();
+const isOnboardingWindow = getCurrentWindow().label === "onboarding";
+if (isOnboardingWindow) document.documentElement.classList.add("onboarding-window-mode");
+watch(() => onboarding.active, () => ui.hideToast());
+if (!isOnboardingWindow) {
+  useDocumentTitle();
+  useUrlStateSync();
+}
 useThemeStore();
-useUrlStateSync();
+
 
 const showBackToTop = ref(false);
 let backToTopTicking = false;
@@ -115,7 +122,7 @@ watch(
 );
 
 function maybeResumeFavoritePdfs(): void {
-  if (favoritePdfResumeRequested || !app.ready || !onboarding.loaded || onboarding.active) return;
+  if (isOnboardingWindow || favoritePdfResumeRequested || !app.ready || !onboarding.loaded || onboarding.active) return;
   favoritePdfResumeRequested = true;
   void favorites.resumePdfDownloads();
 }
@@ -167,63 +174,73 @@ function reload(): void {
 </script>
 
 <template>
-  <DesktopTitleBar />
-  <div v-if="app.fatalError" class="page-width">
-    <div id="app-state" role="alert">
-      <strong>桌面后端启动失败。</strong><br>
-      {{ app.fatalError }}<br>
-      请重新启动 DailyPaper，或检查本地数据目录与日志。
-      <br><button type="button" class="text-btn" id="retry-button" @click="reload">重新加载</button>
+  <template v-if="isOnboardingWindow">
+    <div v-if="app.fatalError" class="onboarding-window-state" role="alert">
+      <strong>桌面后端启动失败。</strong>
+      <span>{{ app.fatalError }}</span>
     </div>
-  </div>
-  <template v-else-if="app.ready && onboarding.loaded">
-    <OnboardingPage v-if="onboarding.active" />
-    <template v-else>
-      <AppTabs />
-      <div v-if="collector.running" class="page-width collection-banner" role="status" aria-live="polite">
-        <div class="progress-meta">
-          <span>{{ collector.progressMessage || "正在采集论文…" }}</span>
-          <strong>{{ collector.percent }}%</strong>
-        </div>
-        <div
-          class="progress-track"
-          role="progressbar"
-          aria-label="采集进度"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          :aria-valuenow="collector.percent"
-        >
-          <div class="progress-fill" :style="{ width: `${collector.percent}%` }"></div>
-        </div>
-      </div>
-      <main class="page-width">
-        <router-view v-slot="{ Component }">
-          <keep-alive>
-            <component :is="Component" />
-          </keep-alive>
-        </router-view>
-      </main>
-    </template>
-    <button
-      v-if="showBackToTop && !pdfOpen"
-      type="button"
-      class="back-to-top"
-      data-action="back-to-top"
-      data-tooltip="回到顶部"
-      aria-label="回到顶部"
-      @click="scrollToTop"
-    >
-      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
-    </button>
-    <ToastHost />
-    <Suspense>
-      <PdfViewer v-if="ui.pdfViewerId" />
-      <template #fallback>
-        <div v-if="pdfOpen" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
-          <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
-        </div>
-      </template>
-    </Suspense>
+    <OnboardingPage v-else-if="app.ready && onboarding.loaded" />
+    <div v-else class="onboarding-window-state">正在准备首次设置…</div>
   </template>
-  <div v-else class="page-width app-loading">正在启动桌面后端…</div>
+  <template v-else>
+    <DesktopTitleBar />
+    <div v-if="app.fatalError" class="page-width">
+      <div id="app-state" role="alert">
+        <strong>桌面后端启动失败。</strong><br>
+        {{ app.fatalError }}<br>
+        请重新启动 DailyPaper，或检查本地数据目录与日志。
+        <br><button type="button" class="text-btn" id="retry-button" @click="reload">重新加载</button>
+      </div>
+    </div>
+    <template v-else-if="app.ready && onboarding.loaded">
+      <OnboardingPage v-if="onboarding.active" />
+      <template v-else>
+        <AppTabs />
+        <div v-if="collector.running" class="page-width collection-banner" role="status" aria-live="polite">
+          <div class="progress-meta">
+            <span>{{ collector.progressMessage || "正在采集论文…" }}</span>
+            <strong>{{ collector.percent }}%</strong>
+          </div>
+          <div
+            class="progress-track"
+            role="progressbar"
+            aria-label="采集进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="collector.percent"
+          >
+            <div class="progress-fill" :style="{ width: `${collector.percent}%` }"></div>
+          </div>
+        </div>
+        <main class="page-width">
+          <router-view v-slot="{ Component }">
+            <keep-alive>
+              <component :is="Component" />
+            </keep-alive>
+          </router-view>
+        </main>
+      </template>
+      <button
+        v-if="showBackToTop && !pdfOpen"
+        type="button"
+        class="back-to-top"
+        data-action="back-to-top"
+        data-tooltip="回到顶部"
+        aria-label="回到顶部"
+        @click="scrollToTop"
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
+      </button>
+      <ToastHost v-if="!onboarding.active" />
+      <Suspense>
+        <PdfViewer v-if="ui.pdfViewerId" />
+        <template #fallback>
+          <div v-if="pdfOpen" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
+            <div class="pdf-overlay-hint">正在加载 PDF 阅读器…</div>
+          </div>
+        </template>
+      </Suspense>
+    </template>
+    <div v-else class="page-width app-loading">正在启动桌面后端…</div>
+  </template>
 </template>

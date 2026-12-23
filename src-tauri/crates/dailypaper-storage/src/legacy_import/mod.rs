@@ -28,8 +28,9 @@ use crate::{
 const DATABASE_FILE: &str = "radar.db";
 const PDF_DIRECTORY: &str = "pdfs";
 const PATHS_CONFIG_FILE: &str = "paths.json";
-const OPTIONAL_CONFIG_FILES: [&str; 3] = [
+const OPTIONAL_CONFIG_FILES: [&str; 4] = [
     "config/collector.json",
+    "config/app.json",
     "collector-journals.json",
     "collector-state.json",
 ];

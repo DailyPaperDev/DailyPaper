@@ -15,7 +15,6 @@
   border-radius: 50%;
   background: var(--paper);
   color: var(--accent-dark);
-  box-shadow: var(--shadow-float);
   transition: background-color 0.14s ease, color 0.14s ease,
     border-color 0.14s ease, transform 0.14s ease;
 }
@@ -379,7 +378,7 @@ mark {
   border-radius: 4px;
   background: var(--input-bg);
   color: var(--body);
-  font-family: var(--sans);
+  font-family: var(--app-font-family, var(--sans));
   font-size: 12.8px;
   line-height: 1.75;
   resize: vertical;
@@ -513,7 +512,7 @@ mark {
 
 html {
   --desktop-titlebar-height: 40px;
-  --desktop-sidebar-width: 232px;
+  --desktop-sidebar-width: 200px;
 }
 
 html body {

@@ -150,6 +150,7 @@ fn build_window(app: &AppHandle, label: &str, route: &str, title: &str) -> Resul
         .min_inner_size(PDF_WINDOW_MIN_WIDTH, PDF_WINDOW_MIN_HEIGHT)
         .resizable(true)
         .decorations(false)
+        .shadow(false)
         .center()
         .focused(true)
         .build()

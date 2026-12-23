@@ -13,8 +13,8 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     progress::{CollectionProgress, SourceProgressReporter},
     providers::{
-        CandidateInput, CollectRequest, MAX_CONCURRENT_WORKERS, MAX_SINGLE_QUERY_URL,
-        build_candidate, extra_object, push_unique_issn, resolve_journal,
+        CandidateInput, CollectRequest, MAX_SINGLE_QUERY_URL, build_candidate, extra_object,
+        push_unique_issn, resolve_journal,
     },
     text::clean_text,
 };
@@ -430,7 +430,7 @@ impl EuropePmcProvider {
             0,
             0,
         );
-        let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_WORKERS.min(chunk_count)));
+        let semaphore = Arc::new(Semaphore::new(self.config.concurrency.min(chunk_count)));
         let mut tasks = JoinSet::new();
         for (index, chunk) in chunks.into_iter().enumerate() {
             let provider = self.clone();

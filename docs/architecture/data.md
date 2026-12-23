@@ -29,7 +29,8 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 | `radar.db`（及临时 SQLite WAL/事务文件） | 全部论文与读者状态、配置、缓存元数据 |
 | `pdfs/` | 下载的开放获取 PDF |
 | `fulltext-cache/` | `pdf4rag` 全文 Markdown、图片与校验 meta |
-| `config/collector.json` | 采集配置本地副本（首次启动写入默认配置） |
+| `config/collector.json` | 采集配置本地副本（首次启动写入默认配置，含 `concurrency`、来源开关） |
+| `config/app.json` | 应用配置中心持久化（general/appearance/collector；启动读取校验，非法值回退默认） |
 | `collector-state.json` | 采集运行历史与去重状态 |
 | `collector-journals.json` | 期刊选择 |
 | `paths.json` | 可选的显式路径配置 |
@@ -39,6 +40,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 ## 私有数据安全
 
 - 不提交 `runtime/`、数据库、PDF、日志、缓存、备份、临时数据库、`node_modules/`、`dist/`、`src-tauri/target/` 或 API Key。
+- 配置中心 `config/app.json` 与应用配置通过 storage 私有文件原子读写，不写入 localStorage 作为权威来源；界面主题等展示缓存可保留本地偏好但启动以配置中心为准。
 - 私有 JSON/文本文件仅经 storage 校验后的相对路径读写，拒绝绝对路径、`..`、反斜杠与符号链接读取；POSIX 下使用 0600/0700 权限。
 - 数据迁移、旧数据导入与恢复在修改目标前校验，失败保持原目标并清理暂存；恢复前应先退出应用，显式覆盖先创建回滚备份。
 - API Key 仅保存在本地数据库，公开 API/日志/Debug 输出只暴露掩码或安全错误分类。

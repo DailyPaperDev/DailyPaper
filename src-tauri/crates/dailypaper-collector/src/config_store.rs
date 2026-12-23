@@ -153,3 +153,51 @@ pub async fn save_schedule_config(
         hour,
     })
 }
+
+/// Persist collector orchestration preferences (concurrency, per-source limit
+/// and enabled source switches) without disturbing the rest of the user config.
+pub async fn save_collector_preferences_config(
+    storage: &Storage,
+    concurrency: usize,
+    max_per_source: usize,
+    enabled_sources: &std::collections::BTreeMap<String, bool>,
+) -> Result<(), ConfigError> {
+    let mut data = match storage.read_private_json(USER_CONFIG_PATH).await {
+        Ok(Some(value)) if value.is_object() => value,
+        Ok(Some(_)) => {
+            return Err(ConfigError("collector 配置必须是 JSON 对象".to_owned()));
+        }
+        Ok(None) => bundled_config_value()?,
+        Err(StorageError::InvalidStoredData(_)) => {
+            return Err(ConfigError("无法读取采集配置".to_owned()));
+        }
+        Err(_) => return Err(ConfigError("无法读取采集配置".to_owned())),
+    };
+    let root = data
+        .as_object_mut()
+        .ok_or_else(|| ConfigError("collector 配置必须是 JSON 对象".to_owned()))?;
+    root.insert("concurrency".to_owned(), json!(concurrency));
+    root.insert("maxPerSource".to_owned(), json!(max_per_source));
+    let sources = root
+        .entry("sources")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !sources.is_object() {
+        *sources = Value::Object(Map::new());
+    }
+    let sources = sources
+        .as_object_mut()
+        .ok_or_else(|| ConfigError("无法读取采集配置".to_owned()))?;
+    for (name, enabled) in enabled_sources {
+        let entry = sources
+            .entry(name.clone())
+            .or_insert_with(|| json!({ "enabled": *enabled, "baseUrl": "" }));
+        if let Some(object) = entry.as_object_mut() {
+            object.insert("enabled".to_owned(), json!(*enabled));
+        }
+    }
+    storage
+        .write_private_json(USER_CONFIG_PATH, &data)
+        .await
+        .map_err(|_| ConfigError("保存采集配置失败".to_owned()))?;
+    Ok(())
+}

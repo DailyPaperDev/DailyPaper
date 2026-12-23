@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "DailyPaper",
         "width": 1360,
         "height": 900,
@@ -21,8 +22,25 @@
         "fullscreen": false,
         "decorations": false,
         "center": true,
-        "shadow": true,
+        "shadow": false,
         "create": false
+      },
+      {
+        "label": "onboarding",
+        "title": "DailyPaper 设置",
+        "width": 816,
+        "height": 540,
+        "minWidth": 816,
+        "minHeight": 540,
+        "maxWidth": 816,
+        "maxHeight": 540,
+        "resizable": false,
+        "maximizable": false,
+        "fullscreen": false,
+        "center": true,
+        "shadow": false,
+        "create": false,
+        "decorations": false
       }
     ],
     "security": {

@@ -535,6 +535,7 @@ export interface PoolPageResponse extends PageInfo {
   tokens: string[];
   keyword: string;
   journal: string;
+  published: string;
   sort: PoolSort;
   baseTotal: number;
   poolTotal: number;
@@ -735,4 +736,32 @@ export interface PdfWindowViewState {
 export interface PdfWindowResponse {
   ok: boolean;
   label: string;
+}
+
+export type AppLanguage = "zh-CN" | "en-US";
+export type AppFontFamily = "system" | "sans" | "serif" | "mono";
+
+export interface GeneralConfig {
+  language: AppLanguage;
+  minimizeToTray: boolean;
+  launchAtStartup: boolean;
+}
+
+export interface AppearanceConfig {
+  theme: "system" | "light" | "dark";
+  fontFamily: AppFontFamily;
+  fontSize: number;
+  sidebarCollapsedByDefault: boolean;
+}
+
+export interface CollectorPreferences {
+  concurrency: number;
+  maxPerSource: number;
+  sources: Record<string, boolean>;
+}
+
+export interface AppConfig {
+  general: GeneralConfig;
+  appearance: AppearanceConfig;
+  collector: CollectorPreferences;
 }

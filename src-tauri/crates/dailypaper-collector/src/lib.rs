@@ -24,7 +24,7 @@ pub use config::{
 };
 pub use config_store::{
     BUNDLED_COLLECTOR_CONFIG, USER_CONFIG_PATH, ensure_user_config, load_config,
-    save_schedule_config,
+    save_collector_preferences_config, save_schedule_config,
 };
 pub use http::{CollectorHttpError, HttpFetcher, HttpOptions};
 pub use journal_selection::{

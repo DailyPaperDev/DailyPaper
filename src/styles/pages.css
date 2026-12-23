@@ -361,15 +361,6 @@
   gap: 4px;
 }
 
-.provider-select {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--input-bg);
-  font-size: 14px;
-}
-
 .provider-check {
   display: flex;
   align-items: center;

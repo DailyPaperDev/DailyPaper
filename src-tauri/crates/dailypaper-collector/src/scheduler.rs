@@ -5,6 +5,7 @@
 //! a time. Pure schedule helpers take an explicit Unix timestamp so they can
 //! be tested deterministically without touching the wall clock.
 
+use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    config::{CollectorConfig, ConfigError},
+    config::{CollectorConfig, ConfigError, SourceConfig},
     config_store,
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
     progress::{CollectionProgress, ProgressListener, ProgressSnapshot},
@@ -294,6 +295,44 @@ impl CollectorManager {
             .write()
             .expect("collector config lock should not be poisoned") = config;
         Ok(self.schedule_status())
+    }
+
+    /// Apply configuration-center collector preferences to both the live
+    /// manager config and the persisted collector config file.
+    pub async fn apply_preferences(
+        &self,
+        concurrency: usize,
+        max_per_source: usize,
+        enabled_sources: &BTreeMap<String, bool>,
+    ) -> Result<(), SchedulerError> {
+        let mut config = self.config();
+        for source in config.sources.values_mut() {
+            source.enabled = false;
+        }
+        for (name, enabled) in enabled_sources {
+            config
+                .sources
+                .entry(name.clone())
+                .and_modify(|source: &mut SourceConfig| source.enabled = *enabled)
+                .or_insert_with(|| SourceConfig {
+                    enabled: *enabled,
+                    base_url: String::new(),
+                });
+        }
+        config.concurrency = concurrency;
+        config.max_per_source = max_per_source;
+        config_store::save_collector_preferences_config(
+            &self.storage,
+            concurrency,
+            max_per_source,
+            enabled_sources,
+        )
+        .await?;
+        *self
+            .config
+            .write()
+            .expect("collector config lock should not be poisoned") = config;
+        Ok(())
     }
 
     pub async fn trigger(

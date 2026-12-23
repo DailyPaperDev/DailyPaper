@@ -83,7 +83,7 @@ export const useReadingStore = defineStore("reading", () => {
     if (!content.aiConfigured) {
       pendingTranslationPaperId.value = paperId;
       ui.showToast("请先配置 API Key");
-      await router.push({ name: "settings" });
+      await router.push({ name: "settings", query: { section: "ai" } });
       await nextTick();
       document.getElementById("ai-api-key-input")?.focus();
       return;
@@ -122,7 +122,7 @@ export const useReadingStore = defineStore("reading", () => {
     if (!content.aiConfigured) {
       pendingInsight.value = { paperId, field };
       ui.showToast("请先配置 API Key");
-      await router.push({ name: "settings" });
+      await router.push({ name: "settings", query: { section: "ai" } });
       await nextTick();
       document.getElementById("ai-settings-form")?.scrollIntoView({ block: "center" });
       return;

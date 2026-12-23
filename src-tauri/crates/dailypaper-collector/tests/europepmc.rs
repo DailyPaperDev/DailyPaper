@@ -51,6 +51,7 @@ fn config(base_url: &str, issn: &[(&str, &str)]) -> CollectorConfig {
         backoff_seconds: 0.0,
         rate_limit_seconds: 0.0,
         max_per_source: 25,
+        concurrency: 16,
         window_days: 7,
         min_abstract_chars: 40,
         contact_email: String::new(),

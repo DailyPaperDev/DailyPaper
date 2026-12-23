@@ -2,7 +2,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use dailypaper_recommend::{RecommendError, get_pool_page};
+use dailypaper_recommend::{RecommendError, get_pool_page, get_pool_page_with_published};
 use dailypaper_storage::{LocalPdfRecord, normalize_keyword};
 
 fn local_pdf(paper_id: &str) -> LocalPdfRecord {
@@ -349,5 +349,69 @@ async fn validates_dates_paging_and_filter_lengths() {
     assert!(matches!(
         get_pool_page(&seeded.storage, &empty, None, "", &long_keyword, "all", "published", 1, 10).await,
         Err(RecommendError::InvalidInput(message)) if message == "keyword 过长"
+    ));
+}
+#[tokio::test]
+async fn filters_by_exact_published_date() {
+    let seeded = support::seeded_storage().await;
+    let empty: BTreeMap<String, LocalPdfRecord> = BTreeMap::new();
+    let by_date = get_pool_page_with_published(
+        &seeded.storage,
+        &empty,
+        None,
+        "",
+        "",
+        "all",
+        "published",
+        1,
+        10,
+        "2026-12-19",
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_date.published, "2026-12-19");
+    assert_eq!(
+        by_date
+            .items
+            .iter()
+            .map(|paper| paper.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p1"]
+    );
+    assert_eq!(by_date.payload.total, 1);
+
+    let no_match = get_pool_page_with_published(
+        &seeded.storage,
+        &empty,
+        None,
+        "",
+        "",
+        "all",
+        "published",
+        1,
+        10,
+        "2030-01-01",
+    )
+    .await
+    .unwrap();
+    assert!(no_match.items.is_empty());
+    assert_eq!(no_match.payload.total, 0);
+
+    let too_long = "x".repeat(33);
+    assert!(matches!(
+        get_pool_page_with_published(
+            &seeded.storage,
+            &empty,
+            None,
+            "",
+            "",
+            "all",
+            "published",
+            1,
+            10,
+            &too_long,
+        )
+        .await,
+        Err(RecommendError::InvalidInput(message)) if message == "published 过长"
     ));
 }
