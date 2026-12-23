@@ -359,7 +359,7 @@ pub(crate) fn keyword_pairs(tags: &[String]) -> Vec<(String, String)> {
     pairs
 }
 
-async fn sync_paper_keywords(
+pub(crate) async fn sync_paper_keywords(
     connection: &mut SqliteConnection,
     paper_id: &str,
     tags: &[String],
