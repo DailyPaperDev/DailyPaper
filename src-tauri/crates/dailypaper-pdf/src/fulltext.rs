@@ -56,6 +56,7 @@ pub fn parse_pdf_to_markdown(
         include_blocks: options.include_blocks,
         ..Default::default()
     };
+    let _pdfium_guard = crate::metadata::lock_pdfium();
     let outcome =
         parse_pdf(&pdf, &markdown_path, &assets_dir, &parse_options).map_err(map_parse_error)?;
     Ok(ParsedPdf {

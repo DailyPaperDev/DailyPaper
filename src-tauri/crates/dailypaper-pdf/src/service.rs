@@ -399,6 +399,22 @@ impl PdfService {
             .map_err(|_| PdfServiceError::NotFound("本地 PDF 无法读取".to_owned()))
     }
 
+    pub async fn pdf_file_metadata(
+        &self,
+        paper_id: &str,
+    ) -> Result<(LocalPdfRecord, crate::PdfFileMetadata), PdfServiceError> {
+        let record = self
+            .local_pdf_for(paper_id)
+            .await?
+            .ok_or_else(|| PdfServiceError::NotFound("本地还没有这篇论文的 PDF".to_owned()))?;
+        let path = self.verified_local_pdf_path(paper_id).await?;
+        let metadata = tokio::task::spawn_blocking(move || crate::extract_pdf_metadata(&path))
+            .await
+            .map_err(|error| PdfServiceError::Unavailable(format!("PDF 元信息解析失败：{error}")))?
+            .map_err(|error| PdfServiceError::Unavailable(error.message))?;
+        Ok((record, metadata))
+    }
+
     pub async fn download_paper_pdf(
         &self,
         paper_id: &str,

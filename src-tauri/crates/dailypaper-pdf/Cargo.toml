@@ -8,6 +8,7 @@ rust-version = "1.95"
 dailypaper-net = { workspace = true }
 dailypaper-storage = { workspace = true }
 pdf4rag = { workspace = true }
+pdfium-render = { workspace = true }
 reqwest = { workspace = true }
 roxmltree = { workspace = true }
 serde = { workspace = true }

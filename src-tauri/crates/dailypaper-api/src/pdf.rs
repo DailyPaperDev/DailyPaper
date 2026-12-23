@@ -46,6 +46,26 @@ pub struct PdfAnnotationDeleteResponse {
     pub annotation_id: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfMetadataResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub file_name: String,
+    pub source_url: String,
+    pub downloaded_at: String,
+    pub file_size: u64,
+    pub page_count: usize,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub creator: Option<String>,
+    pub producer: Option<String>,
+    pub creation_date: Option<String>,
+    pub modification_date: Option<String>,
+}
+
 fn ensure_allowed_keys(payload: &Value, allowed: &[&str], label: &str) -> Result<(), String> {
     let Some(object) = payload.as_object() else {
         return Ok(());
@@ -127,6 +147,35 @@ pub async fn read_local_pdf(
         .await
         .map_err(|error| error.to_string())?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn get_pdf_metadata(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+) -> Result<PdfMetadataResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    let (record, metadata) = service
+        .pdf_file_metadata(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(PdfMetadataResponse {
+        ok: true,
+        paper_id,
+        file_name: record.file_name,
+        source_url: record.source_url,
+        downloaded_at: record.downloaded_at,
+        file_size: metadata.file_size,
+        page_count: metadata.page_count,
+        title: metadata.title,
+        author: metadata.author,
+        subject: metadata.subject,
+        keywords: metadata.keywords,
+        creator: metadata.creator,
+        producer: metadata.producer,
+        creation_date: metadata.creation_date,
+        modification_date: metadata.modification_date,
+    })
 }
 
 #[tauri::command]
