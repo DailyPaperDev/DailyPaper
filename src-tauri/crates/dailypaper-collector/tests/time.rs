@@ -66,3 +66,14 @@ fn parses_timestamps_and_formats_shanghai_values() {
     assert_eq!(shanghai_date(1_797_897_599), "2026-12-22"); // 2026-12-21T23:59:59Z -> +8
     assert!(now_seconds() > 0);
 }
+
+#[test]
+fn computes_signed_days_between_iso_dates() {
+    use dailypaper_collector::time::days_between;
+
+    assert_eq!(days_between("2026-12-23", "2026-12-23"), Some(0));
+    assert_eq!(days_between("2026-12-23", "2026-12-30"), Some(7));
+    assert_eq!(days_between("2024-02-28", "2024-03-01"), Some(2));
+    assert_eq!(days_between("2026-12-30", "2026-12-23"), Some(-7));
+    assert_eq!(days_between("bad", "2026-12-23"), None);
+}

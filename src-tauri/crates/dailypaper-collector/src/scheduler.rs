@@ -20,7 +20,7 @@ use crate::{
     config_store,
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
     progress::{CollectionProgress, ProgressListener, ProgressSnapshot},
-    service::{CollectOptions, collect_with_progress},
+    service::{CollectOptions, CollectRange, ResolvedCollectRange, collect_with_progress},
     state::{self, CollectorHistory},
     time,
 };
@@ -341,6 +341,31 @@ impl CollectorManager {
         source: Option<String>,
         journals: Option<Vec<String>>,
     ) -> TriggerResult {
+        self.trigger_with_range(apply, source, journals, None).await
+    }
+
+    pub async fn trigger_with_range(
+        self: &Arc<Self>,
+        apply: bool,
+        source: Option<String>,
+        journals: Option<Vec<String>>,
+        range: Option<CollectRange>,
+    ) -> TriggerResult {
+        let resolved = match range
+            .as_ref()
+            .map(|range| range.resolve(&time::shanghai_today()))
+            .transpose()
+        {
+            Ok(resolved) => resolved.flatten(),
+            Err(error) => {
+                return TriggerResult {
+                    ok: false,
+                    running: self.running.load(Ordering::SeqCst),
+                    error: Some(error.to_string()),
+                    message: None,
+                };
+            }
+        };
         if self
             .running
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -372,7 +397,15 @@ impl CollectorManager {
         }
         let manager = Arc::clone(self);
         tokio::spawn(async move {
-            let result = run_trigger(&manager, apply, source, journals, progress.clone()).await;
+            let result = run_trigger(
+                &manager,
+                apply,
+                source,
+                journals,
+                resolved,
+                progress.clone(),
+            )
+            .await;
             if let Err(message) = result {
                 *manager
                     .last_error
@@ -451,6 +484,7 @@ async fn run_trigger(
     apply: bool,
     source: Option<String>,
     journals: Option<Vec<String>>,
+    range: Option<ResolvedCollectRange>,
     progress: Arc<CollectionProgress>,
 ) -> Result<(), String> {
     let config = manager.config();
@@ -459,6 +493,8 @@ async fn run_trigger(
         None => state::load_journal_selection(&manager.storage).await,
     };
     let options = CollectOptions {
+        since: range.as_ref().map(|range| range.since.clone()),
+        until: range.as_ref().map(|range| range.until.clone()),
         source,
         journals: selected_journals,
         apply,

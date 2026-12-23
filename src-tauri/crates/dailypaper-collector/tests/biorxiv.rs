@@ -311,3 +311,31 @@ async fn treats_no_posts_found_as_empty_and_reports_invalid_payloads() {
     assert_eq!(report.error.as_deref(), Some("bioRxiv 返回非对象 JSON"));
     assert!(report.candidates.is_empty());
 }
+
+#[tokio::test]
+async fn skips_already_known_candidates_before_limit() {
+    use std::collections::BTreeSet;
+
+    use dailypaper_collector::dedup_keys;
+
+    let payload = page_response(
+        1,
+        vec![record(
+            "10.1101/2026.12.19.1",
+            "Latest genome version",
+            "2026-12-19",
+            "2",
+            ABSTRACT,
+        )],
+    );
+    let server = MockServer::start(vec![MockResponse::json(200, payload)]).await;
+    let mut known = BTreeSet::new();
+    known.extend(dedup_keys("10.1101/2026.12.19.1", "Latest genome version"));
+    let provider =
+        BioRxivProvider::new(config(&server.base_url), fetcher()).with_known_keys(Arc::new(known));
+    let report = provider.collect(&request(1)).await;
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.skipped_known, 1);
+    assert!(report.candidates.is_empty());
+    assert_eq!(report.requests, 1);
+}

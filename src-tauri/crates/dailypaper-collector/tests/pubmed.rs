@@ -326,3 +326,28 @@ async fn fetches_large_result_sets_across_concurrent_batches_with_progress() {
     assert_eq!(last_source.percent, 90);
     assert_eq!(last_source.raw_hits, 151);
 }
+
+#[tokio::test]
+async fn skips_already_known_candidates() {
+    use std::collections::BTreeSet;
+
+    use dailypaper_collector::dedup_keys;
+
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            200,
+            json!({"esearchresult": {"idlist": ["12345678", "99999999"]}}).to_string(),
+        ),
+        MockResponse::xml(200, efetch_xml()),
+    ])
+    .await;
+    let mut known = BTreeSet::new();
+    known.extend(dedup_keys("10.1000/pubmed.1", "Genome sequencing study"));
+    let provider =
+        PubMedProvider::new(config(&server.base_url), fetcher()).with_known_keys(Arc::new(known));
+    let report = provider.collect(&request()).await;
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.skipped_known, 1);
+    assert!(report.candidates.is_empty());
+    assert_eq!(report.requests, 2);
+}

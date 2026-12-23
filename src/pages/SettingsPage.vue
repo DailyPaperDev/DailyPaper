@@ -16,7 +16,14 @@ import { openDesktopExternalUrl, openDesktopOnboardingWindow } from "../services
 import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "../services/paths";
 import { pickDirectory } from "../services/system";
 import RecommendationSettings from "../components/preferences/RecommendationSettings.vue";
+import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
+import {
+  collectRangeError,
+  collectRangeRequest,
+  defaultCollectRangeValue,
+  type CollectRangeValue,
+} from "../domain/collectRange";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
@@ -116,6 +123,7 @@ const collectorPrefsSaving = ref(false);
 const collectorConcurrency = ref(config.config.collector.concurrency);
 const collectorMaxPerSource = ref(config.config.collector.maxPerSource);
 const collectorSources = ref<Record<string, boolean>>({ ...config.config.collector.sources });
+const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 
 const isNew = computed(() => editing.value === null);
 const modelHint = computed(() => providerOption(form.value.providerType).modelHint);
@@ -409,6 +417,18 @@ async function saveCollectorPrefs(silent = false): Promise<void> {
   } finally {
     collectorPrefsSaving.value = false;
   }
+}
+
+async function collectNow(): Promise<void> {
+  if (collector.running || migrating.value) return;
+  const rangeError = collectRangeError(collectRange.value);
+  if (rangeError) {
+    ui.showToast(t(`collectRange.errors.${rangeError}`), true);
+    return;
+  }
+  const range = collectRangeRequest(collectRange.value);
+  if (!range) return;
+  await collector.trigger(true, range);
 }
 
 function onCollectorSourceChange(sourceId: string, event: Event): void {
@@ -956,6 +976,16 @@ async function migrateDataDir(): Promise<void> {
 
           <div class="settings-card">
             <div class="settings-card-head">
+              <h3 class="settings-card-title">{{ t("collectRange.title") }}</h3>
+            </div>
+            <CollectRangePicker v-model="collectRange" :disabled="collector.running || migrating" />
+            <div class="settings-actions">
+              <button type="button" class="primary-btn" id="collect-apply-btn" :disabled="collector.running || migrating" @click="collectNow">{{ collector.running ? t("settingsPage.collector.collecting") : t("settingsPage.collector.collectNow") }}</button>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head">
               <h3 class="settings-card-title">{{ t("settingsPage.collector.scheduleTitle") }}</h3>
               <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.scheduleConfigure") }}</button>
             </div>
@@ -1006,9 +1036,6 @@ async function migrateDataDir(): Promise<void> {
                 <button type="button" class="text-btn" @click="selectCoreJournals">{{ t("settingsPage.collector.selectCore") }}</button>
                 <button type="button" class="text-btn" @click="clearJournalsAuto">{{ t("settingsPage.collector.clear") }}</button>
               </div>
-            </div>
-            <div class="settings-actions">
-              <button type="button" class="primary-btn" id="collect-apply-btn" :disabled="collector.running || migrating" @click="collector.trigger(true)">{{ collector.running ? t("settingsPage.collector.collecting") : t("settingsPage.collector.collectNow") }}</button>
             </div>
           </div>
         </div>

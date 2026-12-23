@@ -8,6 +8,7 @@ import { paperMessages } from "./modules/paper";
 import { pdfMessages } from "./modules/pdf";
 import { settingsMessages } from "./modules/settings";
 import { onboardingMessages } from "./modules/onboarding";
+import { collectorMessages } from "./modules/collector";
 
 export type AppLocale = "zh-CN" | "en-US";
 
@@ -26,6 +27,7 @@ export const i18n = createI18n({
       ...pdfMessages["zh-CN"],
       ...settingsMessages["zh-CN"],
       ...onboardingMessages["zh-CN"],
+      ...collectorMessages["zh-CN"],
     },
     "en-US": {
       ...enUS,
@@ -36,6 +38,7 @@ export const i18n = createI18n({
       ...pdfMessages["en-US"],
       ...settingsMessages["en-US"],
       ...onboardingMessages["en-US"],
+      ...collectorMessages["en-US"],
     },
   },
 });

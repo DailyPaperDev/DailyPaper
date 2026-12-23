@@ -47,7 +47,7 @@ git diff --check
 - 核心测试覆盖：
   - `dailypaper-storage`：schema 初始化/增量迁移、bootstrap/签名、paper sources、采集事务、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
-  - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发。
+  - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf4rag 解析。
@@ -108,5 +108,11 @@ git diff --check
 
 - `npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 与清除 `ALL_PROXY` 后的 `cargo test --workspace --offline` 全部通过（含 `dailypaper-pdf --test metadata` 的 PDF 元信息提取与无效 PDF 拒绝测试）；`git diff --check` 通过。
 - 启动：冷启动先显示主题化内联 splash，随后并行预加载配置/bootstrap/初始路由并平滑切换主界面，无长时间白屏。
-- 中英文与 tooltip：设置页/引导切换中文/English 全站即时生效并持久化；英文论文卡片显示 `Abs.` / `Meth.` / `Contrib.` 且不遮挡正文；hover 不足 2 秒不显示 tooltip，超过 2 秒显示完整英文（如 `Abstract`），移出/按下/滚动/Escape 取消待显示；中文卡片保持两字标签。
+- 中英文与 tooltip：设置页/引导切换中文/English 全站即时生效并持久化；英文论文卡片显示 `Abs.` / `Meth.` / `Contrib.` 且不遮挡正文；hover 不足 1 秒不显示 tooltip，超过 1 秒显示完整英文（如 `Abstract`），移出/按下/滚动/Escape 取消待显示；中文卡片保持两字标签。
 - PDF：工具栏仅保留标注备注、分离/还原与最右 info 按钮，无上一页/下一页/缩放组；点击 info 经后端 `get_pdf_metadata` 显示元信息弹窗（标题/作者/页数/大小等），Escape/点击背景关闭；左下角缩放胶囊默认半透明、hover/focus 不透明，缩放后点击中间百分比恢复 100% 并同步视图；多 PDF 标签切换不重新加载、保留页码/缩放/滚动/缩略图/标注与备注状态。
+
+## DP-033 验证补充
+
+- 后端：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；清除 `ALL_PROXY` 后 `cargo test --workspace --offline` 全部通过（含 `dailypaper-collector` 新增范围解析、重叠范围跳过已入库论文、`trigger_with_range` 透传窗口及三来源已知论文跳过测试）。
+- 前端：`npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- 真实桌面验证（设置页/引导）：设置页“论文采集 → 采集范围”显示最近天数/指定日期模式、7/30/90/180 天快捷 chip 与可编辑天数输入，范围摘要正确显示起止日期与总天数；切换指定日期显示两个日期输入与语法校验；点击“立即采集”将范围传入后端并在非法输入时提示；首次引导第 4 步显示同一范围选择器（默认最近 30 天）；中英文与 light/dark、深色主题及窄窗口布局正常。

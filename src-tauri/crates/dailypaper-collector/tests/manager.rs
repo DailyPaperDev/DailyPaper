@@ -221,3 +221,59 @@ async fn forwards_realtime_progress_to_registered_listener() {
     assert_eq!(last_snapshot.percent, 100);
     assert_eq!(*last_running, Some(false));
 }
+
+#[tokio::test]
+async fn manual_trigger_with_explicit_range_forwards_resolved_window() {
+    use dailypaper_collector::CollectRange;
+    use dailypaper_collector::time::{shanghai_today, shift_date};
+
+    let server = MockServer::start(vec![epmc_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage,
+        epmc_config(&server.base_url, &["06:00"]),
+    ));
+    let today = shanghai_today();
+    let expected_since = shift_date(&today, -29).unwrap();
+    let started = manager
+        .trigger_with_range(
+            true,
+            Some("europepmc".to_owned()),
+            Some(vec!["Nature".to_owned()]),
+            Some(CollectRange {
+                days: Some(30),
+                ..Default::default()
+            }),
+        )
+        .await;
+    assert!(started.ok, "{:?}", started.error);
+    let status = wait_until_idle(&manager).await;
+    let report = status.last_report.expect("report should be recorded");
+    assert_eq!(report["since"], json!(expected_since));
+    assert_eq!(report["until"], json!(today));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].target.contains(&expected_since));
+    assert!(requests[0].target.contains(&today));
+
+    let invalid = manager
+        .trigger_with_range(
+            true,
+            Some("europepmc".to_owned()),
+            None,
+            Some(CollectRange {
+                days: Some(0),
+                ..Default::default()
+            }),
+        )
+        .await;
+    assert!(!invalid.ok);
+    assert!(!invalid.running);
+    assert!(
+        invalid
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("采集天数"))
+    );
+}

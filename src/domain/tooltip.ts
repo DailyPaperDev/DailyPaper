@@ -6,7 +6,7 @@
  * `title` attributes are intentionally not used for icon-only controls.
  */
 
-const HOVER_DELAY_MS = 2000;
+const HOVER_DELAY_MS = 1000;
 
 let initialized = false;
 let tipEl: HTMLDivElement | null = null;

@@ -41,7 +41,7 @@ claimed_at: 2026-12-23
 - **启动与资源加载**：`index.html` 增加主题化内联 splash；`main.ts` 在挂载前并行加载 runtime info、配置中心、bootstrap/引导状态、初始路由 chunk 与根组件，挂载后替换 splash；页面首屏空态防闪烁。
 - **PDF 多标签保活**：`App.vue` 按 `ui.pdfTabIds` 常驻渲染独立 `PdfViewer` 实例并以 `active` 控制可见性；`PdfViewer` 隔离隐藏实例的快捷键/全屏/URL/DOM ID/全局样式；`stores/pdf.ts` 改为按论文隔离的 `annotationCache`；`PdfToolbarControls`/`PdfPageInput` 支持活动实例隔离。
 - **PDF 元信息与缩放 UI**：后端新增 `dailypaper-pdf/src/metadata.rs`（`pdfium-render` 读取文档元信息并串行化 PDFium 调用）、`PdfService::pdf_file_metadata`、IPC `get_pdf_metadata` 与集成测试；前端工具栏最右新增 info 按钮与元信息弹窗（loading/失败重试/空态/Escape/遮罩关闭）；移除工具栏上一页/下一页和缩放组，新增左下角半透明缩放胶囊，支持 hover/focus 不透明与点击百分比恢复 100%；移除缩略图边界 tooltip、默认不打开标注面板、移除工具栏数字角标。
-- **卡片与 tooltip**：英文卡片标签使用 `Abs.`/`Meth.`/`Contrib.` 简写并收窄标签列，hover 经 `data-tooltip` 显示完整英文；全局 tooltip 增加 hover 2000ms 延迟，移出/按下/滚动/Escape 取消，键盘 focus-visible 保持即时。
+- **卡片与 tooltip**：英文卡片标签使用 `Abs.`/`Meth.`/`Contrib.` 简写并收窄标签列，hover 经 `data-tooltip` 显示完整英文；全局 tooltip 增加 hover 延迟（初始 2000ms，用户后续手动调整为 1000ms），移出/按下/滚动/Escape 取消，键盘 focus-visible 保持即时。
 - **文档**：同步更新 `README.md`、`AGENTS.md`、`docs/architecture/{frontend,backend}.md`、`docs/features/{paper-reading,onboarding-settings}.md`、`docs/workflows/verification.md`、本任务记录与任务索引。
 
 ## 验证记录

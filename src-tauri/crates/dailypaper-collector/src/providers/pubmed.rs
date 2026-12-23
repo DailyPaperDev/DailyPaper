@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use serde_json::Value;
 use tokio::sync::Semaphore;
@@ -9,19 +12,21 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     progress::{CollectionProgress, SourceProgressReporter},
     providers::{
-        CandidateInput, CollectRequest, build_candidate, extra_object, push_unique_issn,
-        resolve_journal,
+        CandidateInput, CollectRequest, build_candidate, extra_object, is_known_paper,
+        push_unique_issn, resolve_journal,
     },
     text::clean_text,
 };
 
 const EFETCH_BATCH_SIZE: usize = 150;
+const MAX_ADDITIONAL_SEARCH_PAGES: usize = 20;
 
 #[derive(Clone)]
 pub struct PubMedProvider {
     config: crate::config::CollectorConfig,
     fetcher: HttpFetcher,
     progress: SourceProgressReporter,
+    known_keys: Arc<BTreeSet<String>>,
 }
 
 impl PubMedProvider {
@@ -30,11 +35,17 @@ impl PubMedProvider {
             config,
             fetcher,
             progress: SourceProgressReporter::new("pubmed"),
+            known_keys: Arc::new(BTreeSet::new()),
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
         self.progress = self.progress.with_progress(progress);
+        self
+    }
+
+    pub fn with_known_keys(mut self, known_keys: Arc<BTreeSet<String>>) -> Self {
+        self.known_keys = known_keys;
         self
     }
 
@@ -109,22 +120,7 @@ impl PubMedProvider {
             .post_form_json_with_get_fallback(&self.esearch_url(), &params)
             .await?;
         report.requests += 1;
-        let idlist = payload
-            .get("esearchresult")
-            .and_then(|value| value.get("idlist"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let pmids = idlist
-            .iter()
-            .filter_map(|value| match value {
-                Value::String(text) => Some(clean_text(text)),
-                Value::Number(number) => Some(number.to_string()),
-                _ => None,
-            })
-            .filter(|pmid| !pmid.is_empty())
-            .take(limit)
-            .collect::<Vec<_>>();
+        let pmids = parse_pmids(&payload, limit);
         report.raw_hits = pmids.len() as u32;
         self.report_progress(
             25,
@@ -218,8 +214,13 @@ impl PubMedProvider {
         }
 
         let mut candidates = Vec::new();
+        let mut skipped_known = 0u32;
         for papers in results.into_values() {
             for paper in papers {
+                if is_known_paper(&self.known_keys, &paper.doi, &paper.title) {
+                    skipped_known = skipped_known.saturating_add(1);
+                    continue;
+                }
                 candidates.push(paper);
                 if candidates.len() >= limit {
                     break;
@@ -229,6 +230,52 @@ impl PubMedProvider {
                 break;
             }
         }
+
+        let first_page_size = pmids.len();
+        let mut offset = first_page_size;
+        let mut extra_pages = 0usize;
+        while candidates.len() < limit
+            && skipped_known > 0
+            && first_page_size >= limit
+            && extra_pages < MAX_ADDITIONAL_SEARCH_PAGES
+        {
+            extra_pages += 1;
+            let mut page_params = params.clone();
+            page_params.push(("retstart".to_owned(), offset.to_string()));
+            let page_payload = self
+                .fetcher
+                .post_form_json_with_get_fallback(&self.esearch_url(), &page_params)
+                .await?;
+            report.requests += 1;
+            let page_pmids = parse_pmids(&page_payload, limit);
+            if page_pmids.is_empty() {
+                break;
+            }
+            let page_size = page_pmids.len();
+            report.raw_hits = report.raw_hits.saturating_add(page_size as u32);
+            offset += page_size;
+            for batch in page_pmids.chunks(EFETCH_BATCH_SIZE) {
+                let papers = self.fetch_batch(batch, &request.collected_date).await?;
+                report.requests += 1;
+                for paper in papers {
+                    if is_known_paper(&self.known_keys, &paper.doi, &paper.title) {
+                        skipped_known = skipped_known.saturating_add(1);
+                        continue;
+                    }
+                    candidates.push(paper);
+                    if candidates.len() >= limit {
+                        break;
+                    }
+                }
+                if candidates.len() >= limit {
+                    break;
+                }
+            }
+            if page_size < limit {
+                break;
+            }
+        }
+        report.skipped_known = skipped_known;
         report.candidates = candidates;
         Ok(())
     }
@@ -535,4 +582,24 @@ pub fn parse_pubmed_date_parts(year: &str, month: &str, day: &str, medline: &str
     } else {
         year.to_owned()
     }
+}
+
+fn parse_pmids(payload: &Value, limit: usize) -> Vec<String> {
+    payload
+        .get("esearchresult")
+        .and_then(|value| value.get("idlist"))
+        .and_then(Value::as_array)
+        .map(|idlist| {
+            idlist
+                .iter()
+                .filter_map(|value| match value {
+                    Value::String(text) => Some(clean_text(text)),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+                .filter(|pmid| !pmid.is_empty())
+                .take(limit)
+                .collect()
+        })
+        .unwrap_or_default()
 }

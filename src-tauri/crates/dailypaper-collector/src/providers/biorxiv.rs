@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use serde_json::Value;
 use tokio::sync::Semaphore;
@@ -11,7 +14,9 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     normalize::normalize_doi,
     progress::{CollectionProgress, SourceProgressReporter},
-    providers::{CandidateInput, CollectRequest, build_preprint_candidate, extra_object},
+    providers::{
+        CandidateInput, CollectRequest, build_preprint_candidate, extra_object, is_known_paper,
+    },
     text::{clean_text, html_to_text},
 };
 
@@ -25,6 +30,7 @@ pub struct BioRxivProvider {
     config: CollectorConfig,
     fetcher: HttpFetcher,
     progress: SourceProgressReporter,
+    known_keys: Arc<BTreeSet<String>>,
 }
 
 impl BioRxivProvider {
@@ -33,11 +39,17 @@ impl BioRxivProvider {
             config,
             fetcher,
             progress: SourceProgressReporter::new("biorxiv"),
+            known_keys: Arc::new(BTreeSet::new()),
         }
     }
 
     pub fn with_progress(mut self, progress: Arc<CollectionProgress>) -> Self {
         self.progress = self.progress.with_progress(progress);
+        self
+    }
+
+    pub fn with_known_keys(mut self, known_keys: Arc<BTreeSet<String>>) -> Self {
+        self.known_keys = known_keys;
         self
     }
 
@@ -168,8 +180,10 @@ impl BioRxivProvider {
             .into_values()
             .flat_map(|page| page.records)
             .collect::<Vec<_>>();
-        let (candidates, raw_hits) = self.build_candidates(records, &request.collected_date, limit);
+        let (candidates, raw_hits, skipped_known) =
+            self.build_candidates(records, &request.collected_date, limit);
         report.raw_hits = raw_hits;
+        report.skipped_known = skipped_known;
         report.candidates = candidates;
         self.report_progress(
             90,
@@ -196,8 +210,9 @@ impl BioRxivProvider {
         records: Vec<BioRxivRecord>,
         collected_date: &str,
         limit: usize,
-    ) -> (Vec<CollectedPaper>, u32) {
+    ) -> (Vec<CollectedPaper>, u32, u32) {
         let mut raw_hits = 0u32;
+        let mut skipped_known = 0u32;
         let mut latest: BTreeMap<String, BioRxivRecord> = BTreeMap::new();
         for record in records {
             if !matches_keywords(&self.config, &record) {
@@ -221,13 +236,17 @@ impl BioRxivProvider {
         let mut candidates = Vec::new();
         for record in ordered {
             if let Some(paper) = self.build_candidate(record, collected_date) {
+                if is_known_paper(&self.known_keys, &paper.doi, &paper.title) {
+                    skipped_known = skipped_known.saturating_add(1);
+                    continue;
+                }
                 candidates.push(paper);
                 if candidates.len() >= limit {
                     break;
                 }
             }
         }
-        (candidates, raw_hits)
+        (candidates, raw_hits, skipped_known)
     }
 
     fn build_candidate(

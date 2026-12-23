@@ -31,6 +31,7 @@ fn tracks_sources_stages_completion_and_failures() {
         source: "europepmc".to_owned(),
         requests: 2,
         raw_hits: 7,
+        skipped_known: 0,
         candidates: vec![],
         error: None,
     });
@@ -45,6 +46,7 @@ fn tracks_sources_stages_completion_and_failures() {
         source: "pubmed".to_owned(),
         requests: 1,
         raw_hits: 0,
+        skipped_known: 0,
         candidates: vec![],
         error: Some("超时".to_owned()),
     });
@@ -79,6 +81,7 @@ fn fail_marks_unfinished_sources_and_keeps_finished_ones() {
         source: "europepmc".to_owned(),
         requests: 1,
         raw_hits: 1,
+        skipped_known: 0,
         candidates: vec![],
         error: None,
     });

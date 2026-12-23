@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Map, Value};
 
 use crate::{
     config::CollectorConfig,
     models::CollectedPaper,
-    normalize::{auto_tags, make_paper_id, normalize_doi, parse_date, require_abstract},
+    normalize::{
+        auto_tags, dedup_keys, make_paper_id, normalize_doi, parse_date, require_abstract,
+    },
     text::clean_text,
 };
 
@@ -17,6 +21,13 @@ pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
 
 pub const MAX_SINGLE_QUERY_URL: usize = 1100;
 pub const DEFAULT_FALLBACK_TAG: &str = "基因组分析";
+
+pub(crate) fn is_known_paper(known_keys: &BTreeSet<String>, doi: &str, title: &str) -> bool {
+    !known_keys.is_empty()
+        && dedup_keys(doi, title)
+            .iter()
+            .any(|key| known_keys.contains(key))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CollectRequest {

@@ -44,6 +44,7 @@ fn serializes_models_and_maps_source_metadata_records() {
         source: "pubmed".to_owned(),
         requests: 2,
         raw_hits: 3,
+        skipped_known: 0,
         candidates: vec![paper],
         error: None,
     };
