@@ -4,6 +4,7 @@ import type {
   Paper,
   RecommendationInfo,
 } from "../types/api";
+import { translate as t } from "../i18n";
 
 export interface FitContext {
   recommendation: RecommendationInfo;
@@ -27,15 +28,15 @@ export function computeFit(paper: Paper, currentRating: number | null, context: 
     if (target) return target.shortTitle || target.title.slice(0, 30);
     if (source.shortTitle) return source.shortTitle;
     if (source.title) return source.title.length > 30 ? `${source.title.slice(0, 30)}…` : source.title;
-    return "已评论文";
+    return t("fit.ratedPaper");
   };
   let reason = info.reason || reasons[0] || "";
   if (!reason && info.tone === "positive" && info.topPositive) {
     const source = info.topPositive;
-    reason = `与《${nameOfSource(source)}》方向相近（你评为${source.rating}档）`;
+    reason = t("fit.positiveReason", { name: nameOfSource(source), rating: source.rating });
   } else if (!reason && info.tone === "negative" && info.topNegative) {
     const source = info.topNegative;
-    reason = `与《${nameOfSource(source)}》方向相近，但你评为${source.rating}档`;
+    reason = t("fit.negativeReason", { name: nameOfSource(source), rating: source.rating });
   }
   if (!reason) return null;
   if (!reasons.length) reasons.push(reason);

@@ -20,6 +20,7 @@ import { useContentStore } from "./content";
 import { useFavoritesStore } from "./favorites";
 import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const usePreferencesStore = defineStore("preferences", () => {
   const content = useContentStore();
@@ -63,7 +64,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       hiddenCount.value = response.hiddenCount;
       loaded.value = true;
     } catch (error) {
-      ui.showToast(`读取偏好失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.preferences.readFailed", { error: errorMessage(error) }), true);
     } finally {
       loading.value = false;
     }
@@ -104,12 +105,12 @@ export const usePreferencesStore = defineStore("preferences", () => {
         await nextTick();
         restorePaperAnchor(paperId, anchorTop);
       }
-      if (nextRating === null) ui.showToast("已取消评分");
-      else if (nextRating === 1 && ui.currentPage === "daily") ui.showToast("已标记不感兴趣");
-      else if (nextRating === 1) ui.showToast("已隐藏");
-      else ui.showToast("已保存");
+      if (nextRating === null) ui.showToast(t("stores.preferences.ratingCleared"));
+      else if (nextRating === 1 && ui.currentPage === "daily") ui.showToast(t("stores.preferences.markedNotInterested"));
+      else if (nextRating === 1) ui.showToast(t("stores.preferences.hidden"));
+      else ui.showToast(t("stores.preferences.saved"));
     } catch (error) {
-      ui.showToast(`保存失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.preferences.saveFailed", { error: errorMessage(error) }), true);
     } finally {
       saving.value = false;
     }
@@ -132,9 +133,9 @@ export const usePreferencesStore = defineStore("preferences", () => {
       content.clearRatings();
       ui.showHidden = false;
       await Promise.all([recommendation.reload(), pool.reload(), refresh()]);
-      ui.showToast(`已归档 ${result.archive?.count ?? 0} 条评分，可在下方重新启用`);
+      ui.showToast(t("stores.preferences.archived", { count: result.archive?.count ?? 0 }));
     } catch (error) {
-      ui.showToast(`归档失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.preferences.archiveFailed", { error: errorMessage(error) }), true);
     } finally {
       saving.value = false;
     }
@@ -156,11 +157,11 @@ export const usePreferencesStore = defineStore("preferences", () => {
       ]);
       ui.showToast(
         result.archivedCurrent
-          ? "已重新启用档案评分，原评分已自动归档"
-          : "已重新启用档案评分",
+          ? t("stores.preferences.restoredWithArchive")
+          : t("stores.preferences.restored"),
       );
     } catch (error) {
-      ui.showToast(`启用失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.preferences.restoreFailed", { error: errorMessage(error) }), true);
     } finally {
       saving.value = false;
     }
@@ -182,9 +183,9 @@ export const usePreferencesStore = defineStore("preferences", () => {
     try {
       await deleteFeedbackArchiveApi(archiveItem.id);
       await refresh();
-      ui.showToast("已删除评分档案");
+      ui.showToast(t("stores.preferences.archiveDeleted"));
     } catch (error) {
-      ui.showToast(`删除失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.preferences.deleteFailed", { error: errorMessage(error) }), true);
     } finally {
       saving.value = false;
     }
@@ -244,17 +245,17 @@ export const usePreferencesStore = defineStore("preferences", () => {
       ]);
       if (!quiet) {
         if (saved.aiStatus?.fallback) {
-          ui.showToast("偏好已保存；AI 解析失败，当前使用关键词匹配", true);
+          ui.showToast(t("stores.preferences.profileSavedFallback"), true);
         } else {
-          const base = saved.aiStatus?.applied ? "AI 推荐偏好已更新" : "推荐偏好已保存";
-          const suffix = rebuilt ? "，推荐已刷新" : (completed ? "；今日推荐已完成，将用于后续推荐" : "");
+          const base = saved.aiStatus?.applied ? t("stores.preferences.profileAiUpdated") : t("stores.preferences.profileSaved");
+          const suffix = rebuilt ? t("stores.preferences.suffixRebuilt") : (completed ? t("stores.preferences.suffixCompleted") : "");
           ui.showToast(base + suffix);
         }
       }
     } catch (error) {
       const message = errorMessage(error);
       profileError.value = message;
-      if (!quiet) ui.showToast(`保存失败：${message}`, true);
+      if (!quiet) ui.showToast(t("stores.preferences.saveFailed", { error: message }), true);
     } finally {
       profileSaving.value = false;
     }

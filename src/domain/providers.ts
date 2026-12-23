@@ -1,3 +1,5 @@
+import { translate as t } from "../i18n";
+
 export type ProviderType = "openai-compatible" | "anthropic" | "gemini";
 
 export interface ProviderOption {
@@ -7,29 +9,38 @@ export interface ProviderOption {
   modelHint: string;
 }
 
-export const PROVIDER_OPTIONS: ProviderOption[] = [
+const PROVIDER_BASES: Array<{ value: ProviderType; labelKey: string; modelHintKey: string; baseUrl: string }> = [
   {
     value: "openai-compatible",
-    label: "OpenAI 兼容",
+    labelKey: "providers.openaiCompatible",
+    modelHintKey: "providers.modelHintOpenAI",
     baseUrl: "https://api.openai.com/v1",
-    modelHint: "例如 gpt-4o-mini / deepseek-chat",
   },
   {
     value: "anthropic",
-    label: "Anthropic",
+    labelKey: "providers.anthropic",
+    modelHintKey: "providers.modelHintAnthropic",
     baseUrl: "https://api.anthropic.com",
-    modelHint: "例如 claude-sonnet-4-5",
   },
   {
     value: "gemini",
-    label: "Gemini",
+    labelKey: "providers.gemini",
+    modelHintKey: "providers.modelHintGemini",
     baseUrl: "https://generativelanguage.googleapis.com",
-    modelHint: "例如 gemini-2.5-flash",
   },
 ];
 
+export function providerOptions(): ProviderOption[] {
+  return PROVIDER_BASES.map((item) => ({
+    value: item.value,
+    label: t(item.labelKey),
+    baseUrl: item.baseUrl,
+    modelHint: t(item.modelHintKey),
+  }));
+}
+
 export function providerOption(type: string): ProviderOption {
-  return PROVIDER_OPTIONS.find((item) => item.value === type) || PROVIDER_OPTIONS[0];
+  return providerOptions().find((item) => item.value === type) || providerOptions()[0];
 }
 
 /** Fill the conventional endpoint/model hint when switching provider types. */
@@ -41,7 +52,7 @@ export function switchProviderDefaults(
 ): { baseUrl: string; model: string } {
   const previous = providerOption(previousType);
   const next = providerOption(nextType);
-  const knownUrls = PROVIDER_OPTIONS.map((item) => item.baseUrl);
+  const knownUrls = PROVIDER_BASES.map((item) => item.baseUrl);
   const baseUrl = !currentBaseUrl.trim() || knownUrls.includes(currentBaseUrl.trim())
     ? next.baseUrl
     : currentBaseUrl;

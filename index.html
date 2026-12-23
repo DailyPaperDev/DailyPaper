@@ -25,9 +25,59 @@
   </script>
   <title>DailyPaper · 论文日报</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    /* Critical boot styles: paint a themed splash before app CSS/JS finishes loading. */
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #f5f2eb;
+      color: #38332c;
+    }
+    html[data-theme="dark"], html[data-theme="dark"] body {
+      background: #151517;
+      color: #d7d9de;
+    }
+    #app { height: 100%; }
+    .app-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: inherit;
+      color: inherit;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .app-splash-logo { width: 44px; height: 44px; display: block; }
+    .app-splash-name { font-size: 16px; font-weight: 650; letter-spacing: 0.01em; line-height: 1; }
+    .app-splash-indicator {
+      width: 18px;
+      height: 18px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      opacity: 0.55;
+      animation: app-splash-spin 0.8s linear infinite;
+    }
+    @keyframes app-splash-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .app-splash-indicator { animation-duration: 2.4s; }
+    }
+  </style>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <div class="app-splash" id="app-splash" role="status" aria-live="polite" aria-label="DailyPaper">
+      <img class="app-splash-logo" src="/favicon.svg" alt="" draggable="false">
+      <div class="app-splash-name">DailyPaper</div>
+      <div class="app-splash-indicator" aria-hidden="true"></div>
+    </div>
+  </div>
   <noscript><div class="page-width">DailyPaper 需要启用 JavaScript。</div></noscript>
   <script type="module" src="/src/main.ts"></script>
 </body>

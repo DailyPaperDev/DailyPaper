@@ -13,6 +13,7 @@ import type {
 } from "../types/api";
 import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const useRecommendationStore = defineStore("recommendation", () => {
   const content = useContentStore();
@@ -25,9 +26,9 @@ export const useRecommendationStore = defineStore("recommendation", () => {
   const record = ref<DailyRecommendation | null>(null);
   const hasRecommended = ref(false);
   const hasGroups = ref(false);
-  const showEmpty = ref(true);
-  const emptyKind = ref("no-papers");
-  const meta = ref("论文池 0 篇");
+  const showEmpty = ref(false);
+  const emptyKind = ref("no-record");
+  const meta = ref("");
   const hiddenRecommended = ref(0);
   const hiddenAll = ref(0);
   const pageSections = ref<RecommendationSection[]>([]);
@@ -41,7 +42,9 @@ export const useRecommendationStore = defineStore("recommendation", () => {
         .filter((paper): paper is Paper => Boolean(paper)),
     }))
   ));
-  const title = computed<string>(() => (record.value ? `每日推荐 · ${record.value.date}` : "每日推荐"));
+  const title = computed<string>(() => (record.value
+    ? t("recommend.titleWithDate", { date: record.value.date })
+    : t("recommend.title")));
 
   function applyResponse(response: RecommendationPageResponse): void {
     content.applyPage(response);
@@ -67,7 +70,11 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     }),
     applyPage: applyResponse,
     onError: (cause) => {
-      recommendMessage.value = `读取每日推荐失败：${errorMessage(cause)}`;
+      recommendMessage.value = t("recommend.readFailed", { error: errorMessage(cause) });
+      if (!record.value) {
+        emptyKind.value = "no-record";
+        showEmpty.value = true;
+      }
     },
   });
   const { page, total, totalPages, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;
@@ -84,7 +91,7 @@ export const useRecommendationStore = defineStore("recommendation", () => {
       await load();
       return Boolean(result.recommendedIds);
     } catch (error) {
-      recommendMessage.value = `生成每日推荐失败：${errorMessage(error)}`;
+      recommendMessage.value = t("recommend.generateFailed", { error: errorMessage(error) });
       return false;
     } finally {
       ensureInFlight = false;

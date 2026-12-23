@@ -53,3 +53,9 @@
 - **窗口生命周期**：首次运行（未完成引导且无论文）时 Tauri 壳创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`）；`App.vue` 以窗口 label `onboarding` 渲染引导页并添加 `html.onboarding-window-mode`。完成/跳过引导经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开独立窗口并隐藏主窗口；关闭引导窗口恢复主窗口。WSLg 下默认以 `GDK_BACKEND=x11` 启动保证居中，Wayland 下补偿无边框 GTK CSD 边距以保持 816×540 可见内容区。
 - **引导界面**：Apple 风格扁平单层界面，内容直接置于窗口背景上的无卡片布局（`onboarding-panel` 仅作布局容器，无背景/圆角/阴影/嵌套卡片），系统字体、居中标题与进度步骤、主题切换/语言切换/关闭按钮、圆角胶囊主按钮与填充式控件；整个引导页非交互区域支持按住拖动窗口（`onPagePointerDown` -> `startDragging`），禁用文字选择与右键菜单。
 - **步骤与控件**：数据目录步骤只读展示路径 + 系统文件夹选择按钮；期刊步骤复选框可选/全选/仅核心/清空；AI 步骤使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置；采集步骤以来源复选框（Europe PMC/PubMed/bioRxiv）选择来源，仅点击“开始采集”才触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。
+
+
+## DP-032：界面语言与启动过渡
+
+- 界面文案统一经 `vue-i18n` 管理，设置页外观分区与首次引导的中文/English 切换即时更新所有页面、组件、弹层、tooltip 与动态状态（`stores/config.ts` 调用 `setAppLocale` 同步 `html[lang]`/`data-language`），保存到配置中心 `general.language` 并在重启后恢复。
+- 启动时 `index.html` 内联主题化 splash 即时呈现，`main.ts` 并行预加载 runtime/配置/bootstrap/引导状态与初始路由后再挂载应用；`SettingsPage.vue` 的主题/语言/默认侧栏折叠等外观设置仍保持既有配置中心字段与自动保存行为。

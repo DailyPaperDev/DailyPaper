@@ -8,7 +8,9 @@ import { parseListRouteState } from "../domain/urlState";
 import { useFavoritesStore } from "../stores/favorites";
 import { usePreferencesStore } from "../stores/preferences";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const route = useRoute();
 const writer = useRouteWriter();
 const ui = useUiStore();
@@ -57,7 +59,10 @@ onMounted(() => {
   syncFromRoute(true);
 });
 
-const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `${size} 篇` })));
+const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
+  value: size,
+  label: t("pager.pageSizeOptionShort", { size }),
+})));
 
 function onPageSizeChange(value: string): void {
   favorites.setPageSize(Number(value));
@@ -65,10 +70,10 @@ function onPageSizeChange(value: string): void {
 </script>
 
 <template>
-  <section class="tab-view" id="favorites-view" aria-label="收藏夹">
+  <section class="tab-view" id="favorites-view" :aria-label="t('favorites.aria')">
     <div class="view-head">
       <div>
-        <h2 class="section-title">收藏夹</h2>
+        <h2 class="section-title">{{ t("favorites.title") }}</h2>
       </div>
       <button
         type="button"
@@ -76,34 +81,34 @@ function onPageSizeChange(value: string): void {
         id="export-favorites-button"
         :hidden="favorites.totalFavorites === 0"
         @click="favorites.exportFavoritesMarkdown"
-      >导出 Markdown</button>
+      >{{ t("favorites.exportMarkdown") }}</button>
     </div>
 
-    <div v-if="favorites.total > 0" class="pagination-bar" id="favorites-pagination" aria-label="收藏夹分页">
-      <label class="pagination-size" for="favorites-page-size">每页</label>
+    <div v-if="favorites.total > 0" class="pagination-bar" id="favorites-pagination" :aria-label="t('favorites.paginationAria')">
+      <label class="pagination-size" for="favorites-page-size">{{ t("pager.perPage") }}</label>
       <AppSelect
         id="favorites-page-size"
         class="is-page-size is-compact"
         :model-value="ui.pageSize"
         :options="pageSizeOptions"
-        aria-label="每页显示篇数"
+        :aria-label="t('pager.perPageAria')"
         @update:model-value="onPageSizeChange"
       />
-      <span class="pagination-info">第 {{ favorites.page }} / {{ favorites.totalPages }} 页 · 共 {{ favorites.total }} 篇</span>
+      <span class="pagination-info">{{ t("pager.info", { page: favorites.page, totalPages: favorites.totalPages, total: favorites.total }) }}</span>
       <button
         type="button"
         class="text-btn"
         data-action="prev-page"
         :disabled="!favorites.hasPrev"
         @click="favorites.setPage(favorites.page - 1)"
-      >上一页</button>
+      >{{ t("pager.prev") }}</button>
       <button
         type="button"
         class="text-btn"
         data-action="next-page"
         :disabled="!favorites.hasNext"
         @click="favorites.setPage(favorites.page + 1)"
-      >下一页</button>
+      >{{ t("pager.next") }}</button>
     </div>
 
     <p v-if="favorites.error" class="settings-status settings-error" role="alert">{{ favorites.error }}</p>
@@ -117,17 +122,17 @@ function onPageSizeChange(value: string): void {
       />
     </section>
     <div v-else id="favorites-empty" aria-live="polite">
-      <div v-if="favorites.totalFavorites === 0 && !favorites.loading" class="empty-state">
-        <p class="empty-title">收藏夹还是空的。</p>
+      <div v-if="favorites.loaded && favorites.totalFavorites === 0 && !favorites.loading" class="empty-state">
+        <p class="empty-title">{{ t("favorites.empty") }}</p>
       </div>
-      <div v-else-if="!favorites.loading" class="empty-state">
-        <p class="empty-title">收藏的论文当前都被隐藏。</p>
+      <div v-else-if="favorites.loaded && !favorites.loading" class="empty-state">
+        <p class="empty-title">{{ t("favorites.hiddenAll") }}</p>
         <button
           type="button"
           class="text-btn"
           data-action="show-hidden"
           @click="preferences.toggleHidden"
-        >显示已隐藏的 {{ favorites.hiddenCount }} 篇</button>
+        >{{ t("favorites.showHidden", { count: favorites.hiddenCount }) }}</button>
       </div>
     </div>
   </section>

@@ -208,6 +208,24 @@ export interface PdfSettingsResponse {
   dir: string;
 }
 
+export interface PdfMetadataResponse {
+  ok: boolean;
+  paperId: string;
+  fileName: string;
+  sourceUrl: string;
+  downloadedAt: string;
+  fileSize: number;
+  pageCount: number;
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  keywords: string | null;
+  creator: string | null;
+  producer: string | null;
+  creationDate: string | null;
+  modificationDate: string | null;
+}
+
 export interface PathsResponse {
   ok: boolean;
   dataDir: string;

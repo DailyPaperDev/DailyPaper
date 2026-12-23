@@ -8,7 +8,10 @@ import { applyQueryPatch, useRouteWriter } from "../composables/useUrlQuery";
 import { parsePoolRouteState, type PoolRouteState } from "../domain/urlState";
 import { usePoolStore } from "../stores/pool";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const route = useRoute();
 const writer = useRouteWriter();
 const ui = useUiStore();
@@ -61,7 +64,10 @@ function resetFilters(): void {
   pool.resetFilters();
 }
 
-const pageSizeOptions = PAGE_SIZE_OPTIONS.map((size) => ({ value: size, label: `${size} 篇` }));
+const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
+  value: size,
+  label: t("pager.pageSizeOptionShort", { size }),
+})));
 
 function onPageSizeChange(value: string): void {
   pool.setPageSize(Number(value));
@@ -78,40 +84,40 @@ onMounted(syncFromRoute);
 </script>
 
 <template>
-  <section class="tab-view" id="daily-view" aria-label="论文池">
+  <section class="tab-view" id="daily-view" :aria-label="t('pool.title')">
     <div class="view-head">
       <div>
-        <h2 class="section-title" id="pool-title">论文池</h2>
+        <h2 class="section-title" id="pool-title">{{ t("pool.title") }}</h2>
       </div>
     </div>
 
     <PoolControls />
 
-    <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" aria-label="论文池分页">
-      <label class="pagination-size" for="archive-page-size">每页</label>
+    <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" :aria-label="t('pool.paginationAria')">
+      <label class="pagination-size" for="archive-page-size">{{ t("pager.perPage") }}</label>
       <AppSelect
         id="archive-page-size"
         class="is-page-size is-compact"
         :model-value="ui.pageSize"
         :options="pageSizeOptions"
-        aria-label="每页显示篇数"
+        :aria-label="t('pager.perPageAria')"
         @update:model-value="onPageSizeChange"
       />
-      <span class="pagination-info">第 {{ pool.page }} / {{ pool.totalPages }} 页 · 共 {{ pool.total }} 篇</span>
+      <span class="pagination-info">{{ t("pager.info", { page: pool.page, totalPages: pool.totalPages, total: pool.total }) }}</span>
       <button
         type="button"
         class="text-btn"
         data-action="prev-page"
         :disabled="!pool.hasPrev"
         @click="pool.setPage(pool.page - 1)"
-      >上一页</button>
+      >{{ t("pager.prev") }}</button>
       <button
         type="button"
         class="text-btn"
         data-action="next-page"
         :disabled="!pool.hasNext"
         @click="pool.setPage(pool.page + 1)"
-      >下一页</button>
+      >{{ t("pager.next") }}</button>
     </div>
 
     <p v-if="pool.error" class="settings-status settings-error" role="alert">{{ pool.error }}</p>
@@ -125,16 +131,16 @@ onMounted(syncFromRoute);
       />
     </section>
     <section v-else class="paper-list" id="paper-list" aria-live="polite">
-      <div v-if="pool.baseTotal === 0 && pool.date && !pool.loading" class="empty-state">
-        <p class="empty-title">该日期没有论文。</p>
-        <button type="button" class="text-btn" data-action="all-dates" @click="showAllDates">查看全部日期</button>
+      <div v-if="pool.loaded && pool.baseTotal === 0 && pool.date && !pool.loading" class="empty-state">
+        <p class="empty-title">{{ t("pool.emptyDate") }}</p>
+        <button type="button" class="text-btn" data-action="all-dates" @click="showAllDates">{{ t("pool.viewAllDates") }}</button>
       </div>
-      <div v-else-if="pool.baseTotal === 0 && !pool.loading" class="empty-state">
-        <p class="empty-title">论文池还没有论文。</p>
+      <div v-else-if="pool.loaded && pool.baseTotal === 0 && !pool.loading" class="empty-state">
+        <p class="empty-title">{{ t("pool.emptyPool") }}</p>
       </div>
-      <div v-else-if="!pool.loading" class="empty-state">
-        <p class="empty-title">没有匹配的论文。</p>
-        <button type="button" class="text-btn" data-action="reset-filters" @click="resetFilters">重置搜索与筛选</button>
+      <div v-else-if="pool.loaded && !pool.loading" class="empty-state">
+        <p class="empty-title">{{ t("pool.emptyFiltered") }}</p>
+        <button type="button" class="text-btn" data-action="reset-filters" @click="resetFilters">{{ t("pool.resetFilters") }}</button>
       </div>
     </section>
   </section>

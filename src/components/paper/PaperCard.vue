@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
-  RATE_BUTTON_LABELS,
+  RATE_LEVELS,
   computeFit,
   highlightText,
   iconSvg,
@@ -17,6 +17,9 @@ import { usePreferencesStore } from "../../stores/preferences";
 import { useReadingStore } from "../../stores/reading";
 import type { Paper } from "../../types/api";
 import FavoriteTools from "./FavoriteTools.vue";
+import { useI18n } from "vue-i18n";
+
+const { t, locale } = useI18n();
 
 const props = withDefaults(defineProps<{
   paper: Paper;
@@ -38,7 +41,6 @@ const translationEnabled = computed<boolean>(() => content.aiFeatures.translatio
 const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
 const currentRating = computed<number | null>(() => content.ratingOf(props.paper.id));
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
-const labels = computed(() => content.ratingsLabels || {});
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
 const tags = computed(() => (props.paper.tags || [])
   .map((tag) => String(tag || "").trim())
@@ -119,16 +121,20 @@ watch(currentRating, () => {
 });
 
 function ratingAriaLabel(level: number): string {
-  return `将《${shortTitleOf(props.paper)}》的兴趣评为 ${level} 档：${labels.value[String(level)] || ""}`;
+  return t("paperCard.ratingAria", {
+    title: shortTitleOf(props.paper),
+    level,
+    label: t(`rate.${level}`),
+  });
 }
 
 function ratingTitle(level: number): string {
-  const base = `${level} 档 · ${labels.value[String(level)] || ""}`;
+  const base = t("paperCard.ratingTitle", { level, label: t(`rate.${level}`) });
   if (currentRating.value !== level) return base;
   if (ratingCollapsed.value) {
-    return `${base}（点击展开并重选；再次点击取消）`;
+    return t("paperCard.ratingTitleSelectedCollapsed", { base });
   }
-  return `${base}（再次点击取消）`;
+  return t("paperCard.ratingTitleSelected", { base });
 }
 
 function onRatePointerEnter(event: PointerEvent): void {
@@ -200,8 +206,8 @@ async function onRateClick(level: number): Promise<void> {
           class="entry-journal entry-link is-journal"
           data-action="aggregate-journal"
           :data-journal="paper.journal"
-          :data-tooltip="`按期刊筛选：${paper.journal}`"
-          :aria-label="`按期刊筛选：${paper.journal}`"
+          :data-tooltip="t('paperCard.tooltipJournal', { journal: paper.journal })"
+          :aria-label="t('paperCard.tooltipJournal', { journal: paper.journal })"
           @click="openJournal"
         ><span v-html="highlightText(paper.journal, tokens)"></span></button>
         <span v-else class="entry-journal">—</span>
@@ -212,13 +218,13 @@ async function onRateClick(level: number): Promise<void> {
           class="entry-date entry-link is-date"
           data-action="aggregate-published"
           :data-published="paper.published"
-          :data-tooltip="`按日期筛选：${paper.published}`"
-          :aria-label="`按日期筛选：${paper.published}`"
+          :data-tooltip="t('paperCard.tooltipDate', { date: paper.published })"
+          :aria-label="t('paperCard.tooltipDate', { date: paper.published })"
           @click="openPublishedDate"
         >{{ paper.published }}</button>
         <span v-else class="entry-date">—</span>
       </div>
-      <div v-if="tags.length" class="entry-tags" role="group" aria-label="主题关键词">
+      <div v-if="tags.length" class="entry-tags" role="group" :aria-label="t('paperCard.tagsGroup')">
         <template v-for="(tag, index) in tags" :key="`${tag}-${index}`">
           <span v-if="index" class="entry-tag-sep" aria-hidden="true">·</span>
           <button
@@ -226,8 +232,8 @@ async function onRateClick(level: number): Promise<void> {
             class="entry-tag-btn"
             data-action="aggregate-keyword"
             :data-keyword="tag"
-            :data-tooltip="`聚合关键词“${tag}”的相关论文`"
-            :aria-label="`聚合关键词“${tag}”的相关论文`"
+            :data-tooltip="t('paperCard.aggregateKeyword', { tag })"
+            :aria-label="t('paperCard.aggregateKeyword', { tag })"
             @click="openKeyword(tag)"
           ><span v-html="highlightText(tag, tokens)"></span></button>
         </template>
@@ -238,17 +244,17 @@ async function onRateClick(level: number): Promise<void> {
         :href="doiUrl"
         target="_blank"
         rel="noopener noreferrer"
-        :data-tooltip="`在 DOI 打开：${paper.doi}`"
+        :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
       >
         <span v-html="highlightText(paper.title, tokens)"></span>
         <span class="title-external-icon icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
       </a>
     </h2>
     <p v-if="fit" class="entry-fit" :class="`is-${fit.tone}`">
-      <span class="fit-score">偏好匹配 {{ fit.match }}%</span>
+      <span class="fit-score">{{ t("paperCard.fitMatch", { match: fit.match }) }}</span>
       <span class="fit-reason">{{ fit.reason }}</span>
     </p>
-    <div v-if="fit && fit.dimensions.length" class="fit-dimensions" aria-label="推荐依据">
+    <div v-if="fit && fit.dimensions.length" class="fit-dimensions" :aria-label="t('paperCard.fitBasis')">
       <span
         v-for="dimension in fit.dimensions"
         :key="dimension.key"
@@ -262,7 +268,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div class="entry-line entry-abstract">
-      <span class="entry-label is-method">摘要</span>
+      <span
+        class="entry-label is-method"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.abstract') : undefined"
+      >{{ t("paperCard.abstractShort") }}</span>
       <div class="entry-text">
         <span
           v-if="shownAbstract"
@@ -278,8 +287,8 @@ async function onRateClick(level: number): Promise<void> {
             class="icon-btn icon-color-action"
             data-action="toggle-abstract"
             :data-paper-id="paper.id"
-            :data-tooltip="expanded ? '收起摘要' : '显示全部摘要'"
-            :aria-label="expanded ? '收起摘要' : '显示全部摘要'"
+            :data-tooltip="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
+            :aria-label="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
             :aria-expanded="expanded ? 'true' : 'false'"
             @click="reading.toggleAbstract(paper.id)"
           >
@@ -298,8 +307,8 @@ async function onRateClick(level: number): Promise<void> {
             data-action="toggle-language"
             :data-paper-id="paper.id"
             :disabled="translating"
-            :data-tooltip="translating ? '正在翻译摘要…' : (showChinese ? '显示英文原文' : '显示中文译文')"
-            :aria-label="translating ? '正在翻译摘要…' : (showChinese ? '显示英文原文' : '显示中文译文')"
+            :data-tooltip="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
+            :aria-label="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
             :aria-pressed="showChinese ? 'true' : 'false'"
             @click="reading.translateAbstract(paper.id)"
           >
@@ -315,7 +324,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div v-if="insightsEnabled" class="entry-line">
-      <span class="entry-label is-method">方法</span>
+      <span
+        class="entry-label is-method"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.method') : undefined"
+      >{{ t("paperCard.methodShort") }}</span>
       <div class="entry-text">
         <ul
           v-if="methodPoints.length"
@@ -333,8 +345,8 @@ async function onRateClick(level: number): Promise<void> {
             data-action="toggle-field"
             data-field="method"
             :data-paper-id="paper.id"
-            :data-tooltip="reading.isExpanded(paper.id, 'method') ? '收起方法要点' : '显示全部方法要点'"
-            :aria-label="reading.isExpanded(paper.id, 'method') ? '收起方法要点' : '显示全部方法要点'"
+            :data-tooltip="reading.isExpanded(paper.id, 'method') ? t('paperCard.collapseMethod') : t('paperCard.expandMethod')"
+            :aria-label="reading.isExpanded(paper.id, 'method') ? t('paperCard.collapseMethod') : t('paperCard.expandMethod')"
             :aria-expanded="reading.isExpanded(paper.id, 'method') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'method')"
           >
@@ -353,8 +365,8 @@ async function onRateClick(level: number): Promise<void> {
             data-field="method"
             :data-paper-id="paper.id"
             :disabled="generatingMethod"
-            :data-tooltip="generatingMethod ? '正在生成方法解读…' : 'AI 生成方法解读'"
-            :aria-label="generatingMethod ? '正在生成方法解读…' : 'AI 生成方法解读'"
+            :data-tooltip="generatingMethod ? t('paperCard.generatingMethod') : t('paperCard.generateMethod')"
+            :aria-label="generatingMethod ? t('paperCard.generatingMethod') : t('paperCard.generateMethod')"
             @click="reading.generateInsight(paper.id, 'method')"
           >
             <span
@@ -369,7 +381,10 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div v-if="insightsEnabled" class="entry-line">
-      <span class="entry-label is-contribution">贡献</span>
+      <span
+        class="entry-label is-contribution"
+        :data-tooltip="locale === 'en-US' ? t('paperCard.contribution') : undefined"
+      >{{ t("paperCard.contributionShort") }}</span>
       <div class="entry-text">
         <ul
           v-if="contributionPoints.length"
@@ -387,8 +402,8 @@ async function onRateClick(level: number): Promise<void> {
             data-action="toggle-field"
             data-field="contribution"
             :data-paper-id="paper.id"
-            :data-tooltip="reading.isExpanded(paper.id, 'contribution') ? '收起贡献要点' : '显示全部贡献要点'"
-            :aria-label="reading.isExpanded(paper.id, 'contribution') ? '收起贡献要点' : '显示全部贡献要点'"
+            :data-tooltip="reading.isExpanded(paper.id, 'contribution') ? t('paperCard.collapseContribution') : t('paperCard.expandContribution')"
+            :aria-label="reading.isExpanded(paper.id, 'contribution') ? t('paperCard.collapseContribution') : t('paperCard.expandContribution')"
             :aria-expanded="reading.isExpanded(paper.id, 'contribution') ? 'true' : 'false'"
             @click="reading.toggleField(paper.id, 'contribution')"
           >
@@ -407,8 +422,8 @@ async function onRateClick(level: number): Promise<void> {
             data-field="contribution"
             :data-paper-id="paper.id"
             :disabled="generatingContribution"
-            :data-tooltip="generatingContribution ? '正在生成贡献解读…' : 'AI 生成贡献解读'"
-            :aria-label="generatingContribution ? '正在生成贡献解读…' : 'AI 生成贡献解读'"
+            :data-tooltip="generatingContribution ? t('paperCard.generatingContribution') : t('paperCard.generateContribution')"
+            :aria-label="generatingContribution ? t('paperCard.generatingContribution') : t('paperCard.generateContribution')"
             @click="reading.generateInsight(paper.id, 'contribution')"
           >
             <span
@@ -427,7 +442,7 @@ async function onRateClick(level: number): Promise<void> {
         class="entry-rate"
         :class="{ 'is-collapsed': ratingCollapsed }"
         role="group"
-        :aria-label="`对《${shortTitleOf(paper)}》的兴趣程度`"
+        :aria-label="t('paperCard.rateGroup', { title: shortTitleOf(paper) })"
         @pointerdown="onRatePointerDown"
         @pointerenter="onRatePointerEnter"
         @pointerleave="onRatePointerLeave"
@@ -437,7 +452,7 @@ async function onRateClick(level: number): Promise<void> {
       >
         <div class="rate-options">
           <button
-            v-for="level in [1, 2, 3, 4, 5]"
+            v-for="level in RATE_LEVELS"
             :key="level"
             type="button"
             class="rate-btn"
@@ -451,19 +466,19 @@ async function onRateClick(level: number): Promise<void> {
             :aria-label="ratingAriaLabel(level)"
             :title="ratingTitle(level)"
             @click="onRateClick(level)"
-          >{{ RATE_BUTTON_LABELS[level] }}</button>
+          >{{ t(`rate.${level}`) }}</button>
         </div>
       </div>
 
-      <div class="entry-tools" role="group" aria-label="论文资源与操作">
+      <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
         <button
           v-if="localPdf"
           type="button"
           class="icon-btn icon-color-pdf"
           data-action="open-local-pdf"
           :data-paper-id="paper.id"
-          data-tooltip="打开本地 PDF"
-          aria-label="打开本地 PDF"
+          :data-tooltip="t('paperCard.openLocalPdf')"
+          :aria-label="t('paperCard.openLocalPdf')"
           @click="pdf.open(paper.id)"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
@@ -475,8 +490,8 @@ async function onRateClick(level: number): Promise<void> {
           :href="remotePdfUrl"
           target="_blank"
           rel="noopener noreferrer"
-          data-tooltip="打开开放获取 PDF（新窗口）"
-          aria-label="打开开放获取 PDF（新窗口）"
+          :data-tooltip="t('paperCard.openRemotePdf')"
+          :aria-label="t('paperCard.openRemotePdf')"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
         </a>
@@ -513,7 +528,7 @@ async function onRateClick(level: number): Promise<void> {
               data-action="open-resource-group"
               :data-paper-id="paper.id"
               :data-resource-group="group.key"
-              :aria-label="`${group.typeLabel}，${group.links.length} 个链接`"
+              :aria-label="t('paperCard.groupLinksAria', { type: group.typeLabel, count: group.links.length })"
               :aria-expanded="openGroupKey === group.key ? 'true' : 'false'"
               :aria-controls="groupPanelId(group.key)"
               @click="toggleGroup(group.key, $event)"
@@ -527,10 +542,10 @@ async function onRateClick(level: number): Promise<void> {
               :id="groupPanelId(group.key)"
               class="resource-panel"
               role="group"
-              :aria-label="`${group.typeLabel}链接`"
+              :aria-label="t('paperCard.groupLinksAriaShort', { type: group.typeLabel })"
               :style="groupPanelStyle"
             >
-              <p class="resource-panel-title">{{ group.typeLabel }} · {{ group.links.length }} 个链接</p>
+              <p class="resource-panel-title">{{ t("paperCard.groupLinksTitle", { type: group.typeLabel, count: group.links.length }) }}</p>
               <a
                 v-for="link in group.links"
                 :key="link.key"
@@ -538,7 +553,7 @@ async function onRateClick(level: number): Promise<void> {
                 :href="link.url"
                 target="_blank"
                 rel="noopener noreferrer"
-                :aria-label="`${link.tooltip}（新窗口）`"
+                :aria-label="t('paperCard.linkNewWindow', { tooltip: link.tooltip })"
                 @click="closeGroup(false)"
               >
                 <span class="resource-panel-label">{{ link.label }}</span>
@@ -554,10 +569,10 @@ async function onRateClick(level: number): Promise<void> {
           :href="paper.supplementaryUrl"
           target="_blank"
           rel="noopener noreferrer"
-          data-tooltip="打开补充材料（新窗口）"
-          aria-label="打开补充材料（新窗口）"
+          :data-tooltip="t('paperCard.openSupplement')"
+          :aria-label="t('paperCard.openSupplement')"
         >
-          <span class="icon-badge" aria-hidden="true">附</span>
+          <span class="icon-badge" aria-hidden="true">{{ t("paperCard.supplementBadge") }}</span>
         </a>
         <button
           type="button"
@@ -565,8 +580,8 @@ async function onRateClick(level: number): Promise<void> {
           :class="{ 'is-favorite': favorite }"
           :data-favorite-id="paper.id"
           :aria-pressed="favorite ? 'true' : 'false'"
-          :data-tooltip="favorite ? '取消收藏' : '收藏'"
-          :aria-label="favorite ? '取消收藏' : '收藏'"
+          :data-tooltip="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
+          :aria-label="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
           @click="favorites.toggleFavorite(paper.id, !favorite)"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('star')"></span>

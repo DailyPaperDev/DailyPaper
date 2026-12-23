@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 
-const props = defineProps<{
+const { t } = useI18n();
+
+const props = withDefaults(defineProps<{
   page: number;
   pageCount: number;
   ready: boolean;
-}>();
+  active?: boolean;
+}>(), { active: true });
 
 const emit = defineEmits<{
   (event: "go", page: number): void;
@@ -63,7 +67,7 @@ function onEscape(): void {
 </script>
 
 <template>
-  <span class="pdf-page-status" id="pdf-page-status" role="group" aria-label="PDF 页码">
+  <span class="pdf-page-status" :id="props.active ? 'pdf-page-status' : undefined" role="group" :aria-label="t('pdfPageInput.groupAria')">
     <input
       ref="inputRef"
       class="pdf-page-input"
@@ -75,7 +79,7 @@ function onEscape(): void {
       spellcheck="false"
       autocomplete="off"
       :disabled="!ready || !pageCount"
-      :aria-label="ready ? `当前第 ${page} 页，共 ${pageCount} 页；输入页码后按回车跳转` : 'PDF 页码'"
+      :aria-label="ready ? t('pdfPageInput.inputAriaReady', { page, pageCount }) : t('pdfPageInput.inputAriaFallback')"
       @focus="onFocus"
       @input="draft = ($event.target as HTMLInputElement).value"
       @keydown.enter.prevent="onEnter"

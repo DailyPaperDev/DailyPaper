@@ -24,6 +24,7 @@ import { usePreferencesStore } from "./preferences";
 import { useReadingStore } from "./reading";
 import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
+import { translate as t } from "../i18n";
 
 export const useSettingsStore = defineStore("settings", () => {
   const content = useContentStore();
@@ -39,8 +40,8 @@ export const useSettingsStore = defineStore("settings", () => {
   );
   const statusText = computed<string>(() => {
     const active = activeProvider.value;
-    if (!active?.configured) return "未配置 API Key";
-    return `${active.name} · ${active.model}（${active.apiKeyHint || "已配置"}）`;
+    if (!active?.configured) return t("stores.settings.statusNoKey");
+    return t("stores.settings.statusProvider", { name: active.name, model: active.model, hint: active.apiKeyHint || t("stores.settings.statusConfigured") });
   });
 
   function applyProviderState(data: AiProvidersResponse): void {
@@ -58,7 +59,7 @@ export const useSettingsStore = defineStore("settings", () => {
       applyProviderState(providerState);
       content.setAiFeatures(featureState.features);
     } catch (error) {
-      ui.showToast(`读取 AI 设置失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.readFailed", { error: errorMessage(error) }), true);
     }
   }
 
@@ -81,15 +82,16 @@ export const useSettingsStore = defineStore("settings", () => {
         if (preferences.loaded) tasks.push(preferences.refresh());
         await Promise.all(tasks);
       }
-      const labels: Record<AiFeatureKey, string> = {
-        translation: "摘要翻译",
-        insights: "AI 总结与解读",
-        recommendation: "AI 推荐偏好辅助",
+      const labelKeys: Record<AiFeatureKey, string> = {
+        translation: "stores.settings.featureTranslation",
+        insights: "stores.settings.featureInsights",
+        recommendation: "stores.settings.featureRecommendation",
       };
-      ui.showToast(`${enabled ? "已开启" : "已关闭"}：${labels[key]}`);
+      const state = enabled ? t("stores.settings.enabled") : t("stores.settings.disabled");
+      ui.showToast(t("stores.settings.featureToggled", { state, label: t(labelKeys[key]) }));
       return true;
     } catch (error) {
-      ui.showToast(`保存 AI 功能设置失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.saveFeatureFailed", { error: errorMessage(error) }), true);
       return false;
     } finally {
       featureSaving.value = false;
@@ -97,23 +99,23 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function clear(): Promise<void> {
-    if (!window.confirm("清除当前 provider 保存的 API Key？")) return;
+    if (!window.confirm(t("stores.settings.clearConfirm"))) return;
     try {
       await clearAiKeyApi();
       await refresh();
-      ui.showToast("已清除 API Key");
+      ui.showToast(t("stores.settings.keyCleared"));
     } catch (error) {
-      ui.showToast(`清除失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.clearFailed", { error: errorMessage(error) }), true);
     }
   }
 
   async function create(input: ProviderInput, quiet = false): Promise<boolean> {
     try {
       applyProviderState(await createProviderApi(input));
-      if (!quiet) ui.showToast("已新增 provider");
+      if (!quiet) ui.showToast(t("stores.settings.providerAdded"));
       return true;
     } catch (error) {
-      ui.showToast(`新增失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.addFailed", { error: errorMessage(error) }), true);
       return false;
     }
   }
@@ -121,45 +123,45 @@ export const useSettingsStore = defineStore("settings", () => {
   async function update(id: string, input: ProviderInput, quiet = false): Promise<boolean> {
     try {
       applyProviderState(await updateProviderApi(id, input));
-      if (!quiet) ui.showToast("已保存 provider");
+      if (!quiet) ui.showToast(t("stores.settings.providerSaved"));
       await resumePendingTranslation();
       return true;
     } catch (error) {
-      ui.showToast(`保存失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.saveFailed", { error: errorMessage(error) }), true);
       return false;
     }
   }
 
   async function remove(id: string): Promise<void> {
-    if (!window.confirm("删除该 provider？本地保存的 API Key 也会一并删除。")) return;
+    if (!window.confirm(t("stores.settings.deleteConfirm"))) return;
     try {
       applyProviderState(await deleteProviderApi(id));
-      ui.showToast("已删除 provider");
+      ui.showToast(t("stores.settings.providerDeleted"));
     } catch (error) {
-      ui.showToast(`删除失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.deleteFailed", { error: errorMessage(error) }), true);
     }
   }
 
   async function setDefault(id: string): Promise<void> {
     try {
       applyProviderState(await setDefaultProviderApi(id));
-      ui.showToast("已切换默认 provider");
+      ui.showToast(t("stores.settings.defaultSwitched"));
     } catch (error) {
-      ui.showToast(`切换失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.switchFailed", { error: errorMessage(error) }), true);
     }
   }
 
   async function test(id: string): Promise<void> {
-    ui.showToast("正在测试连接…");
+    ui.showToast(t("stores.settings.testing"));
     try {
       const result = await testProviderApi(id);
       if (result.ok) {
-        ui.showToast("连接成功");
+        ui.showToast(t("stores.settings.testSuccess"));
       } else {
-        ui.showToast(`连接失败（${result.category || "unknown"}）：${result.error || "未知错误"}`, true);
+        ui.showToast(t("stores.settings.testFailed", { category: result.category || "unknown", error: result.error || t("common.unknownError") }), true);
       }
     } catch (error) {
-      ui.showToast(`测试失败：${errorMessage(error)}`, true);
+      ui.showToast(t("stores.settings.testRequestFailed", { error: errorMessage(error) }), true);
     }
   }
 

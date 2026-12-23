@@ -1,6 +1,6 @@
 # 前端架构（桌面端 Vue 3）
 
-前端位于仓库根 `src/`，运行在 Tauri 2 WebView 中，只保留桌面端实现；不存在 HTTP API fallback、Vite API 代理、浏览器 history 或浏览器布局分支。技术栈：Vue 3 + TypeScript + Pinia + Vue Router（hash history）+ Vite；PDF 阅读器使用本地打包的 PDFium WebAssembly（`@embedpdf/engine` + headless `@embedpdf/vue`），无 CDN 或运行时图标包依赖。
+前端位于仓库根 `src/`，运行在 Tauri 2 WebView 中，只保留桌面端实现；不存在 HTTP API fallback、Vite API 代理、浏览器 history 或浏览器布局分支。技术栈：Vue 3 + TypeScript + Pinia + Vue Router（hash history）+ Vite + `vue-i18n`；PDF 阅读器使用本地打包的 PDFium WebAssembly（`@embedpdf/engine` + headless `@embedpdf/vue`），无 CDN 或运行时图标包依赖。
 
 ## 分层与规则
 
@@ -24,7 +24,7 @@
 - **应用更新提示**：侧栏最下方 `AppTabs` 在存在新版本/下载/就绪/错误状态时显示紧凑更新提示。展开态为无边框卡片的版本标题、状态文字、下载细进度条与“重启更新”/“重试”文字操作；64px 折叠态为无边框图标按钮，下载中在图标下方显示细进度条，就绪/失败显示小提示点，tooltip 与 aria-label 包含版本与状态，点击就绪/失败图标执行安装重启或重试。就绪后不阻塞当前操作，用户确认后调用 updater `install()` 并在 macOS/Linux 调用 `relaunch()`（Windows 安装器自动退出并重启）。
 - **主题与语言**：全局 light/dark `system/light/dark` 持久化 `dailypaper.theme`（兼容迁移旧 `dailypaper.pdfTheme`），跟随系统 `prefers-color-scheme` 实时变化；全部界面使用 `src/styles.css` 引用的 `src/styles/*.css` 语义颜色 token（按 base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/insights/utilities 分片并保持导入顺序），PDF 纸面保持白底原色。
 - **外链**：捕获 HTTP(S) 链接左键/中键点击，阻止 WebView 内导航，经 `open_external_url` IPC 由系统默认浏览器打开；非 HTTP(S) 或带凭据非法链接拒绝并提示。
-- **PDF 覆盖层与独立窗口**：隐藏时通过 `z-index/opacity/visibility/pointer-events` 与 `inert` 保持挂载而不遮挡其他页面；背景滚动锁定仅在可见时生效；缩放瓦片、跨页选区预览与标记、备注自动保存（切换 PDF 标签前先 flush 当前防抖草稿，失败/仍 dirty 的备注在下次 flush 重试）、自定义滚动条、iframe 兼容降级、URL 视图恢复。`main.ts` 根据当前窗口标签 `pdf-*`（或 hash 回退）决定挂载 `App.vue` 或 `PdfWindowPage.vue`；独立窗口根页面渲染 `DesktopTitleBar` + 单实例 `PdfViewer standalone` + `ToastHost`，路由 `/pdf-window` 携带 `pdf`/`pdfTitle`/视图参数。`PdfToolbarControls` 复用精简 PDF 控件（翻页/缩放/适应宽度/标注备注/分离还原切换；无全屏、下载、主题或关闭重复按钮，关闭用标题栏按钮，主题用全局标题栏按钮）。`PdfViewer` 支持键盘快捷键（PageUp/←、PageDown/→ 翻页，↑/↓ 平滑滚动，+/- 缩放，0 适应宽度，F11 切换全屏，Escape 退出全屏/主覆盖层返回，输入框聚焦时不拦截）。独立窗口通过 `Teleport defer` 将精简控件放入 `DesktopTitleBar` 的 `#desktop-titlebar-pdf-tools`、页数放入文件名后的 `#desktop-titlebar-pdf-status`，页面本身不渲染工具栏；标题栏极简模式不显示 PDF 标签/采集进度，显示省略号截断的 PDF 文件名与页数胶囊及 light/dark、窗口控制。分离/还原会保存并恢复页码、缩放/适合宽度、页面内锚点位置、备注侧栏与选中标注，并在关闭/还原前等待备注完整落库。全屏沉浸通过窗口 fullscreen API（仅 F11 触发）与 `html.pdf-immersive` 样式隐藏标题栏/侧栏、让 PDF 铺满视口；主覆盖层工具栏自动隐藏并在顶部/聚焦时唤起，独立窗口在全屏下自动隐藏自绘标题栏并在顶部/聚焦时以 `pdf-titlebar-visible` 唤起；Escape 优先退出全屏且独立窗口普通模式不使用 Escape 关闭窗口；独立窗口普通模式占用 `pdf-window-mode` 类，覆盖层位于自绘标题栏下方。
+- **PDF 覆盖层与独立窗口**：隐藏时通过 `z-index/opacity/visibility/pointer-events` 与 `inert` 保持挂载而不遮挡其他页面；背景滚动锁定仅在可见时生效；缩放瓦片、跨页选区预览与标记、备注自动保存（切换 PDF 标签前先 flush 当前防抖草稿，失败/仍 dirty 的备注在下次 flush 重试）、自定义滚动条、iframe 兼容降级、URL 视图恢复。`main.ts` 根据当前窗口标签 `pdf-*`（或 hash 回退）决定挂载 `App.vue` 或 `PdfWindowPage.vue`；独立窗口根页面渲染 `DesktopTitleBar` + 单实例 `PdfViewer standalone` + `ToastHost`，路由 `/pdf-window` 携带 `pdf`/`pdfTitle`/视图参数。`PdfToolbarControls` 复用精简 PDF 控件（标注备注/分离还原切换/最右 info 元信息按钮；无翻页、缩放、适应宽度、全屏、下载、主题或关闭重复按钮，缩放改用页面左下角 `pdf-zoom-dock` 胶囊，关闭用标题栏按钮，主题用全局标题栏按钮）。`PdfViewer` 支持键盘快捷键（PageUp/←、PageDown/→ 翻页，↑/↓ 平滑滚动，+/- 缩放，0 适应宽度，F11 切换全屏，Escape 退出全屏/主覆盖层返回，输入框聚焦时不拦截）。独立窗口通过 `Teleport defer` 将精简控件放入 `DesktopTitleBar` 的 `#desktop-titlebar-pdf-tools`、页数放入文件名后的 `#desktop-titlebar-pdf-status`，页面本身不渲染工具栏；标题栏极简模式不显示 PDF 标签/采集进度，显示省略号截断的 PDF 文件名与页数胶囊及 light/dark、窗口控制。分离/还原会保存并恢复页码、缩放/适合宽度、页面内锚点位置、备注侧栏与选中标注，并在关闭/还原前等待备注完整落库。全屏沉浸通过窗口 fullscreen API（仅 F11 触发）与 `html.pdf-immersive` 样式隐藏标题栏/侧栏、让 PDF 铺满视口；主覆盖层工具栏自动隐藏并在顶部/聚焦时唤起，独立窗口在全屏下自动隐藏自绘标题栏并在顶部/聚焦时以 `pdf-titlebar-visible` 唤起；Escape 优先退出全屏且独立窗口普通模式不使用 Escape 关闭窗口；独立窗口普通模式占用 `pdf-window-mode` 类，覆盖层位于自绘标题栏下方。
 - **滚动容器**：`html/body` 禁止滚动，页面内容由 `#app` 作为独立滚动容器（顶部位于自绘标题栏下方），竖向滚动条不进入/包含标题栏；回到顶部、卡片锚点恢复、每日推荐切换日期回顶与 PDF 背景滚动锁定/恢复均经 `appScroller()` 作用于 `#app`，标题栏与侧栏保持固定。
 - **响应式**：桌面窗口最小宽度 960px；在常见桌面尺寸下无横向溢出、tooltip 不被指针遮挡/不超出视口、键盘焦点可见；PDF 工具栏与弹层在小窗口下仍可操作。
 
@@ -60,3 +60,13 @@
 - **侧栏 `AppTabs.vue`**：展开宽 200px、折叠宽 52px 图标栏；移除内层 `.page-width` 约束，侧栏内容占满 200px 宽并在两侧各留 10px padding，所有导航项、底部设置与收起侧栏项 hover/active 背景铺满剩余宽度；展开时“设置”位于底部收起按钮下方；折叠态 40px 居中圆形按钮、图标 18px 居中；展开/折叠下设置与收起项均可操作，更新提示逻辑保持。
 - **设置与引导细节**：采集设置“期刊范围”默认展开，`journals` 参数仅在采集分区展开时写入；数据分区移除“技术信息”折叠块，只保留数据目录及迁移操作；列表/设置复选框选中对号采用绝对居中背景图标（light/dark 对比色），`details` summary 文字与右侧箭头垂直居中；引导页 AI 步骤使用统一 `AppSelect`。
 - **论文聚合筛选**：`PaperCard` 期刊名与发表日期改为可点击聚合入口，分别跳转 `/daily?journal=<期刊>` 与 `/daily?published=<YYYY-MM-DD>`；`PaperPoolPage`/`PoolControls`/`pool` store/URL 状态新增 `published` 精确发表日期筛选，聚合筛选条展示关键词、期刊、日期 chip 并可单独清除；空字段显示 `—`，移除“在线发表”和“AI 生成 · 仅供参考”冗余文案。
+
+
+## DP-032：中英文、启动过渡与 PDF 阅读器细化
+
+- **国际化**：新增 `src/i18n/` 与 `vue-i18n`（Composition API、默认 `zh-CN`，消息合并基础与 `paper/pdf/settings/onboarding/stores/domain/poolPages` 模块）；`stores/config.ts` 应用配置时调用 `setAppLocale` 同步 i18n locale、`documentElement.lang` 与 `data-language`，所有页面、组件、弹层、tooltip、placeholder、aria 与动态 store 文案即时切换并随设置持久化。`html[data-language="en-US"]` 作为英文专用布局样式钩子。
+- **启动过渡**：`index.html` 在 `#app` 中内联主题化 splash（随配置前主题脚本即时着色），`main.ts` 在挂载 Vue 前并行加载初始路由/应用 chunk、runtime info、配置中心、bootstrap 与引导状态，再替换 splash 并挂载应用，避免白屏与首屏空态闪烁。
+- **PDF 多标签保活**：`App.vue` 按 `ui.pdfTabIds` 为每个标签常驻渲染独立 `<PdfViewer :paper-id="tabId" :active="...">`，非活动实例通过 `.pdf-overlay.is-hidden` 保留 DOM/Stage/滚动/缩放/缩略图状态；`PdfViewer` 以 `overlayVisible` 隔离快捷键、全屏、URL 同步、全局 class/DOM ID（`domId`）与标注请求；`stores/pdf.ts` 改为按论文隔离的 `annotationCache`，避免多标签标注串台。
+- **全局 tooltip 延迟**：`domain/tooltip.ts` 的 hover 触发增加 2000ms 延迟（移出/按下/滚动/视口变化/Escape 会取消待显示定时器），键盘 `:focus-visible` 仍即时显示完整说明。
+- **论文卡片英文标签**：`PaperCard.vue` 英文模式使用 `Abs.` / `Meth.` / `Contrib.`（`paperCard.*Short`）节省第一列宽度，`html[data-language="en-US"] .entry-line` 列宽收窄为 `4.4em`；label 提供 `data-tooltip` 在 hover 2 秒后显示完整词 `Abstract` / `Method` / `Contribution`，中文仍使用两字标签。
+- **PDF 元信息与缩放胶囊**：工具栏最右 info 按钮打开居中 `pdf-metadata-backdrop` 弹窗，经 `get_pdf_metadata` IPC 由后端 PDFium 提取元信息（不在前端解析 PDF），支持 loading/失败重试/空文档提示与 Escape/点击背景/关闭按钮关闭；缩放组从工具栏移到页面左下角 `pdf-zoom-dock`，默认 `opacity: .45`、hover/focus-within 恢复 1，点击中间百分比按钮调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图状态。

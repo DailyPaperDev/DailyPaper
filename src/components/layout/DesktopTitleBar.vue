@@ -8,7 +8,9 @@ import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const props = defineProps<{ pdfWindow?: boolean }>();
@@ -33,9 +35,9 @@ const pdfTabs = computed<PdfTabView[]>(() => ui.pdfTabIds.map((paperId) => {
 }));
 const pdfWindowTitle = computed(() => {
   const paperId = ui.pdfViewerId;
-  if (!paperId) return "PDF 阅读";
+  if (!paperId) return t("titlebar.pdfReader");
   const paper = content.paperById(paperId);
-  return paper?.title?.trim() || content.paperTitle(paperId) || "PDF 阅读";
+  return paper?.title?.trim() || content.paperTitle(paperId) || t("titlebar.pdfReader");
 });
 const maximized = ref(false);
 let unlistenResize: (() => void) | undefined;
@@ -56,7 +58,7 @@ async function minimize(): Promise<void> {
       await currentWindow.minimize();
     }
   } catch (error) {
-    ui.showToast(`无法最小化窗口：${errorMessage(error)}`, true);
+    ui.showToast(t("titlebar.minimizeFailed", { error: errorMessage(error) }), true);
   }
 }
 
@@ -70,16 +72,16 @@ async function toggleMaximize(): Promise<void> {
     await currentWindow.toggleMaximize();
     await refreshMaximized();
   } catch (error) {
-    ui.showToast(`无法调整窗口：${errorMessage(error)}`, true);
+    ui.showToast(t("titlebar.adjustWindowFailed", { error: errorMessage(error) }), true);
   }
 }
 
 async function close(): Promise<void> {
-  if (collector.running && !window.confirm("采集任务正在进行，确定关闭 DailyPaper 吗？")) return;
+  if (collector.running && !window.confirm(t("titlebar.closeWhileCollecting"))) return;
   try {
     await currentWindow.close();
   } catch (error) {
-    ui.showToast(`无法关闭窗口：${errorMessage(error)}`, true);
+    ui.showToast(t("titlebar.closeFailed", { error: errorMessage(error) }), true);
   }
 }
 
@@ -115,7 +117,7 @@ onBeforeUnmount(() => {
     <nav
       v-if="!pdfWindow && pdfTabs.length"
       class="desktop-pdf-tabs"
-      aria-label="打开的 PDF 标签页"
+      :aria-label="t('titlebar.pdfTabsLabel')"
     >
       <div
         v-for="tab in pdfTabs"
@@ -128,7 +130,7 @@ onBeforeUnmount(() => {
           type="button"
           class="desktop-pdf-tab-main"
           :data-tooltip="tab.tooltip"
-          :aria-label="`切换到 ${tab.title}`"
+          :aria-label="t('titlebar.switchPdfTab', { title: tab.title })"
           :aria-current="ui.pdfViewerId === tab.id ? 'page' : undefined"
           @click="ui.activatePdfTab(tab.id)"
         >
@@ -138,7 +140,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="desktop-pdf-tab-close"
-          :aria-label="`关闭 ${tab.title}`"
+          :aria-label="t('titlebar.closePdfTab', { title: tab.title })"
           @click="ui.closePdfTab(tab.id)"
         >
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
@@ -158,8 +160,8 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-progress"
         id="desktop-collector-progress"
-        :data-tooltip="collector.progressMessage || '正在采集论文'"
-        :aria-label="`正在采集 ${collector.percent}%，打开设置`"
+        :data-tooltip="collector.progressMessage || t('titlebar.collectingFallback')"
+        :aria-label="t('titlebar.collectingProgressLabel', { percent: collector.percent })"
         @click="openProgress"
       >
         <span class="desktop-titlebar-progress-track" aria-hidden="true">
@@ -171,8 +173,8 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-btn theme-toggle"
         id="theme-toggle"
-        :data-tooltip="theme.resolved === 'dark' ? '浅色模式' : '深色模式'"
-        :aria-label="theme.resolved === 'dark' ? '切换为浅色模式' : '切换为深色模式'"
+        :data-tooltip="theme.resolved === 'dark' ? t('titlebar.lightMode') : t('titlebar.darkMode')"
+        :aria-label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
         @click="toggleTheme"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
@@ -182,8 +184,8 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-btn window-control"
         id="desktop-window-minimize"
-        data-tooltip="最小化"
-        aria-label="最小化"
+        :data-tooltip="t('titlebar.minimize')"
+        :aria-label="t('titlebar.minimize')"
         @click="minimize"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
@@ -192,8 +194,8 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-btn window-control"
         id="desktop-window-maximize"
-        :data-tooltip="maximized ? '还原' : '最大化'"
-        :aria-label="maximized ? '还原窗口' : '最大化窗口'"
+        :data-tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
+        :aria-label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
         @click="toggleMaximize"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg(maximized ? 'copy' : 'square')"></span>
@@ -202,8 +204,8 @@ onBeforeUnmount(() => {
         type="button"
         class="desktop-titlebar-btn window-control is-close"
         id="desktop-window-close"
-        data-tooltip="关闭"
-        aria-label="关闭窗口"
+        :data-tooltip="t('titlebar.close')"
+        :aria-label="t('titlebar.closeWindow')"
         @click="close"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>

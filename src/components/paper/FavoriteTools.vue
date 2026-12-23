@@ -5,6 +5,9 @@ import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { usePdfStore } from "../../stores/pdf";
 import type { Favorite, Paper } from "../../types/api";
+import { useI18n } from "vue-i18n";
+
+const { t } = useI18n();
 
 const props = defineProps<{ paper: Paper; favorite: Favorite }>();
 const content = useContentStore();
@@ -34,19 +37,19 @@ const showLookup = computed(() => (
 ));
 const lookupTitle = computed(() => {
   const reason = pdfState.value.lastError?.trim();
-  if (reason) return `上次获取失败：${reason}；点击重试`;
-  return props.paper.pdfCheckedAt ? "未找到开放获取 PDF，点击重新查找" : "查找开放获取 PDF";
+  if (reason) return t("favoriteTools.lookupPreviousFailed", { reason });
+  return props.paper.pdfCheckedAt ? t("favoriteTools.lookupNotFoundChecked") : t("favoriteTools.lookupFind");
 });
 const retryTitle = computed(() => {
   const reason = pdfState.value.lastError?.trim();
   const attempts = pdfState.value.attempts || pdfState.value.maxAttempts;
   return reason
-    ? `自动获取失败（已尝试 ${attempts} 次）：${reason}；点击重试`
-    : "自动获取失败，点击重试";
+    ? t("favoriteTools.autoFailedReason", { attempts, reason })
+    : t("favoriteTools.autoFailed");
 });
 const spinnerTitle = computed(() => {
-  if (downloadingPdf.value) return "正在下载 PDF…";
-  return pdfProgress.value || "正在获取 PDF…";
+  if (downloadingPdf.value) return t("favoriteTools.downloadingPdf");
+  return pdfProgress.value || t("favoriteTools.fetchingPdf");
 });
 
 watch(() => props.favorite.note, (note) => {
@@ -87,8 +90,8 @@ watch(() => props.favorite.note, (note) => {
         class="icon-btn icon-color-pdf"
         data-action="download-local-pdf"
         :data-paper-id="paper.id"
-        data-tooltip="下载 PDF 到本地"
-        aria-label="下载 PDF 到本地"
+        :data-tooltip="t('favoriteTools.downloadPdf')"
+        :aria-label="t('favoriteTools.downloadPdf')"
         @click="pdf.download(paper.id)"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('download')"></span>
@@ -111,8 +114,8 @@ watch(() => props.favorite.note, (note) => {
         class="icon-btn icon-color-copy"
         data-action="copy-ai-prompt"
         :data-paper-id="paper.id"
-        data-tooltip="复制解读提示词"
-        aria-label="复制解读提示词"
+        :data-tooltip="t('favoriteTools.copyPrompt')"
+        :aria-label="t('favoriteTools.copyPrompt')"
         @click="favorites.copyAiPrompt(paper.id)"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('copy')"></span>
@@ -124,8 +127,8 @@ watch(() => props.favorite.note, (note) => {
       class="favorite-note"
       :data-note-for="paper.id"
       rows="3"
-      aria-label="笔记"
-      placeholder="写点笔记…"
+      :aria-label="t('favoriteTools.noteAria')"
+      :placeholder="t('favoriteTools.notePlaceholder')"
     ></textarea>
     <div class="favorite-note-actions">
       <button
@@ -133,8 +136,8 @@ watch(() => props.favorite.note, (note) => {
         class="icon-btn icon-color-save"
         data-action="save-note"
         :data-paper-id="paper.id"
-        data-tooltip="保存笔记"
-        aria-label="保存笔记"
+        :data-tooltip="t('favoriteTools.saveNote')"
+        :aria-label="t('favoriteTools.saveNote')"
         @click="favorites.saveFavoriteNote(paper.id, noteDraft)"
       >
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('check')"></span>

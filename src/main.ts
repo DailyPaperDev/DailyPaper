@@ -8,16 +8,11 @@ import { initTooltipLayer } from "./domain/tooltip";
 import { getDesktopRuntimeInfo } from "./services/desktop";
 import { useAppStore } from "./stores/app";
 import { useConfigStore } from "./stores/config";
+import { useOnboardingStore } from "./stores/onboarding";
+import { i18n, translate } from "./i18n";
 import "./styles.css";
 
 async function start(): Promise<void> {
-  let desktopError = "";
-  try {
-    await getDesktopRuntimeInfo();
-  } catch (error) {
-    desktopError = `桌面后端启动失败：${errorMessage(error)}`;
-  }
-
   let pdfWindow = false;
   try {
     pdfWindow = getCurrentWindow().label.startsWith("pdf-");
@@ -36,15 +31,44 @@ async function start(): Promise<void> {
   initTooltipLayer();
   const pinia = createPinia();
   setActivePinia(pinia);
-  if (desktopError) {
-    useAppStore(pinia).fatalError = desktopError;
-  } else {
-    await useConfigStore(pinia).init();
-  }
-  const root = pdfWindow ? (await import("./pages/PdfWindowPage.vue")).default : App;
+  const appStore = useAppStore(pinia);
+  const configStore = useConfigStore(pinia);
+  const onboardingStore = useOnboardingStore(pinia);
+
+  // Load the window root and the initial route chunk while the backend/startup
+  // IPC requests are in flight, keeping the inline splash visible until ready.
+  const rootPromise = pdfWindow
+    ? import("./pages/PdfWindowPage.vue").then((module) => module.default)
+    : Promise.resolve(App);
+
+  const startup = (async () => {
+    let desktopError = "";
+    try {
+      await getDesktopRuntimeInfo();
+    } catch (error) {
+      desktopError = translate("errors.desktopBackendStart", { error: errorMessage(error) });
+    }
+    if (desktopError) {
+      appStore.fatalError = desktopError;
+      return;
+    }
+    const configReady = configStore.init();
+    const dataReady = (async () => {
+      await appStore.init({ poll: !pdfWindow });
+      if (!pdfWindow && appStore.ready && !appStore.fatalError) {
+        await onboardingStore.load();
+      }
+    })();
+    await Promise.all([configReady, dataReady]);
+  })();
+
+  const root = await rootPromise;
   const app = createApp(root);
   app.use(pinia);
+  app.use(i18n);
   app.use(router);
+  const routerReady = router.isReady();
+  await Promise.all([startup, routerReady]);
   app.mount("#app");
 }
 

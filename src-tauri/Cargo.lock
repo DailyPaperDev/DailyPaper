@@ -1558,6 +1558,7 @@ dependencies = [
  "dailypaper-net",
  "dailypaper-storage",
  "pdf4rag",
+ "pdfium-render",
  "reqwest 0.13.5",
  "roxmltree",
  "serde",

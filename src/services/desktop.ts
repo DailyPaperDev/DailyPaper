@@ -27,6 +27,7 @@ import type {
   PathMigrationStatusResponse,
   PathsResponse,
   PdfDownloadResponse,
+  PdfMetadataResponse,
   PdfSettingsResponse,
   PdfWindowResponse,
   PdfWindowViewState,
@@ -378,6 +379,10 @@ export function deleteDesktopFeedbackArchive(
 
 export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_local_pdf", { paperId });
+}
+
+export function getDesktopPdfMetadata(paperId: string): Promise<PdfMetadataResponse> {
+  return invoke<PdfMetadataResponse>("get_pdf_metadata", { paperId });
 }
 
 export function openDesktopPdfWindow(

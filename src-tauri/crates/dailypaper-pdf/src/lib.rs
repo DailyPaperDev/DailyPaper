@@ -8,6 +8,7 @@ mod fulltext_service;
 mod jats;
 mod local;
 mod lookup;
+pub(crate) mod metadata;
 mod service;
 mod sources;
 mod url_policy;
@@ -28,6 +29,7 @@ pub use local::{
 pub use lookup::{
     OpenAccessEndpoints, OpenAccessLookup, lookup_open_access, lookup_open_access_with_endpoints,
 };
+pub use metadata::{PdfFileMetadata, extract_pdf_metadata};
 pub use service::{
     DownloadResponse, EnsureDownloadResult, FavoritePdfAutoOutcome, FavoritePdfProgress,
     FavoritePdfResponse, PdfService, PdfServiceError,

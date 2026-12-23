@@ -344,6 +344,7 @@ pub fn run() {
             dailypaper_api::save_recommendation_profile,
             dailypaper_api::get_pdf_settings,
             dailypaper_api::save_pdf_settings,
+            dailypaper_api::get_pdf_metadata,
             dailypaper_api::download_paper_pdf,
             dailypaper_api::find_favorite_pdf,
             dailypaper_api::resume_favorite_pdf_downloads,

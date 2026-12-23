@@ -2,6 +2,8 @@ import { reactive } from "vue";
 import { errorMessage } from "../domain";
 import type { PdfAnnotation } from "../types/api";
 
+export type NoteSaveState = "saving" | "saved" | "unsaved" | "error";
+
 interface PdfNotesOptions {
   targetPaperId: () => string | null;
   annotations: () => PdfAnnotation[];
@@ -17,7 +19,7 @@ interface PdfNotesOptions {
 export function usePdfNotes(options: PdfNotesOptions) {
   const draftNotes = reactive<Record<string, string>>({});
   const noteDirty = reactive<Record<string, boolean>>({});
-  const savedNotice = reactive<Record<string, string>>({});
+  const savedNotice = reactive<Record<string, NoteSaveState | undefined>>({});
   const noteTimers = new Map<string, number>();
   const notePending = new Map<string, { paperId: string; note: string }>();
   const noteSaving = reactive<Record<string, boolean>>({});
@@ -72,26 +74,26 @@ export function usePdfNotes(options: PdfNotesOptions) {
     }
     if (noteOverride === undefined && annotation && draft.trim() === annotation.note) {
       if (annotationId in noteDirty) noteDirty[annotationId] = false;
-      if (savedNotice[annotationId] === "保存中…") savedNotice[annotationId] = "已保存";
+      if (savedNotice[annotationId] === "saving") savedNotice[annotationId] = "saved";
       return;
     }
     noteSaving[annotationId] = true;
-    if (annotationId in draftNotes) savedNotice[annotationId] = "保存中…";
+    if (annotationId in draftNotes) savedNotice[annotationId] = "saving";
     try {
       const updated = await options.updateAnnotation(target, annotationId, { note: draft });
       if (annotationId in draftNotes) {
         const currentDraft = draftNotes[annotationId] ?? "";
         if (currentDraft.trim() === updated.note) {
           noteDirty[annotationId] = false;
-          savedNotice[annotationId] = "已保存";
+          savedNotice[annotationId] = "saved";
         } else {
           noteDirty[annotationId] = true;
-          savedNotice[annotationId] = "未保存";
+          savedNotice[annotationId] = "unsaved";
           if (!notePending.has(annotationId)) scheduleNoteSave(annotationId);
         }
       }
     } catch (error) {
-      if (annotationId in draftNotes) savedNotice[annotationId] = "保存失败";
+      if (annotationId in draftNotes) savedNotice[annotationId] = "error";
       options.onSaveError(errorMessage(error));
     } finally {
       noteSaving[annotationId] = false;
@@ -112,7 +114,7 @@ export function usePdfNotes(options: PdfNotesOptions) {
     const value = (event.target as HTMLTextAreaElement).value;
     draftNotes[annotation.id] = value;
     noteDirty[annotation.id] = true;
-    savedNotice[annotation.id] = "";
+    delete savedNotice[annotation.id];
     scheduleNoteSave(annotation.id);
   }
 
@@ -166,7 +168,7 @@ export function usePdfNotes(options: PdfNotesOptions) {
   function seedCreatedNote(annotation: PdfAnnotation): void {
     draftNotes[annotation.id] = annotation.note;
     noteDirty[annotation.id] = false;
-    savedNotice[annotation.id] = "";
+    delete savedNotice[annotation.id];
   }
 
   return {

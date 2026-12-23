@@ -3,6 +3,10 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useContentStore } from "../../stores/content";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useUiStore } from "../../stores/ui";
+import { currentLocale, joinList } from "../../i18n";
+import { useI18n } from "vue-i18n";
+
+const { t } = useI18n();
 
 defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{
@@ -78,11 +82,11 @@ function autoSaveProfile(): void {
   const description = descriptionDraft.value.trim();
   const wantAi = aiEnabledDraft.value && aiFeatureEnabled.value;
   if (wantAi && !aiAvailable.value) {
-    localError.value = "请先配置 AI provider 与 API Key，再启用 AI 辅助推荐";
+    localError.value = t("recommendationSettings.needAiConfig");
     return;
   }
   if (wantAi && !keywords.length && !description) {
-    localError.value = "启用 AI 辅助推荐前请填写关键词或描述";
+    localError.value = t("recommendationSettings.needKeywords");
     return;
   }
   void preferences.saveProfile(keywords, description, wantAi, true);
@@ -110,7 +114,7 @@ watch(aiEnabledDraft, () => {
 function formatArchiveTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", {
+  return date.toLocaleString(currentLocale(), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -120,31 +124,31 @@ function formatArchiveTime(value: string): string {
 }
 
 function archiveSourceLabel(source: string): string {
-  if (source === "auto") return "自动归档";
-  if (source === "reset") return "重置归档";
-  return "手动归档";
+  if (source === "auto") return t("recommendationSettings.archiveAuto");
+  if (source === "reset") return t("recommendationSettings.archiveReset");
+  return t("recommendationSettings.archiveManual");
 }
 </script>
 
 <template>
   <div class="recommend-settings" id="settings-recommend">
     <div class="settings-card" id="preferences-summary">
-      <h3 class="settings-card-title">评分偏好</h3>
-      <p v-if="!stats.rated" class="pref-line">尚未评分</p>
+      <h3 class="settings-card-title">{{ t("recommendationSettings.statsTitle") }}</h3>
+      <p v-if="!stats.rated" class="pref-line">{{ t("recommendationSettings.noRatings") }}</p>
       <template v-else>
-        <p class="pref-line">已评 {{ stats.rated }} 篇</p>
+        <p class="pref-line">{{ t("recommendationSettings.ratedCount", { count: stats.rated }) }}</p>
         <p class="pref-line">
-          正向 {{ stats.positive }} · 负向 {{ stats.negative }}<template v-if="stats.neutral"> · 中性 {{ stats.neutral }}</template>
+          {{ t("recommendationSettings.positiveNegative", { positive: stats.positive, negative: stats.negative }) }}<template v-if="stats.neutral">{{ t("recommendationSettings.neutralSuffix", { neutral: stats.neutral }) }}</template>
         </p>
         <p v-if="positiveTags.length" class="pref-line">
-          偏好：<span class="pos-text">{{ positiveTags.slice(0, 4).join("、") }}</span>
+          {{ t("recommendationSettings.positiveTags") }}<span class="pos-text">{{ joinList(positiveTags.slice(0, 4)) }}</span>
         </p>
         <p v-if="negativeTags.length" class="pref-line">
-          减少：<span class="neg-text">{{ negativeTags.slice(0, 3).join("、") }}</span>
+          {{ t("recommendationSettings.negativeTags") }}<span class="neg-text">{{ joinList(negativeTags.slice(0, 3)) }}</span>
         </p>
         <p v-if="hiddenCount" class="pref-line">
-          已隐藏 {{ hiddenCount }} 篇
-          <button type="button" id="toggle-hidden" @click="preferences.toggleHidden">{{ ui.showHidden ? "收起" : "显示" }}</button>
+          {{ t("recommendationSettings.hiddenCount", { count: hiddenCount }) }}
+          <button type="button" id="toggle-hidden" @click="preferences.toggleHidden">{{ ui.showHidden ? t("common.hide") : t("common.show") }}</button>
         </p>
       </template>
       <p v-if="stats.rated" class="pref-actions">
@@ -153,30 +157,30 @@ function archiveSourceLabel(source: string): string {
           id="clear-ratings"
           :class="{ 'is-armed': preferences.archiveArmed }"
           @click="preferences.archiveAllRatings"
-        >{{ preferences.archiveArmed ? "再次点击确认归档" : "归档评分" }}</button>
+        >{{ preferences.archiveArmed ? t("recommendationSettings.archiveConfirm") : t("recommendationSettings.archiveButton") }}</button>
       </p>
     </div>
 
     <div class="settings-card pref-section" id="recommendation-prefs">
-      <h3 class="settings-card-title">推荐偏好</h3>
-      <label class="pref-field" for="recommend-keywords-input">关键词</label>
+      <h3 class="settings-card-title">{{ t("recommendationSettings.prefsTitle") }}</h3>
+      <label class="pref-field" for="recommend-keywords-input">{{ t("recommendationSettings.keywordsLabel") }}</label>
       <input
         id="recommend-keywords-input"
         v-model="keywordDraft"
         class="pref-input"
         type="text"
         maxlength="500"
-        placeholder="关键词"
+        :placeholder="t('recommendationSettings.keywordsPlaceholder')"
         :disabled="preferences.profileSaving"
       >
-      <label class="pref-field" for="recommend-description-input">描述</label>
+      <label class="pref-field" for="recommend-description-input">{{ t("recommendationSettings.descriptionLabel") }}</label>
       <textarea
         id="recommend-description-input"
         v-model="descriptionDraft"
         class="pref-textarea"
         rows="2"
         maxlength="1000"
-        placeholder="描述"
+        :placeholder="t('recommendationSettings.descriptionPlaceholder')"
         :disabled="preferences.profileSaving"
       ></textarea>
       <div v-if="aiFeatureEnabled" class="pref-ai-row">
@@ -187,7 +191,7 @@ function archiveSourceLabel(source: string): string {
             type="checkbox"
             :disabled="!aiAvailable || preferences.profileSaving"
           >
-          <span>启用 AI 辅助推荐</span>
+          <span>{{ t("recommendationSettings.enableAi") }}</span>
         </label>
         <button
           v-if="!aiAvailable"
@@ -195,7 +199,7 @@ function archiveSourceLabel(source: string): string {
           class="text-btn"
           id="recommend-ai-settings-link"
           @click="emit('configure-ai')"
-        >去配置 AI</button>
+        >{{ t("recommendationSettings.configureAi") }}</button>
       </div>
       <p v-if="aiFeatureEnabled && profile?.aiEnabled && profile.aiError" class="pref-line pref-error" role="alert">
         {{ profile.aiError }}
@@ -204,13 +208,13 @@ function archiveSourceLabel(source: string): string {
     </div>
 
     <div v-if="archives.length" class="settings-card pref-section" id="rating-archives">
-      <h3 class="settings-card-title">评分档案</h3>
+      <h3 class="settings-card-title">{{ t("recommendationSettings.archivesTitle") }}</h3>
       <ul class="archive-list">
         <li v-for="archive in archives" :key="archive.id" class="archive-item">
           <div class="archive-main">
             <span class="archive-title">{{ archive.label }}</span>
             <span class="archive-meta">
-              {{ formatArchiveTime(archive.createdAt) }} · {{ archiveSourceLabel(archive.source) }} · {{ archive.count }} 条 · +{{ archive.stats.positive }} / -{{ archive.stats.negative }}
+              {{ t("recommendationSettings.archiveMeta", { time: formatArchiveTime(archive.createdAt), source: archiveSourceLabel(archive.source), count: archive.count, positive: archive.stats.positive, negative: archive.stats.negative }) }}
             </span>
           </div>
           <div class="archive-actions">
@@ -220,7 +224,7 @@ function archiveSourceLabel(source: string): string {
               :data-restore-archive="archive.id"
               :disabled="preferences.saving"
               @click="preferences.restoreArchive(archive)"
-            >重新启用</button>
+            >{{ t("recommendationSettings.restore") }}</button>
             <button
               type="button"
               class="text-btn archive-delete"
@@ -228,7 +232,7 @@ function archiveSourceLabel(source: string): string {
               :data-delete-archive="archive.id"
               :disabled="preferences.saving"
               @click="preferences.deleteArchive(archive)"
-            >{{ preferences.deleteArmedId === archive.id ? "再次点击确认删除" : "删除" }}</button>
+            >{{ preferences.deleteArmedId === archive.id ? t("recommendationSettings.deleteConfirm") : t("recommendationSettings.delete") }}</button>
           </div>
         </li>
       </ul>
