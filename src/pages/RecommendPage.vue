@@ -61,8 +61,8 @@ watch(() => [recommendation.dailyDate, recommendation.page, ui.pageSize], () => 
   writeRoute();
 });
 
-onMounted(async () => {
-  await collector.refresh(true);
+onMounted(() => {
+  void collector.refresh(true);
   syncFromRoute(true);
 });
 
@@ -149,7 +149,7 @@ function onPageSizeChange(value: string): void {
       </template>
     </div>
 
-    <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty">
+    <div class="empty-state" id="recommend-empty" :hidden="!recommendation.showEmpty || (!recommendation.loaded && !recommendation.recommendMessage)">
       <template v-if="recommendation.emptyKind === 'no-papers'">
         <p class="empty-title">{{ t("recommend.noPapers") }}</p>
         <div class="settings-actions">

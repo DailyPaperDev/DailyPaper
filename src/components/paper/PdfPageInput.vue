@@ -4,11 +4,12 @@ import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   page: number;
   pageCount: number;
   ready: boolean;
-}>();
+  active?: boolean;
+}>(), { active: true });
 
 const emit = defineEmits<{
   (event: "go", page: number): void;
@@ -66,7 +67,7 @@ function onEscape(): void {
 </script>
 
 <template>
-  <span class="pdf-page-status" id="pdf-page-status" role="group" :aria-label="t('pdfPageInput.groupAria')">
+  <span class="pdf-page-status" :id="props.active ? 'pdf-page-status' : undefined" role="group" :aria-label="t('pdfPageInput.groupAria')">
     <input
       ref="inputRef"
       class="pdf-page-input"

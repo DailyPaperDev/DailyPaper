@@ -122,10 +122,10 @@ function onPageSizeChange(value: string): void {
       />
     </section>
     <div v-else id="favorites-empty" aria-live="polite">
-      <div v-if="favorites.totalFavorites === 0 && !favorites.loading" class="empty-state">
+      <div v-if="favorites.loaded && favorites.totalFavorites === 0 && !favorites.loading" class="empty-state">
         <p class="empty-title">{{ t("favorites.empty") }}</p>
       </div>
-      <div v-else-if="!favorites.loading" class="empty-state">
+      <div v-else-if="favorites.loaded && !favorites.loading" class="empty-state">
         <p class="empty-title">{{ t("favorites.hiddenAll") }}</p>
         <button
           type="button"

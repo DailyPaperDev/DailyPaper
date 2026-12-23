@@ -46,7 +46,7 @@ onMounted(async () => {
 <template>
   <DesktopTitleBar pdf-window />
   <Suspense>
-    <PdfViewer v-if="ui.pdfViewerId" standalone />
+    <PdfViewer v-if="ui.pdfViewerId" :paper-id="ui.pdfViewerId" standalone />
     <template #fallback>
       <div class="pdf-overlay is-standalone" role="status" aria-live="polite">
         <div class="pdf-overlay-hint">{{ t("pdfViewer.loadingViewer") }}</div>

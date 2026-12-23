@@ -35,6 +35,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
   }
 
   async function load(): Promise<void> {
+    if (loaded.value) return;
     if (loadingPromise) return loadingPromise;
     loadingPromise = (async () => {
       try {

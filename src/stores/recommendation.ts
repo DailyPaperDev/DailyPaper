@@ -26,8 +26,8 @@ export const useRecommendationStore = defineStore("recommendation", () => {
   const record = ref<DailyRecommendation | null>(null);
   const hasRecommended = ref(false);
   const hasGroups = ref(false);
-  const showEmpty = ref(true);
-  const emptyKind = ref("no-papers");
+  const showEmpty = ref(false);
+  const emptyKind = ref("no-record");
   const meta = ref("");
   const hiddenRecommended = ref(0);
   const hiddenAll = ref(0);
@@ -71,6 +71,10 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     applyPage: applyResponse,
     onError: (cause) => {
       recommendMessage.value = t("recommend.readFailed", { error: errorMessage(cause) });
+      if (!record.value) {
+        emptyKind.value = "no-record";
+        showEmpty.value = true;
+      }
     },
   });
   const { page, total, totalPages, loaded, hasPrev, hasNext, load, resetPage, setPage, setPageSize } = pager;

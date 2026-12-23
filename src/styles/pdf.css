@@ -291,28 +291,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   height: 16px;
 }
 
-.pdf-tool-badge {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--pdf-accent);
-  color: var(--pdf-accent-ink);
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  pointer-events: none;
-}
-
-.pdf-tool-btn.is-active .pdf-tool-badge {
-  background: var(--pdf-toolbar-bg);
-  color: var(--pdf-accent);
-}
-
 .pdf-zoom-group {
   display: inline-flex;
   align-items: center;

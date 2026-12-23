@@ -235,7 +235,12 @@ function reload(): void {
       </button>
       <ToastHost v-if="!onboarding.active" />
       <Suspense>
-        <PdfViewer v-if="ui.pdfViewerId" />
+        <PdfViewer
+          v-for="tabId in ui.pdfTabIds"
+          :key="tabId"
+          :paper-id="tabId"
+          :active="ui.pdfViewerVisible && ui.pdfViewerId === tabId"
+        />
         <template #fallback>
           <div v-if="pdfOpen" class="pdf-overlay" id="pdf-loader" role="status" aria-live="polite">
             <div class="pdf-overlay-hint">{{ t("app.loadingPdfViewer") }}</div>

@@ -131,14 +131,14 @@ onMounted(syncFromRoute);
       />
     </section>
     <section v-else class="paper-list" id="paper-list" aria-live="polite">
-      <div v-if="pool.baseTotal === 0 && pool.date && !pool.loading" class="empty-state">
+      <div v-if="pool.loaded && pool.baseTotal === 0 && pool.date && !pool.loading" class="empty-state">
         <p class="empty-title">{{ t("pool.emptyDate") }}</p>
         <button type="button" class="text-btn" data-action="all-dates" @click="showAllDates">{{ t("pool.viewAllDates") }}</button>
       </div>
-      <div v-else-if="pool.baseTotal === 0 && !pool.loading" class="empty-state">
+      <div v-else-if="pool.loaded && pool.baseTotal === 0 && !pool.loading" class="empty-state">
         <p class="empty-title">{{ t("pool.emptyPool") }}</p>
       </div>
-      <div v-else-if="!pool.loading" class="empty-state">
+      <div v-else-if="pool.loaded && !pool.loading" class="empty-state">
         <p class="empty-title">{{ t("pool.emptyFiltered") }}</p>
         <button type="button" class="text-btn" data-action="reset-filters" @click="resetFilters">{{ t("pool.resetFilters") }}</button>
       </div>

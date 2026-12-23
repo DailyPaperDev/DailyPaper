@@ -1997,11 +1997,6 @@ html:not(.onboarding-window-mode) .pdf-overlay-hint {
   color: var(--muted);
 }
 
-html:not(.onboarding-window-mode) .pdf-tool-badge {
-  background: var(--ink);
-  color: var(--paper);
-}
-
 html:not(.onboarding-window-mode) .pdf-mark-note-badge {
   fill: var(--paper);
 }
