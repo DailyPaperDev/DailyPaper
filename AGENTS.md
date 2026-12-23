@@ -29,6 +29,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
+| `changelog.json` | 应用更新日志唯一数据源（发布说明中英文条目，设置页经 `domain/changelog.ts` 读取；发版只需修改此 JSON） |
 | `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `index.html` | 标准 Tauri/Vue 根配置、依赖脚本、类型检查与 Vite 构建入口；`index.html` 内联主题化启动 splash（挂载后由 Vue 替换） |
 | `public/favicon.svg` | 应用 favicon（生成 `src-tauri/icons/` 的源图） |
 | `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv 来源，非论文语料），由 collector crate 内嵌并在启动时确保写入/迁移数据目录配置 |
@@ -71,7 +72,7 @@
 | `pages/RecommendPage.vue` | 每日推荐页（日期选择、分组卡片、分页与 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
 | `pages/PaperPoolPage.vue` | 论文池页（日期/期刊/搜索/排序/发表日期精确聚合筛选/分页、URL 同步） |
-| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
+| `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无单独保存按钮；更新/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle` 初始化阅读器，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |
 | `components/layout/AppTabs.vue` | 桌面侧栏导航：展开 200px/折叠 52px 图标栏并本地持久化（无显式记录时采用配置中心 `sidebarCollapsedByDefault`）、移除内层 `page-width` 使导航/设置/收起项背景占满侧栏宽度（两侧 10px padding）、折叠态 40px 居中圆形按钮、选中仅文字高亮、收藏计数、设置位于底部收起按钮下方、隐藏 PDF 覆盖层但保留标签；最下方展示应用更新提示（展开态版本/状态/下载细进度/“重启更新”或“重试”文字操作，折叠态图标 + 细进度条/提示点与 tooltip） |
@@ -110,7 +111,7 @@
 | `composables/useUrlQuery.ts` | 查询参数不可变补丁、当前路由目标构造、串行 `router.replace` 队列与 `useRouteWriter` |
 | `composables/useUrlStateSync.ts` | 跨页面 URL 状态同步：隐藏论文、卡片展开/中文译文、PDF 打开与视图、首次引导步骤/重放 |
 | `domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、ISO 日期有效性、卡片展开/译文、PDF 视图与阅读锚点分数、引导与设置面板） |
-| `domain/*.ts` | 纯逻辑与 DOM 辅助：`fit`、`format`（含 `formatBytes`）、`dom`、`constants`、`errors`（统一 `errorMessage`）、`storage`（安全 localStorage 读写）、`prompt`、`providers`、`insights`、`pdfAnnotations`（含选区/标记几何函数）、`collectRange`（最近天数/自定义日期范围校验、预览与请求构造）、`changelog`、`icons`、`tooltip`（全局 data-tooltip 浮层，hover 1000ms 延迟，键盘 focus 即时）、`index` |
+| `domain/*.ts` | 纯逻辑与 DOM 辅助：`fit`、`format`（含 `formatBytes`）、`dom`、`constants`、`errors`（统一 `errorMessage`）、`storage`（安全 localStorage 读写）、`prompt`、`providers`、`insights`、`pdfAnnotations`（含选区/标记几何函数）、`collectRange`（最近天数/自定义日期范围校验、预览与请求构造）、`changelog`（读取根目录 `changelog.json`）、`icons`、`tooltip`（全局 data-tooltip 浮层，hover 1000ms 延迟，键盘 focus 即时）、`index` |
 | `types/api.ts` | IPC 数据模型 TypeScript 类型 |
 | `styles.css` | 按顺序 `@import` 各样式分片；样式源码集中在 `src/styles/*.css`（base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/collect-range/insights/utilities/ui-kit），`ui-kit.css` 最后导入维护统一扁平控件、暖纸张浅色/冷调中性深色主色板、侧栏/PDF 细节与自定义下拉；桌面窗口/侧栏/标题栏/PDF 基线 |
 

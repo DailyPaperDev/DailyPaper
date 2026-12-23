@@ -1,0 +1,90 @@
+{
+  "releases": [
+    {
+      "version": "0.4.1",
+      "date": "2026-12-23",
+      "title": {
+        "zh-CN": "中英文界面、时间范围采集与 PDF 阅读器改进",
+        "en-US": "Bilingual UI, date-range collection & PDF reader improvements"
+      },
+      "items": [
+        {
+          "zh-CN": "完整中英文界面：页面、弹层、提示与动态状态随设置即时切换并持久化",
+          "en-US": "Full Chinese/English interface: pages, overlays, tooltips, and live status switch instantly and persist with settings"
+        },
+        {
+          "zh-CN": "启动时显示主题化加载过渡页并并行预加载关键资源；多个 PDF 标签切换时保持阅读状态且不重新加载",
+          "en-US": "Theme-aware startup splash with parallel preloading; multiple PDF tabs keep reading state across switches without reloading"
+        },
+        {
+          "zh-CN": "PDF 新增后端元信息查看弹窗与左下角半透明缩放胶囊，移除工具栏翻页/缩放按钮并支持点击百分比恢复 100%",
+          "en-US": "PDF metadata dialog backed by the backend and a semi-transparent zoom capsule at the bottom left; toolbar page/zoom controls removed and clicking the percentage resets to 100%"
+        },
+        {
+          "zh-CN": "英文论文卡片标签简写为 Abs. / Meth. / Contrib. 并支持悬停显示完整英文，全局 tooltip 延迟调整为 1 秒",
+          "en-US": "English paper-card labels shortened to Abs. / Meth. / Contrib. with full labels on hover; global tooltips now appear after 1 second"
+        },
+        {
+          "zh-CN": "论文采集支持最近 N 天（可自定义天数）与自定义起止日期范围，跨来源按 DOI/标题去重并跳过已入库论文",
+          "en-US": "Collector supports a customizable recent-N-day or custom start/end date range, deduplicating across sources by DOI/title and skipping already stored papers"
+        },
+        {
+          "zh-CN": "PDF 支持页面缩略图侧栏、可输入页码跳转、独立窗口标题栏，并优化标注备注交互与全屏沉浸阅读",
+          "en-US": "PDF page thumbnail sidebar, editable page number jump, detached-window title bar, and refined annotation/note and fullscreen reading interactions"
+        },
+        {
+          "zh-CN": "设置页分类导航与自动保存、统一自定义下拉、系统文件夹选择器、开机自启与最小化到托盘，并默认展示当前定时采集时间（默认每日 06:00）",
+          "en-US": "Sectioned settings with auto-save, unified custom selects, system folder picker, launch at startup, minimize to tray, and the active scheduled collection time shown by default (06:00 daily)"
+        }
+      ]
+    },
+    {
+      "version": "0.4.0",
+      "date": "2026-12-22",
+      "title": {
+        "zh-CN": "稳定桌面阅读与采集",
+        "en-US": "Stable desktop reading & collection"
+      },
+      "items": [
+        {
+          "zh-CN": "收藏论文自动查找开放获取 PDF，失败后支持逐次重试",
+          "en-US": "Favorites automatically find open-access PDFs, with per-attempt retries after failures"
+        },
+        {
+          "zh-CN": "新增跨平台系统代理自动检测并支持 SOCKS 代理",
+          "en-US": "Automatic cross-platform system proxy detection with SOCKS support"
+        },
+        {
+          "zh-CN": "AI 服务支持 OpenCode Go 并随代理变化自动重建连接",
+          "en-US": "AI providers support OpenCode Go and rebuild connections when the proxy changes"
+        },
+        {
+          "zh-CN": "优化桌面无边框窗口与 PDF 独立窗口标题栏",
+          "en-US": "Refined borderless desktop window and detached PDF window title bar"
+        }
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-18",
+      "title": {
+        "zh-CN": "PDF 阅读器与首次引导",
+        "en-US": "PDF reader & first-run onboarding"
+      },
+      "items": [
+        {
+          "zh-CN": "支持本地 PDF 阅读、文本选区标注与备注",
+          "en-US": "Local PDF reading, text-selection annotations, and notes"
+        },
+        {
+          "zh-CN": "支持 PDF 分离为独立窗口并恢复阅读视图",
+          "en-US": "Detach PDFs into a standalone window and restore the reading view"
+        },
+        {
+          "zh-CN": "新增首次启动引导与数据目录迁移",
+          "en-US": "First-run onboarding and data directory migration"
+        }
+      ]
+    }
+  ]
+}

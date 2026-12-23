@@ -60,7 +60,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.4.0`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.4.1`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -116,3 +116,9 @@ git diff --check
 - 后端：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；清除 `ALL_PROXY` 后 `cargo test --workspace --offline` 全部通过（含 `dailypaper-collector` 新增范围解析、重叠范围跳过已入库论文、`trigger_with_range` 透传窗口及三来源已知论文跳过测试）。
 - 前端：`npm run typecheck`、`npm run build`、`git diff --check` 通过。
 - 真实桌面验证（设置页/引导）：设置页“论文采集 → 采集范围”显示最近天数/指定日期模式、7/30/90/180 天快捷 chip 与可编辑天数输入，范围摘要正确显示起止日期与总天数；切换指定日期显示两个日期输入与语法校验；点击“立即采集”将范围传入后端并在非法输入时提示；首次引导第 4 步显示同一范围选择器（默认最近 30 天）；中英文与 light/dark、深色主题及窄窗口布局正常。
+
+## DP-034 验证补充
+
+- 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.4.1`；第三方 `0.4.0` 未改动。
+- 前端：`npm run typecheck`、`npm run build`、`git diff --check` 通过；`changelog.json` 具名导入默认采集时间配置后构建产物未包含无关配置字段。
+- Rust：`cargo fmt --all -- --check`、`cargo metadata --offline --no-deps` 通过（本任务仅改版本号与前端/文档，无 Rust 逻辑变更）。

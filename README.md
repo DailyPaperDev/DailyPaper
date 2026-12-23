@@ -27,6 +27,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 │       ├── dailypaper-collector/ Europe PMC/PubMed 采集、调度与进度
 │       ├── dailypaper-ai/        rig AI provider 调用与翻译/解读/偏好扩展
 │       └── dailypaper-pdf/       开放获取 PDF、pdf4rag 全文解析与缓存、PDF 文档元信息提取
+├── changelog.json               应用更新日志（发版更新只改此文件）
 ├── config/collector.json         公开采集默认配置
 ├── docs/                         分层文档与功能说明
 ├── .github/workflows/            GitHub Actions 发布与自动更新 CI
@@ -50,7 +51,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 - PDFium WASM（`@embedpdf/engine`）本地 PDF 阅读器：高分屏缩放瓦片、跨页文本选区高亮/下划线/删除线、备注自动保存、自定义滚动条、URL 视图恢复、浅/深主题跟随；Tauri 标题栏支持多 PDF 标签切换/关闭并保留阅读状态（每个标签独立挂载阅读器实例，切换不重新加载）；支持将 PDF 分离到极简自绘标题栏独立窗口（标题栏显示省略号截断的 PDF 文件名 + 页数，集成精简 PDF 控件，无标签/检查更新/下载与全屏按钮）、按当前页码/缩放/阅读位置/备注面板还原回主窗口；工具栏右侧提供 info 元信息按钮（元信息由后端 PDFium 提取并展示标题/作者/页数/大小等），移除上一页/下一页/工具栏缩放控件，缩放改为左下角半透明胶囊（hover/focus 不透明，点击中间百分比恢复 100%）；支持键盘快捷键（PageUp/PageDown 或左右方向键翻页、上下方向键滚动、+/- 缩放、0 适应宽度）；PDF 左侧提供按自然比例显示的页面缩略图侧栏（无黑边、点击跳页、仅框选预览图、拖拽调宽、缩到阈值自动隐藏并可从左边缘拖出），页码支持扁平输入框数字跳转；标记可点击定位备注，无备注时仅在右下角显示铅笔按需编辑；以及仅通过 F11 切换的全屏沉浸阅读（隐藏标题栏/侧栏、工具栏自动隐藏并可在顶部/聚焦唤起、Escape 退出全屏）。
 - 完整中英文界面（`vue-i18n`）：所有页面、组件、弹层、tooltip、状态/错误/toast 与 aria 文案随设置即时切换并持久化；论文卡片英文标签使用 `Abs.` / `Meth.` / `Contrib.` 简写并在 hover 1 秒后显示完整英文，避免挤占正文空间；启动使用主题化内联 HTML splash，并行预加载运行时/配置/bootstrap/初始路由后挂载 Vue 应用。
 - 公开来源多线程并行采集与定时调度（Europe PMC/PubMed/bioRxiv 并发数可配置、分批/分页 worker、PubMed XML 线程池 DTD 解析、bioRxiv 预印本分页抓取与本地关键词过滤）、重试与来源隔离、`collector-progress` Tauri 事件实时推送进度、首次启动独立引导窗口、AI provider 配置与功能开关、数据目录在线迁移（系统文件夹选择器）。首次启动引导与设置页支持按时间范围采集：快捷选择最近 7/30/90/180 天或自定义最近 N 天（1–3650，默认 30）、自定义起止日期与实时范围预览；已入库/已见论文按规范化 DOI 与标题在各来源分页筛选阶段跳过，不会重复写入，并可继续向后获取新论文。
-- 设置页两栏分类布局（应用/外观/论文采集/AI/数据/推荐）：检查更新、开机自启、最小化到托盘、GitHub 入口、更新日志、主题/语言/默认侧栏折叠、采集并发与来源、期刊（默认展开）与时间、AI 设置、数据目录选择与迁移、推荐偏好与评分档案；配置中心位于 `dailypaper-core`，持久化于 `config/app.json`。统一 UI kit 提供暖纸张浅色与冷调中性深色主题、扁平无阴影控件与自定义下拉选择。
+- 设置页两栏分类布局（应用/外观/论文采集/AI/数据/推荐）：检查更新、开机自启、最小化到托盘、GitHub 入口、更新日志（读取 `changelog.json`）、主题/语言/默认侧栏折叠、采集并发与来源、期刊（默认展开）与时间（默认展示当前定时），AI 设置、数据目录选择与迁移、推荐偏好与评分档案；配置中心位于 `dailypaper-core`，持久化于 `config/app.json`。统一 UI kit 提供暖纸张浅色与冷调中性深色主题、扁平无阴影控件与自定义下拉选择。
 - AI provider 支持 OpenAI-compatible / Anthropic / Gemini；OpenCode Go（`opencode.ai`）自动通过 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，AI 请求随系统代理开关实时恢复连接。
 - 桌面自绘标题栏（无原生边框、应用图标、拖动/最大化、主题切换、采集进度、窗口控制）、可折叠侧栏（展开 200px / 折叠 52px 居中圆形图标）、路由页面 KeepAlive 缓存、系统浏览器打开 HTTP(S) 外链。
 - 自动更新：应用启动后延迟检查并每 6 小时自动检查 GitHub Release 更新列表 `latest.json`；发现新版本后在后台下载并校验签名，侧栏底部显示新版本版本/下载进度/“重启更新”操作（展开为紧凑文字操作，折叠为图标、细进度条或提示点），下载完成后提示重启应用；设置页“检查更新”也可手动触发。
@@ -95,7 +96,7 @@ cargo test --workspace
 
 ## 发布与自动更新
 
-GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（例如 `v0.4.0`）或在 Actions 中手动触发 Release（输入相同标签）时：
+GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（例如 `v0.4.1`）或在 Actions 中手动触发 Release（输入相同标签）时：
 
 - 校验标签与应用版本一致，并确认仓库 Secret `TAURI_SIGNING_PRIVATE_KEY` 已配置；
 - 在 Linux x86_64（`.deb` / `.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon 与 Intel（`.dmg`）并行构建，通过 `tauri-action` 生成并上传更新签名产物与 `latest.json`；
@@ -119,7 +120,8 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 | `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、收藏 PDF 自动尝试状态、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
 | `pdfs/` | 下载的开放获取 PDF 文件 |
 | `fulltext-cache/` | `pdf4rag` 全文 Markdown/图片与校验元数据 |
-| `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改，含来源开关与并发数） |
+| `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改，含来源开关与并发数；设置页默认展示定时采集时间） |
+| `changelog.json` | 应用更新日志唯一数据源（中英文条目按版本维护，设置页读取展示；每次发版只需修改此文件） |
 | `config/app.json` | 配置中心持久化（应用/外观/采集偏好；损坏或非法值回退默认） |
 | `collector-state.json` | 采集历史与去重状态 |
 | `collector-journals.json` | 已选期刊范围 |

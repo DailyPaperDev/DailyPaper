@@ -1,45 +1,28 @@
-export interface ChangelogEntry {
-  version: string;
-  versionKey?: string;
-  date: string;
-  titleKey: string;
-  itemKeys: string[];
+import changelogData from "../../changelog.json";
+import { currentLocale } from "../i18n";
+
+export type ChangelogLocale = "zh-CN" | "en-US";
+
+export interface LocalizedChangelogText {
+  "zh-CN": string;
+  "en-US": string;
 }
 
-export const APP_CHANGELOG: ChangelogEntry[] = [
-  {
-    version: "0.4.0",
-    date: "2026-12-22",
-    titleKey: "changelog.v040.title",
-    itemKeys: [
-      "changelog.v040.item1",
-      "changelog.v040.item2",
-      "changelog.v040.item3",
-      "changelog.v040.item4",
-    ],
-  },
-  {
-    version: "0.3.0",
-    date: "2026-12-18",
-    titleKey: "changelog.v030.title",
-    itemKeys: [
-      "changelog.v030.item1",
-      "changelog.v030.item2",
-      "changelog.v030.item3",
-    ],
-  },
-];
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: LocalizedChangelogText;
+  items: LocalizedChangelogText[];
+}
 
-export const UNRELEASED_CHANGELOG: ChangelogEntry = {
-  version: "",
-  versionKey: "changelog.unreleased.version",
-  date: "",
-  titleKey: "changelog.unreleased.title",
-  itemKeys: [
-    "changelog.unreleased.item1",
-    "changelog.unreleased.item2",
-    "changelog.unreleased.item3",
-    "changelog.unreleased.item4",
-    "changelog.unreleased.item5",
-  ],
-};
+interface ChangelogFile {
+  releases: ChangelogEntry[];
+}
+
+const data = changelogData as ChangelogFile;
+
+export const APP_CHANGELOG: ChangelogEntry[] = data.releases;
+
+export function changelogText(text: LocalizedChangelogText): string {
+  return currentLocale() === "en-US" ? text["en-US"] : text["zh-CN"];
+}

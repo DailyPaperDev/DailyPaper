@@ -1,4 +1,5 @@
 import { errorMessage } from "../domain";
+import { schedule as defaultCollectorSchedule } from "../../config/collector.json";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import {
@@ -37,10 +38,14 @@ export const useCollectorStore = defineStore("collector", () => {
   let finalizeHandled = false;
 
   const running = computed(() => status.value?.running ?? false);
-  const schedule = computed<CollectorSchedule>(() => status.value?.schedule || {
-    enabled: status.value?.enabled ?? true,
-    times: [],
-    nextRunAt: status.value?.nextRunAt ?? null,
+  const schedule = computed<CollectorSchedule>(() => {
+    const configured = status.value?.schedule;
+    if (configured) return configured;
+    return {
+      enabled: status.value?.enabled ?? defaultCollectorSchedule.enabled ?? true,
+      times: defaultCollectorSchedule.times?.length ? [...defaultCollectorSchedule.times] : ["06:00"],
+      nextRunAt: status.value?.nextRunAt ?? null,
+    };
   });
   const scheduleSummary = computed(() => {
     if (!schedule.value.enabled) return t("stores.collector.scheduleOff");

@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { errorMessage, iconSvg, sourceLabel, type IconName } from "../domain";
-import { APP_CHANGELOG, UNRELEASED_CHANGELOG } from "../domain/changelog";
+import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseSettingsRouteState, type SettingsSection } from "../domain/urlState";
 import {
@@ -889,22 +889,13 @@ async function migrateDataDir(): Promise<void> {
             <details class="advanced-details settings-changelog" id="settings-changelog" :open="changelogOpen" @toggle="onChangelogToggle">
               <summary>{{ t("settingsPage.project.changelog") }}</summary>
               <div class="changelog-list">
-                <article class="changelog-entry">
-                  <header>
-                    <strong>{{ t(UNRELEASED_CHANGELOG.titleKey) }}</strong>
-                    <span class="changelog-version">{{ t(UNRELEASED_CHANGELOG.versionKey || "") }}</span>
-                  </header>
-                  <ul>
-                    <li v-for="key in UNRELEASED_CHANGELOG.itemKeys" :key="key">{{ t(key) }}</li>
-                  </ul>
-                </article>
                 <article v-for="entry in APP_CHANGELOG" :key="entry.version" class="changelog-entry">
                   <header>
-                    <strong>v{{ entry.version }} · {{ t(entry.titleKey) }}</strong>
+                    <strong>v{{ entry.version }} · {{ changelogText(entry.title) }}</strong>
                     <span class="changelog-version">{{ entry.date }}</span>
                   </header>
                   <ul>
-                    <li v-for="key in entry.itemKeys" :key="key">{{ t(key) }}</li>
+                    <li v-for="(item, index) in entry.items" :key="index">{{ changelogText(item) }}</li>
                   </ul>
                 </article>
               </div>
@@ -986,7 +977,10 @@ async function migrateDataDir(): Promise<void> {
 
           <div class="settings-card">
             <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("settingsPage.collector.scheduleTitle") }}</h3>
+              <div class="settings-card-heading">
+                <h3 class="settings-card-title">{{ t("settingsPage.collector.scheduleTitle") }}</h3>
+                <p v-if="!showSchedule" class="settings-status schedule-summary" id="schedule-summary">{{ collector.scheduleSummary }}</p>
+              </div>
               <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.scheduleConfigure") }}</button>
             </div>
             <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
