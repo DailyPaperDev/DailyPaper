@@ -66,7 +66,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.4.1`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.0`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -178,3 +178,9 @@ git diff --check
 
 - 前端：`npm run typecheck`、`npx vitest run`（合并后 62 个文件 / 837 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 `+` 菜单展开、添加 PDF 入口、DOI 菜单项与加载动画/完成后关闭、表头右键列菜单连续切换/重置/Escape 关闭，以及移除刷新/列按钮后的 CSS 契约。
 - 真实桌面：重启开发应用后可验证 Library 顶部单行布局、`+` 菜单两项操作、DOI 提交加载态、表头右键选择显示列与恢复默认，以及列表相邻行交替浅色背景。
+
+## DP-042 验证补充
+
+- 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.5.0`；第三方依赖未改动。
+- 前端：`npm run typecheck`、`npx vitest run`（62 个文件 / 837 项）、`npm run build`、`git diff --check` 通过；`changelog.json` v0.5.0 中英文条目可由设置页更新日志读取。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --offline` 通过（仅版本号变更，无 Rust 逻辑改动）。

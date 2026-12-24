@@ -1,6 +1,48 @@
 {
   "releases": [
     {
+      "version": "0.5.0",
+      "date": "2026-12-25",
+      "title": {
+        "zh-CN": "Zotero 风格文献库、元信息回退与托盘可靠性",
+        "en-US": "Zotero-style Library, metadata fallback & tray reliability"
+      },
+      "items": [
+        {
+          "zh-CN": "新增 Zotero 风格 Library：分组/标签侧栏、多 PDF 附件、拖拽与导入 PDF 自动匹配元信息、重复文献确认、按 DOI 添加并自动下载开放获取 PDF",
+          "en-US": "New Zotero-style Library: collections/tags sidebar, multi-PDF attachments, drag/drop and PDF import with metadata matching, duplicate confirmation, and DOI import with automatic open-access PDF download"
+        },
+        {
+          "zh-CN": "Library 支持回收站恢复与彻底删除、标签悬停菜单重命名/删除、右键 CrossRef 更新元信息；详情面板展开后可正常折叠",
+          "en-US": "Library trash with restore and permanent delete, hover tag menu for rename/delete, right-click CrossRef metadata refresh, and fixed detail-panel collapse after expanding"
+        },
+        {
+          "zh-CN": "Library 列表顶部精简为紧凑搜索框与 + 图标菜单（添加 PDF / 导入 DOI 并显示加载动画），表头右键切换显示列，列表行使用交替浅色背景",
+          "en-US": "Simplified Library toolbar with compact search and + menu (add PDF / import DOI with loading state), header right-click column picker, and alternating row backgrounds"
+        },
+        {
+          "zh-CN": "推荐页合并“推荐 / 论文池”视图切换并移除独立论文池页签；论文卡片新增纯图标发送到 Library 按钮，收藏页移除笔记与 AI 提示词并统一卡片",
+          "en-US": "Merged Recommend / Pool view switch on the recommendation page and removed the separate Pool tab; icon-only Send to Library button on paper cards and unified favorites cards without notes or AI prompts"
+        },
+        {
+          "zh-CN": "修复 CrossRef 元信息请求因占位邮箱触发 429 的问题，并在 CrossRef 不可用或未收录时自动回退 OpenAlex 检索",
+          "en-US": "Fixed CrossRef metadata 429 responses caused by a placeholder mailto address and added automatic OpenAlex fallback when CrossRef is unavailable or lacks a match"
+        },
+        {
+          "zh-CN": "提升最小化到托盘可靠性：Linux 检测托盘宿主，无托盘时开关提示失败且关闭窗口降级为普通最小化，避免窗口隐藏后无法恢复",
+          "en-US": "More reliable minimize-to-tray: Linux detects tray hosts, reports failure when unavailable instead of hiding unreachable windows, and falls back to regular minimize"
+        },
+        {
+          "zh-CN": "修复设置页 AI 开关与 Library 行交互、侧栏折叠图标高亮、资源链接彩色与悬浮背景、小红花评分显示等多项 UI 细节",
+          "en-US": "Fixed settings AI toggles and Library row interactions, sidebar collapse icon highlighting, colored resource links and hover backgrounds, flower rating display, and other UI details"
+        },
+        {
+          "zh-CN": "精简前后端冗余代码与接口，提升构建与运行稳定性",
+          "en-US": "Removed redundant frontend/backend code and interfaces for a leaner and more stable build"
+        }
+      ]
+    },
+    {
       "version": "0.4.1",
       "date": "2026-12-23",
       "title": {

@@ -1474,7 +1474,7 @@ checksum = "db756b5eb7d81d31f31f660f4132f8cf5698de52fca144c143d0ae0cbb5f2e06"
 
 [[package]]
 name = "dailypaper-ai"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-net",
  "rig",
@@ -1487,7 +1487,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-api"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-ai",
  "dailypaper-collector",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-collector"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-net",
  "dailypaper-storage",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-net"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "reqwest 0.13.5",
  "tokio",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-paths"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-pdf"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-net",
  "dailypaper-paths",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-recommend"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-storage",
  "serde",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-runtime"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-core",
  "dailypaper-paths",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-storage"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-paths",
  "serde",
@@ -1617,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-tauri"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dailypaper-api",
  "dailypaper-collector",
