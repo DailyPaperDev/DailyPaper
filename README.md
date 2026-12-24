@@ -78,11 +78,12 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
-前端检查、构建与 CSS 回归测试：
+前端检查、构建与 Vitest 测试（覆盖 domain/composables/stores、UI/功能组件、页面与 CSS/布局）：
 
 ```sh
 npm run typecheck
 npm run build
+npm test
 npm run test:css
 ```
 

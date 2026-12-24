@@ -54,22 +54,24 @@ claimed_at: 2026-12-24
 
 | 分组 | 基线 | 当前 | 净变化 | 比例 |
 | --- | ---: | ---: | ---: | ---: |
-| 前端 `src/**` | 31,810 | 27,917 | -3,893 | -12.24% |
-| 其中 CSS | 11,280 | 8,236 | -3,044 | -26.99% |
-| 其中 Vue | 10,227 | 9,130 | -1,097 | -10.73% |
-| 其中 TS | 10,303 | 10,551 | +248 | +2.41%（拆分出 composables/domain 共享模块） |
+| 前端 `src/**` | 31,810 | 27,938 | -3,872 | -12.17% |
+| 其中 CSS | 11,280 | 8,240 | -3,040 | -26.95% |
+| 其中 Vue | 10,227 | 9,131 | -1,096 | -10.72% |
+| 其中 TS | 10,303 | 10,567 | +264 | +2.56%（拆分出 composables/domain 共享模块） |
 | Rust 非测试源码 | 27,316 | 24,968 | -2,348 | -8.60% |
 | Rust 测试 | 13,550 | 12,778 | -772 | -5.70% |
-| **合计** | **72,676** | **65,663** | **-7,013** | **-9.65%** |
+| **合计** | **72,676** | **65,684** | **-6,992** | **-9.62%** |
 
-说明：初始“仅删代码至少 30%”目标未达成；本轮实际净减少 9.65%，减少全部来自删除死代码/重复实现/无效 CSS 与抽取共享模块，没有做多行合并成一行的格式压缩。若需达到 30% 需进一步做结构性重写或删减功能/测试，另行评估。
+说明：初始“仅删代码至少 30%”目标未达成；本轮实际净减少 9.62%，减少全部来自删除死代码/重复实现/无效 CSS 与抽取共享模块，没有做多行合并成一行的格式压缩。若需达到 30% 需进一步做结构性重写或删减功能/测试，另行评估。
 
 ## 验证
 
-- 前端：`npm run typecheck`（含 tests 与 vitest.config.ts）通过、`npm run build` 通过、`npm run test:css` 通过（8 项 Vitest/PostCSS/Vite CSS 管线测试）、`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 6 个模板字符串 ref 的已知 TS6133 误报；`git diff --check` 通过。
+- 前端：`npm run typecheck`（含 tests 与 vitest.config.ts）通过、`npm run build` 通过、`npm test` 通过（60 个文件 / 815 项：CSS 128、组件 151、页面 75、逻辑/stores 461）、`npm run test:css` 通过、`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 6 个模板字符串 ref 的已知 TS6133 误报；`git diff --check` 通过。
 - CSS 回归审计：修复误删的侧栏折叠 52px 宽度变量与更新胶囊 `position: relative`、引导窗口 `html.onboarding-window-mode` 根尺寸/`body` 重置、偏好输入宽度与错误/危险状态、清空评分 armed 状态、评分档案删除 armed/hover 状态、Library 详情新建分组/添加 PDF/关闭/展开/附件删除/空态按钮样式、PDF 错误提示与删除按钮危险样式、分页标签颜色与引导表单细节。
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`cargo check --workspace --all-targets --offline --locked` 全部通过。
-- 未执行真实桌面 GUI 手工冒烟（视觉/交互行为由构建与现有逻辑保持；CSS 去重后建议后续启动桌面快速检查 Library/Settings/PDF）。
+- 前端测试新增（`tests/css`、`tests/components`、`tests/pages`、`tests/unit`，Vitest + @vue/test-utils + happy-dom + PostCSS/Vite CSS 管线；依赖 `vitest`、`@vue/test-utils`、`happy-dom`、`postcss` 记录在 `package.json`/lockfile）。
+- 测试驱动发现并修复：`PdfPageInput` Enter 后紧随 blur 导致重复 emit；`domain/insights` bullet 正则误吞 Markdown 双星加粗；`stores/config` 初始化加载/自启同步后未更新回滚基准；Library 附件悬停、详情信息按钮激活、分页、空态与 archive 首项边线级联被 `ui-kit` 覆盖。
+- 未执行真实桌面 GUI 手工冒烟（Tauri 开发窗口已启动供手动检查；EmbedPDF/真实 Tauri 事件桥在测试中使用 stub/mock）。
 
 ## 验收标准
 

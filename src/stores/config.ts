@@ -68,6 +68,7 @@ export const useConfigStore = defineStore("config", () => {
       try {
         const data = await getDesktopAppConfig();
         config.value = data;
+        lastSavedConfig = data;
         applyAppearance(data);
         await syncBackendRuntime(data);
         try {
@@ -79,6 +80,7 @@ export const useConfigStore = defineStore("config", () => {
             };
             const saved = await saveDesktopAppConfig(next);
             config.value = saved;
+            lastSavedConfig = saved;
             applyAppearance(saved);
           }
         } catch {

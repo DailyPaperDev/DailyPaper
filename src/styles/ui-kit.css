@@ -1723,6 +1723,10 @@ html:not(.onboarding-window-mode) .archive-item {
   border-top: 1px solid var(--line-soft);
 }
 
+html:not(.onboarding-window-mode) .archive-item:first-child {
+  border-top: 0;
+}
+
 html:not(.onboarding-window-mode) .archive-title {
   color: var(--ink);
   font-size: 13px;

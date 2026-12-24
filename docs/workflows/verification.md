@@ -39,7 +39,7 @@ env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u al
 cd ..
 npm run typecheck
 npm run build
-npm run test:css
+npm test
 git diff --check
 ```
 
@@ -55,7 +55,11 @@ git diff --check
   - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
-- 前端 CSS 回归测试位于 `tests/css/styles.test.ts`（Vitest，经 Vite CSS 管线转换 `src/styles.css` 与全部 `@import` 分片）：校验 PostCSS 可解析、全部 `var(--*)` 已定义（JS 注入字体变量白名单）、折叠侧栏宽度变量/软引导窗口根尺寸/更新胶囊定位、交互危险与错误状态、Library 详情操作与表单宽度等关键规则；`vitest.config.ts` 提供测试配置，`npm run test:css` 运行。
+- 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
+  - `tests/css/**`：PostCSS 解析、`var(--*)` 定义检查、selector specificity/级联 winner 断言、全局主题/标题栏侧栏/引导窗口/共享 UI/设置推荐/论文卡片/Library/PDF 布局与状态契约，并经 Vite `transformRequest("/src/styles.css")` 实际编译全部分片；`npm run test:css` 可单独运行。
+  - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
+  - `tests/pages/**`：真实 router/Pinia/i18n + 内存 mock Tauri IPC 覆盖 App 壳层、AppTabs/DesktopTitleBar、Recommend/Favorites/Library/Settings/Onboarding/PdfWindow 页面主流程、URL 同步与布局结构。
+  - `tests/unit/**`：domain、composables、stores 的纯逻辑/异步状态/防抖/竞态/失败回滚测试（mock services/IPC）。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
 
 ## 发布 CI 与自动更新验证
@@ -150,4 +154,4 @@ git diff --check
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`cargo check --workspace --all-targets --offline --locked` 全部通过（未删除有效测试，仅随合并类型同步 2 处 `tests/collection.rs` 类型名）。
 - 统计：`src/**` 31,810 → 27,917 行（-12.24%，其中 CSS -26.99%）；Rust 源码 27,316 → 24,968（-8.60%）、测试 13,550 → 12,778（-5.70%）；合计 72,676 → 65,663（-9.65%）。
 - 说明：本轮完成组件库化与可安全删除的死代码/重复实现清理，未做纯格式压缩；随后修复侧栏折叠宽度、引导窗口根尺寸与更新胶囊定位，并恢复误删的推荐错误/删除确认、Library 详情操作按钮、PDF 错误/删除提示、偏好输入宽度等 CSS 规则。
-- CSS 测试：`npm run test:css` 通过（8 项，含 Vite CSS 管线转换）；`npm run typecheck`（含 tests）与 `npm run build` 通过。
+- 前端测试：`npm test` 通过（60 个文件 / 815 项：CSS 128、组件 151、页面 75、逻辑/stores 461），`npm run test:css` 通过；`npm run typecheck`（含 tests）与 `npm run build` 通过。测试驱动修复：`PdfPageInput` Enter 后 blur 重复提交、`insights` bullet 正则误吞 `**`、`config` 初始化回滚基准、Library 附件悬停/详情激活/分页/空态级联覆盖与 archive first-child 边线。

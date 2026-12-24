@@ -179,4 +179,35 @@ describe("Vite CSS 管线", () => {
     expect(result?.code).toContain("desktop-sidebar-width");
     expect(result?.code).toContain("onboarding-window-mode");
   });
+
+  it("通过 Vite 转换后仍按 styles.css 顺序保留各分片的关键规则", async () => {
+    const result = await server.transformRequest("/src/styles.css");
+    const css = result?.code ?? "";
+    const orderedTokens = [
+      "--bg: #f5f2eb;",
+      "padding: 18px 0 42px;",
+      ".entry-tag-btn > span {",
+      ".rate-flower-btn {",
+      ".toast.is-visible {",
+      ".sticky-bar-inner {",
+      ".archive-item:first-child {",
+      ".pdf-zoom-dock {",
+      ".onboarding-page {",
+      ".schedule-times {",
+      "--cr-body: var(--body);",
+      ".insight-points {",
+      ".pagination-info {",
+      "calc(100dvh - var(--desktop-titlebar-height, 40px))",
+      ".app-select {",
+    ];
+    const positions = orderedTokens.map((token) => css.indexOf(token));
+    for (let i = 0; i < positions.length; i++) {
+      expect(positions[i], `缺少分片标记 ${orderedTokens[i]}`).toBeGreaterThanOrEqual(0);
+      if (i > 0) expect(positions[i], `${orderedTokens[i]} 应出现在 ${orderedTokens[i - 1]} 之后`)
+        .toBeGreaterThan(positions[i - 1]!);
+    }
+    expect(css).toContain(".pagination-bar.library-pagination");
+    expect(css).toContain(".empty-state.library-empty");
+    expect(css).toContain("html:not(.onboarding-window-mode) .archive-item:first-child");
+  });
 });
