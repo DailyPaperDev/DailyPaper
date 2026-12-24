@@ -291,6 +291,31 @@ describe("DesktopTitleBar", () => {
     expect(mockState.windowCalls).toContain("close");
   });
 
+  it("falls back to minimizing when the system tray is unavailable", async () => {
+    const { wrapper, pinia } = await mountWithMemoryRouter(DesktopTitleBar, {
+      route: { name: "recommend" },
+    });
+    const config = useConfigStore(pinia);
+    config.config.general.minimizeToTray = true;
+    config.trayAvailable = false;
+    const ui = useUiStore(pinia);
+    mockState.windowCalls = [];
+
+    await wrapper.find("#desktop-window-minimize").trigger("click");
+    await settle();
+    expect(mockState.windowCalls).toContain("minimize");
+    expect(mockState.windowCalls).not.toContain("hide");
+
+    mockState.windowCalls = [];
+    await wrapper.find("#desktop-window-close").trigger("click");
+    await settle();
+    expect(mockState.windowCalls).toContain("minimize");
+    expect(mockState.windowCalls).not.toContain("hide");
+    expect(mockState.windowCalls).not.toContain("close");
+    expect(ui.toast.visible).toBe(true);
+    expect(ui.toast.message).toBe(t("titlebar.trayUnavailable"));
+  });
+
   it("toggles maximize state, refreshes labels and reacts to resize events", async () => {
     const { wrapper } = await mountWithMemoryRouter(DesktopTitleBar);
     expect(wrapper.find("#desktop-window-maximize").attributes("aria-label")).toBe(t("titlebar.maximizeWindow"));

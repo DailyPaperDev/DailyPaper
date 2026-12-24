@@ -76,6 +76,7 @@ export default {
     adjustWindowFailed: "无法调整窗口：{error}",
     closeFailed: "无法关闭窗口：{error}",
     closeWhileCollecting: "采集任务正在进行，确定关闭 DailyPaper 吗？",
+    trayUnavailable: "系统托盘不可用，已最小化到任务栏",
   },
   errors: {
     desktopBackendStart: "桌面后端启动失败：{error}",

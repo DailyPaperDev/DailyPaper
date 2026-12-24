@@ -76,6 +76,7 @@ export default {
     adjustWindowFailed: "Unable to adjust window: {error}",
     closeFailed: "Unable to close window: {error}",
     closeWhileCollecting: "A collection task is running. Close DailyPaper anyway?",
+    trayUnavailable: "System tray is unavailable; minimized to the taskbar instead",
   },
   errors: {
     desktopBackendStart: "Desktop backend failed to start: {error}",

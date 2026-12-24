@@ -53,4 +53,5 @@
 | [DP-036](DP-036-library.md) | Zotero 风格文献库 Library 与推荐/论文池合并 | P0 | done |
 | [DP-037](DP-037-code-slimming.md) | 前端组件库化与前后端死代码清理 | P0 | done |
 | [DP-038](DP-038-ui-fixes.md) | UI 交互修复、Library 回收站与 Crossref 元信息更新 | P1 | done |
+| [DP-039](DP-039-tray-metadata-fixes.md) | 最小化到托盘可靠性修复与 CrossRef 元信息查询回退 | P1 | done |
 | [DP-040](DP-040-library-details-collapse.md) | 修复 Library 详情面板展开后无法折叠 | P1 | done |
