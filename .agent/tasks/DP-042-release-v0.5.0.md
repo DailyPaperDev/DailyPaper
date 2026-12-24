@@ -1,7 +1,7 @@
 ---
 id: DP-042
 title: 准备并发布 v0.5.0
-status: in_progress
+status: done
 priority: P1
 area: release
 created: 2026-12-24
@@ -37,6 +37,15 @@ claimed_at: 2026-12-24
 - 所有版本号一致为 `0.5.0`，`latest.json` 端点不变。
 - 前端与 Rust 验证通过；PR 合并后推送 `v0.5.0` 标签并确认发布工作流启动。
 
+## 实现记录
+
+- `changelog.json` 顶部新增 v0.5.0 中英文条目（Library、工具栏/列菜单、元信息回退、托盘可靠性、UI 修复与代码精简）。
+- 统一版本号至 `0.5.0`：`package.json`、`package-lock.json` 根包、`src-tauri/tauri.conf.json`、workspace 根与 10 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 中 11 个 `dailypaper-*` 工作区包；第三方依赖未改动。
+- 发布示例更新为 `v0.5.0`：`README.md`、`.github/workflows/release.yml`、`docs/workflows/verification.md`；`docs/README.md` 与任务索引同步。
+
 ## 验证
 
-（实现完成后补充）
+- 版本号核对：package/lock、Tauri 配置、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.5.0`。
+- 前端：`npm run typecheck`、`npx vitest run`（62 文件 / 837 项）、`npm run build`、`git diff --check` 通过。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --offline` 通过。
+- 发布：PR 合并后推送 `v0.5.0` 标签并确认 Release 工作流启动（发布后补记录）。

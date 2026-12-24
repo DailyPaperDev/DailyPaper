@@ -19,7 +19,7 @@
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、多线程并发重试、规范化去重、来源元信息、实时 `collector-progress` 进度与多时间点调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、两栏设置页与配置中心（应用/外观/论文采集/AI/数据/推荐）、AI provider/功能开关、采集配置、开机自启/托盘与系统文件夹选择器在线数据目录迁移。
    - [data-management.md](features/data-management.md)：显式数据目录迁移、私有文件与环境变量。
-4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-041`）；不代替长期文档。
+4. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果（当前至 `DP-042`）；不代替长期文档。
 5. `docs/architecture.md` 保留为旧链接的兼容跳转页，具体内容已拆分到 `docs/architecture/`。
 
 ## 每次开发后必须更新对应文档

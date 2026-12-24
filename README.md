@@ -99,7 +99,7 @@ cargo test --workspace
 
 ## 发布与自动更新
 
-GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（例如 `v0.4.1`）或在 Actions 中手动触发 Release（输入相同标签）时：
+GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（例如 `v0.5.0`）或在 Actions 中手动触发 Release（输入相同标签）时：
 
 - 校验标签与应用版本一致，并确认仓库 Secret `TAURI_SIGNING_PRIVATE_KEY` 已配置；
 - 在 Linux x86_64（`.deb` / `.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon 与 Intel（`.dmg`）并行构建，通过 `tauri-action` 生成并上传更新签名产物与 `latest.json`；
