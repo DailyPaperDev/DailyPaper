@@ -1,6 +1,7 @@
 export default {
   common: {
     retry: "Retry",
+    confirm: "Confirm",
     cancel: "Cancel",
     close: "Close",
     back: "Back",

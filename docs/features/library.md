@@ -19,6 +19,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、摘要（去除 JATS 标记）、URL 与主题关键词；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
 - 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，尝试从 PDF 内嵌元信息/文件名提取 DOI 并查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录。
 - 卡片内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，不改变该论文的既有元信息。
+- 页面拖拽添加：在 Library 页面通过 Tauri 原生 `onDragDropEvent` 捕获文件拖入/放下事件；拖入 `.pdf` 文件时显示覆盖全页的“松开即可添加 PDF”提示层（不阻挡底层交互），松开后忽略非 PDF 文件并依次调用与顶部“添加 PDF”相同的导入流程（元信息匹配/回退、入库、写附件、重载当前页），支持一次拖入多个 PDF 并显示进度与成功/部分失败摘要；拖离或离开 Library 页面时清除提示；PDF 覆盖层打开时不接收拖放。
 - 顶部 DOI 输入：规范化 DOI 后查询 Crossref；未找到或网络不可用显示错误且不写入半成品。添加/复用论文后默认自动尝试下载 PDF：
   1. 查询 OpenAlex/Unpaywall 开放获取链接，结合 bioRxiv/Nature 固定 URL 候选链与论文已有缓存链接；
   2. 校验 URL 安全策略后经动态代理下载到 `pdfs/library/`；

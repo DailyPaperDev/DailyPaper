@@ -578,7 +578,19 @@ export interface PoolPageResponse extends PageInfo {
   localPdfs: Record<string, LocalPdf>;
 }
 
-export type LibrarySort = "added" | "published" | "title" | "rating";
+export type LibrarySort =
+  | "added"
+  | "published"
+  | "title"
+  | "rating"
+  | "authors"
+  | "journal"
+  | "added_asc"
+  | "published_asc"
+  | "title_desc"
+  | "rating_asc"
+  | "authors_desc"
+  | "journal_desc";
 
 export interface LibraryCollection {
   id: string;

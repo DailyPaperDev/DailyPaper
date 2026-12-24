@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { errorMessage, iconSvg } from "../domain";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { errorMessage, iconSvg, readStorage, writeStorage } from "../domain";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseLibraryRouteState, type LibraryRouteState } from "../domain/urlState";
 import { pickPdfFile } from "../services/system";
 import { useLibraryStore } from "../stores/library";
+import { useContentStore } from "../stores/content";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 import type {
   LibraryAttachment,
@@ -15,17 +17,167 @@ import type {
   LibrarySort,
   LibraryTag,
 } from "../types/api";
-import LibraryCard from "../components/library/LibraryCard.vue";
+import LibraryDetailsPanel from "../components/library/LibraryDetailsPanel.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
+import FlowerIcon from "../components/ui/FlowerIcon.vue";
+
+type LibraryColumnKey = "authors" | "journal" | "published" | "added" | "doi" | "tags" | "attachments" | "rating";
+type LibraryWidthKey = "title" | LibraryColumnKey;
+type SortableLibraryField = "title" | "authors" | "journal" | "published" | "added" | "rating";
+
+interface LibraryColumnDef {
+  key: LibraryColumnKey;
+  labelKey: string;
+  width: number;
+  sortField?: SortableLibraryField;
+}
+
+const LIBRARY_COLUMNS: readonly LibraryColumnDef[] = [
+  { key: "authors", labelKey: "library.columnAuthors", width: 140, sortField: "authors" },
+  { key: "journal", labelKey: "library.columnJournal", width: 130, sortField: "journal" },
+  { key: "published", labelKey: "library.columnPublished", width: 84, sortField: "published" },
+  { key: "added", labelKey: "library.columnAdded", width: 84, sortField: "added" },
+  { key: "doi", labelKey: "library.columnDoi", width: 150 },
+  { key: "tags", labelKey: "library.columnTags", width: 120 },
+  { key: "attachments", labelKey: "library.columnAttachments", width: 56 },
+  { key: "rating", labelKey: "library.columnRating", width: 76, sortField: "rating" },
+];
+const DEFAULT_COLUMNS: readonly LibraryColumnKey[] = ["authors", "published", "added", "attachments"];
+const COLUMNS_STORAGE_KEY = "dailypaper.library.columns.v1";
+const COLUMN_WIDTHS_STORAGE_KEY = "dailypaper.library.columnWidths.v1";
+const DEFAULT_COLUMN_WIDTHS: Record<LibraryWidthKey, number> = {
+  title: 380,
+  authors: 160,
+  journal: 130,
+  published: 84,
+  added: 84,
+  doi: 150,
+  tags: 120,
+  attachments: 56,
+  rating: 76,
+};
+const COLUMN_MIN_WIDTHS: Record<LibraryWidthKey, number> = {
+  title: 120,
+  authors: 64,
+  journal: 64,
+  published: 76,
+  added: 76,
+  doi: 72,
+  tags: 64,
+  attachments: 50,
+  rating: 58,
+};
+const COLUMN_MAX_WIDTHS: Record<LibraryWidthKey, number> = {
+  title: 620,
+  authors: 380,
+  journal: 340,
+  published: 140,
+  added: 140,
+  doi: 340,
+  tags: 300,
+  attachments: 100,
+  rating: 110,
+};
+const SORTABLE_FIELDS: readonly SortableLibraryField[] = [
+  "title",
+  "authors",
+  "journal",
+  "published",
+  "added",
+  "rating",
+];
+
+function clampColumnWidth(key: LibraryWidthKey, width: number): number {
+  const min = COLUMN_MIN_WIDTHS[key];
+  const max = COLUMN_MAX_WIDTHS[key];
+  return Math.round(Math.max(min, Math.min(max, width)));
+}
+
+function loadColumnWidths(): Record<LibraryWidthKey, number> | null {
+  const raw = readStorage(COLUMN_WIDTHS_STORAGE_KEY);
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const result = {} as Record<LibraryWidthKey, number>;
+    let found = false;
+    for (const key of Object.keys(DEFAULT_COLUMN_WIDTHS) as LibraryWidthKey[]) {
+      const value = record[key];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        result[key] = clampColumnWidth(key, value);
+        found = true;
+      }
+    }
+    return found ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+function defaultDescending(field: SortableLibraryField): boolean {
+  return field === "added" || field === "published" || field === "rating";
+}
+
+function parseSort(raw: string): { field: SortableLibraryField; desc: boolean } {
+  const [fieldPart, direction] = raw.split("_");
+  const field = SORTABLE_FIELDS.includes(fieldPart as SortableLibraryField)
+    ? fieldPart as SortableLibraryField
+    : "added";
+  const desc = direction === "asc"
+    ? false
+    : direction === "desc"
+      ? true
+      : defaultDescending(field);
+  return { field, desc };
+}
+
+function buildSortValue(field: SortableLibraryField, desc: boolean): LibrarySort {
+  if (desc === defaultDescending(field)) return field;
+  return `${field}_${desc ? "desc" : "asc"}` as LibrarySort;
+}
+
+function loadVisibleColumns(): LibraryColumnKey[] {
+  const raw = readStorage(COLUMNS_STORAGE_KEY);
+  if (raw === null) return [...DEFAULT_COLUMNS];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_COLUMNS];
+    const allowed = new Set<string>(LIBRARY_COLUMNS.map((column) => column.key));
+    const selected = new Set(parsed.filter((key): key is string => (
+      typeof key === "string" && allowed.has(key)
+    )));
+    return LIBRARY_COLUMNS.map((column) => column.key).filter((key) => selected.has(key));
+  } catch {
+    return [...DEFAULT_COLUMNS];
+  }
+}
 
 const { t } = useI18n();
 const route = useRoute();
 const writer = useRouteWriter();
 const ui = useUiStore();
 const library = useLibraryStore();
+const content = useContentStore();
 
 let hydrated = false;
 const sidebarRef = ref<HTMLElement | null>(null);
+const tableRef = ref<HTMLTableElement | null>(null);
+const tableScrollRef = ref<HTMLDivElement | null>(null);
+const columnsWrapRef = ref<HTMLElement | null>(null);
+const columnsButtonRef = ref<HTMLButtonElement | null>(null);
+const desiredColumnWidths = ref<Record<LibraryWidthKey, number>>(
+  loadColumnWidths() ?? { ...DEFAULT_COLUMN_WIDTHS },
+);
+const tableViewportWidth = ref(0);
+const resizingColumn = ref<LibraryWidthKey | null>(null);
+const autoFitOrigins = ref<Partial<Record<LibraryWidthKey, number>>>({});
+let resizeSession: {
+  key: LibraryWidthKey;
+  startX: number;
+  initialWidths: Record<LibraryWidthKey, number>;
+} | null = null;
+let tableResizeObserver: ResizeObserver | undefined;
 const doiInput = ref("");
 const newCollectionOpen = ref(false);
 const newCollectionName = ref("");
@@ -34,6 +186,70 @@ const editingCollectionId = ref<string | null>(null);
 const editingCollectionName = ref("");
 const savingCollection = ref(false);
 const deletingIds = reactive(new Set<string>());
+const dragActive = ref(false);
+const dropQueue = ref<{ current: number; total: number } | null>(null);
+const columnsMenuOpen = ref(false);
+const visibleColumns = ref<LibraryColumnKey[]>(loadVisibleColumns());
+const selectedPaperId = ref<string | null>(null);
+let unlistenDragDrop: (() => void) | undefined;
+
+const visibleColumnSet = computed(() => new Set(visibleColumns.value));
+const visibleColumnDefs = computed(() => LIBRARY_COLUMNS.filter((column) => (
+  visibleColumnSet.value.has(column.key)
+)));
+const visibleWidthKeys = computed<LibraryWidthKey[]>(() => (
+  ["title", ...visibleColumnDefs.value.map((column) => column.key)]
+));
+const effectiveWidths = computed<Record<LibraryWidthKey, number>>(() => {
+  const desired = desiredColumnWidths.value;
+  const keys = visibleWidthKeys.value;
+  const available = tableViewportWidth.value;
+  const baseWidth = (key: LibraryWidthKey): number => desired[key] ?? DEFAULT_COLUMN_WIDTHS[key];
+  const totalDesired = keys.reduce((sum, key) => sum + baseWidth(key), 0);
+  const result = {} as Record<LibraryWidthKey, number>;
+  if (available > 0 && totalDesired > 0 && totalDesired < available) {
+    const flexKeys = keys.filter((key) => !(key in autoFitOrigins.value));
+    if (flexKeys.length > 0 && flexKeys.length < keys.length) {
+      const fixedTotal = keys
+        .filter((key) => !flexKeys.includes(key))
+        .reduce((sum, key) => sum + baseWidth(key), 0);
+      const flexDesiredTotal = flexKeys.reduce((sum, key) => sum + baseWidth(key), 0);
+      const flexAvailable = Math.max(0, available - fixedTotal);
+      const fixedResult = {} as Record<LibraryWidthKey, number>;
+      for (const key of keys) {
+        if (flexKeys.includes(key)) {
+          fixedResult[key] = flexDesiredTotal > 0
+            ? Math.floor(baseWidth(key) * (flexAvailable / flexDesiredTotal))
+            : Math.floor(flexAvailable / flexKeys.length);
+        } else {
+          fixedResult[key] = baseWidth(key);
+        }
+      }
+      Object.assign(result, fixedResult);
+      const used = keys.reduce((sum, key) => sum + result[key], 0);
+      if (flexKeys.length > 0) result[flexKeys[0]] += Math.max(0, available - used);
+      return result;
+    }
+    const scale = available / totalDesired;
+    for (const key of keys) {
+      result[key] = Math.floor(baseWidth(key) * scale);
+    }
+    const used = keys.reduce((sum, key) => sum + result[key], 0);
+    result.title += Math.max(0, available - used);
+    return result;
+  }
+  for (const key of keys) {
+    result[key] = baseWidth(key);
+  }
+  return result;
+});
+const effectiveTableWidth = computed<number>(() => (
+  visibleWidthKeys.value.reduce((sum, key) => sum + (effectiveWidths.value[key] ?? 0), 0)
+));
+const sortState = computed(() => parseSort(library.sort));
+const selectedPaper = computed<LibraryPaperItem | null>(() => (
+  library.visibleItems.find((paper) => paper.id === selectedPaperId.value) || null
+));
 
 function sameAsRoute(state: LibraryRouteState): boolean {
   return library.loaded
@@ -78,7 +294,150 @@ watch(
   () => [library.query, library.collectionId, library.tagId, library.sort, library.page, ui.pageSize],
   () => writeRoute(),
 );
-onMounted(() => syncFromRoute(true));
+watch(() => route.name, (name) => {
+  if (name !== "library") dragActive.value = false;
+});
+watch(() => library.visibleItems, (items) => {
+  if (selectedPaperId.value && !items.some((item) => item.id === selectedPaperId.value)) {
+    selectedPaperId.value = null;
+  }
+});
+
+function isPdfPath(path: string): boolean {
+  const trimmed = path.trim();
+  return trimmed.length > 0 && trimmed.toLowerCase().endsWith(".pdf");
+}
+
+function pdfPathsFromDrop(paths: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of paths) {
+    const path = typeof raw === "string" ? raw.trim() : "";
+    if (!path || !isPdfPath(path) || seen.has(path)) continue;
+    seen.add(path);
+    result.push(path);
+  }
+  return result;
+}
+
+function canAcceptDrop(): boolean {
+  return route.name === "library" && !ui.pdfViewerVisible;
+}
+
+async function importDroppedPdfs(paths: string[]): Promise<void> {
+  if (library.importing || dropQueue.value) {
+    ui.showToast(t("library.dropBusy"), true);
+    return;
+  }
+  const total = paths.length;
+  let added = 0;
+  let matched = 0;
+  let failed = 0;
+  let lastError = "";
+  dropQueue.value = { current: 1, total };
+  try {
+    for (let index = 0; index < total; index += 1) {
+      dropQueue.value = { current: index + 1, total };
+      try {
+        const result = await library.importPdf(paths[index]);
+        added += 1;
+        if (result.metadataMatched) matched += 1;
+      } catch (error) {
+        failed += 1;
+        lastError = errorMessage(error);
+      }
+    }
+  } finally {
+    dropQueue.value = null;
+  }
+  if (failed === total) {
+    ui.showToast(t("library.pdfImportFailed", { error: lastError }), true);
+  } else if (failed > 0) {
+    ui.showToast(t("library.droppedPartial", { added, failed, error: lastError }), true);
+  } else if (total === 1) {
+    ui.showToast(t(matched ? "library.pdfImportedMatched" : "library.pdfImportedExtracted"));
+  } else {
+    ui.showToast(t("library.droppedImported", { count: added }));
+  }
+}
+
+async function attachDragDropListener(): Promise<void> {
+  if (unlistenDragDrop) return;
+  try {
+    unlistenDragDrop = await getCurrentWebviewWindow().onDragDropEvent((event) => {
+      if (!canAcceptDrop()) {
+        dragActive.value = false;
+        return;
+      }
+      const payload = event.payload;
+      if (payload.type === "enter") {
+        dragActive.value = payload.paths.some(isPdfPath);
+      } else if (payload.type === "drop") {
+        dragActive.value = false;
+        const pdfPaths = pdfPathsFromDrop(payload.paths);
+        if (!pdfPaths.length) {
+          ui.showToast(t("library.dropOnlyPdf"), true);
+          return;
+        }
+        void importDroppedPdfs(pdfPaths);
+      } else if (payload.type === "leave") {
+        dragActive.value = false;
+      }
+    });
+  } catch {
+    // Native drag-and-drop is best-effort if the window event bridge is unavailable.
+  }
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  if (!columnsMenuOpen.value) return;
+  const target = event.target as Node | null;
+  if (columnsWrapRef.value?.contains(target)) return;
+  columnsMenuOpen.value = false;
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !columnsMenuOpen.value) return;
+  columnsMenuOpen.value = false;
+  columnsButtonRef.value?.focus();
+}
+
+function observeTableViewport(element: HTMLDivElement | null): void {
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = undefined;
+  if (!element) {
+    tableViewportWidth.value = 0;
+    return;
+  }
+  tableViewportWidth.value = element.clientWidth;
+  if (typeof ResizeObserver === "undefined") return;
+  tableResizeObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const target = entry.target as HTMLElement;
+      if (target.clientWidth > 0) tableViewportWidth.value = target.clientWidth;
+    }
+  });
+  tableResizeObserver.observe(element);
+}
+
+watch(tableScrollRef, (element) => observeTableViewport(element), { flush: "post" });
+
+onMounted(() => {
+  syncFromRoute(true);
+  void attachDragDropListener();
+  document.addEventListener("pointerdown", onDocumentPointerDown);
+  document.addEventListener("keydown", onDocumentKeydown);
+});
+onBeforeUnmount(() => {
+  unlistenDragDrop?.();
+  unlistenDragDrop = undefined;
+  endColumnResize();
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = undefined;
+  document.body.classList.remove("is-col-resizing");
+  document.removeEventListener("pointerdown", onDocumentPointerDown);
+  document.removeEventListener("keydown", onDocumentKeydown);
+});
 
 const heading = computed(() => {
   if (library.activeCollection) return library.activeCollection.name;
@@ -92,12 +451,6 @@ const statsLine = computed(() => {
   }
   return parts.join(" · ");
 });
-const sortOptions = computed(() => [
-  { value: "added", label: t("library.sortAdded") },
-  { value: "published", label: t("library.sortPublished") },
-  { value: "title", label: t("library.sortTitle") },
-  { value: "rating", label: t("library.sortRating") },
-]);
 const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
   value: size,
   label: t("pager.pageSizeOptionShort", { size }),
@@ -107,12 +460,211 @@ function onSearchInput(event: Event): void {
   library.setQuery((event.target as HTMLInputElement).value);
 }
 
-function onSortChange(value: string): void {
-  library.setSort(value as LibrarySort);
-}
-
 function onPageSizeChange(value: string): void {
   library.setPageSize(Number(value));
+}
+
+function toggleColumnsMenu(): void {
+  columnsMenuOpen.value = !columnsMenuOpen.value;
+}
+
+function toggleColumn(key: LibraryColumnKey): void {
+  const next = new Set(visibleColumnSet.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  visibleColumns.value = LIBRARY_COLUMNS
+    .map((column) => column.key)
+    .filter((columnKey) => next.has(columnKey));
+  writeStorage(COLUMNS_STORAGE_KEY, JSON.stringify(visibleColumns.value));
+}
+
+function resetColumns(): void {
+  visibleColumns.value = [...DEFAULT_COLUMNS];
+  writeStorage(COLUMNS_STORAGE_KEY, JSON.stringify(visibleColumns.value));
+}
+
+function sortIcon(field: SortableLibraryField): "chevron-up" | "chevron-down" {
+  const state = sortState.value;
+  return state.field === field && state.desc ? "chevron-down" : "chevron-up";
+}
+
+function ariaSort(field: SortableLibraryField): "ascending" | "descending" | "none" {
+  const state = sortState.value;
+  if (state.field !== field) return "none";
+  return state.desc ? "descending" : "ascending";
+}
+
+function toggleSort(field: SortableLibraryField): void {
+  const current = sortState.value;
+  const desc = current.field === field ? !current.desc : defaultDescending(field);
+  library.setSort(buildSortValue(field, desc));
+}
+
+function persistColumnWidths(): void {
+  writeStorage(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(desiredColumnWidths.value));
+}
+
+function normalizeVisibleWidths(): void {
+  const table = tableRef.value;
+  if (!table) return;
+  const next = { ...desiredColumnWidths.value };
+  let changed = false;
+  for (const header of table.querySelectorAll<HTMLTableCellElement>("thead th[data-column]")) {
+    const key = header.dataset.column as LibraryWidthKey | undefined;
+    if (!key || !(key in DEFAULT_COLUMN_WIDTHS)) continue;
+    const rendered = Math.round(header.getBoundingClientRect().width);
+    if (rendered > 0 && next[key] !== rendered) {
+      next[key] = renderSafeWidth(key, rendered);
+      changed = true;
+    }
+  }
+  if (changed) desiredColumnWidths.value = next;
+}
+
+function renderSafeWidth(key: LibraryWidthKey, width: number): number {
+  return Math.max(1, Math.round(width));
+}
+
+function clearAutoFitOrigin(key: LibraryWidthKey): void {
+  if (!(key in autoFitOrigins.value)) return;
+  const next = { ...autoFitOrigins.value };
+  delete next[key];
+  autoFitOrigins.value = next;
+}
+
+function removeResizeListeners(): void {
+  window.removeEventListener("pointermove", onColumnResizeMove);
+  window.removeEventListener("pointerup", endColumnResize);
+  window.removeEventListener("pointercancel", endColumnResize);
+}
+
+function startColumnResize(key: LibraryWidthKey, event: PointerEvent): void {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  normalizeVisibleWidths();
+  clearAutoFitOrigin(key);
+  const initialWidths = { ...desiredColumnWidths.value };
+  resizeSession = { key, startX: event.clientX, initialWidths };
+  resizingColumn.value = key;
+  document.body.classList.add("is-col-resizing");
+  removeResizeListeners();
+  window.addEventListener("pointermove", onColumnResizeMove);
+  window.addEventListener("pointerup", endColumnResize);
+  window.addEventListener("pointercancel", endColumnResize);
+}
+
+function onColumnResizeMove(event: PointerEvent): void {
+  if (!resizeSession) return;
+  const { key, startX, initialWidths } = resizeSession;
+  const delta = event.clientX - startX;
+  const startWidth = initialWidths[key] ?? DEFAULT_COLUMN_WIDTHS[key];
+  const nextWidth = clampColumnWidth(key, startWidth + delta);
+  const appliedDelta = nextWidth - startWidth;
+  const next = { ...initialWidths, [key]: nextWidth };
+  const keys = visibleWidthKeys.value;
+  const index = keys.indexOf(key);
+  const rightKey = index >= 0 ? keys[index + 1] : undefined;
+  if (rightKey) {
+    const rightStart = initialWidths[rightKey] ?? DEFAULT_COLUMN_WIDTHS[rightKey];
+    next[rightKey] = clampColumnWidth(rightKey, rightStart - appliedDelta);
+  }
+  desiredColumnWidths.value = next;
+}
+
+function endColumnResize(): void {
+  if (!resizeSession) return;
+  resizeSession = null;
+  resizingColumn.value = null;
+  document.body.classList.remove("is-col-resizing");
+  removeResizeListeners();
+  persistColumnWidths();
+}
+
+function naturalElementWidth(element: HTMLTableCellElement): number {
+  const clone = element.cloneNode(true) as HTMLTableCellElement;
+  clone.removeAttribute("data-column");
+  clone.style.position = "absolute";
+  clone.style.left = "-99999px";
+  clone.style.top = "0";
+  clone.style.width = "auto";
+  clone.style.minWidth = "0";
+  clone.style.maxWidth = "none";
+  clone.style.height = "auto";
+  clone.style.zIndex = "-1";
+  clone.style.display = "inline-block";
+  clone.style.visibility = "hidden";
+  clone.style.pointerEvents = "none";
+  clone.style.overflow = "visible";
+  clone.style.textOverflow = "clip";
+  clone.style.whiteSpace = "nowrap";
+  if (element.tagName === "TH") {
+    clone.querySelectorAll<HTMLElement>(".library-sort-btn").forEach((node) => {
+      node.style.width = "auto";
+    });
+    clone.querySelectorAll<HTMLElement>(".library-sort-btn > span:first-child, .library-th-label").forEach((node) => {
+      node.style.overflow = "visible";
+      node.style.textOverflow = "clip";
+    });
+  } else {
+    clone.querySelectorAll<HTMLElement>("*").forEach((node) => {
+      node.style.overflow = "visible";
+      node.style.textOverflow = "clip";
+      node.style.maxWidth = "none";
+    });
+  }
+  document.body.appendChild(clone);
+  const width = clone.getBoundingClientRect().width;
+  clone.remove();
+  return width;
+}
+
+function measureOptimalWidth(key: LibraryWidthKey): number {
+  const table = tableRef.value;
+  if (!table) return DEFAULT_COLUMN_WIDTHS[key];
+  let natural = 0;
+  const header = table.querySelector<HTMLTableCellElement>(`thead th[data-column="${key}"]`);
+  if (header) natural = Math.max(natural, naturalElementWidth(header));
+  for (const row of table.querySelectorAll<HTMLTableRowElement>("tbody tr")) {
+    const cell = row.querySelector<HTMLTableCellElement>(`td[data-column="${key}"]`);
+    if (cell) natural = Math.max(natural, naturalElementWidth(cell));
+  }
+  return Math.ceil(natural + 10);
+}
+
+function autoFitColumn(key: LibraryWidthKey, event: MouseEvent): void {
+  event.preventDefault();
+  event.stopPropagation();
+  if (key in autoFitOrigins.value) {
+    const original = autoFitOrigins.value[key];
+    if (original !== undefined) {
+      desiredColumnWidths.value = {
+        ...desiredColumnWidths.value,
+        [key]: clampColumnWidth(key, original),
+      };
+    }
+    clearAutoFitOrigin(key);
+    persistColumnWidths();
+    return;
+  }
+  normalizeVisibleWidths();
+  const current = desiredColumnWidths.value[key] ?? DEFAULT_COLUMN_WIDTHS[key];
+  const optimal = clampColumnWidth(key, measureOptimalWidth(key));
+  autoFitOrigins.value = {
+    ...autoFitOrigins.value,
+    [key]: current,
+  };
+  desiredColumnWidths.value = {
+    ...desiredColumnWidths.value,
+    [key]: optimal,
+  };
+  persistColumnWidths();
+}
+
+function selectPaper(paper: LibraryPaperItem): void {
+  selectedPaperId.value = paper.id;
+}
+
+function closeDetails(): void {
+  selectedPaperId.value = null;
 }
 
 function selectAll(): void {
@@ -258,6 +810,12 @@ function openAttachment(paper: LibraryPaperItem, attachment: LibraryAttachment):
   ui.openPdfViewer(paper.id);
 }
 
+function openFirstAttachment(paper: LibraryPaperItem): void {
+  const attachment = paper.attachments?.[0];
+  if (!attachment) return;
+  openAttachment(paper, attachment);
+}
+
 async function deleteAttachment(paper: LibraryPaperItem, attachment: LibraryAttachment): Promise<void> {
   if (deletingIds.has(attachment.id)) return;
   if (!window.confirm(t("library.attachmentDeleteConfirm", { name: attachment.displayName }))) return;
@@ -272,6 +830,20 @@ async function deleteAttachment(paper: LibraryPaperItem, attachment: LibraryAtta
     ui.showToast(t("library.attachmentDeleteFailed", { error: errorMessage(error) }), true);
   } finally {
     deletingIds.delete(attachment.id);
+  }
+}
+
+async function createCollectionForPaper(paper: LibraryPaperItem, name: string): Promise<void> {
+  try {
+    const created = await library.createCollection(name);
+    const latest = content.paperById(paper.id) as LibraryPaperItem | null;
+    const current = latest?.collectionIds || paper.collectionIds || [];
+    if (!current.includes(created.id)) {
+      await library.setPaperCollections(paper.id, [...current, created.id]);
+    }
+    ui.showToast(t("library.collectionCreatedAndAdded", { name: created.name }));
+  } catch (error) {
+    ui.showToast(t("library.collectionSaveFailed", { error: errorMessage(error) }), true);
   }
 }
 
@@ -325,11 +897,44 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
     ui.showToast(t("library.tagUpdateFailed", { error: errorMessage(error) }), true);
   }
 }
+
+function authorsText(paper: LibraryPaperItem): string {
+  return (paper.authors || [])
+    .map((author) => String(author || "").trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+function journalText(paper: LibraryPaperItem): string {
+  const value = (paper.journal || "").trim();
+  return value && value.toLowerCase() !== "library" ? value : "";
+}
+
+function displayDoi(paper: LibraryPaperItem): string {
+  const value = (paper.doi || "").trim();
+  return value && !value.toLowerCase().startsWith("local:") ? value : "";
+}
+
+function doiUrl(paper: LibraryPaperItem): string {
+  return `https://doi.org/${displayDoi(paper)
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/")}`;
+}
+
+function addedDate(paper: LibraryPaperItem): string {
+  return (paper.poolAddedAt || paper.collectedDate || "").slice(0, 10);
+}
+
+function paperRating(paper: LibraryPaperItem): number | null {
+  const rating = content.ratingOf(paper.id);
+  return rating && rating > 0 ? rating : null;
+}
 </script>
 
 <template>
   <section class="tab-view library-view" id="library-view" :aria-label="t('library.aria')">
-    <div class="library-layout">
+    <div class="library-layout" :class="{ 'has-details': selectedPaper !== null }">
       <aside ref="sidebarRef" class="library-sidebar" :aria-label="t('library.sidebarLabel')">
         <div class="library-sidebar-head">
           <span class="library-sidebar-title">{{ t("library.title") }}</span>
@@ -378,7 +983,7 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
               type="submit"
               class="icon-btn"
               :disabled="creatingCollection || !newCollectionName.trim()"
-              :aria-label="t('common.retry')"
+              :aria-label="t('common.confirm')"
             >
               <span class="icon-svg" aria-hidden="true" v-html="iconSvg('check')"></span>
             </button>
@@ -416,7 +1021,7 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
                   type="submit"
                   class="icon-btn"
                   :disabled="savingCollection || !editingCollectionName.trim()"
-                  :aria-label="t('common.retry')"
+                  :aria-label="t('common.confirm')"
                 >
                   <span class="icon-svg" aria-hidden="true" v-html="iconSvg('check')"></span>
                 </button>
@@ -590,15 +1195,51 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
               @input="onSearchInput"
             >
           </div>
-          <label class="sr-only" for="library-sort-select">{{ t("library.sortLabel") }}</label>
-          <AppSelect
-            id="library-sort-select"
-            class="library-sort-select"
-            :model-value="library.sort"
-            :options="sortOptions"
-            :aria-label="t('library.sortAria')"
-            @update:model-value="onSortChange"
-          />
+          <div ref="columnsWrapRef" class="library-columns">
+            <button
+              ref="columnsButtonRef"
+              type="button"
+              class="library-tool-btn"
+              :class="{ 'is-active': columnsMenuOpen }"
+              aria-haspopup="menu"
+              :aria-expanded="columnsMenuOpen"
+              :aria-label="t('library.columnsMenuAria')"
+              @click="toggleColumnsMenu"
+            >
+              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('columns')"></span>
+              <span>{{ t("library.columns") }}</span>
+            </button>
+            <div
+              v-if="columnsMenuOpen"
+              class="library-columns-menu"
+              role="menu"
+              :aria-label="t('library.columnsMenuAria')"
+            >
+              <p class="library-columns-menu-title">{{ t("library.columnsMenuTitle") }}</p>
+              <label
+                v-for="column in LIBRARY_COLUMNS"
+                :key="column.key"
+                class="library-columns-option"
+                role="menuitemcheckbox"
+                :aria-checked="visibleColumnSet.has(column.key)"
+              >
+                <input
+                  type="checkbox"
+                  :checked="visibleColumnSet.has(column.key)"
+                  @change="toggleColumn(column.key)"
+                >
+                <span>{{ t(column.labelKey) }}</span>
+              </label>
+              <div class="library-columns-menu-foot">
+                <button type="button" class="text-btn" @click="resetColumns">{{ t("library.columnsReset") }}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="dropQueue" class="library-drop-progress" role="status" aria-live="polite">
+          <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
+          <span>{{ t("library.droppingProgress", { current: dropQueue.current, total: dropQueue.total }) }}</span>
         </div>
 
         <div
@@ -626,7 +1267,199 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
           {{ t("library.loadFailed", { error: library.error }) }}
         </p>
 
-        <div v-if="library.total > 0" class="pagination-bar" id="library-pagination" :aria-label="t('library.paginationAria')">
+        <div class="library-table-shell">
+          <div v-if="library.visibleItems.length" id="library-list" ref="tableScrollRef" class="library-table-scroll">
+            <table
+              ref="tableRef"
+              class="library-table is-fixed-columns"
+              :style="{ width: `${effectiveTableWidth}px` }"
+              :aria-label="t('library.aria')"
+            >
+              <colgroup>
+                <col
+                  class="library-col-title"
+                  :style="{ width: `${effectiveWidths.title ?? DEFAULT_COLUMN_WIDTHS.title}px` }"
+                >
+                <col
+                  v-for="column in visibleColumnDefs"
+                  :key="column.key"
+                  :class="`library-col-${column.key}`"
+                  :style="{ width: `${effectiveWidths[column.key] ?? DEFAULT_COLUMN_WIDTHS[column.key]}px` }"
+                >
+              </colgroup>
+              <thead>
+                <tr>
+                  <th
+                    scope="col"
+                    class="library-th library-th-title"
+                    :class="{ 'is-resizing': resizingColumn === 'title' }"
+                    data-column="title"
+                    :aria-sort="ariaSort('title')"
+                  >
+                    <button
+                      type="button"
+                      class="library-sort-btn"
+                      :aria-label="t('library.sortBy', { column: t('library.columnTitle') })"
+                      @click="toggleSort('title')"
+                    >
+                      <span>{{ t("library.columnTitle") }}</span>
+                      <span
+                        class="library-sort-arrow"
+                        :class="{ 'is-active': sortState.field === 'title' }"
+                        aria-hidden="true"
+                      >
+                        <span class="icon-svg" v-html="iconSvg(sortIcon('title'))"></span>
+                      </span>
+                    </button>
+                    <span
+                      class="library-col-resizer"
+                      role="separator"
+                      aria-orientation="vertical"
+                      :aria-label="t('library.resizeColumn', { column: t('library.columnTitle') })"
+                      :title="t('library.resizeColumnHint')"
+                      @pointerdown="startColumnResize('title', $event)"
+                      @dblclick="autoFitColumn('title', $event)"
+                      @click.stop
+                    ></span>
+                  </th>
+                  <th
+                    v-for="column in visibleColumnDefs"
+                    :key="column.key"
+                    scope="col"
+                    class="library-th"
+                    :class="[`library-th-${column.key}`, { 'is-resizing': resizingColumn === column.key }]"
+                    :data-column="column.key"
+                    :aria-sort="column.sortField ? ariaSort(column.sortField) : undefined"
+                  >
+                    <button
+                      v-if="column.sortField"
+                      type="button"
+                      class="library-sort-btn"
+                      :aria-label="t('library.sortBy', { column: t(column.labelKey) })"
+                      @click="toggleSort(column.sortField)"
+                    >
+                      <span>{{ t(column.labelKey) }}</span>
+                      <span
+                        class="library-sort-arrow"
+                        :class="{ 'is-active': sortState.field === column.sortField }"
+                        aria-hidden="true"
+                      >
+                        <span class="icon-svg" v-html="iconSvg(sortIcon(column.sortField))"></span>
+                      </span>
+                    </button>
+                    <span v-else class="library-th-label">{{ t(column.labelKey) }}</span>
+                    <span
+                      class="library-col-resizer"
+                      role="separator"
+                      aria-orientation="vertical"
+                      :aria-label="t('library.resizeColumn', { column: t(column.labelKey) })"
+                      :title="t('library.resizeColumnHint')"
+                      @pointerdown="startColumnResize(column.key, $event)"
+                      @dblclick="autoFitColumn(column.key, $event)"
+                      @click.stop
+                    ></span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="paper in library.visibleItems"
+                  :key="paper.id"
+                  class="library-row"
+                  :class="{ 'is-selected': selectedPaperId === paper.id }"
+                  :data-paper-id="paper.id"
+                  tabindex="0"
+                  @click="selectPaper(paper)"
+                  @dblclick="openFirstAttachment(paper)"
+                  @keydown.enter.prevent="selectPaper(paper)"
+                  @keydown.space.prevent="selectPaper(paper)"
+                >
+                  <td class="library-td library-td-title" data-column="title">
+                    <span class="library-row-title" :title="paper.title">{{ paper.title }}</span>
+                  </td>
+                  <template v-for="column in visibleColumnDefs" :key="column.key">
+                    <td v-if="column.key === 'authors'" class="library-td library-td-authors" data-column="authors">
+                      <span :title="authorsText(paper)">{{ authorsText(paper) || "—" }}</span>
+                    </td>
+                    <td v-else-if="column.key === 'journal'" class="library-td library-td-journal" data-column="journal">
+                      <span :title="journalText(paper)">{{ journalText(paper) || "—" }}</span>
+                    </td>
+                    <td v-else-if="column.key === 'published'" class="library-td library-td-published" data-column="published">
+                      <span>{{ paper.published || "—" }}</span>
+                    </td>
+                    <td v-else-if="column.key === 'added'" class="library-td library-td-added" data-column="added">
+                      <span>{{ addedDate(paper) || "—" }}</span>
+                    </td>
+                    <td v-else-if="column.key === 'doi'" class="library-td library-td-doi" data-column="doi">
+                      <a
+                        v-if="displayDoi(paper)"
+                        class="library-row-doi"
+                        :href="doiUrl(paper)"
+                        target="_blank"
+                        rel="noopener"
+                        :title="displayDoi(paper)"
+                        :data-tooltip="t('library.openDoi')"
+                        @click.stop
+                      >{{ displayDoi(paper) }}</a>
+                      <span v-else class="library-cell-empty">—</span>
+                    </td>
+                    <td v-else-if="column.key === 'tags'" class="library-td library-td-tags" data-column="tags">
+                      <template v-if="paper.userTags?.length">
+                        <span
+                          v-for="tag in paper.userTags.slice(0, 2)"
+                          :key="tag.id"
+                          class="library-row-tag"
+                        >#{{ tag.name }}</span>
+                        <span v-if="paper.userTags.length > 2" class="library-row-more">+{{ paper.userTags.length - 2 }}</span>
+                      </template>
+                      <span v-else class="library-cell-empty">—</span>
+                    </td>
+                    <td v-else-if="column.key === 'attachments'" class="library-td library-td-attachments" data-column="attachments">
+                      <button
+                        v-if="paper.attachments?.length"
+                        type="button"
+                        class="library-row-pdf-btn"
+                        :title="paper.attachments.length > 1
+                          ? t('library.openPdfCount', { count: paper.attachments.length })
+                          : t('library.openPdf')"
+                        :aria-label="t('library.rowPdfAria', { title: paper.title })"
+                        @click.stop="openFirstAttachment(paper)"
+                        @dblclick.stop
+                      >
+                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+                        <span>{{ paper.attachments.length }}</span>
+                      </button>
+                      <span v-else class="library-cell-empty">—</span>
+                    </td>
+                    <td v-else-if="column.key === 'rating'" class="library-td library-td-rating" data-column="rating">
+                      <span v-if="paperRating(paper)" class="library-row-rating">
+                        <FlowerIcon class="rate-flower is-filled library-row-flower" />
+                        <span>{{ paperRating(paper) }}</span>
+                      </span>
+                      <span v-else class="library-cell-empty">—</span>
+                    </td>
+                  </template>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else-if="library.loaded && !library.loading" class="empty-state library-empty" id="library-empty">
+            <template v-if="library.allCount === 0">
+              <p class="empty-title">{{ t("library.emptyTitle") }}</p>
+              <p class="empty-hint">{{ t("library.emptyHint") }}</p>
+            </template>
+            <template v-else>
+              <p class="empty-title">{{ t("library.emptyFiltered") }}</p>
+              <button type="button" class="text-btn" @click="resetAll">{{ t("library.resetFilters") }}</button>
+            </template>
+          </div>
+          <div v-else-if="library.loading && !library.visibleItems.length" class="library-loading" role="status">
+            <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
+            {{ t("library.loading") }}
+          </div>
+        </div>
+
+        <div v-if="library.total > 0" class="pagination-bar library-pagination" id="library-pagination" :aria-label="t('library.paginationAria')">
           <label class="pagination-size" for="library-page-size">{{ t("pager.perPage") }}</label>
           <AppSelect
             id="library-page-size"
@@ -652,38 +1485,32 @@ async function removeTagFromPaper(paper: LibraryPaperItem, tag: LibraryTag): Pro
             @click="library.setPage(library.page + 1)"
           >{{ t("pager.next") }}</button>
         </div>
+      </div>
 
-        <section v-if="library.visibleItems.length" class="library-list" id="library-list" aria-live="polite">
-          <LibraryCard
-            v-for="paper in library.visibleItems"
-            :key="paper.id"
-            :paper="paper"
-            :collections="library.collections"
-            :deleting-ids="deletingIds"
-            :adding-pdf="library.importingFor === paper.id"
-            @open-attachment="openAttachment"
-            @delete-attachment="deleteAttachment"
-            @add-pdf="addPdfToPaper"
-            @add-collection="addCollection"
-            @remove-collection="removeCollectionFromPaper"
-            @add-tags="addTags"
-            @remove-tag="removeTagFromPaper"
-          />
-        </section>
-        <div v-else-if="library.loaded && !library.loading" class="empty-state library-empty" id="library-empty">
-          <template v-if="library.allCount === 0">
-            <p class="empty-title">{{ t("library.emptyTitle") }}</p>
-            <p class="empty-hint">{{ t("library.emptyHint") }}</p>
-          </template>
-          <template v-else>
-            <p class="empty-title">{{ t("library.emptyFiltered") }}</p>
-            <button type="button" class="text-btn" @click="resetAll">{{ t("library.resetFilters") }}</button>
-          </template>
-        </div>
-        <div v-else-if="library.loading && !library.visibleItems.length" class="library-loading" role="status">
-          <span class="icon-svg is-spinning" aria-hidden="true" v-html="iconSvg('loader-circle')"></span>
-          {{ t("library.loading") }}
-        </div>
+      <LibraryDetailsPanel
+        v-if="selectedPaper"
+        :key="selectedPaper.id"
+        :paper="selectedPaper"
+        :collections="library.collections"
+        :deleting-ids="deletingIds"
+        :adding-pdf="library.importingFor === selectedPaper.id"
+        @close="closeDetails"
+        @open-attachment="openAttachment"
+        @delete-attachment="deleteAttachment"
+        @add-pdf="addPdfToPaper"
+        @create-collection="createCollectionForPaper"
+        @add-collection="addCollection"
+        @remove-collection="removeCollectionFromPaper"
+        @add-tags="addTags"
+        @remove-tag="removeTagFromPaper"
+      />
+    </div>
+
+    <div v-if="dragActive" class="library-drop-overlay" aria-hidden="true">
+      <div class="library-drop-card">
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('upload')"></span>
+        <strong>{{ t("library.dropTitle") }}</strong>
+        <span>{{ t("library.dropHint") }}</span>
       </div>
     </div>
   </section>

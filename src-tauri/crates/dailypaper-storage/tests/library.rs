@@ -329,6 +329,7 @@ async fn library_page_sorts_and_searches_across_fields() {
         .unwrap();
     let mut second = paper_input("10.1000/search-b", "Beta Title");
     second.metadata.authors = vec!["Special Author".to_owned()];
+    second.metadata.journal = "Alpha Journal".to_owned();
     second.metadata.published = "2027-05-06".to_owned();
     let second = storage.upsert_library_paper(second).await.unwrap();
 
@@ -357,5 +358,41 @@ async fn library_page_sorts_and_searches_across_fields() {
         .await
         .unwrap();
     assert_eq!(by_published.items[0].paper.id, second.paper.id);
-    let _ = first;
+
+    let published_asc = storage
+        .library_page("", None, None, "published_asc", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(published_asc.items[0].paper.id, first.paper.id);
+
+    let title_desc = storage
+        .library_page("", None, None, "title_desc", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(title_desc.sort, "title_desc");
+    assert_eq!(title_desc.items[0].paper.id, second.paper.id);
+
+    let authors_asc = storage
+        .library_page("", None, None, "authors", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(authors_asc.sort, "authors");
+    assert_eq!(authors_asc.items[0].paper.id, first.paper.id);
+    let authors_desc = storage
+        .library_page("", None, None, "authors_desc", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(authors_desc.items[0].paper.id, second.paper.id);
+
+    let journal_asc = storage
+        .library_page("", None, None, "journal", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(journal_asc.sort, "journal");
+    assert_eq!(journal_asc.items[0].paper.id, second.paper.id);
+    let journal_desc = storage
+        .library_page("", None, None, "journal_desc", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(journal_desc.items[0].paper.id, first.paper.id);
 }

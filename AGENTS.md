@@ -72,7 +72,7 @@
 | `pages/OnboardingPage.vue` | 独立引导窗口 Apple 风格扁平单层引导页（816×540 居中无边框/阴影，无卡片背景直接置于窗口，整页非交互区拖动、禁选中/右键，主题/语言切换与关闭，只读数据目录+文件夹选择器、期刊复选框、AI provider `AppSelect`、来源复选框 + `CollectRangePicker` 时间范围（默认最近 30 天，可快捷/自定义）手动开始采集/跳过，URL 步骤同步） |
 | `pages/RecommendPage.vue` | 推荐页（顶部“推荐 / 论文池”分段开关、每日推荐日期选择/分组卡片/分页/采集空态，论文池视图内嵌 `components/pool/PoolView.vue`；`view=pool` 与推荐参数 URL 同步） |
 | `pages/FavoritesPage.vue` | 收藏夹页（分页、笔记/PDF/导出工具与 URL 同步） |
-| `pages/LibraryPage.vue` | Library 页面（左侧分组/标签筛选与 CRUD 侧栏；右侧顶部添加 PDF/DOI 添加/刷新、搜索/排序工具栏、分页、双列 `LibraryCard` 列表；URL `q/collection/tag/sort/page/pageSize` 同步；附件打开/删除、分组标签编辑与原生确认） |
+| `pages/LibraryPage.vue` | Library 页面（左侧分组/标签筛选与 CRUD 侧栏；右侧顶部添加 PDF/DOI 添加/刷新、搜索/排序工具栏、分页、双列 `LibraryCard` 列表；Tauri `onDragDropEvent` 拖拽 PDF 到页面批量导入并显示拖放覆盖层/进度；URL `q/collection/tag/sort/page/pageSize` 同步；附件打开/删除、分组标签编辑与原生确认） |
 | `pages/SettingsPage.vue` | 两栏设置页（左侧目录/右侧分区：应用、外观、论文采集、AI、数据、推荐；`section` 与旧 flags URL 同步；输入即自动保存、无通用保存按钮；更新按钮在下载完成后变为“重启更新”、失败变为重试/自启/托盘/GitHub/更新日志、主题/语言/默认侧栏折叠、采集并发/来源/采集范围/时间（默认折叠展示当前定时，回退 `config/collector.json` 默认值）/期刊（期刊默认展开）、AI 配置自动保存（`AppSelect`，API Key 使用保存按钮显式提交）、只读数据目录+文件夹选择器+二次确认迁移（无技术信息块）、推荐设置自动保存；旧 `/preferences` 重定向到 `settings?section=recommend`） |
 | `pages/PdfWindowPage.vue` | 独立 PDF 窗口根页面（自绘标题栏 + 单实例 `PdfViewer` + Toast；按路由 `pdf`/`pdfTitle`/`pdfAttachment` 初始化阅读器与 Library 附件选择，非轮询轻量 bootstrap） |
 | `components/layout/DesktopTitleBar.vue` | 无原生边框自绘标题栏：应用图标、拖动/双击最大化、可收缩的 Chrome 风格 PDF 多标签（悬停反馈、仅文字高亮选中）、light/dark（回写配置中心）、采集进度胶囊、最小化（启用最小化到托盘时 `hide()`）/最大化还原/关闭（不提供检查更新按钮，更新检查保留在设置页与后台自动检查）；`pdf-window` 模式下不显示 PDF 标签/采集进度，左侧显示省略号截断的 PDF 文件名与页码输入胶囊，右侧集成 `PdfToolbarControls` 控件集群、light/dark 与窗口控制（极简独立窗口标题栏） |

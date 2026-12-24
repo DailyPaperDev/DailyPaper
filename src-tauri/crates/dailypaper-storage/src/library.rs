@@ -1175,37 +1175,60 @@ impl Storage {
             })
             .collect();
 
-        let sort_value = match sort.trim() {
-            "published" | "title" | "rating" => sort.trim(),
-            _ => "added",
+        let (sort_value, sort_desc) = match sort.trim() {
+            "published" | "published_desc" => ("published", true),
+            "published_asc" => ("published_asc", false),
+            "title" | "title_asc" => ("title", false),
+            "title_desc" => ("title_desc", true),
+            "rating" | "rating_desc" => ("rating", true),
+            "rating_asc" => ("rating_asc", false),
+            "authors" | "authors_asc" => ("authors", false),
+            "authors_desc" => ("authors_desc", true),
+            "journal" | "journal_asc" => ("journal", false),
+            "journal_desc" => ("journal_desc", true),
+            "added_asc" => ("added_asc", false),
+            _ => ("added", true),
         };
+        let sort_field = sort_value.split('_').next().unwrap_or(sort_value);
         let added_key = |paper: &PaperRecord| {
             paper
                 .pool_added_at
                 .clone()
                 .unwrap_or_else(|| paper.collected_date.clone())
         };
-        matched.sort_by(|left, right| match sort_value {
-            "published" => right
-                .published
-                .cmp(&left.published)
+        let authors_key = |paper: &PaperRecord| {
+            authors_by_paper
+                .get(&paper.id)
+                .and_then(|authors| authors.first())
+                .map(|author| author.trim().to_lowercase())
+                .unwrap_or_default()
+        };
+        let journal_key = |paper: &PaperRecord| {
+            let journal = paper.journal.trim();
+            if journal.eq_ignore_ascii_case("library") {
+                String::new()
+            } else {
+                journal.to_lowercase()
+            }
+        };
+        matched.sort_by(|left, right| {
+            let ordering = match sort_field {
+                "published" => left.published.cmp(&right.published),
+                "title" => left.title.to_lowercase().cmp(&right.title.to_lowercase()),
+                "rating" => ratings_all
+                    .get(&left.id)
+                    .copied()
+                    .unwrap_or(0)
+                    .cmp(&ratings_all.get(&right.id).copied().unwrap_or(0)),
+                "authors" => authors_key(left).cmp(&authors_key(right)),
+                "journal" => journal_key(left).cmp(&journal_key(right)),
+                _ => added_key(left).cmp(&added_key(right)),
+            };
+            let ordering = if sort_desc { ordering.reverse() } else { ordering };
+            ordering
                 .then_with(|| added_key(right).cmp(&added_key(left)))
-                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase())),
-            "title" => left
-                .title
-                .to_lowercase()
-                .cmp(&right.title.to_lowercase())
-                .then_with(|| left.id.cmp(&right.id)),
-            "rating" => ratings_all
-                .get(&right.id)
-                .copied()
-                .unwrap_or(0)
-                .cmp(&ratings_all.get(&left.id).copied().unwrap_or(0))
-                .then_with(|| added_key(right).cmp(&added_key(left)))
-                .then_with(|| left.id.cmp(&right.id)),
-            _ => added_key(right)
-                .cmp(&added_key(left))
-                .then_with(|| left.id.cmp(&right.id)),
+                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+                .then_with(|| left.id.cmp(&right.id))
         });
 
         let all_count = papers.len();
