@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use dailypaper_storage::{
     CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
-    PaperLinkRecord, Storage, StorageError,
+    PaperLinkRecord, Storage, StorageError, is_preprint_identifier,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -256,12 +256,29 @@ pub fn deduplicate(
     candidates: Vec<CollectedPaper>,
     existing_keys: BTreeSet<String>,
 ) -> (Vec<CollectedPaper>, usize) {
-    let mut seen = existing_keys;
+    deduplicate_with_upgrades(candidates, existing_keys, BTreeSet::new())
+}
+
+fn deduplicate_with_upgrades(
+    candidates: Vec<CollectedPaper>,
+    existing_keys: BTreeSet<String>,
+    upgradeable_keys: BTreeSet<String>,
+) -> (Vec<CollectedPaper>, usize) {
+    let blocking: BTreeSet<String> = existing_keys
+        .difference(&upgradeable_keys)
+        .cloned()
+        .collect();
+    let mut seen = blocking;
     let mut new_candidates = Vec::new();
     let mut duplicates = 0;
     for paper in candidates {
         let keys = dedup_keys(&paper.doi, &paper.title);
         if keys.iter().any(|key| seen.contains(key)) {
+            duplicates += 1;
+            continue;
+        }
+        let matches_upgrade = keys.iter().any(|key| upgradeable_keys.contains(key));
+        if matches_upgrade && is_preprint_identifier(&paper.doi, &paper.journal) {
             duplicates += 1;
             continue;
         }
@@ -337,10 +354,28 @@ pub async fn collect_with_progress(
             existing.insert(key.clone());
         }
     }
-    for paper in storage.existing_paper_keys().await? {
-        existing.extend(dedup_keys(&paper.doi, &paper.title));
+    let existing_records = storage.existing_paper_keys().await?;
+    let mut non_preprint_keys = BTreeSet::new();
+    let mut preprint_keys = BTreeSet::new();
+    for paper in &existing_records {
+        let keys = dedup_keys(&paper.doi, &paper.title);
+        if paper.is_preprint {
+            preprint_keys.extend(keys);
+        } else {
+            non_preprint_keys.extend(keys);
+        }
     }
-    let known_keys = Arc::new(existing.clone());
+    let alias_keys: BTreeSet<String> = storage.existing_alias_keys().await?.into_iter().collect();
+    existing.extend(non_preprint_keys.iter().cloned());
+    existing.extend(preprint_keys.iter().cloned());
+    existing.extend(alias_keys.iter().cloned());
+    let upgradeable_keys: BTreeSet<String> = preprint_keys
+        .difference(&non_preprint_keys)
+        .filter(|key| !alias_keys.contains(*key))
+        .cloned()
+        .collect();
+    let blocking_keys: BTreeSet<String> = existing.difference(&upgradeable_keys).cloned().collect();
+    let known_keys = Arc::new(blocking_keys);
     let request = CollectRequest {
         since: window.since.clone(),
         until: window.until.clone(),
@@ -424,7 +459,8 @@ pub async fn collect_with_progress(
         .iter()
         .flat_map(|report| report.candidates.iter().cloned())
         .collect::<Vec<_>>();
-    let (new_candidates, duplicates) = deduplicate(all_candidates, existing);
+    let (new_candidates, duplicates) =
+        deduplicate_with_upgrades(all_candidates, existing, upgradeable_keys);
     let skipped_known = reports
         .iter()
         .map(|report| report.skipped_known as usize)

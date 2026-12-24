@@ -11,6 +11,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - `library_paper_tags(paper_id, tag_id, added_at, PRIMARY KEY(paper_id, tag_id))`；
   - `library_attachments(id PK, paper_id, file_name UNIQUE, display_name, source_url, kind uploaded|downloaded, size_bytes, page_count, added_at)`。
 - 增量迁移 `0005_library_membership.sql` 新增 `library_papers(paper_id PRIMARY KEY, added_at)`：Library 仅展示库成员论文，与每日采集的论文池/推荐数据分离。迁移按“文献库导入”标记论文、已有附件/分组关联/标签关联回填成员，并按 `added_at` 建索引。
+- 增量迁移 `0006_paper_aliases.sql` 新增 `paper_aliases(paper_id, alias_type=doi|title, alias_key, created_at)`（按类型/键建索引）：在预印本与期刊版本合并、或替换 PDF 更新元信息后保留旧 DOI/旧标题作为别名，继续参与去重和重复检测。
 - 手动通过 PDF 导入的新论文写入 `papers`：确保存在“文献库导入” run 与 `Library` 期刊，使用 `pool_only=1`、`availability='unverified'` 与 `data_code` 标记；没有可识别 DOI 时写入 `local:<paper_id>` 合成 DOI，避免与真实 DOI 唯一索引冲突。已存在的论文按规范化 DOI 复用并补全缺失元信息，不重复插入。
 - 论文元信息（volume/issue/pages）写入 `paper_sources.extra_json`；`Paper` 序列化返回可选 `volume/issue/pages`，Library 分页条目同样携带。
 - 附件文件保存在 `<dataDir>/pdfs/library/<safe_file_name(attachment_id)>`（只存安全文件名，不存绝对路径或用户原始文件名）；删除附件时先删除数据库记录再清理磁盘文件。
@@ -27,6 +28,19 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   2. 校验 URL 安全策略后经动态代理下载到 `pdfs/library/`；
   3. 下载成功创建 `downloaded` 附件并写入论文 PDF 缓存；所有候选失败时保留已入库论文并在响应中返回 `downloadError`，前端提示“已添加论文但自动下载 PDF 失败”。
 - 同一论文支持多个 PDF 附件；附件显示显示名、来源（本地上传/自动下载）、页数与大小，可分别打开或删除（删除前弹出应用内确认弹窗）。附件列表随分页返回在 `LibraryPaperItem.attachments`。
+
+## 去重与重复提醒
+
+- 统一规范化：DOI 去前缀/大写与首尾标点；标题使用 Unicode NFKD、去组合标记、保留中英文数字并规范标点空白；采集、Library 与 PDF 导入共用同一套规则。
+- **上传 PDF 重复检测**（仅匹配 Library 成员）：新增 PDF 导入（顶部“添加 PDF”、拖拽）先用 PDF 内嵌信息/文件名及 Crossref 解析元信息，再按“DOI 相同、规范化标题相同、或标题高相似（编辑距离相似度 ≥ 0.92 且标题足够长）”查询 Library 成员。无匹配时直接导入；有匹配时返回 `needsConfirmation` 与候选论文（含匹配原因、作者/期刊/年份/DOI、已有分组与全部 PDF 附件），前端弹出 `LibraryDuplicateDialog`：
+  - 候选可单选，每个候选提供“打开详情”跳转按钮：关闭弹窗、将该论文定位到列表并打开右侧详情面板（必要时清空搜索/筛选、用标题检索定位）。
+  - 所选候选没有 PDF：默认“添加为该论文的 PDF 附件”；有 PDF：默认“替换已有 PDF”，可具体选择要替换的某一个附件，或选择“作为新的 PDF 附件添加”；另提供“仍然作为新论文新增”（若此 PDF 的 DOI 与所选论文相同则禁用，后端也会拒绝重复 DOI）。
+  - **替换**：新 PDF 先复制落盘并登记，随后用此次 PDF 解析出的元信息更新该论文（标题、作者、期刊、发表日期、DOI、摘要、链接、关键词、卷期页码，旧 DOI/旧标题保留为别名），再删除旧附件记录及磁盘文件；保留原论文分组/标签/笔记/评分/收藏与 PDF 标注。替换、添加新附件或新建时都可自动归入当前分组。
+  - 详情面板内对指定论文“添加 PDF”仍直接追加附件，不走重复询问。
+- **自动入库去重与版本合并**：
+  - DOI 添加、PDF 导入复用与采集入库均按 DOI（含别名）和规范化标题检查已有论文；DOI 添加/PDF 导入匹配到已有论文时复用同一论文 ID。
+  - 预印本（bioRxiv/medRxiv/arXiv/Research Square 等 DOI 或期刊名）与期刊版本自动合并：期刊版本到来时**以期刊为准**覆盖标题、期刊、发表日期、摘要、DOI、标签与卷期页码并更新来源元数据，旧预印本 DOI/标题保留为别名；预印本晚于期刊版本到达时不会降级期刊元数据，只记录别名并跳过重复。
+  - 采集器对已有预印本的标题/DOI 去重键标记为“可升级”：期刊版本候选可绕过已知过滤进入写入阶段完成升级合并；同版本预印本仍按重复跳过，升级后再次采集不再重复。
 
 ## 页面交互
 
@@ -50,8 +64,8 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## IPC 与前端边界
 
-- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_lookup_metadata`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_delete_tag`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
-- 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载与变更后重载；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局与交互；`i18n/modules/library.ts` 提供中英文文案。
+- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_lookup_metadata`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_delete_tag`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
+- 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载、变更后重载与 `locatePaper`（按标题定位并打开详情）；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `LibraryDuplicateDialog.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局、重复检测决策与交互；`i18n/modules/library.ts` 提供中英文文案。
 - 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“最小化到托盘”且非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`，确保右上角关闭不会退出进程。
 
 ## 与推荐/论文池合并的关系

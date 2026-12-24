@@ -2,7 +2,7 @@ mod support;
 
 use dailypaper_storage::{
     LibraryAttachmentInput, LibraryPaperInput, LibraryPaperMetadata, Storage, StorageError,
-    normalize_library_doi,
+    normalize_library_doi, normalize_title_key,
 };
 use sqlx::SqlitePool;
 use tempfile::tempdir;
@@ -446,4 +446,229 @@ async fn library_membership_and_add_to_collection_preserves_existing() {
         .unwrap();
     assert_eq!(searched.total, 0);
     assert_eq!(searched.all_count, 1);
+}
+
+#[test]
+fn normalizes_titles_for_duplicate_matching() {
+    assert_eq!(
+        normalize_title_key("  Café — Genome: A  Study! "),
+        "cafe genome a study"
+    );
+    assert_eq!(
+        normalize_title_key("DNA-seq & 中文标题"),
+        "dna seq 中文标题"
+    );
+    assert_eq!(normalize_title_key("   "), "");
+}
+
+#[tokio::test]
+async fn finds_duplicate_library_papers_by_doi_title_and_similarity() {
+    let (_temp, storage, pool) = temp_storage().await;
+    let preprint = storage
+        .upsert_library_paper(paper_input(
+            "10.1101/2026.01.01.123",
+            "Genome-wide analysis of nanopore sequencing reads in human samples",
+        ))
+        .await
+        .unwrap();
+    let collection = storage.create_library_collection("Genomics").await.unwrap();
+    storage
+        .add_library_paper_to_collection(&preprint.paper.id, &collection.id)
+        .await
+        .unwrap();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-dup".to_owned(),
+            paper_id: preprint.paper.id.clone(),
+            file_name: "att-dup.pdf".to_owned(),
+            display_name: "Preprint.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: 1024,
+            page_count: Some(12),
+        })
+        .await
+        .unwrap();
+    // A pool paper that is not a Library member must not be returned.
+    let other = storage
+        .upsert_library_paper(paper_input("10.1000/member-other", "Unrelated member"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, title, doi, \
+         method, contribution, data_code, availability, links_json, tags_json, abstract, pool_only) \
+         SELECT 'pool-nonmember-dup', run_date, position + 100, published, journal, journal_group, \
+         'Genome-wide analysis of nanopore sequencing reads in human samples', '10.1101/2026.01.01.999', \
+         method, contribution, data_code, availability, links_json, tags_json, abstract, pool_only \
+         FROM papers WHERE id = ?",
+    )
+    .bind(&other.paper.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let by_doi = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            doi: "https://doi.org/10.1101/2026.01.01.123".to_owned(),
+            title: "Different title".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_doi.len(), 1);
+    assert_eq!(by_doi[0].paper.paper.id, preprint.paper.id);
+    assert_eq!(by_doi[0].match_reasons, vec!["doi".to_owned()]);
+    assert_eq!(by_doi[0].paper.attachments.len(), 1);
+    assert_eq!(by_doi[0].paper.collection_ids, vec![collection.id.clone()]);
+
+    let by_title = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            title: "Genome wide analysis of nanopore sequencing reads in human samples.".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_title.len(), 1);
+    assert_eq!(by_title[0].paper.paper.id, preprint.paper.id);
+    assert_eq!(by_title[0].match_reasons, vec!["title".to_owned()]);
+
+    let by_similar = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            title: "Genome-wide analysis of nanopore sequencing reads in human sample".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_similar.len(), 1);
+    assert_eq!(by_similar[0].paper.paper.id, preprint.paper.id);
+    assert!(
+        by_similar[0]
+            .match_reasons
+            .contains(&"similarTitle".to_owned())
+    );
+
+    let unmatched = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            doi: "10.1000/nothing".to_owned(),
+            title: "A completely unrelated paper".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(unmatched.is_empty());
+}
+
+#[tokio::test]
+async fn merges_preprint_and_journal_versions_with_published_metadata_preferred() {
+    let (_temp, storage, _pool) = temp_storage().await;
+    let mut preprint = paper_input(
+        "10.1101/2026.01.01.123",
+        "Nanopore sequencing of human genomes",
+    );
+    preprint.metadata.journal = "bioRxiv".to_owned();
+    preprint.metadata.published = "2026-01-01".to_owned();
+    let preprint = storage.upsert_library_paper(preprint).await.unwrap();
+    let paper_id = preprint.paper.id.clone();
+
+    let mut journal = paper_input(
+        "10.1038/s41586-026-0001-1",
+        "Nanopore sequencing of human genomes",
+    );
+    journal.metadata.journal = "Nature".to_owned();
+    journal.metadata.published = "2026-06-01".to_owned();
+    journal.metadata.volume = "640".to_owned();
+    journal.metadata.issue = "2".to_owned();
+    journal.metadata.pages = "100-110".to_owned();
+    let merged = storage.upsert_library_paper(journal).await.unwrap();
+    assert!(!merged.created);
+    assert_eq!(merged.paper.id, paper_id);
+    assert_eq!(merged.paper.doi, "10.1038/s41586-026-0001-1");
+    assert_eq!(merged.paper.journal, "Nature");
+    assert_eq!(merged.paper.published, "2026-06-01");
+
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.all_count, 1);
+    assert_eq!(page.items[0].volume, "640");
+    assert_eq!(page.items[0].issue, "2");
+    assert_eq!(page.items[0].pages, "100-110");
+
+    // Looking up the old preprint DOI still resolves to the merged paper and
+    // does not downgrade journal metadata.
+    let mut old_again = paper_input(
+        "10.1101/2026.01.01.123",
+        "Nanopore sequencing of human genomes",
+    );
+    old_again.metadata.journal = "bioRxiv".to_owned();
+    old_again.metadata.published = "2026-01-01".to_owned();
+    let resolved = storage.upsert_library_paper(old_again).await.unwrap();
+    assert_eq!(resolved.paper.id, paper_id);
+    assert_eq!(resolved.paper.journal, "Nature");
+    assert_eq!(resolved.paper.doi, "10.1038/s41586-026-0001-1");
+
+    // A preprint arriving by title after a journal version keeps journal metadata.
+    let mut later_preprint = paper_input("10.1101/2026.05.05.555", "Another published paper");
+    later_preprint.metadata.journal = "bioRxiv".to_owned();
+    let later_preprint = storage.upsert_library_paper(later_preprint).await.unwrap();
+    let later_id = later_preprint.paper.id.clone();
+    let mut later_journal = paper_input("10.1000/another-journal", "Another published paper");
+    later_journal.metadata.journal = "Science".to_owned();
+    later_journal.metadata.doi = "10.1000/another-journal".to_owned();
+    let merged = storage.upsert_library_paper(later_journal).await.unwrap();
+    assert_eq!(merged.paper.id, later_id);
+    assert_eq!(merged.paper.journal, "Science");
+    let mut downgrade = paper_input("10.1101/2026.06.06.666", "Another published paper");
+    downgrade.metadata.journal = "bioRxiv".to_owned();
+    let resolved = storage.upsert_library_paper(downgrade).await.unwrap();
+    assert_eq!(resolved.paper.id, later_id);
+    assert_eq!(resolved.paper.journal, "Science");
+    assert_eq!(resolved.paper.doi, "10.1000/another-journal");
+}
+
+#[tokio::test]
+async fn updates_library_paper_metadata_and_keeps_old_aliases() {
+    let (_temp, storage, _pool) = temp_storage().await;
+    let created = storage
+        .upsert_library_paper(paper_input("10.1101/2026.02.02.777", "Old preprint title"))
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let mut replacement = paper_input("10.1038/replacement", "Published replacement title");
+    replacement.metadata.journal = "Nature Methods".to_owned();
+    replacement.metadata.published = "2026-07-07".to_owned();
+    replacement.metadata.volume = "21".to_owned();
+    replacement.metadata.pages = "1-9".to_owned();
+    replacement.source = "pdf".to_owned();
+    replacement.source_id = "10.1038/replacement".to_owned();
+    replacement.source_url = String::new();
+    let updated = storage
+        .update_library_paper_metadata(&paper_id, replacement)
+        .await
+        .unwrap();
+    assert_eq!(updated.paper.id, paper_id);
+    assert_eq!(updated.paper.title, "Published replacement title");
+    assert_eq!(updated.paper.journal, "Nature Methods");
+    assert_eq!(updated.paper.doi, "10.1038/replacement");
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].volume, "21");
+    assert_eq!(page.items[0].pages, "1-9");
+
+    // Old DOI/title remain aliases and resolve to the same paper.
+    let old_lookup = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            doi: "10.1101/2026.02.02.777".to_owned(),
+            title: "Old preprint title".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(old_lookup.len(), 1);
+    assert_eq!(old_lookup[0].paper.paper.id, paper_id);
+    assert!(old_lookup[0].match_reasons.contains(&"doi".to_owned()));
+    assert!(old_lookup[0].match_reasons.contains(&"title".to_owned()));
 }

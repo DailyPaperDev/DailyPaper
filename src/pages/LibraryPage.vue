@@ -13,11 +13,16 @@ import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
 import type {
   LibraryAttachment,
   LibraryCollection,
+  LibraryDuplicateCandidate,
   LibraryPaperItem,
+  LibraryPaperMetadata,
+  LibraryPdfImportDecision,
+  LibraryPdfImportResponse,
   LibrarySort,
   LibraryTag,
 } from "../types/api";
 import LibraryDetailsPanel from "../components/library/LibraryDetailsPanel.vue";
+import LibraryDuplicateDialog from "../components/library/LibraryDuplicateDialog.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
 import ContextMenu from "../components/ui/ContextMenu.vue";
 import FlowerIcon from "../components/ui/FlowerIcon.vue";
@@ -198,6 +203,14 @@ const openCollectionMenuId = ref<string | null>(null);
 const rowMenu = ref<{ paperId: string; x: number; y: number; mode: "menu" | "tags" } | null>(null);
 const rowMenuTagInputRef = ref<HTMLInputElement | null>(null);
 const rowMenuTagDraft = ref("");
+interface PendingDuplicatePrompt {
+  metadata: LibraryPaperMetadata;
+  metadataMatched: boolean;
+  candidates: LibraryDuplicateCandidate[];
+  resolve: (decision: LibraryPdfImportDecision | null) => void;
+}
+const duplicatePrompt = ref<PendingDuplicatePrompt | null>(null);
+const duplicateBusy = ref(false);
 let lastRowClick: { paperId: string; at: number } | null = null;
 let unlistenDragDrop: (() => void) | undefined;
 
@@ -318,6 +331,115 @@ watch(() => library.visibleItems, (items) => {
   }
 });
 
+function requestDuplicateDecision(
+  result: LibraryPdfImportResponse,
+): Promise<LibraryPdfImportDecision | null> {
+  return new Promise((resolve) => {
+    duplicatePrompt.value = {
+      metadata: result.metadata ?? {
+        doi: "",
+        title: "",
+        authors: [],
+        journal: "",
+        published: "",
+        keywords: [],
+      },
+      metadataMatched: result.metadataMatched,
+      candidates: result.duplicateCandidates,
+      resolve,
+    };
+  });
+}
+
+function settleDuplicatePrompt(decision: LibraryPdfImportDecision | null): void {
+  const prompt = duplicatePrompt.value;
+  if (!prompt) return;
+  duplicatePrompt.value = null;
+  prompt.resolve(decision);
+}
+
+function confirmDuplicateDecision(decision: LibraryPdfImportDecision): void {
+  if (duplicateBusy.value) return;
+  settleDuplicatePrompt(decision);
+}
+
+function cancelDuplicateDecision(): void {
+  if (duplicateBusy.value) return;
+  settleDuplicatePrompt(null);
+}
+
+async function jumpFromDuplicate(paper: LibraryPaperItem): Promise<void> {
+  if (duplicateBusy.value) return;
+  settleDuplicatePrompt(null);
+  selectedPaperId.value = paper.id;
+  try {
+    await library.locatePaper(paper);
+  } catch (error) {
+    ui.showToast(t("library.loadFailed", { error: errorMessage(error) }), true);
+  }
+}
+
+interface PdfImportOutcome {
+  canceled: boolean;
+  result: LibraryPdfImportResponse | null;
+  action: "new" | "addToPaper" | "replaceAttachment";
+}
+
+async function runPdfImport(
+  filePath: string,
+  targetPaperId: string | null,
+  collectionId: string | null,
+): Promise<PdfImportOutcome> {
+  const inspection = await library.importPdf(filePath, targetPaperId, collectionId);
+  if (!inspection.needsConfirmation) {
+    if (inspection.paperId && library.visibleItems.some((item) => item.id === inspection.paperId)) {
+      selectedPaperId.value = inspection.paperId;
+    }
+    return { canceled: false, result: inspection, action: "new" };
+  }
+  const candidates = inspection.duplicateCandidates;
+  const decision = await requestDuplicateDecision(inspection);
+  if (!decision) return { canceled: true, result: null, action: "new" };
+  duplicateBusy.value = true;
+  try {
+    const committed = await library.importPdf(filePath, null, collectionId, {
+      decision,
+      metadata: inspection.metadata,
+      metadataMatched: inspection.metadataMatched,
+    });
+    const target = decision.paperId
+      ? candidates.find((candidate) => candidate.paper.id === decision.paperId)?.paper
+      : null;
+    if (target) {
+      selectedPaperId.value = target.id;
+      if (!library.visibleItems.some((item) => item.id === target.id)) {
+        await library.locatePaper(target);
+      }
+    } else if (
+      committed.paperId
+      && library.visibleItems.some((item) => item.id === committed.paperId)
+    ) {
+      selectedPaperId.value = committed.paperId;
+    }
+    return { canceled: false, result: committed, action: decision.action };
+  } finally {
+    duplicateBusy.value = false;
+  }
+}
+
+function showImportSuccessToast(outcome: PdfImportOutcome): void {
+  if (!outcome.result) return;
+  if (outcome.action === "replaceAttachment") {
+    ui.showToast(t("library.pdfReplacedExisting"));
+  } else if (outcome.action === "addToPaper") {
+    ui.showToast(t("library.pdfAddedToExisting"));
+  } else {
+    ui.showToast(t(outcome.result.metadataMatched
+      ? "library.pdfImportedMatched"
+      : "library.pdfImportedExtracted"));
+  }
+}
+
 function isPdfPath(path: string): boolean {
   const trimmed = path.trim();
   return trimmed.length > 0 && trimmed.toLowerCase().endsWith(".pdf");
@@ -340,23 +462,30 @@ function canAcceptDrop(): boolean {
 }
 
 async function importDroppedPdfs(paths: string[]): Promise<void> {
-  if (library.importing || dropQueue.value) {
+  if (library.importing || duplicatePrompt.value || dropQueue.value) {
     ui.showToast(t("library.dropBusy"), true);
     return;
   }
   const total = paths.length;
   let added = 0;
   let matched = 0;
+  let skipped = 0;
   let failed = 0;
   let lastError = "";
+  let lastOutcome: PdfImportOutcome | null = null;
   dropQueue.value = { current: 1, total };
   try {
     for (let index = 0; index < total; index += 1) {
       dropQueue.value = { current: index + 1, total };
       try {
-        const result = await library.importPdf(paths[index], null, library.collectionId);
+        const outcome = await runPdfImport(paths[index], null, library.collectionId);
+        if (outcome.canceled || !outcome.result) {
+          skipped += 1;
+          continue;
+        }
         added += 1;
-        if (result.metadataMatched) matched += 1;
+        lastOutcome = outcome;
+        if (outcome.result.metadataMatched) matched += 1;
       } catch (error) {
         failed += 1;
         lastError = errorMessage(error);
@@ -369,6 +498,10 @@ async function importDroppedPdfs(paths: string[]): Promise<void> {
     ui.showToast(t("library.pdfImportFailed", { error: lastError }), true);
   } else if (failed > 0) {
     ui.showToast(t("library.droppedPartial", { added, failed, error: lastError }), true);
+  } else if (skipped > 0) {
+    ui.showToast(t("library.droppedCanceled", { added, skipped }));
+  } else if (total === 1 && lastOutcome) {
+    showImportSuccessToast(lastOutcome);
   } else if (total === 1) {
     ui.showToast(t(matched ? "library.pdfImportedMatched" : "library.pdfImportedExtracted"));
   } else {
@@ -861,14 +994,13 @@ async function removeTag(tag: LibraryTag): Promise<void> {
 }
 
 async function addPdfToLibrary(): Promise<void> {
-  if (library.importing) return;
+  if (library.importing || duplicatePrompt.value) return;
   try {
     const path = await pickPdfFile(t("library.addPdfTitle"));
     if (!path) return;
-    const result = await library.importPdf(path, null, library.collectionId);
-    ui.showToast(t(result.metadataMatched
-      ? "library.pdfImportedMatched"
-      : "library.pdfImportedExtracted"));
+    const outcome = await runPdfImport(path, null, library.collectionId);
+    if (outcome.canceled) return;
+    showImportSuccessToast(outcome);
   } catch (error) {
     ui.showToast(t("library.pdfImportFailed", { error: errorMessage(error) }), true);
   }
@@ -1715,6 +1847,17 @@ function paperRating(paper: LibraryPaperItem): number | null {
       </form>
       </template>
     </ContextMenu>
+
+    <LibraryDuplicateDialog
+      v-if="duplicatePrompt"
+      :open="true"
+      :metadata="duplicatePrompt.metadata"
+      :candidates="duplicatePrompt.candidates"
+      :busy="duplicateBusy"
+      @close="cancelDuplicateDecision"
+      @confirm="confirmDuplicateDecision"
+      @jump="jumpFromDuplicate"
+    />
 
     <div v-if="dragActive" class="library-drop-overlay" aria-hidden="true">
       <div class="library-drop-card">

@@ -15,6 +15,7 @@ import {
   sendLibraryPaperApi,
   setLibraryPaperCollectionsApi,
   setLibraryPaperTagsApi,
+  type LibraryImportPdfOptions,
 } from "../services/library";
 import type {
   LibraryCollection,
@@ -193,15 +194,26 @@ export const useLibraryStore = defineStore("library", () => {
     filePath: string,
     paperId: string | null = null,
     collectionId: string | null = null,
+    options?: LibraryImportPdfOptions,
   ): Promise<LibraryPdfImportResponse> {
     importingFor.value = paperId ?? "new";
     try {
-      const result = await importLibraryPdfApi(filePath, paperId, collectionId);
-      await load();
+      const result = await importLibraryPdfApi(filePath, paperId, collectionId, options);
+      if (!result.needsConfirmation) await load();
       return result;
     } finally {
       importingFor.value = null;
     }
+  }
+
+  async function locatePaper(paper: LibraryPaperItem): Promise<void> {
+    clearQueryTimer();
+    query.value = paper.title.trim().slice(0, 500);
+    collectionId.value = null;
+    tagId.value = null;
+    resetPage();
+    cancelPending();
+    await load();
   }
 
   async function sendPaper(
@@ -270,6 +282,7 @@ export const useLibraryStore = defineStore("library", () => {
     setPaperTags,
     deleteTag,
     importPdf,
+    locatePaper,
     sendPaper,
     addByDoi,
     deleteAttachment,

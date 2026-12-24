@@ -637,6 +637,24 @@ export interface LibraryPaperMetadata {
   abstract?: string | null;
   url?: string | null;
   keywords: string[];
+  volume?: string;
+  issue?: string;
+  pages?: string;
+}
+
+export interface LibraryDuplicateCandidate {
+  paper: LibraryPaperItem;
+  matchReasons: Array<"doi" | "title" | "similarTitle" | string>;
+  matchedDoi: string | null;
+  matchedTitle: string | null;
+}
+
+export type LibraryPdfImportAction = "new" | "addToPaper" | "replaceAttachment";
+
+export interface LibraryPdfImportDecision {
+  action: LibraryPdfImportAction;
+  paperId?: string | null;
+  attachmentId?: string | null;
 }
 
 export interface MetadataLookup {
@@ -677,7 +695,11 @@ export interface LibraryPdfImportResponse {
   paperId: string;
   created: boolean;
   metadataMatched: boolean;
-  attachment: LibraryAttachment;
+  attachment: LibraryAttachment | null;
+  needsConfirmation: boolean;
+  metadata: LibraryPaperMetadata | null;
+  duplicateCandidates: LibraryDuplicateCandidate[];
+  replacedAttachmentId: string | null;
 }
 
 export interface LibraryDoiResponse {

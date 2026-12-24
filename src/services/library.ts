@@ -3,7 +3,9 @@ import type {
   LibraryDoiResponse,
   LibraryOkResponse,
   LibraryPageResponse,
+  LibraryPdfImportDecision,
   LibraryPdfImportResponse,
+  LibraryPaperMetadata,
   LibrarySendResponse,
   LibrarySort,
 } from "../types/api";
@@ -66,12 +68,19 @@ export function deleteLibraryTagApi(tagId: string): Promise<LibraryOkResponse> {
   return deleteDesktopLibraryTag(tagId);
 }
 
+export interface LibraryImportPdfOptions {
+  decision?: LibraryPdfImportDecision | null;
+  metadata?: LibraryPaperMetadata | null;
+  metadataMatched?: boolean | null;
+}
+
 export function importLibraryPdfApi(
   filePath: string,
   paperId: string | null = null,
   collectionId: string | null = null,
+  options?: LibraryImportPdfOptions,
 ): Promise<LibraryPdfImportResponse> {
-  return importDesktopLibraryPdf(filePath, paperId, collectionId);
+  return importDesktopLibraryPdf(filePath, paperId, collectionId, options);
 }
 
 export function sendLibraryPaperApi(

@@ -13,8 +13,9 @@ use dailypaper_pdf::{
     resolve_pdf_path, safe_file_name, validate_pdf_header,
 };
 use dailypaper_storage::{
-    LibraryAttachment, LibraryAttachmentInput, LibraryCollection, LibraryPage, LibraryPaperInput,
-    LibraryPaperMetadata, LibraryPaperUpsert, LibraryTag, LocalPdfRecord, normalize_library_doi,
+    LibraryAttachment, LibraryAttachmentInput, LibraryCollection, LibraryDuplicateCandidate,
+    LibraryPage, LibraryPaperInput, LibraryPaperMetadata, LibraryTag, LocalPdfRecord,
+    normalize_library_doi,
 };
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -60,6 +61,16 @@ pub struct LibraryPaperRelationsResponse {
     pub tags: Option<Vec<LibraryTag>>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPdfImportDecision {
+    pub action: String,
+    #[serde(default)]
+    pub paper_id: Option<String>,
+    #[serde(default)]
+    pub attachment_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryPdfImportResponse {
@@ -67,7 +78,11 @@ pub struct LibraryPdfImportResponse {
     pub paper_id: String,
     pub created: bool,
     pub metadata_matched: bool,
-    pub attachment: LibraryAttachment,
+    pub attachment: Option<LibraryAttachment>,
+    pub needs_confirmation: bool,
+    pub metadata: Option<LibraryPaperMetadata>,
+    pub duplicate_candidates: Vec<LibraryDuplicateCandidate>,
+    pub replaced_attachment_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -669,57 +684,359 @@ pub async fn library_delete_tag(
     Ok(LibraryOkResponse { ok: true })
 }
 
+async fn resolve_or_use_metadata(
+    original_name: &str,
+    pdf_meta: Option<&PdfFileMetadata>,
+    provided: Option<LibraryPaperMetadata>,
+    matched: Option<bool>,
+) -> (LibraryPaperMetadata, bool) {
+    if let Some(metadata) = provided
+        && !metadata.title.trim().is_empty()
+    {
+        return (metadata, matched.unwrap_or(true));
+    }
+    resolve_pdf_metadata(original_name, pdf_meta).await
+}
+
+enum ParsedImportDecision {
+    New,
+    AddToPaper(String),
+    ReplaceAttachment(String, String),
+}
+
+fn parse_import_decision(
+    decision: Option<LibraryPdfImportDecision>,
+) -> Result<Option<ParsedImportDecision>, String> {
+    let Some(decision) = decision else {
+        return Ok(None);
+    };
+    match decision.action.trim() {
+        "new" => Ok(Some(ParsedImportDecision::New)),
+        "addToPaper" => {
+            let paper_id = clean_paper_id(
+                decision
+                    .paper_id
+                    .as_deref()
+                    .ok_or_else(|| "缺少目标论文 ID".to_owned())?,
+            )?;
+            Ok(Some(ParsedImportDecision::AddToPaper(paper_id)))
+        }
+        "replaceAttachment" => {
+            let paper_id = clean_paper_id(
+                decision
+                    .paper_id
+                    .as_deref()
+                    .ok_or_else(|| "缺少目标论文 ID".to_owned())?,
+            )?;
+            let attachment_id = clean_library_id(
+                decision
+                    .attachment_id
+                    .as_deref()
+                    .ok_or_else(|| "缺少要替换的 PDF 附件 ID".to_owned())?,
+                "附件 ID",
+            )?;
+            Ok(Some(ParsedImportDecision::ReplaceAttachment(
+                paper_id,
+                attachment_id,
+            )))
+        }
+        _ => Err("未知的 PDF 导入处理方式".to_owned()),
+    }
+}
+
+async fn remove_attachment_file_and_record(
+    service: &PdfService,
+    attachment_id: &str,
+) -> Result<(), String> {
+    let Some(file) = service
+        .storage()
+        .remove_library_attachment(attachment_id)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Err("PDF 附件不存在".to_owned());
+    };
+    let dir = library_pdf_dir(service);
+    if let Ok(path) = resolve_pdf_path(&dir, &file.file_name) {
+        let _ = fs::remove_file(path).await;
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub async fn import_library_pdf_with_service(
+    service: &PdfService,
+    file_path: String,
+    paper_id: Option<String>,
+    collection_id: Option<String>,
+    decision: Option<LibraryPdfImportDecision>,
+    metadata: Option<LibraryPaperMetadata>,
+    metadata_matched: Option<bool>,
+) -> Result<LibraryPdfImportResponse, String> {
+    let collection_id = clean_optional_id(collection_id, "分组 ID")?;
+    let target_paper_id = paper_id.as_deref().map(clean_paper_id).transpose()?;
+    let parsed_decision = parse_import_decision(decision)?;
+    let path = validate_pdf_file(&file_path).await?;
+    let original_name = original_file_name(&path);
+    let pdf_meta = extract_pdf_file_metadata(&path).await;
+    let page_count = pdf_meta.as_ref().map(|meta| meta.page_count as i64);
+
+    // Legacy/direct path: adding a PDF to an explicitly chosen paper. No duplicate
+    // detection or metadata update is performed.
+    if parsed_decision.is_none()
+        && let Some(existing_id) = target_paper_id
+    {
+        service
+            .storage()
+            .paper_pdf_info(&existing_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let attachment =
+            store_uploaded_pdf(service, &existing_id, &path, &original_name, page_count).await?;
+        if let Some(collection_id) = collection_id.as_deref() {
+            service
+                .storage()
+                .add_library_paper_to_collection(&existing_id, collection_id)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok(LibraryPdfImportResponse {
+            ok: true,
+            paper_id: existing_id,
+            created: false,
+            metadata_matched: false,
+            attachment: Some(attachment),
+            needs_confirmation: false,
+            metadata: None,
+            duplicate_candidates: Vec::new(),
+            replaced_attachment_id: None,
+        });
+    }
+
+    match parsed_decision {
+        None => {
+            let (resolved, matched) = resolve_or_use_metadata(
+                &original_name,
+                pdf_meta.as_ref(),
+                metadata,
+                metadata_matched,
+            )
+            .await;
+            let candidates = service
+                .storage()
+                .find_library_duplicates(&resolved)
+                .await
+                .map_err(|error| error.to_string())?;
+            if !candidates.is_empty() {
+                return Ok(LibraryPdfImportResponse {
+                    ok: true,
+                    paper_id: String::new(),
+                    created: false,
+                    metadata_matched: matched,
+                    attachment: None,
+                    needs_confirmation: true,
+                    metadata: Some(resolved),
+                    duplicate_candidates: candidates,
+                    replaced_attachment_id: None,
+                });
+            }
+            let source_id = resolved.doi.clone();
+            let upsert = service
+                .storage()
+                .upsert_library_paper(LibraryPaperInput {
+                    metadata: resolved.clone(),
+                    source: "pdf".to_owned(),
+                    source_id,
+                    source_url: String::new(),
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            let attachment =
+                store_uploaded_pdf(service, &upsert.paper.id, &path, &original_name, page_count)
+                    .await?;
+            if let Some(collection_id) = collection_id.as_deref() {
+                service
+                    .storage()
+                    .add_library_paper_to_collection(&upsert.paper.id, collection_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(LibraryPdfImportResponse {
+                ok: true,
+                paper_id: upsert.paper.id,
+                created: upsert.created,
+                metadata_matched: matched,
+                attachment: Some(attachment),
+                needs_confirmation: false,
+                metadata: Some(resolved),
+                duplicate_candidates: Vec::new(),
+                replaced_attachment_id: None,
+            })
+        }
+        Some(ParsedImportDecision::New) => {
+            let (resolved, matched) = resolve_or_use_metadata(
+                &original_name,
+                pdf_meta.as_ref(),
+                metadata,
+                metadata_matched,
+            )
+            .await;
+            let source_id = resolved.doi.clone();
+            let upsert = service
+                .storage()
+                .upsert_library_paper_with_options(
+                    LibraryPaperInput {
+                        metadata: resolved.clone(),
+                        source: "pdf".to_owned(),
+                        source_id,
+                        source_url: String::new(),
+                    },
+                    true,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            let attachment =
+                store_uploaded_pdf(service, &upsert.paper.id, &path, &original_name, page_count)
+                    .await?;
+            if let Some(collection_id) = collection_id.as_deref() {
+                service
+                    .storage()
+                    .add_library_paper_to_collection(&upsert.paper.id, collection_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(LibraryPdfImportResponse {
+                ok: true,
+                paper_id: upsert.paper.id,
+                created: true,
+                metadata_matched: matched,
+                attachment: Some(attachment),
+                needs_confirmation: false,
+                metadata: Some(resolved),
+                duplicate_candidates: Vec::new(),
+                replaced_attachment_id: None,
+            })
+        }
+        Some(ParsedImportDecision::AddToPaper(target_id)) => {
+            service
+                .storage()
+                .paper_pdf_info(&target_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            let attachment =
+                store_uploaded_pdf(service, &target_id, &path, &original_name, page_count).await?;
+            if let Some(collection_id) = collection_id.as_deref() {
+                service
+                    .storage()
+                    .add_library_paper_to_collection(&target_id, collection_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(LibraryPdfImportResponse {
+                ok: true,
+                paper_id: target_id,
+                created: false,
+                metadata_matched: metadata_matched.unwrap_or(false),
+                attachment: Some(attachment),
+                needs_confirmation: false,
+                metadata,
+                duplicate_candidates: Vec::new(),
+                replaced_attachment_id: None,
+            })
+        }
+        Some(ParsedImportDecision::ReplaceAttachment(target_id, old_attachment_id)) => {
+            service
+                .storage()
+                .paper_pdf_info(&target_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            let old_file = service
+                .storage()
+                .library_attachment_file(&old_attachment_id)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "要替换的 PDF 附件不存在".to_owned())?;
+            if old_file.attachment.paper_id != target_id {
+                return Err("要替换的 PDF 附件不属于该论文".to_owned());
+            }
+            let (resolved, matched) = resolve_or_use_metadata(
+                &original_name,
+                pdf_meta.as_ref(),
+                metadata,
+                metadata_matched,
+            )
+            .await;
+            let attachment =
+                store_uploaded_pdf(service, &target_id, &path, &original_name, page_count).await?;
+            let update_result = service
+                .storage()
+                .update_library_paper_metadata(
+                    &target_id,
+                    LibraryPaperInput {
+                        metadata: resolved.clone(),
+                        source: "pdf".to_owned(),
+                        source_id: resolved.doi.clone(),
+                        source_url: String::new(),
+                    },
+                )
+                .await;
+            if let Err(error) = update_result {
+                let _ = remove_attachment_file_and_record(service, &attachment.id).await;
+                return Err(error.to_string());
+            }
+            let old_id = old_file.attachment.id.clone();
+            let old_path = resolve_pdf_path(&library_pdf_dir(service), &old_file.file_name).ok();
+            if let Err(error) = service.storage().remove_library_attachment(&old_id).await {
+                let _ = remove_attachment_file_and_record(service, &attachment.id).await;
+                return Err(error.to_string());
+            }
+            if let Some(old_path) = old_path {
+                let _ = fs::remove_file(old_path).await;
+            }
+            if let Some(collection_id) = collection_id.as_deref() {
+                service
+                    .storage()
+                    .add_library_paper_to_collection(&target_id, collection_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(LibraryPdfImportResponse {
+                ok: true,
+                paper_id: target_id,
+                created: false,
+                metadata_matched: matched,
+                attachment: Some(attachment),
+                needs_confirmation: false,
+                metadata: Some(resolved),
+                duplicate_candidates: Vec::new(),
+                replaced_attachment_id: Some(old_id),
+            })
+        }
+    }
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn library_import_pdf(
     service: State<'_, Arc<PdfService>>,
     file_path: String,
     paper_id: Option<String>,
     collection_id: Option<String>,
+    decision: Option<LibraryPdfImportDecision>,
+    metadata: Option<LibraryPaperMetadata>,
+    metadata_matched: Option<bool>,
 ) -> Result<LibraryPdfImportResponse, String> {
-    let collection_id = clean_optional_id(collection_id, "分组 ID")?;
-    let path = validate_pdf_file(&file_path).await?;
-    let original_name = original_file_name(&path);
-    let pdf_meta = extract_pdf_file_metadata(&path).await;
-    let page_count = pdf_meta.as_ref().map(|meta| meta.page_count as i64);
-    let (paper_id, created, metadata_matched) = if let Some(existing_id) = paper_id {
-        let paper_id = clean_paper_id(&existing_id)?;
-        service
-            .storage()
-            .paper_pdf_info(&paper_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        (paper_id, false, false)
-    } else {
-        let (metadata, matched) = resolve_pdf_metadata(&original_name, pdf_meta.as_ref()).await;
-        let source_id = metadata.doi.clone();
-        let upsert: LibraryPaperUpsert = service
-            .storage()
-            .upsert_library_paper(LibraryPaperInput {
-                metadata,
-                source: "pdf".to_owned(),
-                source_id,
-                source_url: String::new(),
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-        (upsert.paper.id, upsert.created, matched)
-    };
-    let attachment =
-        store_uploaded_pdf(&service, &paper_id, &path, &original_name, page_count).await?;
-    if let Some(collection_id) = collection_id.as_deref() {
-        service
-            .storage()
-            .add_library_paper_to_collection(&paper_id, collection_id)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(LibraryPdfImportResponse {
-        ok: true,
+    import_library_pdf_with_service(
+        service.inner().as_ref(),
+        file_path,
         paper_id,
-        created,
+        collection_id,
+        decision,
+        metadata,
         metadata_matched,
-        attachment,
-    })
+    )
+    .await
 }
 
 #[tauri::command]

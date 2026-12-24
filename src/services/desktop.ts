@@ -23,7 +23,9 @@ import type {
   LibraryDoiResponse,
   LibraryOkResponse,
   LibraryPageResponse,
+  LibraryPdfImportDecision,
   LibraryPdfImportResponse,
+  LibraryPaperMetadata,
   LibrarySendResponse,
   LibrarySort,
   LocalPdfsResponse,
@@ -455,12 +457,26 @@ export function deleteDesktopLibraryTag(tagId: string): Promise<LibraryOkRespons
   return invoke<LibraryOkResponse>("library_delete_tag", { tagId });
 }
 
+export interface DesktopLibraryImportPdfOptions {
+  decision?: LibraryPdfImportDecision | null;
+  metadata?: LibraryPaperMetadata | null;
+  metadataMatched?: boolean | null;
+}
+
 export function importDesktopLibraryPdf(
   filePath: string,
   paperId: string | null = null,
   collectionId: string | null = null,
+  options?: DesktopLibraryImportPdfOptions,
 ): Promise<LibraryPdfImportResponse> {
-  return invoke<LibraryPdfImportResponse>("library_import_pdf", { filePath, paperId, collectionId });
+  return invoke<LibraryPdfImportResponse>("library_import_pdf", {
+    filePath,
+    paperId,
+    collectionId,
+    decision: options?.decision ?? null,
+    metadata: options?.metadata ?? null,
+    metadataMatched: options?.metadataMatched ?? null,
+  });
 }
 
 export function sendDesktopLibraryPaper(

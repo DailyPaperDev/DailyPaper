@@ -1978,3 +1978,435 @@ html:not(.onboarding-window-mode) .library-drop-card > span:last-child {
     max-width: none;
   }
 }
+
+/* Duplicate PDF import dialog */
+.duplicate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 215;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.46);
+}
+
+.duplicate-dialog {
+  box-sizing: border-box;
+  width: min(720px, 100%);
+  max-height: min(86vh, 820px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.3);
+  color: var(--body);
+  outline: none;
+}
+
+.duplicate-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.duplicate-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.duplicate-head-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+
+.duplicate-head-icon .icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.duplicate-dialog-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.duplicate-dialog-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.duplicate-dialog-close .icon-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.duplicate-intro {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.duplicate-source {
+  margin-top: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft, var(--surface));
+  font-size: 12px;
+}
+
+.duplicate-source-label {
+  flex: none;
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.duplicate-source-title {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-source-doi {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-candidates {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.duplicate-candidate {
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.duplicate-candidate.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--paper));
+}
+
+.duplicate-candidate-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.duplicate-candidate-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.duplicate-candidate-select input {
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.duplicate-candidate-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-jump-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.duplicate-jump-btn .icon-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.duplicate-candidate-meta {
+  margin: 4px 0 0 22px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.duplicate-candidate-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 0 22px;
+}
+
+.duplicate-match-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--paper));
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.duplicate-existing-pdfs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  margin: 8px 0 0 22px;
+}
+
+.duplicate-existing-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.duplicate-pdf-chip,
+.duplicate-replace-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft, var(--surface));
+  font-size: 11px;
+}
+
+.duplicate-pdf-icon {
+  flex: none;
+  color: var(--red, #d14343);
+}
+
+.duplicate-pdf-icon .icon-svg {
+  width: 12px;
+  height: 12px;
+}
+
+.duplicate-pdf-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.duplicate-pdf-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.duplicate-no-pdfs {
+  margin: 7px 0 0 22px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.duplicate-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.duplicate-actions h3 {
+  margin: 0 0 2px;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.duplicate-action-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.duplicate-action-option.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--paper));
+}
+
+.duplicate-action-option.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.duplicate-action-option input {
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.duplicate-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.duplicate-action-title {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.duplicate-action-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.duplicate-replace-list {
+  margin: 0 0 2px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.duplicate-replace-option {
+  cursor: pointer;
+  padding: 5px 8px;
+}
+
+.duplicate-replace-option.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--paper));
+}
+
+.duplicate-replace-option input {
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.duplicate-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.duplicate-dialog-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.duplicate-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.duplicate-confirm-btn .icon-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.duplicate-dialog .confirm-dialog-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 76px;
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--body);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.duplicate-dialog .confirm-dialog-btn:hover,
+.duplicate-dialog .confirm-dialog-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.duplicate-dialog .confirm-dialog-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.duplicate-dialog .confirm-dialog-accept {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.duplicate-dialog .confirm-dialog-accept:hover,
+.duplicate-dialog .confirm-dialog-accept:focus-visible {
+  background: var(--accent-dark);
+  color: var(--paper);
+}
+
+.duplicate-dialog .confirm-dialog-btn:disabled:hover {
+  background: var(--paper);
+  color: var(--body);
+}
+
+.duplicate-dialog .confirm-dialog-accept:disabled:hover {
+  background: var(--ink);
+  color: var(--paper);
+}

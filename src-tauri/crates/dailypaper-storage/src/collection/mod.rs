@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{Storage, StorageError};
+use crate::{
+    Storage, StorageError, is_preprint_identifier, normalize_dedup_doi, normalize_title_key,
+};
 
 const AUTO_DATA_CODE: &str = "自动采集候选，尚未核实数据或代码。";
 const AUTO_RUN_LABEL: &str = "公开来源采集";
@@ -23,6 +25,8 @@ pub struct PaperLinkRecord {
 pub struct PaperKeyRecord {
     pub doi: String,
     pub title: String,
+    #[serde(default)]
+    pub is_preprint: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -96,17 +100,59 @@ impl Storage {
 
     pub async fn existing_paper_keys(&self) -> Result<Vec<PaperKeyRecord>, StorageError> {
         let pool = self.pool();
-        let rows = sqlx::query("SELECT doi, title FROM papers ORDER BY position ASC, id ASC")
-            .fetch_all(&pool)
-            .await?;
+        let rows =
+            sqlx::query("SELECT doi, title, journal FROM papers ORDER BY position ASC, id ASC")
+                .fetch_all(&pool)
+                .await?;
         rows.into_iter()
             .map(|row| {
+                let doi: String = row.try_get("doi")?;
+                let title: String = row.try_get("title")?;
+                let journal: String = row.try_get("journal")?;
                 Ok(PaperKeyRecord {
-                    doi: row.try_get("doi")?,
-                    title: row.try_get("title")?,
+                    is_preprint: is_preprint_identifier(&doi, &journal),
+                    doi,
+                    title,
                 })
             })
             .collect()
+    }
+
+    pub async fn existing_alias_keys(&self) -> Result<Vec<String>, StorageError> {
+        let pool = self.pool();
+        let rows = sqlx::query("SELECT alias_type, alias_key FROM paper_aliases")
+            .fetch_all(&pool)
+            .await?;
+        let mut keys = Vec::with_capacity(rows.len());
+        for row in rows {
+            let alias_type: String = row.try_get("alias_type")?;
+            let alias_key: String = row.try_get("alias_key")?;
+            if !alias_key.is_empty() && (alias_type == "doi" || alias_type == "title") {
+                keys.push(format!("{alias_type}:{alias_key}"));
+            }
+        }
+        Ok(keys)
+    }
+
+    pub async fn existing_preprint_paper_keys(&self) -> Result<Vec<PaperKeyRecord>, StorageError> {
+        let pool = self.pool();
+        let rows = sqlx::query("SELECT doi, title, journal FROM papers")
+            .fetch_all(&pool)
+            .await?;
+        let mut keys = Vec::new();
+        for row in rows {
+            let doi: String = row.try_get("doi")?;
+            let title: String = row.try_get("title")?;
+            let journal: String = row.try_get("journal")?;
+            if is_preprint_identifier(&doi, &journal) {
+                keys.push(PaperKeyRecord {
+                    doi,
+                    title,
+                    is_preprint: true,
+                });
+            }
+        }
+        Ok(keys)
     }
 
     pub async fn apply_collection_batch(
@@ -137,7 +183,153 @@ impl Storage {
         let mut applied = 0usize;
         let mut skipped_duplicates = 0usize;
         for candidate in &batch.candidates {
-            if paper_exists(&mut transaction, candidate).await? {
+            let doi_key = normalize_dedup_doi(&candidate.doi);
+            let title_key = normalize_title_key(&candidate.title);
+            let by_id: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ? LIMIT 1")
+                    .bind(&candidate.id)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+            let existing_id = if by_id.is_some() {
+                Some(candidate.id.clone())
+            } else {
+                find_existing_paper_id_in_tx(&mut transaction, &doi_key, &title_key).await?
+            };
+            if let Some(existing_id) = existing_id {
+                let row = sqlx::query(
+                    "SELECT doi, title, journal, journal_group, tags_json, links_json \
+                     FROM papers WHERE id = ? LIMIT 1",
+                )
+                .bind(&existing_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+                let Some(row) = row else {
+                    skipped_duplicates += 1;
+                    continue;
+                };
+                let existing_doi: String = row.try_get("doi")?;
+                let existing_title: String = row.try_get("title")?;
+                let existing_journal: String = row.try_get("journal")?;
+                let existing_group: String = row.try_get("journal_group")?;
+                let existing_tags: String = row.try_get("tags_json")?;
+                let existing_links: String = row.try_get("links_json")?;
+                let existing_preprint = is_preprint_identifier(&existing_doi, &existing_journal);
+                let incoming_preprint = is_preprint_identifier(&candidate.doi, &candidate.journal);
+                let matches_doi = existing_doi.eq_ignore_ascii_case(&candidate.doi)
+                    || normalize_dedup_doi(&existing_doi) == doi_key;
+                let matches_title =
+                    !title_key.is_empty() && normalize_title_key(&existing_title) == title_key;
+                if existing_preprint && !incoming_preprint && (matches_doi || matches_title) {
+                    // Journal version arrives for a preprint: prefer journal metadata
+                    // while keeping the paper id and old identifiers as aliases.
+                    if !existing_journals.contains(&candidate.journal) {
+                        sqlx::query("INSERT INTO journals (name, tier, position) VALUES (?, ?, ?)")
+                            .bind(&candidate.journal)
+                            .bind(&candidate.journal_group)
+                            .bind(next_journal_position)
+                            .execute(&mut *transaction)
+                            .await?;
+                        existing_journals.insert(candidate.journal.clone());
+                        next_journal_position += 1;
+                    }
+                    let collision: Option<String> = sqlx::query_scalar(
+                        "SELECT id FROM papers WHERE doi = ? COLLATE NOCASE AND id <> ? LIMIT 1",
+                    )
+                    .bind(&candidate.doi)
+                    .bind(&existing_id)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+                    let next_doi = if collision.is_none() {
+                        candidate.doi.clone()
+                    } else {
+                        existing_doi.clone()
+                    };
+                    let mut links: Vec<serde_json::Value> =
+                        serde_json::from_str(&existing_links).unwrap_or_default();
+                    for link in &candidate.links {
+                        let value = serde_json::to_value(link)?;
+                        if !links.contains(&value) {
+                            links.push(value);
+                        }
+                    }
+                    let links_json = serde_json::to_string(&links)?;
+                    let existing_tag_list: Vec<String> =
+                        serde_json::from_str(&existing_tags).unwrap_or_default();
+                    let next_tags = if candidate.tags.is_empty() {
+                        existing_tag_list.clone()
+                    } else {
+                        candidate.tags.clone()
+                    };
+                    let tags_json = serde_json::to_string(&next_tags)?;
+                    let short_title = candidate
+                        .short_title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    sqlx::query(
+                        "UPDATE papers SET title = ?, short_title = ?, doi = ?, journal = ?, \
+                         journal_group = ?, published = ?, abstract = ?, links_json = ?, \
+                         tags_json = ? WHERE id = ?",
+                    )
+                    .bind(&candidate.title)
+                    .bind(short_title)
+                    .bind(&next_doi)
+                    .bind(&candidate.journal)
+                    .bind(&candidate.journal_group)
+                    .bind(&candidate.published)
+                    .bind(&candidate.abstract_text)
+                    .bind(&links_json)
+                    .bind(&tags_json)
+                    .bind(&existing_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                    if next_tags != existing_tag_list {
+                        sync_paper_keywords(&mut transaction, &existing_id, &next_tags).await?;
+                    }
+                    upsert_candidate_source(&mut transaction, batch, candidate, &existing_id)
+                        .await?;
+                    let extra = serde_json::to_string(&candidate.extra)?;
+                    sqlx::query("UPDATE paper_sources SET extra_json = ? WHERE paper_id = ?")
+                        .bind(&extra)
+                        .bind(&existing_id)
+                        .execute(&mut *transaction)
+                        .await?;
+                    record_collection_non_primary_aliases(
+                        &mut transaction,
+                        &existing_id,
+                        &next_doi,
+                        &candidate.title,
+                        &existing_doi,
+                        &existing_title,
+                        &batch.fetched_at,
+                    )
+                    .await?;
+                    record_collection_non_primary_aliases(
+                        &mut transaction,
+                        &existing_id,
+                        &next_doi,
+                        &candidate.title,
+                        &candidate.doi,
+                        &candidate.title,
+                        &batch.fetched_at,
+                    )
+                    .await?;
+                    applied += 1;
+                    continue;
+                }
+                // Same id/doi/title duplicate: remember non-primary titles for
+                // future matching, then skip.
+                record_collection_non_primary_aliases(
+                    &mut transaction,
+                    &existing_id,
+                    &existing_doi,
+                    &existing_title,
+                    &candidate.doi,
+                    &candidate.title,
+                    &batch.fetched_at,
+                )
+                .await?;
+                let _ = existing_group;
                 skipped_duplicates += 1;
                 continue;
             }
@@ -182,7 +374,7 @@ impl Storage {
             .await?;
             next_paper_position += 1;
             sync_paper_keywords(&mut transaction, &candidate.id, &candidate.tags).await?;
-            upsert_candidate_source(&mut transaction, batch, candidate).await?;
+            upsert_candidate_source(&mut transaction, batch, candidate, &candidate.id).await?;
             applied += 1;
         }
 
@@ -288,23 +480,108 @@ async fn ensure_run(
     Ok(true)
 }
 
-async fn paper_exists(
+async fn find_existing_paper_id_in_tx(
     connection: &mut SqliteConnection,
-    candidate: &CollectionCandidate,
-) -> Result<bool, StorageError> {
-    let exists: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ? OR doi = ? LIMIT 1")
-            .bind(&candidate.id)
-            .bind(&candidate.doi)
-            .fetch_optional(&mut *connection)
-            .await?;
-    Ok(exists.is_some())
+    doi_key: &str,
+    title_key: &str,
+) -> Result<Option<String>, StorageError> {
+    if !doi_key.is_empty() {
+        let primary: Option<String> =
+            sqlx::query_scalar("SELECT id FROM papers WHERE doi = ? COLLATE NOCASE LIMIT 1")
+                .bind(doi_key)
+                .fetch_optional(&mut *connection)
+                .await?;
+        if primary.is_some() {
+            return Ok(primary);
+        }
+        let alias: Option<String> = sqlx::query_scalar(
+            "SELECT paper_id FROM paper_aliases \
+             WHERE alias_type = 'doi' AND alias_key = ? \
+             ORDER BY created_at ASC, paper_id ASC LIMIT 1",
+        )
+        .bind(doi_key)
+        .fetch_optional(&mut *connection)
+        .await?;
+        if alias.is_some() {
+            return Ok(alias);
+        }
+    }
+    if title_key.is_empty() {
+        return Ok(None);
+    }
+    let rows = sqlx::query("SELECT id, title FROM papers ORDER BY position ASC, id ASC")
+        .fetch_all(&mut *connection)
+        .await?;
+    for row in rows {
+        let title: String = row.try_get("title")?;
+        if normalize_title_key(&title) == title_key {
+            return Ok(Some(row.try_get("id")?));
+        }
+    }
+    let alias: Option<String> = sqlx::query_scalar(
+        "SELECT paper_id FROM paper_aliases \
+         WHERE alias_type = 'title' AND alias_key = ? \
+         ORDER BY created_at ASC, paper_id ASC LIMIT 1",
+    )
+    .bind(title_key)
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(alias)
+}
+
+async fn record_collection_non_primary_aliases(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+    primary_doi: &str,
+    primary_title: &str,
+    doi: &str,
+    title: &str,
+    now: &str,
+) -> Result<(), StorageError> {
+    let primary_doi_key = normalize_dedup_doi(primary_doi);
+    let primary_title_key = normalize_title_key(primary_title);
+    if normalize_dedup_doi(doi) != primary_doi_key {
+        record_collection_alias(connection, paper_id, "doi", doi, now).await?;
+    }
+    if normalize_title_key(title) != primary_title_key {
+        record_collection_alias(connection, paper_id, "title", title, now).await?;
+    }
+    Ok(())
+}
+
+async fn record_collection_alias(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+    alias_type: &str,
+    raw_key: &str,
+    now: &str,
+) -> Result<(), StorageError> {
+    let key = match alias_type {
+        "doi" => normalize_dedup_doi(raw_key),
+        "title" => normalize_title_key(raw_key),
+        _ => String::new(),
+    };
+    if key.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT OR IGNORE INTO paper_aliases (paper_id, alias_type, alias_key, created_at) \
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(paper_id)
+    .bind(alias_type)
+    .bind(key)
+    .bind(now)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 async fn upsert_candidate_source(
     connection: &mut SqliteConnection,
     batch: &CollectionBatch,
     candidate: &CollectionCandidate,
+    paper_id: &str,
 ) -> Result<(), StorageError> {
     let authors = serde_json::to_string(&candidate.authors)?;
     let keywords = serde_json::to_string(&candidate.tags)?;
@@ -320,7 +597,7 @@ async fn upsert_candidate_source(
          authors_json = excluded.authors_json, keywords_json = excluded.keywords_json, \
          extra_json = excluded.extra_json, fetched_at = excluded.fetched_at",
     )
-    .bind(&candidate.id)
+    .bind(paper_id)
     .bind(&candidate.source)
     .bind(&candidate.source_id)
     .bind(&candidate.source_url)

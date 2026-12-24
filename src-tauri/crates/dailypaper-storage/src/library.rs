@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sqlx::{Row, SqliteConnection};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::collection::{PaperLinkRecord, sync_paper_keywords};
 use crate::sql::sqlite_utc_now;
@@ -72,6 +73,15 @@ pub struct LibraryPaperItem {
     pub volume: String,
     pub issue: String,
     pub pages: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryDuplicateCandidate {
+    pub paper: LibraryPaperItem,
+    pub match_reasons: Vec<String>,
+    pub matched_doi: Option<String>,
+    pub matched_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -241,6 +251,87 @@ pub fn normalize_library_doi(raw: &str) -> Result<String, StorageError> {
     Ok(normalized)
 }
 
+/// Lenient DOI normalization used for duplicate matching: invalid or synthetic
+/// identifiers collapse to an empty key instead of failing the import.
+pub fn normalize_dedup_doi(raw: &str) -> String {
+    normalize_library_doi(raw).unwrap_or_default()
+}
+
+/// Normalize a title for duplicate matching: NFKD, drop combining marks,
+/// lowercase Unicode alphanumerics and collapse all punctuation/whitespace.
+/// Mirrors `dailypaper_collector::normalize_title` so collector keys and
+/// storage aliases agree.
+pub fn normalize_title_key(raw: &str) -> String {
+    let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut output = String::new();
+    for ch in cleaned.nfkd() {
+        if is_combining_mark(ch) {
+            continue;
+        }
+        for lower in ch.to_lowercase() {
+            if lower.is_alphanumeric() {
+                output.push(lower);
+            } else {
+                output.push(' ');
+            }
+        }
+    }
+    output.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// True when the DOI or journal name indicates a preprint version.
+pub fn is_preprint_identifier(doi: &str, journal: &str) -> bool {
+    let normalized_doi = normalize_dedup_doi(doi);
+    const PREFIXES: [&str; 9] = [
+        "10.1101/",
+        "10.64898/",
+        "10.21203/",
+        "10.48550/",
+        "10.2139/",
+        "10.31234/",
+        "10.31219/",
+        "10.20944/",
+        "10.36227/",
+    ];
+    if PREFIXES
+        .iter()
+        .any(|prefix| normalized_doi.starts_with(prefix))
+    {
+        return true;
+    }
+    let journal = journal.trim().to_lowercase();
+    !journal.is_empty()
+        && (journal.contains("biorxiv")
+            || journal.contains("medrxiv")
+            || journal.contains("arxiv")
+            || journal.contains("research square")
+            || journal.contains("ssrn")
+            || journal.contains("preprint"))
+}
+
+fn title_similarity(left: &str, right: &str) -> f64 {
+    let a: Vec<char> = left.chars().collect();
+    let b: Vec<char> = right.chars().collect();
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (row, left_char) in a.iter().enumerate() {
+        current[0] = row + 1;
+        for (column, right_char) in b.iter().enumerate() {
+            let substitution = usize::from(left_char != right_char);
+            current[column + 1] = (previous[column + 1] + 1)
+                .min(current[column] + 1)
+                .min(previous[column] + substitution);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    let distance = previous[b.len()];
+    let maximum = a.len().max(b.len());
+    1.0 - (distance as f64 / maximum as f64)
+}
+
 fn rating_labels() -> BTreeMap<String, String> {
     [
         ("1", "不感兴趣"),
@@ -350,6 +441,7 @@ async fn upsert_source(
     input: &LibraryPaperInput,
     metadata: &LibraryPaperMetadata,
     now: &str,
+    overwrite_existing_extra: bool,
 ) -> Result<(), StorageError> {
     let source = if input.source.trim().is_empty() {
         "library"
@@ -396,11 +488,115 @@ async fn upsert_source(
     .bind(&metadata.journal)
     .bind(authors)
     .bind(keywords)
-    .bind(extra)
+    .bind(&extra)
+    .bind(now)
+    .execute(&mut *connection)
+    .await?;
+    if overwrite_existing_extra {
+        sqlx::query("UPDATE paper_sources SET extra_json = ? WHERE paper_id = ?")
+            .bind(&extra)
+            .bind(paper_id)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn record_paper_alias(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+    alias_type: &str,
+    raw_key: &str,
+    now: &str,
+) -> Result<(), StorageError> {
+    let key = match alias_type {
+        "doi" => normalize_dedup_doi(raw_key),
+        "title" => normalize_title_key(raw_key),
+        _ => String::new(),
+    };
+    if key.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT OR IGNORE INTO paper_aliases (paper_id, alias_type, alias_key, created_at) \
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(paper_id)
+    .bind(alias_type)
+    .bind(key)
     .bind(now)
     .execute(&mut *connection)
     .await?;
     Ok(())
+}
+
+async fn record_non_primary_aliases(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+    primary_doi: &str,
+    primary_title: &str,
+    doi: &str,
+    title: &str,
+    now: &str,
+) -> Result<(), StorageError> {
+    let primary_doi_key = normalize_dedup_doi(primary_doi);
+    let primary_title_key = normalize_title_key(primary_title);
+    if normalize_dedup_doi(doi) != primary_doi_key {
+        record_paper_alias(connection, paper_id, "doi", doi, now).await?;
+    }
+    if normalize_title_key(title) != primary_title_key {
+        record_paper_alias(connection, paper_id, "title", title, now).await?;
+    }
+    Ok(())
+}
+
+async fn find_existing_paper_id(
+    connection: &mut SqliteConnection,
+    doi_key: &str,
+    title_key: &str,
+) -> Result<Option<String>, StorageError> {
+    if !doi_key.is_empty() {
+        let primary: Option<String> =
+            sqlx::query_scalar("SELECT id FROM papers WHERE doi = ? COLLATE NOCASE LIMIT 1")
+                .bind(doi_key)
+                .fetch_optional(&mut *connection)
+                .await?;
+        if primary.is_some() {
+            return Ok(primary);
+        }
+        let alias: Option<String> = sqlx::query_scalar(
+            "SELECT paper_id FROM paper_aliases \
+             WHERE alias_type = 'doi' AND alias_key = ? \
+             ORDER BY created_at ASC, paper_id ASC LIMIT 1",
+        )
+        .bind(doi_key)
+        .fetch_optional(&mut *connection)
+        .await?;
+        if alias.is_some() {
+            return Ok(alias);
+        }
+    }
+    if title_key.is_empty() {
+        return Ok(None);
+    }
+    let rows = sqlx::query("SELECT id, title FROM papers ORDER BY position ASC, id ASC")
+        .fetch_all(&mut *connection)
+        .await?;
+    for row in rows {
+        let title: String = row.try_get("title")?;
+        if normalize_title_key(&title) == title_key {
+            return Ok(Some(row.try_get("id")?));
+        }
+    }
+    let alias: Option<String> = sqlx::query_scalar(
+        "SELECT paper_id FROM paper_aliases \
+         WHERE alias_type = 'title' AND alias_key = ? \
+         ORDER BY created_at ASC, paper_id ASC LIMIT 1",
+    )
+    .bind(title_key)
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(alias)
 }
 
 async fn ensure_library_member(
@@ -927,6 +1123,14 @@ impl Storage {
         &self,
         input: LibraryPaperInput,
     ) -> Result<LibraryPaperUpsert, StorageError> {
+        self.upsert_library_paper_with_options(input, false).await
+    }
+
+    pub async fn upsert_library_paper_with_options(
+        &self,
+        input: LibraryPaperInput,
+        force_new: bool,
+    ) -> Result<LibraryPaperUpsert, StorageError> {
         let mut metadata = input.metadata.clone();
         metadata.authors = clean_list(&metadata.authors, 200, 160);
         metadata.keywords = clean_list(&metadata.keywords, 80, 80);
@@ -934,7 +1138,7 @@ impl Storage {
         if title.is_empty() {
             return Err(invalid("论文标题不能为空"));
         }
-        let mut doi = normalize_library_doi(&metadata.doi)?;
+        let input_doi = normalize_library_doi(&metadata.doi)?;
         let keywords = metadata.keywords.clone();
         let journal_input = clean_text(&metadata.journal, 200);
         let published_input = metadata
@@ -954,22 +1158,38 @@ impl Storage {
             .map(str::trim)
             .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
             .map(ToOwned::to_owned);
+        let doi_key = normalize_dedup_doi(&input_doi);
+        let title_key = normalize_title_key(&title);
 
         let pool = self.pool();
         let mut transaction = pool.begin().await?;
         let now = sqlite_utc_now(&mut transaction).await?;
-        let existing = if doi.is_empty() {
+        let existing_id = if force_new {
+            if !input_doi.is_empty() {
+                let collision: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM papers WHERE doi = ? COLLATE NOCASE LIMIT 1",
+                )
+                .bind(&input_doi)
+                .fetch_optional(&mut *transaction)
+                .await?;
+                if collision.is_some() {
+                    return Err(invalid("相同 DOI 的论文已存在，无法作为新论文添加"));
+                }
+            }
             None
         } else {
-            sqlx::query(
-                "SELECT id, title, journal, published, abstract, data_code, links_json, tags_json \
-                 FROM papers WHERE doi = ? COLLATE NOCASE LIMIT 1",
+            find_existing_paper_id(&mut transaction, &doi_key, &title_key).await?
+        };
+        let mut overwrite_existing_extra = false;
+        let (paper_id, created) = if let Some(existing_id) = existing_id {
+            let row = sqlx::query(
+                "SELECT id, title, journal, published, abstract, data_code, links_json, tags_json, doi \
+                 FROM papers WHERE id = ? LIMIT 1",
             )
-            .bind(&doi)
+            .bind(&existing_id)
             .fetch_optional(&mut *transaction)
             .await?
-        };
-        let (paper_id, created) = if let Some(row) = existing {
+            .ok_or_else(|| invalid("匹配的论文不存在"))?;
             let paper_id: String = row.try_get("id")?;
             let existing_title: String = row.try_get("title")?;
             let existing_journal: String = row.try_get("journal")?;
@@ -978,31 +1198,52 @@ impl Storage {
             let existing_data_code: String = row.try_get("data_code")?;
             let existing_links: String = row.try_get("links_json")?;
             let existing_tags: String = row.try_get("tags_json")?;
-            let replace_content = existing_data_code == LIBRARY_DATA_CODE;
+            let existing_doi: String = row.try_get("doi")?;
+            let existing_preprint = is_preprint_identifier(&existing_doi, &existing_journal);
+            let incoming_preprint = is_preprint_identifier(&input_doi, &journal_input);
+            let is_downgrade = !existing_preprint && incoming_preprint;
+            let replace_content = existing_data_code == LIBRARY_DATA_CODE && !is_downgrade;
+            let journal_override = existing_preprint && !incoming_preprint && !input_doi.is_empty();
+            let overwrite = replace_content || journal_override;
+            overwrite_existing_extra = overwrite;
 
-            let next_title = if replace_content || existing_title.trim().is_empty() {
+            let mut next_doi = existing_doi.clone();
+            if overwrite && !input_doi.is_empty() && !input_doi.eq_ignore_ascii_case(&existing_doi)
+            {
+                let collision: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM papers WHERE doi = ? COLLATE NOCASE AND id <> ? LIMIT 1",
+                )
+                .bind(&input_doi)
+                .bind(&paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+                if collision.is_none() {
+                    next_doi = input_doi.clone();
+                }
+            }
+            let next_title = if overwrite || existing_title.trim().is_empty() {
                 title.clone()
             } else {
-                existing_title
+                existing_title.clone()
             };
             let next_journal = if !journal_input.is_empty()
-                && (replace_content
+                && (overwrite
                     || existing_journal == LIBRARY_UNKNOWN_JOURNAL
                     || existing_journal.trim().is_empty())
             {
                 journal_input.clone()
             } else {
-                existing_journal
+                existing_journal.clone()
             };
             let next_published = if !published_input.is_empty()
-                && (replace_content || existing_published.trim().is_empty())
+                && (overwrite || existing_published.trim().is_empty())
             {
                 published_input.clone()
             } else {
-                existing_published
+                existing_published.clone()
             };
             let next_abstract = if abstract_text.is_some()
-                && (replace_content
+                && (overwrite
                     || existing_abstract
                         .as_deref()
                         .map(str::trim)
@@ -1011,7 +1252,7 @@ impl Storage {
             {
                 abstract_text.clone()
             } else {
-                existing_abstract
+                existing_abstract.clone()
             };
             let mut links = parse_links(&existing_links);
             if let Some(url) = &url
@@ -1022,32 +1263,55 @@ impl Storage {
                     url: url.clone(),
                 });
             }
-            let tags = if replace_content && !keywords.is_empty() {
+            let existing_tags_vec = parse_string_list(&existing_tags);
+            let next_tags = if overwrite && !keywords.is_empty() {
                 keywords.clone()
             } else {
-                parse_string_list(&existing_tags)
+                existing_tags_vec.clone()
             };
             ensure_journal(&mut transaction, &next_journal).await?;
             let links_json = serde_json::to_string(&links)?;
-            let tags_json = serde_json::to_string(&tags)?;
+            let tags_json = serde_json::to_string(&next_tags)?;
             sqlx::query(
                 "UPDATE papers SET title = ?, journal = ?, published = ?, abstract = ?, \
-                 links_json = ?, tags_json = ? WHERE id = ?",
+                 doi = ?, links_json = ?, tags_json = ? WHERE id = ?",
             )
             .bind(&next_title)
             .bind(&next_journal)
             .bind(&next_published)
             .bind(&next_abstract)
+            .bind(&next_doi)
             .bind(&links_json)
             .bind(&tags_json)
             .bind(&paper_id)
             .execute(&mut *transaction)
             .await?;
-            if tags != parse_string_list(&existing_tags) {
-                sync_paper_keywords(&mut transaction, &paper_id, &tags).await?;
+            if next_tags != existing_tags_vec {
+                sync_paper_keywords(&mut transaction, &paper_id, &next_tags).await?;
             }
+            record_non_primary_aliases(
+                &mut transaction,
+                &paper_id,
+                &next_doi,
+                &next_title,
+                &existing_doi,
+                &existing_title,
+                &now,
+            )
+            .await?;
+            record_non_primary_aliases(
+                &mut transaction,
+                &paper_id,
+                &next_doi,
+                &next_title,
+                &input_doi,
+                &title,
+                &now,
+            )
+            .await?;
             (paper_id, false)
         } else {
+            let mut doi = input_doi.clone();
             let paper_id = next_paper_id(&mut transaction, &doi).await?;
             if doi.is_empty() {
                 doi = format!("local:{paper_id}");
@@ -1104,7 +1368,15 @@ impl Storage {
             (paper_id, true)
         };
         ensure_library_member(&mut transaction, &paper_id, &now).await?;
-        upsert_source(&mut transaction, &paper_id, &input, &metadata, &now).await?;
+        upsert_source(
+            &mut transaction,
+            &paper_id,
+            &input,
+            &metadata,
+            &now,
+            overwrite_existing_extra,
+        )
+        .await?;
         transaction.commit().await?;
 
         let paper = self
@@ -1114,6 +1386,413 @@ impl Storage {
             .find(|paper| paper.id == paper_id)
             .ok_or_else(|| invalid("论文写入后无法读取"))?;
         Ok(LibraryPaperUpsert { paper, created })
+    }
+
+    /// Update an existing paper's metadata from a user-confirmed replacement
+    /// PDF. Non-empty incoming fields win; old DOI/title remain as aliases.
+    pub async fn update_library_paper_metadata(
+        &self,
+        paper_id: &str,
+        input: LibraryPaperInput,
+    ) -> Result<LibraryPaperUpsert, StorageError> {
+        let mut metadata = input.metadata.clone();
+        metadata.authors = clean_list(&metadata.authors, 200, 160);
+        metadata.keywords = clean_list(&metadata.keywords, 80, 80);
+        let title_input = clean_text(&metadata.title, 500);
+        let journal_input = clean_text(&metadata.journal, 200);
+        let published_input = metadata
+            .published
+            .trim()
+            .chars()
+            .take(32)
+            .collect::<String>();
+        let abstract_input = metadata
+            .abstract_text
+            .as_deref()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let url = metadata
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+            .map(ToOwned::to_owned);
+        let doi_input = if metadata.doi.trim().is_empty() {
+            String::new()
+        } else {
+            normalize_library_doi(&metadata.doi)?
+        };
+        let keywords = metadata.keywords.clone();
+
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let now = sqlite_utc_now(&mut transaction).await?;
+        let row = sqlx::query(
+            "SELECT id, title, journal, published, abstract, links_json, tags_json, doi \
+             FROM papers WHERE id = ? LIMIT 1",
+        )
+        .bind(paper_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or_else(|| invalid("论文不存在"))?;
+        let existing_title: String = row.try_get("title")?;
+        let existing_journal: String = row.try_get("journal")?;
+        let existing_published: String = row.try_get("published")?;
+        let existing_abstract: Option<String> = row.try_get("abstract")?;
+        let existing_links: String = row.try_get("links_json")?;
+        let existing_tags: String = row.try_get("tags_json")?;
+        let existing_doi: String = row.try_get("doi")?;
+
+        let mut next_doi = existing_doi.clone();
+        if !doi_input.is_empty() && !doi_input.eq_ignore_ascii_case(&existing_doi) {
+            let collision: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM papers WHERE doi = ? COLLATE NOCASE AND id <> ? LIMIT 1",
+            )
+            .bind(&doi_input)
+            .bind(paper_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            if collision.is_none() {
+                next_doi = doi_input.clone();
+            }
+        }
+        let next_title = if title_input.is_empty() {
+            existing_title.clone()
+        } else {
+            title_input.clone()
+        };
+        let next_journal = if journal_input.is_empty() {
+            existing_journal.clone()
+        } else {
+            journal_input.clone()
+        };
+        let next_published = if published_input.is_empty() {
+            existing_published.clone()
+        } else {
+            published_input.clone()
+        };
+        let next_abstract = abstract_input.clone().or_else(|| existing_abstract.clone());
+        let mut links = parse_links(&existing_links);
+        if let Some(url) = &url
+            && !links.iter().any(|link| link.url == *url)
+        {
+            links.push(PaperLinkRecord {
+                label: "原文".to_owned(),
+                url: url.clone(),
+            });
+        }
+        let existing_tags_vec = parse_string_list(&existing_tags);
+        let next_tags = if keywords.is_empty() {
+            existing_tags_vec.clone()
+        } else {
+            keywords.clone()
+        };
+        ensure_journal(&mut transaction, &next_journal).await?;
+        let links_json = serde_json::to_string(&links)?;
+        let tags_json = serde_json::to_string(&next_tags)?;
+        sqlx::query(
+            "UPDATE papers SET title = ?, journal = ?, published = ?, abstract = ?, \
+             doi = ?, links_json = ?, tags_json = ? WHERE id = ?",
+        )
+        .bind(&next_title)
+        .bind(&next_journal)
+        .bind(&next_published)
+        .bind(&next_abstract)
+        .bind(&next_doi)
+        .bind(&links_json)
+        .bind(&tags_json)
+        .bind(paper_id)
+        .execute(&mut *transaction)
+        .await?;
+        if next_tags != existing_tags_vec {
+            sync_paper_keywords(&mut transaction, paper_id, &next_tags).await?;
+        }
+        ensure_library_member(&mut transaction, paper_id, &now).await?;
+        record_non_primary_aliases(
+            &mut transaction,
+            paper_id,
+            &next_doi,
+            &next_title,
+            &existing_doi,
+            &existing_title,
+            &now,
+        )
+        .await?;
+        record_non_primary_aliases(
+            &mut transaction,
+            paper_id,
+            &next_doi,
+            &next_title,
+            &doi_input,
+            &title_input,
+            &now,
+        )
+        .await?;
+        upsert_source(&mut transaction, paper_id, &input, &metadata, &now, true).await?;
+        transaction.commit().await?;
+
+        let paper = self
+            .list_papers()
+            .await?
+            .into_iter()
+            .find(|paper| paper.id == paper_id)
+            .ok_or_else(|| invalid("论文写入后无法读取"))?;
+        Ok(LibraryPaperUpsert {
+            paper,
+            created: false,
+        })
+    }
+
+    pub async fn find_library_duplicates(
+        &self,
+        metadata: &LibraryPaperMetadata,
+    ) -> Result<Vec<LibraryDuplicateCandidate>, StorageError> {
+        let incoming_doi = normalize_dedup_doi(&metadata.doi);
+        let incoming_title = normalize_title_key(&metadata.title);
+        if incoming_doi.is_empty() && incoming_title.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pool = self.pool();
+        let membership_rows = sqlx::query("SELECT paper_id, added_at FROM library_papers")
+            .fetch_all(&pool)
+            .await?;
+        let mut membership: HashMap<String, String> = HashMap::new();
+        for row in membership_rows {
+            membership.insert(row.try_get("paper_id")?, row.try_get("added_at")?);
+        }
+        if membership.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut alias_dois: HashMap<String, Vec<String>> = HashMap::new();
+        let mut alias_titles: HashMap<String, Vec<String>> = HashMap::new();
+        let alias_rows = sqlx::query(
+            "SELECT paper_id, alias_type, alias_key FROM paper_aliases ORDER BY created_at ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        for row in alias_rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            if !membership.contains_key(&paper_id) {
+                continue;
+            }
+            let alias_type: String = row.try_get("alias_type")?;
+            let alias_key: String = row.try_get("alias_key")?;
+            match alias_type.as_str() {
+                "doi" => alias_dois.entry(paper_id).or_default().push(alias_key),
+                "title" => alias_titles.entry(paper_id).or_default().push(alias_key),
+                _ => {}
+            }
+        }
+        let mut papers = self.list_papers().await?;
+        papers.retain(|paper| membership.contains_key(&paper.id));
+
+        type MatchedDuplicate = (
+            PaperRecord,
+            BTreeSet<String>,
+            Option<String>,
+            Option<String>,
+            bool,
+        );
+        let mut matched: Vec<MatchedDuplicate> = Vec::new();
+        for paper in papers {
+            let mut reasons: BTreeSet<String> = BTreeSet::new();
+            let mut matched_doi = None;
+            let mut matched_title = None;
+            let paper_doi = normalize_dedup_doi(&paper.doi);
+            let mut dois = vec![paper_doi.clone()];
+            if let Some(values) = alias_dois.get(&paper.id) {
+                dois.extend(values.iter().cloned());
+            }
+            if !incoming_doi.is_empty() && dois.iter().any(|value| value == &incoming_doi) {
+                reasons.insert("doi".to_owned());
+                matched_doi = Some(if paper_doi.is_empty() {
+                    incoming_doi.clone()
+                } else {
+                    paper.doi.clone()
+                });
+            }
+            let paper_title = normalize_title_key(&paper.title);
+            let mut titles = vec![paper_title.clone()];
+            if let Some(values) = alias_titles.get(&paper.id) {
+                titles.extend(values.iter().cloned());
+            }
+            if !incoming_title.is_empty() {
+                let mut best_similarity = 0.0f64;
+                for candidate_title in &titles {
+                    if candidate_title.is_empty() {
+                        continue;
+                    }
+                    if candidate_title == &incoming_title {
+                        reasons.insert("title".to_owned());
+                        matched_title = Some(paper.title.clone());
+                        break;
+                    }
+                    if incoming_title.chars().count() >= 16 && candidate_title.chars().count() >= 16
+                    {
+                        let similarity = title_similarity(candidate_title, &incoming_title);
+                        if similarity >= 0.92 && similarity > best_similarity {
+                            best_similarity = similarity;
+                            matched_title = Some(paper.title.clone());
+                        }
+                    }
+                }
+                if best_similarity >= 0.92 && !reasons.contains("title") {
+                    reasons.insert("similarTitle".to_owned());
+                }
+            }
+            if reasons.is_empty() {
+                continue;
+            }
+            let strong = reasons.contains("doi") || reasons.contains("title");
+            matched.push((paper, reasons, matched_doi, matched_title, strong));
+        }
+        if matched.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matched_ids: BTreeSet<String> =
+            matched.iter().map(|(paper, ..)| paper.id.clone()).collect();
+        let mut authors_by_paper: HashMap<String, Vec<String>> = HashMap::new();
+        let mut extra_by_paper: HashMap<String, LibrarySourceExtra> = HashMap::new();
+        let source_rows = sqlx::query(
+            "SELECT paper_id, authors_json, extra_json FROM paper_sources \
+             ORDER BY paper_id ASC, source ASC, source_id ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        for row in source_rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            if !matched_ids.contains(&paper_id) {
+                continue;
+            }
+            let authors = parse_string_list(&row.try_get::<String, _>("authors_json")?);
+            if !authors.is_empty() {
+                authors_by_paper.entry(paper_id.clone()).or_insert(authors);
+            }
+            let raw_extra: String = row.try_get("extra_json").unwrap_or_default();
+            if let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&raw_extra) {
+                let entry = extra_by_paper.entry(paper_id).or_default();
+                if entry.volume.is_empty() {
+                    entry.volume = extra.volume;
+                }
+                if entry.issue.is_empty() {
+                    entry.issue = extra.issue;
+                }
+                if entry.pages.is_empty() {
+                    entry.pages = extra.pages;
+                }
+            }
+        }
+        let mut attachments_by_paper: HashMap<String, Vec<LibraryAttachment>> = HashMap::new();
+        let attachment_rows = sqlx::query(
+            "SELECT id, paper_id, display_name, source_url, kind, size_bytes, page_count, added_at \
+             FROM library_attachments ORDER BY added_at ASC, id ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        for row in attachment_rows {
+            let attachment = attachment_from_row(&row)?;
+            if matched_ids.contains(&attachment.paper_id) {
+                attachments_by_paper
+                    .entry(attachment.paper_id.clone())
+                    .or_default()
+                    .push(attachment);
+            }
+        }
+        let all_tags = self.library_tags().await?;
+        let tag_by_id: HashMap<String, LibraryTag> = all_tags
+            .into_iter()
+            .map(|tag| (tag.id.clone(), tag))
+            .collect();
+        let mut tags_by_paper: HashMap<String, Vec<LibraryTag>> = HashMap::new();
+        let tag_rows = sqlx::query(
+            "SELECT pt.paper_id, pt.tag_id FROM library_paper_tags pt \
+             JOIN library_tags t ON t.id = pt.tag_id \
+             ORDER BY t.name COLLATE NOCASE ASC, t.id ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        for row in tag_rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            if !matched_ids.contains(&paper_id) {
+                continue;
+            }
+            let tag_id: String = row.try_get("tag_id")?;
+            if let Some(tag) = tag_by_id.get(&tag_id) {
+                tags_by_paper.entry(paper_id).or_default().push(tag.clone());
+            }
+        }
+        let mut collections_by_paper: HashMap<String, Vec<String>> = HashMap::new();
+        let collection_rows = sqlx::query(
+            "SELECT cp.paper_id, cp.collection_id FROM library_collection_papers cp \
+             JOIN library_collections c ON c.id = cp.collection_id \
+             ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        for row in collection_rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            if !matched_ids.contains(&paper_id) {
+                continue;
+            }
+            collections_by_paper
+                .entry(paper_id)
+                .or_default()
+                .push(row.try_get("collection_id")?);
+        }
+
+        let mut candidates: Vec<(bool, LibraryDuplicateCandidate)> = matched
+            .into_iter()
+            .map(|(paper, reasons, matched_doi, matched_title, strong)| {
+                let extra = extra_by_paper.get(&paper.id).cloned().unwrap_or_default();
+                let item = LibraryPaperItem {
+                    authors: authors_by_paper.get(&paper.id).cloned().unwrap_or_default(),
+                    attachments: attachments_by_paper
+                        .get(&paper.id)
+                        .cloned()
+                        .unwrap_or_default(),
+                    user_tags: tags_by_paper.get(&paper.id).cloned().unwrap_or_default(),
+                    collection_ids: collections_by_paper
+                        .get(&paper.id)
+                        .cloned()
+                        .unwrap_or_default(),
+                    volume: extra.volume,
+                    issue: extra.issue,
+                    pages: extra.pages,
+                    paper,
+                };
+                (
+                    strong,
+                    LibraryDuplicateCandidate {
+                        paper: item,
+                        match_reasons: reasons.into_iter().collect(),
+                        matched_doi,
+                        matched_title,
+                    },
+                )
+            })
+            .collect();
+        candidates.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then_with(|| {
+                    left.1
+                        .paper
+                        .paper
+                        .title
+                        .to_lowercase()
+                        .cmp(&right.1.paper.paper.title.to_lowercase())
+                })
+                .then_with(|| {
+                    membership
+                        .get(&right.1.paper.paper.id)
+                        .cmp(&membership.get(&left.1.paper.paper.id))
+                })
+        });
+        Ok(candidates
+            .into_iter()
+            .map(|(_, candidate)| candidate)
+            .collect())
     }
 
     pub async fn library_page(

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use dailypaper_storage::Storage;
+use dailypaper_storage::{LibraryPaperInput, LibraryPaperMetadata, Storage};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -633,4 +633,67 @@ async fn overlapping_range_collection_skips_known_and_does_not_duplicate() {
     assert_eq!(requests.len(), 1);
     assert!(requests[0].target.contains("2026-12-01"));
     assert!(requests[0].target.contains("2026-12-25"));
+}
+
+#[tokio::test]
+async fn upgrades_existing_preprint_when_journal_version_is_collected() {
+    let (_temp, storage) = new_storage().await;
+    let preprint = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: LibraryPaperMetadata {
+                doi: "10.1101/2026.12.01.111".to_owned(),
+                title: "Preprint upgraded during collection".to_owned(),
+                authors: vec!["Ada Lovelace".to_owned()],
+                journal: "bioRxiv".to_owned(),
+                published: "2026-12-01".to_owned(),
+                abstract_text: Some(ABSTRACT.to_owned()),
+                url: None,
+                keywords: vec!["genome".to_owned()],
+                volume: String::new(),
+                issue: String::new(),
+                pages: String::new(),
+            },
+            source: "biorxiv".to_owned(),
+            source_id: "10.1101/2026.12.01.111".to_owned(),
+            source_url: "https://www.biorxiv.org/content/10.1101/2026.12.01.111".to_owned(),
+        })
+        .await
+        .unwrap();
+    let paper_id = preprint.paper.id.clone();
+
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        epmc_payload(vec![epmc_result(
+            "PPR-JOURNAL",
+            "10.1038/journal-upgrade",
+            "Preprint upgraded during collection",
+            "Nature",
+        )]),
+    )])
+    .await;
+    let cfg = config(&server.base_url, "");
+    let mut options = options_for("2026-12-21");
+    options.apply = true;
+    options.limit = Some(5);
+    let report = collect(&cfg, &storage, &options).await.unwrap();
+    assert_eq!(report.new_candidates.len(), 1);
+    assert_eq!(report.new_candidates[0].doi, "10.1038/journal-upgrade");
+    assert_eq!(report.applied, 1);
+
+    let keys = storage.existing_paper_keys().await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].doi, "10.1038/journal-upgrade");
+    assert_eq!(keys[0].title, "Preprint upgraded during collection");
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.all_count, 1);
+    assert_eq!(page.items[0].paper.id, paper_id);
+    assert_eq!(page.items[0].paper.journal, "Nature");
+    let aliases = storage.existing_alias_keys().await.unwrap();
+    assert!(
+        aliases.contains(&"doi:10.1101/2026.12.01.111".to_owned()),
+        "{aliases:?}"
+    );
 }
