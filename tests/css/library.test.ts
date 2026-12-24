@@ -73,9 +73,6 @@ describe("Library 视图与三栏布局", () => {
       "flex-basis": "100%",
       "justify-content": "flex-start",
     });
-    expectDeclsInMedia(m1024, main(".library-doi-form"), {
-      "max-width": "none",
-    });
   });
 
   it("推荐/论文池视图切换与 library 内 view-head 间距", () => {
@@ -353,53 +350,111 @@ describe("Library 侧栏分组/标签与菜单", () => {
 });
 
 describe("Library 主区域头部、工具栏与表格", () => {
-  it("主区域头部、统计与 DOI 添加表单", () => {
+  it("主区域头部、统计与加号菜单", () => {
     expectDecls(main(".library-main-head"), {
       display: "flex",
-      "align-items": "flex-start",
+      "align-items": "center",
       "justify-content": "space-between",
       "flex-wrap": "wrap",
       gap: "8px 16px",
       flex: "none",
-      padding: "12px 16px 8px",
+      padding: "10px 16px 8px",
     });
-    expectDecls(main(".library-heading-block"), { "min-width": "0", "padding-top": "1px" });
+    expectDecls(main(".library-heading-block"), {
+      display: "flex",
+      "align-items": "baseline",
+      "flex-wrap": "wrap",
+      gap: "4px 10px",
+      "min-width": "0",
+    });
     expectDecls(main(".library-main-head .section-title"), {
       margin: "0",
       "font-size": "19px",
       "line-height": "1.3",
     });
     expectDecls(main(".library-stats"), {
-      margin: "3px 0 0",
+      margin: "0",
       color: "var(--muted)",
       "font-size": "12px",
       "line-height": "1.5",
     });
     expectDecls(main(".library-head-actions"), {
       display: "flex",
-      flex: "1 1 500px",
+      flex: "1 1 320px",
       "align-items": "center",
       "justify-content": "flex-end",
       "flex-wrap": "wrap",
-      gap: "7px",
+      gap: "6px",
       "min-width": "0",
+    });
+    expectDecls(main(".library-add-wrap"), { position: "relative", flex: "none" });
+    expectDecls(main(".library-add-btn"), {
+      width: "32px",
+      height: "32px",
+      border: "1px solid var(--line)",
+      "border-radius": "8px",
+      background: "var(--paper)",
+      color: "var(--ink)",
+    });
+    expectDecls(main(".library-add-btn:hover:not(:disabled)"), {
+      "border-color": "var(--line-strong)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(main(".library-add-popover"), {
+      position: "absolute",
+      top: "calc(100% + 6px)",
+      right: "0",
+      "z-index": "26",
+      width: "220px",
+      padding: "6px",
+      border: "1px solid var(--line-strong)",
+      "border-radius": "10px",
+      background: "var(--paper)",
+      "box-shadow": "0 10px 28px rgba(0, 0, 0, 0.14)",
+    });
+    expectDecls(main(".library-add-popover.is-doi"), { width: "280px" });
+    expectDecls(main(".library-add-option"), {
+      display: "flex",
+      "align-items": "center",
+      gap: "8px",
+      width: "100%",
+      "min-height": "32px",
+      padding: "0 8px",
+      border: "0",
+      "border-radius": "6px",
+      background: "transparent",
+      color: "var(--body)",
+      "font-size": "12.5px",
+      "text-align": "left",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-add-option:hover:not(:disabled)"), {
+      background: "var(--surface-hover)",
+      color: "var(--ink)",
     });
     expectDecls(main(".library-doi-form"), {
       display: "flex",
-      flex: "1 1 280px",
-      "align-items": "stretch",
-      "max-width": "430px",
-      "min-width": "210px",
-      height: "34px",
+      "flex-direction": "column",
+      gap: "6px",
+    });
+    expectDecls(main(".library-doi-field"), {
+      display: "flex",
+      "align-items": "center",
+      gap: "4px",
+      height: "32px",
+      "padding-right": "4px",
       border: "1px solid var(--input-border)",
       "border-radius": "8px",
       background: "var(--input-bg)",
-      overflow: "hidden",
+    });
+    expectDecls(main(".library-doi-field:focus-within"), {
+      "border-color": "var(--accent)",
+      outline: "2px solid var(--focus-ring)",
     });
     expectDecls(main(".library-doi-input"), {
       flex: "1 1 auto",
       "min-width": "0",
-      padding: "0 10px",
+      padding: "0 8px",
       border: "0",
       background: "transparent",
       color: "var(--ink)",
@@ -410,37 +465,52 @@ describe("Library 主区域头部、工具栏与表格", () => {
       display: "inline-flex",
       flex: "none",
       "align-items": "center",
-      gap: "5px",
-      padding: "0 11px",
+      "justify-content": "center",
+      width: "24px",
+      height: "24px",
+      padding: "0",
       border: "0",
-      "border-left": "1px solid var(--line-soft)",
+      "border-radius": "6px",
       background: "var(--surface-subtle)",
       color: "var(--ink)",
-      "font-size": "12px",
-      "font-weight": "500",
-      "white-space": "nowrap",
     });
-    expectDecls(main(".library-doi-submit:hover"), { background: "var(--surface-hover)" });
-    expectDecls(main(".library-doi-submit:disabled"), { opacity: "0.45", cursor: "not-allowed" });
-    expectDecls(main(".library-refresh-btn"), {
-      border: "1px solid var(--line)",
-      background: "var(--paper)",
+    expectDecls(main(".library-doi-submit:hover:not(:disabled)"), {
+      background: "var(--surface-hover)",
+    });
+    expectDecls(main(".library-doi-submit:disabled"), {
+      opacity: "0.45",
+      cursor: "not-allowed",
+    });
+    expectDecls(main(".library-doi-status"), {
+      margin: "0",
+      padding: "0 2px",
+      color: "var(--muted)",
+      "font-size": "11.5px",
+      "line-height": "1.4",
+    });
+    expectDecls(main(".library-columns-menu-title"), {
+      margin: "2px 8px 5px",
+      color: "var(--muted)",
+      "font-size": "11.5px",
+      "font-weight": "600",
+    });
+    expectDecls(main(".library-column-check"), {
+      display: "inline-flex",
+      flex: "none",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "14px",
+      height: "14px",
+      color: "var(--ink)",
     });
   });
 
-  it("搜索框、列菜单与工具按钮", () => {
-    expectDecls(main(".library-toolbar"), {
-      display: "flex",
-      "align-items": "center",
-      flex: "none",
-      "flex-wrap": "wrap",
-      gap: "8px",
-      padding: "0 16px 10px",
-    });
+  it("搜索框、单行布局与活动筛选", () => {
     expectDecls(main(".library-search-wrap"), {
       position: "relative",
-      flex: "1 1 240px",
-      "min-width": "0",
+      flex: "1 1 200px",
+      "max-width": "360px",
+      "min-width": "140px",
     });
     expectDecls(main(".library-search-icon"), {
       position: "absolute",
@@ -466,65 +536,6 @@ describe("Library 主区域头部、工具栏与表格", () => {
     expectDecls(main("#library-search-input:focus"), {
       "border-color": "var(--accent)",
       outline: "2px solid var(--focus-ring)",
-    });
-    expectDecls(main(".library-columns"), { position: "relative", flex: "none" });
-    expectDecls(main(".library-tool-btn"), {
-      display: "inline-flex",
-      "align-items": "center",
-      gap: "6px",
-      height: "32px",
-      padding: "0 10px",
-      border: "1px solid var(--line)",
-      "border-radius": "8px",
-      background: "var(--paper)",
-      color: "var(--body)",
-      "font-size": "12.5px",
-      "font-weight": "500",
-      "line-height": "1.4",
-      "white-space": "nowrap",
-    });
-    expectDecls(main(".library-tool-btn.is-active"), {
-      "border-color": "var(--line-strong)",
-      background: "var(--surface-hover)",
-      color: "var(--ink)",
-    });
-    expectDecls(main(".library-columns-menu"), {
-      position: "absolute",
-      top: "calc(100% + 4px)",
-      right: "0",
-      "z-index": "26",
-      width: "210px",
-      padding: "7px",
-      border: "1px solid var(--line-strong)",
-      "border-radius": "10px",
-      background: "var(--paper)",
-      "box-shadow": "0 10px 28px rgba(0, 0, 0, 0.14)",
-    });
-    expectDecls(main(".library-columns-option"), {
-      display: "flex",
-      "align-items": "center",
-      gap: "8px",
-      "min-height": "28px",
-      padding: "0 6px",
-      "border-radius": "6px",
-      color: "var(--body)",
-      "font-size": "12.5px",
-      "line-height": "1.4",
-      cursor: "pointer",
-    });
-    expectDecls(main(".library-columns-option input"), {
-      flex: "none",
-      width: "14px",
-      height: "14px",
-      margin: "0",
-      "accent-color": "var(--ink)",
-    });
-    expectDecls(main(".library-columns-menu-foot"), {
-      display: "flex",
-      "justify-content": "flex-end",
-      "margin-top": "6px",
-      "padding-top": "6px",
-      "border-top": "1px solid var(--line-soft)",
     });
     expectDecls(main(".library-active-filters"), {
       display: "flex",

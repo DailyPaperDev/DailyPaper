@@ -44,9 +44,7 @@ const {
   LIBRARY_COLUMNS,
   tableRef,
   tableScrollRef,
-  columnsWrapRef,
-  columnsButtonRef,
-  columnsMenuOpen,
+
   visibleColumnSet,
   visibleColumnDefs,
   headerColumns,
@@ -54,7 +52,6 @@ const {
   effectiveTableWidth,
   resizingColumn,
   sortState,
-  toggleColumnsMenu,
   toggleColumn,
   resetColumns,
   sortIcon,
@@ -67,6 +64,11 @@ const {
 let hydrated = false;
 const sidebarRef = ref<HTMLElement | null>(null);
 const doiInput = ref("");
+const doiInputRef = ref<HTMLInputElement | null>(null);
+const addMenuWrapRef = ref<HTMLElement | null>(null);
+const addMenuOpen = ref(false);
+const addMenuMode = ref<"menu" | "doi">("menu");
+const headerMenu = ref<{ x: number; y: number } | null>(null);
 const newCollectionOpen = ref(false);
 const newCollectionName = ref("");
 const creatingCollection = ref(false);
@@ -196,6 +198,9 @@ function onDocumentPointerDown(event: PointerEvent): void {
     openCollectionMenuId.value = null;
     openTagMenuId.value = null;
   }
+  if (addMenuOpen.value && !element?.closest(".library-add-wrap")) {
+    closeAddMenu();
+  }
   if (selectedPaperId.value && event.button === 0 && !showTrash.value) {
     if (element && !element.closest(`
       .library-details,
@@ -224,6 +229,8 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   if (openCollectionMenuId.value) openCollectionMenuId.value = null;
   if (openTagMenuId.value) openTagMenuId.value = null;
   if (rowMenu.value) closeRowMenu();
+  if (addMenuOpen.value) closeAddMenu(true);
+  if (headerMenu.value) closeHeaderMenu();
 }
 
 onMounted(() => {
@@ -281,6 +288,7 @@ function closeRowMenu(): void {
 function openRowMenu(paper: LibraryPaperItem, event: MouseEvent): void {
   openCollectionMenuId.value = null;
   openTagMenuId.value = null;
+  closeHeaderMenu();
   rowMenu.value = { paperId: paper.id, x: event.clientX, y: event.clientY, mode: "menu" };
   rowMenuTagDraft.value = "";
 }
@@ -352,14 +360,11 @@ function openTrash(): void {
   showTrash.value = true;
   selectedPaperId.value = null;
   closeRowMenu();
+  closeHeaderMenu();
+  closeAddMenu();
   openCollectionMenuId.value = null;
   openTagMenuId.value = null;
   void fetchAction(() => library.loadTrash(), "library.trashLoadFailed");
-}
-
-function refreshActiveView(): void {
-  if (showTrash.value) void fetchAction(() => library.loadTrash(), "library.trashLoadFailed");
-  else void library.refresh();
 }
 
 function leaveTrash(): boolean {
@@ -546,6 +551,51 @@ async function removeTag(tag: LibraryTag): Promise<void> {
   }
 }
 
+function closeAddMenu(restoreFocus = false): void {
+  if (library.addingDoi) return;
+  addMenuOpen.value = false;
+  addMenuMode.value = "menu";
+  if (restoreFocus) {
+    void nextTick(() => {
+      addMenuWrapRef.value?.querySelector<HTMLButtonElement>(".library-add-btn")?.focus();
+    });
+  }
+}
+
+function toggleAddMenu(): void {
+  if (library.addingDoi) return;
+  if (addMenuOpen.value) {
+    closeAddMenu();
+    return;
+  }
+  closeHeaderMenu();
+  addMenuOpen.value = true;
+  addMenuMode.value = "menu";
+}
+
+function startAddPdfFromMenu(): void {
+  if (library.importing) return;
+  closeAddMenu();
+  void addPdfToLibrary();
+}
+
+function openDoiInput(): void {
+  addMenuMode.value = "doi";
+  void nextTick(() => doiInputRef.value?.focus());
+}
+
+function openHeaderMenu(event: MouseEvent): void {
+  event.preventDefault();
+  if (showTrash.value || !library.visibleItems.length) return;
+  closeRowMenu();
+  if (!library.addingDoi) closeAddMenu();
+  headerMenu.value = { x: event.clientX, y: event.clientY };
+}
+
+function closeHeaderMenu(): void {
+  headerMenu.value = null;
+}
+
 async function submitDoi(): Promise<void> {
   const doi = doiInput.value.trim();
   if (!doi) {
@@ -556,6 +606,8 @@ async function submitDoi(): Promise<void> {
   const result = await fetchAction(() => library.addByDoi(doi), "library.doiAddFailed");
   if (!result) return;
   doiInput.value = "";
+  addMenuOpen.value = false;
+  addMenuMode.value = "menu";
   if (result.downloadError) {
     ui.showToast(t("library.doiAddedNoPdf", { error: result.downloadError }), true);
   } else if (result.attachment) {
@@ -928,122 +980,108 @@ function paperRating(paper: LibraryPaperItem): number | null {
             <p class="library-stats" role="status" aria-live="polite">{{ statsLine }}</p>
           </div>
           <div v-if="!showTrash" class="library-head-actions">
-            <button
-              type="button"
-              class="primary-btn"
-              id="library-add-pdf-btn"
-              :disabled="library.importing"
-              @click="addPdfToLibrary"
-            >
-              <AppIcon
-                :name="library.importingFor === 'new' ? 'loader-circle' : 'upload'"
-                :spinning="library.importingFor === 'new'"
-              />
-              {{ library.importingFor === "new" ? t("library.addingPdf") : t("library.addPdf") }}
-            </button>
-            <form class="library-doi-form" @submit.prevent="submitDoi">
-              <label class="sr-only" for="library-doi-input">{{ t("library.doiInputLabel") }}</label>
+            <div class="library-search-wrap">
+              <AppIcon name="search" class="library-search-icon" />
+              <label class="sr-only" for="library-search-input">{{ t("library.searchAria") }}</label>
               <input
-                id="library-doi-input"
-                v-model="doiInput"
-                class="library-doi-input"
-                type="text"
+                id="library-search-input"
+                type="search"
                 autocomplete="off"
                 spellcheck="false"
-                maxlength="300"
-                :placeholder="t('library.doiPlaceholder')"
-                :aria-label="t('library.doiAria')"
-                :disabled="library.addingDoi"
+                :placeholder="t('library.searchPlaceholder')"
+                :aria-label="t('library.searchAria')"
+                aria-controls="library-list"
+                :value="library.query"
+                @input="onSearchInput"
               >
-              <button
-                type="submit"
-                class="library-doi-submit"
-                :disabled="library.addingDoi || !doiInput.trim()"
-              >
-                <AppIcon v-if="library.addingDoi" name="loader-circle" spinning />
-                {{ library.addingDoi ? t("library.doiAdding") : t("library.doiAdd") }}
-              </button>
-            </form>
-            <IconButton
-              class="library-refresh-btn"
-              :disabled="library.loading"
-              :tooltip="t('library.refresh')"
-              :label="t('library.refreshAria')"
-              @click="refreshActiveView"
-            >
-              <AppIcon name="refresh-cw" :spinning="library.loading" />
-            </IconButton>
-          </div>
-          <div v-else class="library-head-actions">
-            <IconButton
-              class="library-refresh-btn"
-              :disabled="library.trashLoading"
-              :tooltip="t('library.refresh')"
-              :label="t('library.refreshAria')"
-              @click="refreshActiveView"
-            >
-              <AppIcon name="refresh-cw" :spinning="library.trashLoading" />
-            </IconButton>
-          </div>
-        </header>
-
-        <div v-if="!showTrash" class="library-toolbar">
-          <div class="library-search-wrap">
-            <AppIcon name="search" class="library-search-icon" />
-            <label class="sr-only" for="library-search-input">{{ t("library.searchAria") }}</label>
-            <input
-              id="library-search-input"
-              type="search"
-              autocomplete="off"
-              spellcheck="false"
-              :placeholder="t('library.searchPlaceholder')"
-              :aria-label="t('library.searchAria')"
-              aria-controls="library-list"
-              :value="library.query"
-              @input="onSearchInput"
-            >
-          </div>
-          <div ref="columnsWrapRef" class="library-columns">
-            <button
-              ref="columnsButtonRef"
-              type="button"
-              class="library-tool-btn"
-              :class="{ 'is-active': columnsMenuOpen }"
-              aria-haspopup="menu"
-              :aria-expanded="columnsMenuOpen"
-              :aria-label="t('library.columnsMenuAria')"
-              @click="toggleColumnsMenu"
-            >
-              <AppIcon name="columns" />
-              <span>{{ t("library.columns") }}</span>
-            </button>
+            </div>
             <div
-              v-if="columnsMenuOpen"
-              class="library-columns-menu"
-              role="menu"
-              :aria-label="t('library.columnsMenuAria')"
+              ref="addMenuWrapRef"
+              class="library-add-wrap"
+              @keydown.escape.stop.prevent="closeAddMenu(true)"
             >
-              <p class="library-columns-menu-title">{{ t("library.columnsMenuTitle") }}</p>
-              <label
-                v-for="column in LIBRARY_COLUMNS"
-                :key="column.key"
-                class="library-columns-option"
-                role="menuitemcheckbox"
-                :aria-checked="visibleColumnSet.has(column.key)"
+              <IconButton
+                id="library-add-btn"
+                class="library-add-btn"
+                :disabled="library.importingFor === 'new' || library.addingDoi"
+                :tooltip="library.addingDoi ? t('library.doiAdding') : t('library.addMenuAria')"
+                :label="library.addingDoi ? t('library.doiAdding') : t('library.addMenuAria')"
+                aria-haspopup="menu"
+                :aria-expanded="addMenuOpen"
+                @click="toggleAddMenu"
               >
-                <input
-                  type="checkbox"
-                  :checked="visibleColumnSet.has(column.key)"
-                  @change="toggleColumn(column.key)"
-                >
-                <span>{{ t(column.labelKey) }}</span>
-              </label>
-              <div class="library-columns-menu-foot">
-                <button type="button" class="text-btn" @click="resetColumns">{{ t("library.columnsReset") }}</button>
+                <AppIcon
+                  :name="library.importingFor === 'new' || library.addingDoi ? 'loader-circle' : 'plus'"
+                  :spinning="library.importingFor === 'new' || library.addingDoi"
+                />
+              </IconButton>
+              <div
+                v-if="addMenuOpen"
+                class="library-add-popover"
+                :class="{ 'is-doi': addMenuMode === 'doi' }"
+                :role="addMenuMode === 'menu' ? 'menu' : 'dialog'"
+                :aria-label="t('library.addMenuAria')"
+              >
+                <template v-if="addMenuMode === 'menu'">
+                  <button
+                    id="library-add-pdf-option"
+                    type="button"
+                    class="library-add-option"
+                    role="menuitem"
+                    :disabled="library.importing"
+                    @click="startAddPdfFromMenu"
+                  >
+                    <AppIcon name="upload" />
+                    <span>{{ t("library.addPdf") }}</span>
+                  </button>
+                  <button
+                    id="library-add-doi-option"
+                    type="button"
+                    class="library-add-option"
+                    role="menuitem"
+                    @click="openDoiInput"
+                  >
+                    <AppIcon name="link" />
+                    <span>{{ t("library.doiAdd") }}</span>
+                  </button>
+                </template>
+                <form v-else class="library-doi-form" @submit.prevent="submitDoi">
+                  <label class="sr-only" for="library-doi-input">{{ t("library.doiInputLabel") }}</label>
+                  <div class="library-doi-field">
+                    <input
+                      id="library-doi-input"
+                      ref="doiInputRef"
+                      v-model="doiInput"
+                      class="library-doi-input"
+                      type="text"
+                      autocomplete="off"
+                      spellcheck="false"
+                      maxlength="300"
+                      :placeholder="t('library.doiPlaceholder')"
+                      :aria-label="t('library.doiAria')"
+                      :disabled="library.addingDoi"
+                    >
+                    <button
+                      type="submit"
+                      class="library-doi-submit"
+                      :disabled="library.addingDoi || !doiInput.trim()"
+                      :aria-label="library.addingDoi ? t('library.doiAdding') : t('library.doiAdd')"
+                      :data-tooltip="library.addingDoi ? t('library.doiAdding') : t('library.doiAdd')"
+                    >
+                      <AppIcon
+                        :name="library.addingDoi ? 'loader-circle' : 'plus'"
+                        :spinning="library.addingDoi"
+                      />
+                    </button>
+                  </div>
+                  <p v-if="library.addingDoi" class="library-doi-status" role="status" aria-live="polite">
+                    {{ t("library.doiAdding") }}
+                  </p>
+                </form>
               </div>
             </div>
           </div>
-        </div>
+        </header>
 
         <div v-if="dropQueue" class="library-drop-progress" role="status" aria-live="polite">
           <AppIcon name="loader-circle" class="is-spinning" />
@@ -1133,7 +1171,7 @@ function paperRating(paper: LibraryPaperItem): number | null {
                   :style="{ width: `${effectiveWidths[column.key]}px` }"
                 >
               </colgroup>
-              <thead>
+              <thead @contextmenu.prevent="openHeaderMenu">
                 <tr>
                   <th
                     v-for="column in headerColumns"
@@ -1298,6 +1336,37 @@ function paperRating(paper: LibraryPaperItem): number | null {
         @remove-tag="removeTagFromPaper"
       />
     </div>
+
+    <ContextMenu
+      :open="headerMenu !== null"
+      :x="headerMenu?.x ?? 0"
+      :y="headerMenu?.y ?? 0"
+      :width="210"
+      :aria-label="t('library.columnsMenuAria')"
+      @close="closeHeaderMenu"
+    >
+      <p class="library-columns-menu-title">{{ t("library.columnsMenuTitle") }}</p>
+      <button
+        v-for="column in LIBRARY_COLUMNS"
+        :key="column.key"
+        type="button"
+        class="library-row-menu-item library-header-column-item"
+        :class="{ 'is-checked': visibleColumnSet.has(column.key) }"
+        role="menuitemcheckbox"
+        :aria-checked="visibleColumnSet.has(column.key) ? 'true' : 'false'"
+        @click="toggleColumn(column.key)"
+      >
+        <span class="library-column-check" aria-hidden="true">
+          <AppIcon v-if="visibleColumnSet.has(column.key)" name="check" />
+        </span>
+        <span>{{ t(column.labelKey) }}</span>
+      </button>
+      <div class="library-row-menu-separator"></div>
+      <button type="button" class="library-row-menu-item" role="menuitem" @click="resetColumns">
+        <AppIcon name="refresh-cw" />
+        <span>{{ t("library.columnsReset") }}</span>
+      </button>
+    </ContextMenu>
 
     <ContextMenu
       :open="rowMenu !== null && rowMenuPaper !== null"

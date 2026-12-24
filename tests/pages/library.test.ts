@@ -149,12 +149,14 @@ describe("LibraryPage", () => {
     expect(main.exists()).toBe(true);
     expect(main.find("#library-title").text()).toBe(t("library.title"));
     expect(main.find(".library-stats").text()).toBe(t("library.totalCount", { total: 25 }));
-    expect(main.find("#library-add-pdf-btn").exists()).toBe(true);
-    expect(main.find(".library-doi-form #library-doi-input").exists()).toBe(true);
-    expect(main.find(".library-doi-submit").attributes("disabled")).toBeDefined();
-    expect(main.find(".library-refresh-btn").exists()).toBe(true);
+    expect(main.find("#library-add-btn").exists()).toBe(true);
+    expect(main.find("#library-add-btn").attributes("aria-haspopup")).toBe("menu");
+    expect(main.find("#library-add-btn").attributes("aria-expanded")).toBe("false");
     expect(main.find("#library-search-input").exists()).toBe(true);
-    expect(main.find(".library-columns .library-tool-btn").attributes("aria-haspopup")).toBe("menu");
+    expect(main.find(".library-toolbar").exists()).toBe(false);
+    expect(main.find(".library-refresh-btn").exists()).toBe(false);
+    expect(main.find(".library-columns").exists()).toBe(false);
+    expect(main.find(".library-doi-form").exists()).toBe(false);
 
     // Table structure and default visible columns.
     const table = main.find("#library-list .library-table");
@@ -309,41 +311,57 @@ describe("LibraryPage", () => {
     expect(router.currentRoute.value.query.page).toBe("2");
   });
 
-  it("toggles table columns from the columns menu and resets defaults", async () => {
+  it("toggles table columns from the header context menu and resets defaults", async () => {
     const { wrapper } = await mountPage(LibraryPage, {
       route: { name: "library" },
       settleRounds: 6,
     });
 
-    await wrapper.find(".library-columns .library-tool-btn").trigger("click");
-    const menu = wrapper.find(".library-columns-menu");
-    expect(menu.exists()).toBe(true);
-    expect(menu.attributes("role")).toBe("menu");
-    expect(menu.find(".library-columns-menu-title").exists()).toBe(true);
-    const options = menu.findAll(".library-columns-option");
+    await wrapper.find("#library-list .library-table thead").trigger("contextmenu", {
+      clientX: 120,
+      clientY: 160,
+    });
+    await settle();
+    const menu = document.body.querySelector<HTMLElement>(".context-menu");
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("role")).toBe("menu");
+    expect(menu?.querySelector(".library-columns-menu-title")?.textContent).toBe(
+      t("library.columnsMenuTitle"),
+    );
+    const options = [...menu!.querySelectorAll<HTMLButtonElement>(".library-header-column-item")];
     expect(options).toHaveLength(8);
-    expect(options.map((option) => option.find("input").element.checked)).toEqual([
-      true,
-      false,
-      true,
-      true,
-      false,
-      false,
-      true,
-      false,
+    expect(options.map((option) => option.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+      "true",
+      "true",
+      "false",
+      "false",
+      "true",
+      "false",
     ]);
 
-    const journalOption = menu.findAll(".library-columns-option")[1];
-    await journalOption.find("input").setValue(true);
+    options[1].click();
     await settle();
     expect(wrapper.find('th[data-column="journal"]').exists()).toBe(true);
-    expect(menu.findAll(".library-columns-option")[1].attributes("aria-checked")).toBe("true");
+    expect(document.body.querySelector(".context-menu")).not.toBeNull();
+    expect(
+      document.body.querySelectorAll<HTMLButtonElement>(".library-header-column-item")[1]
+        .getAttribute("aria-checked"),
+    ).toBe("true");
     expect(window.localStorage.getItem("dailypaper.library.columns.v1")).toContain("journal");
 
-    await menu.find(".library-columns-menu-foot .text-btn").trigger("click");
+    const resetButton = [...document.body.querySelectorAll<HTMLButtonElement>(".context-menu .library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.columnsReset")));
+    expect(resetButton).toBeDefined();
+    resetButton!.click();
     await settle();
     expect(wrapper.find('th[data-column="journal"]').exists()).toBe(false);
     expect(window.localStorage.getItem("dailypaper.library.columns.v1")).toContain("authors");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(document.body.querySelector(".context-menu")).toBeNull();
   });
 
   it("opens the details panel on row selection and opens attachments in the PDF viewer", async () => {
@@ -478,25 +496,57 @@ describe("LibraryPage", () => {
     expect(invocationsOf("library_delete_tag").at(-1)?.args).toMatchObject({ tagId: "tag-1" });
   });
 
-  it("adds a paper by DOI with download feedback", async () => {
+  it("adds a paper by DOI from the add menu with loading feedback", async () => {
+    let resolveDoi: ((value: Record<string, unknown>) => void) | undefined;
+    setInvokeHandler("library_add_by_doi", () => new Promise((resolve) => {
+      resolveDoi = resolve;
+    }));
     const { wrapper, pinia } = await mountPage(LibraryPage, {
       route: { name: "library" },
       settleRounds: 6,
     });
 
+    await wrapper.find("#library-add-btn").trigger("click");
+    await settle();
+    expect(wrapper.find("#library-add-btn").attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find("#library-add-pdf-option").exists()).toBe(true);
+    expect(wrapper.find("#library-add-doi-option").exists()).toBe(true);
+
+    await wrapper.find("#library-add-doi-option").trigger("click");
+    await settle();
     const input = wrapper.find("#library-doi-input");
     const submit = wrapper.find(".library-doi-submit");
+    expect(input.exists()).toBe(true);
     expect(submit.attributes("disabled")).toBeDefined();
     await input.setValue("10.1000/abc");
     expect(submit.attributes("disabled")).toBeUndefined();
+
     await wrapper.find(".library-doi-form").trigger("submit");
-    await settle(6);
+    await settle();
+    expect(wrapper.find(".library-doi-status").text()).toBe(t("library.doiAdding"));
+    expect(wrapper.find(".library-doi-submit .icon-svg").classes()).toContain("is-spinning");
+    expect(wrapper.find("#library-doi-input").attributes("disabled")).toBeDefined();
+
+    resolveDoi!({
+      ok: true,
+      paperId: "doi-1",
+      attachment: {
+        id: "att-doi",
+        kind: "pdf",
+        displayName: "doi-paper.pdf",
+        sizeBytes: 1024,
+        pageCount: 8,
+      },
+      downloadError: null,
+    });
+    await settle(8);
 
     expect(invocationsOf("library_add_by_doi").at(-1)?.args).toMatchObject({
       doi: "10.1000/abc",
       autoDownloadPdf: true,
     });
-    expect((input.element as HTMLInputElement).value).toBe("");
+    expect(wrapper.find(".library-add-popover").exists()).toBe(false);
+    expect(wrapper.find("#library-add-btn").attributes("aria-expanded")).toBe("false");
     expect(useUiStore(pinia).toast).toMatchObject({
       message: t("library.doiAddedDownloaded"),
       visible: true,
@@ -544,7 +594,9 @@ describe("LibraryPage", () => {
       settleRounds: 6,
     });
 
-    await wrapper.find("#library-add-pdf-btn").trigger("click");
+    await wrapper.find("#library-add-btn").trigger("click");
+    await settle();
+    await wrapper.find("#library-add-pdf-option").trigger("click");
     await settle(8);
 
     expect(mockState.dialogCalls.at(-1)).toMatchObject({ directory: false, multiple: false });
