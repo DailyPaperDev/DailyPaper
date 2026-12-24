@@ -118,46 +118,108 @@ struct TrayController {
 
 impl TrayController {
     fn set_enabled(&self, app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
-        self.enabled.store(enabled, Ordering::SeqCst);
         let mut guard = self.tray.lock().map_err(|error| error.to_string())?;
         if enabled {
             if guard.is_some() {
+                self.enabled.store(true, Ordering::SeqCst);
                 return Ok(());
             }
-            let show = MenuItem::with_id(app, "dp-tray-show", "显示主窗口", true, None::<&str>)
-                .map_err(|error| error.to_string())?;
-            let quit =
-                MenuItem::with_id(app, "dp-tray-quit", "退出 DailyPaper", true, None::<&str>)
-                    .map_err(|error| error.to_string())?;
-            let menu = Menu::with_items(app, &[&show, &quit]).map_err(|error| error.to_string())?;
-            let mut builder = TrayIconBuilder::with_id("dailypaper-tray")
-                .menu(&menu)
-                .tooltip("DailyPaper")
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event: MenuEvent| match event.id().as_ref() {
-                    "dp-tray-show" => show_main_window(app),
-                    "dp-tray-quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon().cloned() {
-                builder = builder.icon(icon);
+            if !tray_host_available() {
+                self.enabled.store(false, Ordering::SeqCst);
+                return Err("当前系统未提供系统托盘，无法启用最小化到托盘".to_owned());
             }
-            *guard = Some(builder.build(app).map_err(|error| error.to_string())?);
-        } else if let Some(tray) = guard.take() {
-            drop(tray);
+            let build = || -> Result<TrayIcon, String> {
+                let show = MenuItem::with_id(app, "dp-tray-show", "显示主窗口", true, None::<&str>)
+                    .map_err(|error| error.to_string())?;
+                let quit =
+                    MenuItem::with_id(app, "dp-tray-quit", "退出 DailyPaper", true, None::<&str>)
+                        .map_err(|error| error.to_string())?;
+                let menu =
+                    Menu::with_items(app, &[&show, &quit]).map_err(|error| error.to_string())?;
+                let mut builder = TrayIconBuilder::with_id("dailypaper-tray")
+                    .menu(&menu)
+                    .tooltip("DailyPaper")
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event: MenuEvent| match event.id().as_ref() {
+                        "dp-tray-show" => show_main_window(app),
+                        "dp-tray-quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            show_main_window(tray.app_handle());
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    builder = builder.icon(icon);
+                }
+                builder
+                    .build(app)
+                    .map_err(|error| format!("无法创建系统托盘：{error}"))
+            };
+            match build() {
+                Ok(tray) => {
+                    *guard = Some(tray);
+                    self.enabled.store(true, Ordering::SeqCst);
+                }
+                Err(error) => {
+                    self.enabled.store(false, Ordering::SeqCst);
+                    return Err(error);
+                }
+            }
+        } else {
+            self.enabled.store(false, Ordering::SeqCst);
+            if let Some(tray) = guard.take() {
+                drop(tray);
+            }
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn tray_host_available() -> bool {
+    use dbus::blocking::Connection;
+    use std::time::Duration;
+
+    let bus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+    if bus_address.trim().is_empty() {
+        let runtime_bus = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .map(|dir| dir.join("bus"));
+        if !runtime_bus.is_some_and(|path| path.exists()) {
+            return false;
+        }
+    }
+    let Ok(connection) = Connection::new_session() else {
+        return false;
+    };
+    let proxy = connection.with_proxy(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        Duration::from_millis(500),
+    );
+    [
+        "org.kde.StatusNotifierWatcher",
+        "org.freedesktop.StatusNotifierWatcher",
+    ]
+    .into_iter()
+    .any(|name| {
+        matches!(
+            proxy.method_call::<(bool,), _, _, _>("org.freedesktop.DBus", "NameHasOwner", (name,)),
+            Ok((true,))
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tray_host_available() -> bool {
+    true
 }
 
 fn show_main_window(app: &tauri::AppHandle) {

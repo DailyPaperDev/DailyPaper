@@ -24,6 +24,8 @@ const theme = useThemeStore();
 const ui = useUiStore();
 const confirmDialog = useConfirmStore();
 const currentWindow = getCurrentWindow();
+const trayEnabled = computed(() => !props.pdfWindow && config.config.general.minimizeToTray);
+const hideToTray = computed(() => trayEnabled.value && config.trayAvailable);
 
 interface PdfTabView {
   id: string;
@@ -56,7 +58,7 @@ async function refreshMaximized(): Promise<void> {
 
 async function minimize(): Promise<void> {
   try {
-    if (!props.pdfWindow && config.config.general.minimizeToTray) {
+    if (hideToTray.value) {
       await currentWindow.hide();
     } else {
       await currentWindow.minimize();
@@ -89,8 +91,13 @@ async function close(): Promise<void> {
     if (!confirmed) return;
   }
   try {
-    if (!props.pdfWindow && config.config.general.minimizeToTray) {
+    if (hideToTray.value) {
       await currentWindow.hide();
+      return;
+    }
+    if (trayEnabled.value) {
+      await currentWindow.minimize();
+      ui.showToast(t("titlebar.trayUnavailable"), true);
       return;
     }
     await currentWindow.close();
