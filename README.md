@@ -26,7 +26,7 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 │       ├── dailypaper-recommend/ 推荐算法、论文池/每日推荐/偏好页面读模型
 │       ├── dailypaper-collector/ Europe PMC/PubMed 采集、调度与进度
 │       ├── dailypaper-ai/        rig AI provider 调用与翻译/解读/偏好扩展
-│       └── dailypaper-pdf/       开放获取 PDF、pdf4rag 全文解析与缓存、PDF 文档元信息提取
+│       └── dailypaper-pdf/       开放获取 PDF、pdf4rag 全文解析与缓存、PDF 文档元信息提取与 Crossref 元信息检索
 ├── changelog.json               应用更新日志（发版更新只改此文件）
 ├── config/collector.json         公开采集默认配置
 ├── docs/                         分层文档与功能说明
@@ -37,12 +37,13 @@ DailyPaper 是本地优先的论文推荐与阅读跟踪桌面应用：从 Europ
 
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，各 crate 通过 `workspace = true` 引用；Rust crate 集成测试位于各 crate 的 `tests/` 目录。
 - 前端只通过 `@tauri-apps/api` typed IPC 调用 Rust 命令（封装在 `src/services/desktop.ts` 及各功能 service 中）；路由固定使用 hash history，不包含浏览器 Web 兼容分支。样式分片位于 `src/styles/`，由 `src/styles.css` 按顺序导入（`ui-kit.css` 最后导入统一组件与主题细节）。
-- 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、收藏 PDF 自动尝试状态、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
+- 本地数据统一由 `dailypaper-storage` 管理（SQLite migrations、论文、关键词、评分与档案、收藏与笔记、收藏 PDF 自动尝试状态、推荐偏好、每日快照、AI provider/开关/缓存、PDF 元数据与标注、Library 分组/标签/附件、采集批次与来源元信息）；`dailypaper-recommend` 在读取的 storage 数据上计算推荐与分页读模型，`dailypaper-api` 只做参数校验/序列化与调用。
 - 所有网络客户端（采集、PDF 查找/下载/全文、AI）共用 `dailypaper-net`：自动检测环境变量与 Windows/macOS/Linux 系统代理，后台定时刷新并在代理变化时重建 `reqwest` 客户端；本地回环地址始终绕过代理，支持 SOCKS。
 
 ## 主要功能
 
-- 完整论文池（含 `poolOnly` 与 1 档论文），按采集日/日期/期刊/关键词聚合/搜索/排序（发表时间、收集时间、兴趣程度、精选、期刊）筛选与分页；每日推荐从同一论文池候选集生成。
+- 推荐页内通过“推荐 / 论文池”分段开关统一切换每日推荐与论文池：完整论文池（含 `poolOnly` 与 1 档论文）按采集日/日期/期刊/关键词聚合/搜索/排序（发表时间、收集时间、兴趣程度、精选、期刊）筛选与分页，旧 `/daily`、`/pool`、日期深链兼容重定向；每日推荐从同一论文池候选集生成。
+- Zotero 风格 Library 文献库（侧栏 `Library`）：独立库成员表与三栏布局（分组/标签侧栏 + 可列宽拖拽/自动适配/列选择/多字段排序的表格 + 可折叠详情面板），在库内管理分组与标签、5 行折叠摘要与翻译、资源链接图标与卷期/页码详细元信息，为单篇论文关联多个 PDF 附件并打开阅读；支持通过文件选择器、详情面板、论文卡片“发送到 Library”或直接拖拽 PDF 到页面添加（校验 PDF 头、自动从内嵌元信息/文件名提取 DOI 并按标题+作者查询 Crossref 元信息，失败时回退内嵌信息，支持一次拖入多个 PDF，自动归入当前分组）、按 DOI 添加论文并自动查询开放获取 PDF 下载、右键菜单快捷操作；上传 PDF 自动检测 Library 内 DOI/标题/相似标题重复并弹出处理对话框（打开详情跳转、替换旧 PDF 并更新元信息、追加为新附件或仍然新增），预印本与期刊版本入库自动合并并以期刊为准、保留旧别名；删除等确认使用应用内 `ConfirmDialog`；开启“最小化到托盘”时右上角关闭自动隐藏到托盘；附件阅读器支持主窗口/独立窗口分离还原与元信息查看，中英文、light/dark 与宽屏自适应布局完整适配。
 - 多信号可解释推荐：主题/标签相似度、期刊偏好、自定义关键词/描述（可选 AI 扩展，受 AI 功能开关控制）、新鲜度、探索多样性与正负评分；每日快照完成态冻结，未完成时可按最新偏好重建。
 - 评分档案：归档/重置先保存可恢复快照，重新启用档案时自动归档当前不同评分，支持列表与删除。
 - 统一论文卡片、关键词/期刊/发表日期点击聚合到论文池筛选、资源图标分组/提示、小红花图形化评分（默认折叠）、按需中文摘要翻译、基于全文的方法/贡献 AI 解读。
@@ -118,7 +119,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 | 路径 | 用途 |
 | --- | --- |
 | `radar.db` | 论文、关键词、评分/档案、偏好、每日快照、收藏/笔记、收藏 PDF 自动尝试状态、AI provider/功能开关/缓存、PDF 元数据、标注、采集批次与来源元信息 |
-| `pdfs/` | 下载的开放获取 PDF 文件 |
+| `pdfs/` | 下载的开放获取 PDF 文件（`pdfs/library/` 保存 Library 手动上传与自动下载的附件） |
 | `fulltext-cache/` | `pdf4rag` 全文 Markdown/图片与校验元数据 |
 | `config/collector.json` | 数据目录内的采集配置副本（首次启动写入默认值，可本地修改，含来源开关与并发数；设置页默认展示定时采集时间） |
 | `changelog.json` | 应用更新日志唯一数据源（中英文条目按版本维护，设置页读取展示；每次发版只需修改此文件） |
@@ -132,5 +133,5 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 ## 测试与文档
 
 - 测试仅使用临时数据库与合成论文记录，不依赖真实 `runtime/` 数据、API Key 或网络；mock HTTP 用于网络 provider 测试。
-- 详细文档见 [`docs/README.md`](docs/README.md)：流程与验证、架构（后端/前端/数据）、功能说明（推荐、论文阅读、采集、引导设置、数据管理）。
+- 详细文档见 [`docs/README.md`](docs/README.md)：流程与验证、架构（后端/前端/数据）、功能说明（推荐、论文阅读、Library、采集、引导设置、数据管理）。
 - 仓库文件索引见 [`AGENTS.md`](AGENTS.md)。

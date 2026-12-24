@@ -8,6 +8,7 @@ import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
 import { useThemeStore } from "../../stores/theme";
 import { useUiStore } from "../../stores/ui";
+import { useConfirmStore } from "../../stores/confirm";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
@@ -19,6 +20,7 @@ const config = useConfigStore();
 const content = useContentStore();
 const theme = useThemeStore();
 const ui = useUiStore();
+const confirmDialog = useConfirmStore();
 const currentWindow = getCurrentWindow();
 
 interface PdfTabView {
@@ -77,8 +79,18 @@ async function toggleMaximize(): Promise<void> {
 }
 
 async function close(): Promise<void> {
-  if (collector.running && !window.confirm(t("titlebar.closeWhileCollecting"))) return;
+  if (collector.running) {
+    const confirmed = await confirmDialog.ask({
+      message: t("titlebar.closeWhileCollecting"),
+      danger: true,
+    });
+    if (!confirmed) return;
+  }
   try {
+    if (!props.pdfWindow && config.config.general.minimizeToTray) {
+      await currentWindow.hide();
+      return;
+    }
     await currentWindow.close();
   } catch (error) {
     ui.showToast(t("titlebar.closeFailed", { error: errorMessage(error) }), true);

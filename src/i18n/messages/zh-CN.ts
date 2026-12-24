@@ -1,6 +1,8 @@
 export default {
   common: {
     retry: "重试",
+    confirm: "确定",
+    confirmTitle: "确认操作",
     cancel: "取消",
     close: "关闭",
     back: "返回",
@@ -11,6 +13,7 @@ export default {
     unknownError: "未知错误",
     more: "更多",
     selectFolder: "选择文件夹",
+    selectPdf: "选择 PDF 文件",
     select: "请选择",
   },
   app: {
@@ -32,15 +35,17 @@ export default {
     favoritesWithCount: "收藏夹（{count}）",
     pool: "论文池",
     poolWithDate: "{date} 论文池",
+    library: "Library",
     preferences: "偏好",
     settings: "设置",
     defaultPage: "DailyPaper · 论文日报",
   },
   tabs: {
     navLabel: "主要视图",
-    recommend: "每日推荐",
+    recommend: "推荐",
     favorites: "收藏夹",
     pool: "论文池",
+    library: "Library",
     settings: "设置",
     expandSidebar: "展开侧栏",
     collapseSidebar: "收起侧栏",

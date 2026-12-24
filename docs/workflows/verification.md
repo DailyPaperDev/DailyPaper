@@ -45,13 +45,13 @@ git diff --check
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员通过 `workspace = true` 引用；依赖变化提交根 `Cargo.toml` 与 `Cargo.lock`。
 - crate 级集成测试位于各 `src-tauri/crates/<crate>/tests/`，按模块拆分文件；共享 mock HTTP/临时数据库支持放 `tests/support/mod.rs`。可单独运行 `cargo test -p <crate>` 快速迭代，合并前运行 `cargo test --workspace`。
 - 核心测试覆盖：
-  - `dailypaper-storage`：schema 初始化/增量迁移、bootstrap/签名、paper sources、采集事务、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注。
+  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输。
-  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf4rag 解析。
-  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
+  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf4rag 解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）。
+  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
@@ -106,6 +106,7 @@ git diff --check
 
 ## DP-032 验证补充
 
+- PDF 去重与版本合并：`cargo test -p dailypaper-storage --test library --test collection` 覆盖 DOI/标题规范化、Library 成员重复候选（标题相似度与附件/分组返回）、预印本与期刊自动合并（期刊优先、旧 DOI/标题别名、预印本不降级期刊）、替换元信息更新与别名、采集批次期刊升级；`cargo test -p dailypaper-collector --test service upgrades_existing_preprint` 覆盖采集服务放行期刊版本并合并；`cargo test -p dailypaper-api --test library` 覆盖 `import_library_pdf_with_service` 的重复确认/替换（删除旧附件与文件、更新元信息、保留旧别名/分组）、追加附件、强制新增与重复 DOI 拒绝；前端 `npm run typecheck`、`npm run build` 通过。
 - `npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 与清除 `ALL_PROXY` 后的 `cargo test --workspace --offline` 全部通过（含 `dailypaper-pdf --test metadata` 的 PDF 元信息提取与无效 PDF 拒绝测试）；`git diff --check` 通过。
 - 启动：冷启动先显示主题化内联 splash，随后并行预加载配置/bootstrap/初始路由并平滑切换主界面，无长时间白屏。
 - 中英文与 tooltip：设置页/引导切换中文/English 全站即时生效并持久化；英文论文卡片显示 `Abs.` / `Meth.` / `Contrib.` 且不遮挡正文；hover 不足 1 秒不显示 tooltip，超过 1 秒显示完整英文（如 `Abstract`），移出/按下/滚动/Escape 取消待显示；中文卡片保持两字标签。
@@ -129,3 +130,14 @@ git diff --check
 - 设置页 AI provider：编辑已有 provider 时 API Key 输入框空值不启用“保存 API Key”，输入新 Key 后按钮启用，点击/回车仅提交一次并清空输入；失焦不保存 Key，修改名称/模型/Base URL 的自动保存不会提交 Key；新建 provider 点击保存 Key 后创建；成功显示“API Key 已保存”。
 - 应用更新按钮：设置页更新卡片仅一个 `#refresh-button`，下载完成后变为“重启更新”主按钮并触发安装重启；下载失败变“重试”。
 - release 保护：`npm run build`/release 构建下右键无菜单、F12 与常见检查器快捷键无效；Tauri 主窗口、引导窗口与 PDF 独立窗口均 `.devtools(false)`；开发模式仍可右键与调试。
+
+## DP-036 验证补充
+
+- 前端：`npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- Rust：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；清除代理环境变量后 `cargo test --workspace --offline` 全部通过（新增 `dailypaper-storage --test library` 7 项、`dailypaper-pdf --test paper_metadata` 4 项，`dailypaper-api --test pdf_window` 6 项含 `pdfAttachment` 路由）。
+- 真实桌面验证（Git 分支 `task/DP-036-library`，Tauri dev，1360×900 与 1024×768 窗口、中英文基础界面与 light/dark）：
+  - 导航显示推荐/收藏/Library，独立论文池页签已移除；推荐页顶部“推荐 / 论文池”横向分段开关可切换，论文池视图标题/副标题/筛选/日期/期刊/排序/分页正常（旧 `/daily`、`/pool` 与日期深链重定向由 router 配置实现并随构建验证）。
+  - Library 页面宽屏双列 + 左侧分组/标签侧栏，1024×768 窄窗口自动单列且无横向溢出；新建分组、加入/移出分组（计数刷新）、添加/移除标签、标签筛选、全文搜索、摘要展开、排序与分页状态同步正常。
+  - 卡片“添加 PDF”与顶部“添加 PDF”经系统文件选择器导入本地 PDF：后端校验 `%PDF-` 头并写入 `pdfs/library/`，同一论文可添加多个附件并显示页数/大小/来源；点击不同附件分别打开对应 PDF（页数 34 / 18 切换）、元信息弹窗读取 Library 附件元信息；附件分离到独立窗口、还原回主窗口后仍保持对应附件与备注面板状态；删除附件经应用内 `ConfirmDialog` 取消/确认后移除记录与文件。
+  - 顶部添加 PDF 在离线环境返回“已添加（未匹配在线元信息，已使用文件内嵌信息）”并创建论文/附件；DOI 添加在当前离线环境返回安全错误提示且保留输入、不写入半成品；Crossref 成功解析/未找到/检索词查询与 DOI 提取由 mock HTTP 单元测试覆盖，联网 DOI 自动下载未在当前离线环境实测。
+  - 重启应用后分组/标签/附件数据持久化；测试写入的本地 runtime 记录与附件文件已在验证后清理，未提交任何私有数据。

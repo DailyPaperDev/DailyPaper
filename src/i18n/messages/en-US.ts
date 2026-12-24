@@ -1,6 +1,8 @@
 export default {
   common: {
     retry: "Retry",
+    confirm: "Confirm",
+    confirmTitle: "Confirm action",
     cancel: "Cancel",
     close: "Close",
     back: "Back",
@@ -11,6 +13,7 @@ export default {
     unknownError: "Unknown error",
     more: "More",
     selectFolder: "Select folder",
+    selectPdf: "Choose PDF file",
     select: "Select",
   },
   app: {
@@ -32,15 +35,17 @@ export default {
     favoritesWithCount: "Favorites ({count})",
     pool: "Paper Pool",
     poolWithDate: "{date} Paper Pool",
+    library: "Library",
     preferences: "Preferences",
     settings: "Settings",
     defaultPage: "DailyPaper · Paper Daily",
   },
   tabs: {
     navLabel: "Main views",
-    recommend: "Daily Recommendations",
+    recommend: "Recommendations",
     favorites: "Favorites",
     pool: "Paper Pool",
+    library: "Library",
     settings: "Settings",
     expandSidebar: "Expand sidebar",
     collapseSidebar: "Collapse sidebar",

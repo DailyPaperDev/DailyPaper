@@ -81,12 +81,14 @@ fn route_carries_valid_anchor_fractions() {
             fit_width: Some(false),
             anchor_x: Some(0.25),
             anchor_y: Some(0.5),
+            attachment_id: Some("att-library01".to_owned()),
             ..PdfWindowView::default()
         },
         None,
     );
     assert!(route.contains("pdfAnchorX=0.250000"));
     assert!(route.contains("pdfAnchorY=0.500000"));
+    assert!(route.contains("pdfAttachment=att-library01"));
 
     let invalid = build_pdf_window_route(
         "pool-anchor",

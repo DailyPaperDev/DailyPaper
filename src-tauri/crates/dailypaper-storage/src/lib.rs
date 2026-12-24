@@ -23,6 +23,7 @@ mod favorites_page;
 mod feedback;
 mod fs_util;
 mod legacy_import;
+mod library;
 mod migration;
 mod onboarding;
 mod paper_sources;
@@ -58,6 +59,14 @@ pub use feedback::{
 pub use legacy_import::{
     ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
     LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
+};
+pub use library::{
+    LIBRARY_DATA_CODE, LIBRARY_MAX_COLLECTION_NAME_CHARS, LIBRARY_MAX_PAGE_SIZE,
+    LIBRARY_MAX_TAG_CHARS, LIBRARY_MAX_TAGS_PER_PAPER, LIBRARY_UNKNOWN_JOURNAL, LibraryAttachment,
+    LibraryAttachmentFile, LibraryAttachmentInput, LibraryCollection, LibraryDuplicateCandidate,
+    LibraryPage, LibraryPaperInput, LibraryPaperItem, LibraryPaperMetadata, LibraryPaperUpsert,
+    LibraryTag, is_preprint_identifier, normalize_dedup_doi, normalize_library_doi,
+    normalize_title_key,
 };
 pub use migration::{
     DataMigrationReport, MigrationDatabaseReport, MigrationError, MigrationPdfReport,

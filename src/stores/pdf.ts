@@ -64,6 +64,7 @@ export const usePdfStore = defineStore("pdf", () => {
   }
 
   function open(paperId: string): void {
+    ui.setPdfAttachment(paperId, null);
     ui.openPdfViewer(paperId);
   }
 
@@ -98,7 +99,10 @@ export const usePdfStore = defineStore("pdf", () => {
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);
       ui.showToast(result.cached ? t("stores.pdf.alreadyLocal") : t("stores.pdf.downloaded"));
-      if (result.localPdf) ui.openPdfViewer(paperId);
+      if (result.localPdf) {
+        ui.setPdfAttachment(paperId, null);
+        ui.openPdfViewer(paperId);
+      }
     } catch (error) {
       await nextTick();
       restorePaperAnchor(paperId, anchorTop);

@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use sha1::{Digest, Sha1};
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::{
     models::TagRule,
@@ -36,21 +35,7 @@ pub fn normalize_doi(value: &str) -> String {
 }
 
 pub fn normalize_title(value: &str) -> String {
-    let text = clean_text(value);
-    let mut output = String::new();
-    for ch in text.nfkd() {
-        if is_combining_mark(ch) {
-            continue;
-        }
-        for lower in ch.to_lowercase() {
-            if lower.is_ascii_alphanumeric() {
-                output.push(lower);
-            } else {
-                output.push(' ');
-            }
-        }
-    }
-    output.split_whitespace().collect::<Vec<_>>().join(" ")
+    dailypaper_storage::normalize_title_key(&clean_text(value))
 }
 
 pub fn dedup_keys(doi: &str, title: &str) -> Vec<String> {

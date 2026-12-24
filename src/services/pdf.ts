@@ -22,6 +22,7 @@ import {
   saveDesktopPdfSettings,
   updateDesktopAnnotation,
 } from "./desktop";
+import { getLibraryAttachmentMetadata, readLibraryAttachmentBytes } from "./library";
 
 export function getPdfSettingsApi(): Promise<PdfSettingsResponse> {
   return getDesktopPdfSettings();
@@ -50,15 +51,23 @@ export function restorePdfWindowApi(
   return restoreDesktopPdfWindow(paperId, view);
 }
 
-export function getPdfMetadataApi(paperId: string): Promise<PdfMetadataResponse> {
-  return getDesktopPdfMetadata(paperId);
+export function getPdfMetadataApi(
+  paperId: string,
+  attachmentId?: string | null,
+): Promise<PdfMetadataResponse> {
+  return attachmentId
+    ? getLibraryAttachmentMetadata(attachmentId)
+    : getDesktopPdfMetadata(paperId);
 }
 
 export async function readLocalPdfBytes(
   paperId: string,
   signal?: AbortSignal,
+  attachmentId?: string | null,
 ): Promise<Uint8Array> {
-  const buffer = await readDesktopLocalPdf(paperId);
+  const buffer = attachmentId
+    ? await readLibraryAttachmentBytes(attachmentId)
+    : await readDesktopLocalPdf(paperId);
   if (signal?.aborted) {
     const error = new Error("Aborted");
     error.name = "AbortError";

@@ -8,6 +8,7 @@
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。
 - 卡片顶部最左侧为 1–5 朵小红花图形化评分（`components/ui/FlowerIcon.vue`；默认折叠、未选仅红色描边、选中红色填充高亮对应数量，点击展开/外部点击或 Escape 收起）；与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
 - 补充材料仅在存在已验证直达链接时显示 `附` 图标，不显示重复回落入口。
+- 卡片底部左侧提供“发送到 Library”按钮：无分组时直接加入 Library，仅有一个分组时直接发送到该分组，多个分组时弹出分组选择菜单；发送时若论文已有本地 PDF 且 Library 尚无附件会一并复制为附件，结果通过 toast 提示。
 
 ## 论文池与分页
 
@@ -81,3 +82,8 @@
 - **PDF 元信息**：`PdfToolbarControls.vue` 最右新增 info（圆圈 i）按钮，`PdfViewer.vue` 渲染居中元信息弹窗；点击时经 `get_pdf_metadata` IPC 由后端 `dailypaper-pdf::metadata` 用 PDFium 读取并返回标题/作者/主题/关键词/创建程序/生成器/创建时间/修改时间/页数/文件大小/文件名（前端不解析 PDF），支持 loading、失败重试、空文档提示，Escape/点击遮罩/关闭按钮关闭；切换论文/卸载时递增请求序号防止竞态。
 - **缩放胶囊**：移除工具栏上一页/下一页和缩放组，PDF 页面左下角新增 `.pdf-zoom-dock` 胶囊（缩小/百分比/放大），默认半透明、hover/focus-within 不透明；中间百分比为按钮，点击调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图。
 - **多标签保活补充**：每个 PDF 标签常驻独立 `PdfViewer` 实例并按论文隔离标注缓存，隐藏标签不响应快捷键/不污染 URL/不产生重复 DOM ID；标注/备注、滚动、缩放、缩略图状态在切换标签与页面后保留。
+
+## DP-036：Library 多 PDF 附件阅读
+
+- 论文卡片/论文池筛选仍面向采集论文；Library 中的多 PDF 附件通过 `PdfViewer` 的附件选择（`ui.pdfAttachmentByPaper`）按论文打开对应附件，读取字节走 `library_read_attachment`，元信息弹窗走 `library_attachment_metadata`；无附件选择时保持原有 `read_local_pdf`/`get_pdf_metadata` 本地 PDF 路径。
+- 同一论文切换附件会重新加载查看器并按新附件更新 `documentId`；PDF 多标签仍以论文 ID 为键，批注数据沿用 `pdf_annotations.paper_id`。分离独立窗口与还原时 `PdfWindowViewState`/URL query 的 `pdfAttachment` 随页码、缩放、锚点、备注面板与选中标注一起传递并恢复。

@@ -18,6 +18,8 @@
     "process:default",
     "core:window:allow-hide",
     "dialog:allow-open",
+    "dialog:allow-confirm",
+    "dialog:allow-message",
     "autostart:default",
     "core:window:allow-set-size",
     "core:window:allow-set-min-size",

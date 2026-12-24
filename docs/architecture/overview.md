@@ -33,4 +33,4 @@ dailypaper-recommend ──┘            ▲
 - **数据位置**：debug 默认仓库 `runtime/`，发布默认 OS app-data 下 `data/`；当前数据目录位置保存在 OS app-data 的 `data-location.json`。论文、采集、推荐、AI、PDF 与标注全部由 Rust storage 管理。
 - **隐私与安全**：数据库与私有配置不提交 Git；API Key 只在本地 SQLite 保存，公开视图仅返回掩码，日志/错误/URL 不包含密钥、笔记或全文；外链只允许 HTTP(S) 且经系统浏览器打开。
 
-各功能行为详见 [recommendations.md](../features/recommendations.md)、[paper-reading.md](../features/paper-reading.md)、[collection.md](../features/collection.md)、[onboarding-settings.md](../features/onboarding-settings.md)、[data-management.md](../features/data-management.md)。
+各功能行为详见 [recommendations.md](../features/recommendations.md)、[paper-reading.md](../features/paper-reading.md)、[library.md](../features/library.md)、[collection.md](../features/collection.md)、[onboarding-settings.md](../features/onboarding-settings.md)、[data-management.md](../features/data-management.md)。

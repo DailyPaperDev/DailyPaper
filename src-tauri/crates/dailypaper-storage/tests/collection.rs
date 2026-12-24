@@ -304,3 +304,76 @@ async fn rejects_invalid_batches_without_writing() {
         Err(StorageError::InvalidRecord)
     ));
 }
+
+#[tokio::test]
+async fn collection_batch_upgrades_preprint_to_journal_and_keeps_preprint_alias() {
+    let (_temp, storage, pool) = new_storage().await;
+    let mut preprint = candidate(
+        "pool-preprint",
+        "10.1101/2026.01.01.123",
+        "Preprint upgraded to journal",
+    );
+    preprint.journal = "bioRxiv".to_owned();
+    preprint.journal_group = "extended".to_owned();
+    preprint.extra = json!({"volume": "1"});
+    let first = storage
+        .apply_collection_batch(&batch("2026-12-20", vec![preprint]))
+        .await
+        .unwrap();
+    assert_eq!(first.applied, 1);
+
+    let mut journal = candidate(
+        "pool-journal",
+        "10.1038/upgraded",
+        "Preprint upgraded to journal",
+    );
+    journal.published = "2026-12-21".to_owned();
+    journal.abstract_text = "Published journal abstract.".to_owned();
+    let second = storage
+        .apply_collection_batch(&batch("2026-12-21", vec![journal]))
+        .await
+        .unwrap();
+    assert_eq!(second.applied, 1);
+    assert_eq!(second.skipped_duplicates, 0);
+
+    let paper_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM papers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(paper_count, 1);
+    let papers = storage.existing_paper_keys().await.unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].doi, "10.1038/upgraded");
+    assert_eq!(papers[0].title, "Preprint upgraded to journal");
+    assert!(!papers[0].is_preprint);
+    let aliases = storage.existing_alias_keys().await.unwrap();
+    assert!(
+        aliases.contains(&"doi:10.1101/2026.01.01.123".to_owned()),
+        "{aliases:?}"
+    );
+
+    // A journal paper is not downgraded by a later preprint with the same title.
+    let mut downgrade = candidate(
+        "pool-late-preprint",
+        "10.1101/2026.09.09.999",
+        "Preprint upgraded to journal",
+    );
+    downgrade.journal = "bioRxiv".to_owned();
+    downgrade.journal_group = "extended".to_owned();
+    let third = storage
+        .apply_collection_batch(&batch("2026-12-22", vec![downgrade]))
+        .await
+        .unwrap();
+    assert_eq!(third.applied, 0);
+    assert_eq!(third.skipped_duplicates, 1);
+    let paper_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM papers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(paper_count, 1);
+    let journal: String = sqlx::query_scalar("SELECT journal FROM papers LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(journal, "Nature");
+}

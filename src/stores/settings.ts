@@ -24,6 +24,7 @@ import { usePreferencesStore } from "./preferences";
 import { useReadingStore } from "./reading";
 import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
+import { useConfirmStore } from "./confirm";
 import { translate as t } from "../i18n";
 
 export const useSettingsStore = defineStore("settings", () => {
@@ -99,7 +100,8 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function clear(): Promise<void> {
-    if (!window.confirm(t("stores.settings.clearConfirm"))) return;
+    const confirmDialog = useConfirmStore();
+    if (!(await confirmDialog.ask({ message: t("stores.settings.clearConfirm"), danger: true }))) return;
     try {
       await clearAiKeyApi();
       await refresh();
@@ -133,7 +135,8 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function remove(id: string): Promise<void> {
-    if (!window.confirm(t("stores.settings.deleteConfirm"))) return;
+    const confirmDialog = useConfirmStore();
+    if (!(await confirmDialog.ask({ message: t("stores.settings.deleteConfirm"), danger: true }))) return;
     try {
       applyProviderState(await deleteProviderApi(id));
       ui.showToast(t("stores.settings.providerDeleted"));

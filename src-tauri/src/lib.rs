@@ -297,6 +297,7 @@ fn create_initial_window(handle: &tauri::AppHandle, label: &str) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[allow(clippy::large_unopt_stack_frames)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -353,6 +354,20 @@ pub fn run() {
             dailypaper_api::restore_pdf_window,
             dailypaper_api::list_local_pdfs,
             dailypaper_api::list_annotations,
+            dailypaper_api::library_get_page,
+            dailypaper_api::library_lookup_metadata,
+            dailypaper_api::library_create_collection,
+            dailypaper_api::library_rename_collection,
+            dailypaper_api::library_delete_collection,
+            dailypaper_api::library_set_paper_collections,
+            dailypaper_api::library_set_paper_tags,
+            dailypaper_api::library_delete_tag,
+            dailypaper_api::library_import_pdf,
+            dailypaper_api::library_add_by_doi,
+            dailypaper_api::library_send_paper,
+            dailypaper_api::library_read_attachment,
+            dailypaper_api::library_attachment_metadata,
+            dailypaper_api::library_delete_attachment,
             dailypaper_api::create_annotation,
             dailypaper_api::update_annotation,
             dailypaper_api::delete_annotation,
@@ -378,6 +393,16 @@ pub fn run() {
             finish_onboarding_window
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                let controller = window.state::<TrayController>();
+                if controller.enabled.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
+            }
             if !matches!(event, tauri::WindowEvent::Destroyed) {
                 return;
             }

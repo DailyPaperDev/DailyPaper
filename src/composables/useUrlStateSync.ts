@@ -5,6 +5,7 @@ import {
   parseOnboardingCollectionStarted,
   parseOnboardingStep,
   parseOpenFields,
+  parsePdfAttachmentId,
   parsePdfPaperId,
   parseZhPaperIds,
   queryFlag,
@@ -14,7 +15,7 @@ import { useReadingStore } from "../stores/reading";
 import { useUiStore } from "../stores/ui";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "./useUrlQuery";
 
-const CARD_ROUTES = new Set(["recommend", "favorites", "daily"]);
+const CARD_ROUTES = new Set(["recommend", "favorites", "library"]);
 
 function isCardRoute(name: unknown): boolean {
   return typeof name === "string" && CARD_ROUTES.has(name);
@@ -150,6 +151,12 @@ export function useUrlStateSync(): void {
   function applyPdfFromRoute(): void {
     const id = parsePdfPaperId(route.query);
     if (id) {
+      const attachmentId = parsePdfAttachmentId(route.query);
+      if (attachmentId) {
+        if (ui.pdfAttachmentFor(id) !== attachmentId) ui.setPdfAttachment(id, attachmentId);
+      } else if (ui.pdfViewerId !== id || !ui.pdfViewerVisible) {
+        ui.setPdfAttachment(id, null);
+      }
       if (ui.pdfViewerId !== id || !ui.pdfViewerVisible) ui.openPdfViewer(id);
     } else {
       if (ui.pdfViewerVisible) ui.closePdfViewer();
@@ -161,19 +168,32 @@ export function useUrlStateSync(): void {
     for (const key of PDF_QUERY_KEYS) delete query[key];
   }
 
-  watch(() => [ui.pdfViewerId, ui.pdfViewerVisible] as const, ([id, visible]) => {
-    void pdfWriter.write((current) => {
-      if (ui.pdfViewerId !== id || ui.pdfViewerVisible !== visible) return null;
-      const query: Record<string, unknown> = { ...current.query };
-      if (id && visible) {
-        if (parsePdfPaperId(current.query) !== id) removePdfParams(query);
-        query.pdf = id;
-      } else {
-        removePdfParams(query);
-      }
-      return currentRouteTarget(current, query as typeof current.query);
-    });
-  });
+  watch(
+    () => [
+      ui.pdfViewerId,
+      ui.pdfViewerVisible,
+      ui.pdfViewerId ? ui.pdfAttachmentFor(ui.pdfViewerId) : null,
+    ] as const,
+    ([id, visible, attachmentId]) => {
+      void pdfWriter.write((current) => {
+        if (
+          ui.pdfViewerId !== id
+          || ui.pdfViewerVisible !== visible
+          || (id ? ui.pdfAttachmentFor(id) : null) !== attachmentId
+        ) return null;
+        const query: Record<string, unknown> = { ...current.query };
+        if (id && visible) {
+          if (parsePdfPaperId(current.query) !== id) removePdfParams(query);
+          query.pdf = id;
+          if (attachmentId) query.pdfAttachment = attachmentId;
+          else delete query.pdfAttachment;
+        } else {
+          removePdfParams(query);
+        }
+        return currentRouteTarget(current, query as typeof current.query);
+      });
+    },
+  );
   applyPdfFromRoute();
   watch(() => route.fullPath, () => {
     applyPdfFromRoute();

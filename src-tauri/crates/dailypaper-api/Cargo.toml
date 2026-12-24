@@ -19,3 +19,6 @@ dailypaper-runtime = { workspace = true }
 dailypaper-storage = { workspace = true }
 tauri = { workspace = true }
 tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

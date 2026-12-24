@@ -10,6 +10,7 @@ mod favorite_pdf;
 mod favorites;
 mod feedback;
 mod import;
+mod library;
 mod pages;
 mod paths;
 mod pdf;
@@ -45,6 +46,16 @@ pub use feedback::{
     restore_feedback_archive, save_feedback, save_feedback_bulk,
 };
 pub use import::{import_legacy_data, inspect_legacy_data};
+pub use library::{
+    LibraryAttachmentResponse, LibraryCollectionResponse, LibraryDoiResponse, LibraryOkResponse,
+    LibraryPageResponse, LibraryPaperRelationsResponse, LibraryPdfImportDecision,
+    LibraryPdfImportResponse, LibrarySendResponse, import_library_pdf_with_service,
+    library_add_by_doi, library_attachment_metadata, library_create_collection,
+    library_delete_attachment, library_delete_collection, library_delete_tag, library_get_page,
+    library_import_pdf, library_lookup_metadata, library_read_attachment,
+    library_rename_collection, library_send_paper, library_set_paper_collections,
+    library_set_paper_tags,
+};
 pub use pages::{
     ensure_daily_recommendation, get_pool_page, get_preferences, get_recommendations_page,
     rebuild_daily_recommendation,

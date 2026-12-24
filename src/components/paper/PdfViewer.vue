@@ -117,12 +117,17 @@ const { t } = useI18n();
 
 const paperId = computed(() => props.paperId ?? ui.pdfViewerId);
 const activePaperId = ref<string | null>(null);
+const attachmentId = computed<string | null>(() => (
+  paperId.value ? ui.pdfAttachmentFor(paperId.value) : null
+));
 const overlayVisible = computed(() => props.standalone || props.active);
 const rootRef = ref<HTMLElement | null>(null);
 const paperAnnotations = computed(() => pdf.annotationsFor(activePaperId.value));
 const paperAnnotationsLoading = computed(() => pdf.annotationsLoadingFor(activePaperId.value));
 const paperAnnotationsError = computed(() => pdf.annotationsErrorFor(activePaperId.value));
-const documentId = computed(() => (activePaperId.value ? `dailypaper-${activePaperId.value}` : "dailypaper"));
+const documentId = computed(() => (activePaperId.value
+  ? `dailypaper-${activePaperId.value}-${attachmentId.value || "local"}`
+  : "dailypaper"));
 
 function domId(name: string): string | undefined {
   return overlayVisible.value ? name : undefined;
@@ -443,7 +448,7 @@ async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
   const id = activePaperId.value;
   if (!id) throw new Error(t("pdfViewer.noPaperError"));
   try {
-    const bytes = await readLocalPdfBytes(id, signal);
+    const bytes = await readLocalPdfBytes(id, signal, attachmentId.value);
     if (signal.aborted) {
       const error = new Error("Aborted");
       error.name = "AbortError";
@@ -568,15 +573,24 @@ function resetMetadataState(): void {
 async function loadMetadata(): Promise<void> {
   const target = activePaperId.value;
   if (!target) return;
+  const targetAttachment = attachmentId.value;
   const request = ++metadataRequest;
   metadataLoading.value = true;
   metadataError.value = "";
   try {
-    const result = await getPdfMetadataApi(target);
-    if (request !== metadataRequest || activePaperId.value !== target) return;
+    const result = await getPdfMetadataApi(target, targetAttachment);
+    if (
+      request !== metadataRequest
+      || activePaperId.value !== target
+      || attachmentId.value !== targetAttachment
+    ) return;
     pdfMetadata.value = result;
   } catch (error) {
-    if (request !== metadataRequest || activePaperId.value !== target) return;
+    if (
+      request !== metadataRequest
+      || activePaperId.value !== target
+      || attachmentId.value !== targetAttachment
+    ) return;
     metadataError.value = t("pdfViewer.metadata.failed", { error: errorMessage(error) });
   } finally {
     if (request === metadataRequest) metadataLoading.value = false;
@@ -904,6 +918,7 @@ function currentWindowViewState(): PdfWindowViewState {
     annotationId: selectedId.value,
     anchorX,
     anchorY,
+    attachmentId: attachmentId.value,
   };
 }
 
@@ -1076,8 +1091,11 @@ watch(page, async (current) => {
   }
 });
 
-watch(paperId, (id) => {
-  // Persist pending notes for the previous tab before switching activePaperId.
+const activeSourceKey = computed(() => `${paperId.value || ""}::${attachmentId.value || ""}`);
+
+watch(activeSourceKey, () => {
+  const id = paperId.value;
+  // Persist pending notes for the previous tab before switching active source.
   flushAllNotes();
   resetMetadataState();
   clearDesktopPdfBlobUrl();

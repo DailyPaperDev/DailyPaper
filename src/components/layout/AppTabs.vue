@@ -47,13 +47,22 @@ function tabTooltip(tab: { id: string; label: string }): string | undefined {
 const tabs = computed<Array<{ id: string; label: string; icon: IconName }>>(() => [
   { id: "recommend", label: t("tabs.recommend"), icon: "sparkles" },
   { id: "favorites", label: t("tabs.favorites"), icon: "star" },
-  { id: "daily", label: t("tabs.pool"), icon: "library" },
+  { id: "library", label: t("tabs.library"), icon: "library" },
 ]);
 const settingsTab = computed(() => ({ id: "settings", label: t("tabs.settings"), icon: "settings" as IconName }));
 
 function go(name: string): void {
   if (ui.pdfViewerId) ui.closePdfViewer();
-  if (route.name !== name) void router.push({ name });
+  if (route.name === name) {
+    if (name === "recommend" && route.query.view === "pool") {
+      const query = { ...route.query };
+      delete query.view;
+      delete query.page;
+      void router.push({ name: "recommend", query });
+    }
+    return;
+  }
+  void router.push({ name });
 }
 
 const showSidebarUpdate = computed(() => app.appUpdateStatus === "downloading"

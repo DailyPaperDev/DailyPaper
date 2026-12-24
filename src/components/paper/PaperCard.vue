@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import {
   RATE_LEVELS,
   computeFit,
+  errorMessage,
   highlightText,
   iconSvg,
   shortTitleOf,
@@ -12,10 +13,12 @@ import { useResourceGroupPopover } from "../../composables/useResourceGroupPopov
 import { insightPoints } from "../../domain/insights";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
+import { useLibraryStore } from "../../stores/library";
 import { usePdfStore } from "../../stores/pdf";
+import { useUiStore } from "../../stores/ui";
 import { usePreferencesStore } from "../../stores/preferences";
 import { useReadingStore } from "../../stores/reading";
-import type { Paper } from "../../types/api";
+import type { LibraryCollection, Paper } from "../../types/api";
 import FavoriteTools from "./FavoriteTools.vue";
 import FlowerIcon from "../ui/FlowerIcon.vue";
 import { useI18n } from "vue-i18n";
@@ -37,6 +40,16 @@ const favorites = useFavoritesStore();
 const pdf = usePdfStore();
 const preferences = usePreferencesStore();
 const reading = useReadingStore();
+const library = useLibraryStore();
+const ui = useUiStore();
+
+const sendingToLibrary = ref(false);
+const loadingSendCollections = ref(false);
+const sendMenuOpen = ref(false);
+const sendMenuStyle = ref<Record<string, string>>({});
+const sendButtonRef = ref<HTMLButtonElement | null>(null);
+const sendMenuRef = ref<HTMLElement | null>(null);
+const sendBusy = computed(() => sendingToLibrary.value || loadingSendCollections.value);
 
 const translationEnabled = computed<boolean>(() => content.aiFeatures.translation);
 const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
@@ -67,19 +80,19 @@ const {
 );
 
 function openKeyword(tag: string): void {
-  void router.push({ name: "daily", query: { keyword: tag } });
+  void router.push({ name: "recommend", query: { view: "pool", keyword: tag } });
 }
 
 function openJournal(): void {
   const journal = props.paper.journal.trim();
   if (!journal) return;
-  void router.push({ name: "daily", query: { journal } });
+  void router.push({ name: "recommend", query: { view: "pool", journal } });
 }
 
 function openPublishedDate(): void {
   const published = props.paper.published.trim();
   if (!published) return;
-  void router.push({ name: "daily", query: { published } });
+  void router.push({ name: "recommend", query: { view: "pool", published } });
 }
 
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
@@ -146,8 +159,105 @@ watch(ratingExpanded, (open) => {
   else document.removeEventListener("pointerdown", onRateDocumentPointerDown, true);
 });
 
+function onSendMenuPointerDown(event: PointerEvent): void {
+  const target = event.target as Node | null;
+  if (sendMenuRef.value?.contains(target) || sendButtonRef.value?.contains(target)) return;
+  closeSendMenu();
+}
+
+function onSendMenuKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  closeSendMenu();
+  sendButtonRef.value?.focus();
+}
+
+function positionSendMenu(): void {
+  const button = sendButtonRef.value;
+  if (!button || !sendMenuOpen.value) return;
+  const rect = button.getBoundingClientRect();
+  const width = 216;
+  const maxHeight = Math.min(280, Math.max(140, window.innerHeight - 24));
+  const menuHeight = Math.min(sendMenuRef.value?.offsetHeight ?? 180, maxHeight);
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const spaceBelow = window.innerHeight - rect.bottom - 8;
+  const openUp = spaceBelow < menuHeight + 10 && rect.top > spaceBelow;
+  sendMenuStyle.value = {
+    left: `${Math.round(left)}px`,
+    width: `${width}px`,
+    maxHeight: `${maxHeight}px`,
+    ...(openUp
+      ? { bottom: `${Math.round(window.innerHeight - rect.top + 6)}px` }
+      : { top: `${Math.round(rect.bottom + 6)}px` }),
+  };
+}
+
+function openSendMenu(): void {
+  sendMenuOpen.value = true;
+  void nextTick(positionSendMenu);
+  document.addEventListener("pointerdown", onSendMenuPointerDown, true);
+  document.addEventListener("keydown", onSendMenuKeydown);
+  window.addEventListener("scroll", closeSendMenu, true);
+  window.addEventListener("resize", closeSendMenu);
+}
+
+function closeSendMenu(): void {
+  if (!sendMenuOpen.value) return;
+  sendMenuOpen.value = false;
+  sendMenuStyle.value = {};
+  document.removeEventListener("pointerdown", onSendMenuPointerDown, true);
+  document.removeEventListener("keydown", onSendMenuKeydown);
+  window.removeEventListener("scroll", closeSendMenu, true);
+  window.removeEventListener("resize", closeSendMenu);
+}
+
+async function sendPaperToLibrary(collection: LibraryCollection | null): Promise<void> {
+  sendingToLibrary.value = true;
+  try {
+    const result = await library.sendPaper(props.paper.id, collection?.id ?? null);
+    if (result.attachmentError) {
+      ui.showToast(t("paperCard.sentToLibraryPdfFailed", { error: result.attachmentError }), true);
+    } else if (collection) {
+      ui.showToast(t("paperCard.sentToLibraryWithCollection", { collection: collection.name }));
+    } else {
+      ui.showToast(t("paperCard.sentToLibrary"));
+    }
+  } catch (error) {
+    ui.showToast(t("paperCard.sendToLibraryFailed", { error: errorMessage(error) }), true);
+  } finally {
+    sendingToLibrary.value = false;
+  }
+}
+
+async function onSendClick(): Promise<void> {
+  if (sendBusy.value) return;
+  if (sendMenuOpen.value) {
+    closeSendMenu();
+    return;
+  }
+  if (!library.loaded) {
+    loadingSendCollections.value = true;
+    try {
+      await library.ensureCollections();
+    } finally {
+      loadingSendCollections.value = false;
+    }
+  }
+  const collections = library.collections;
+  if (collections.length > 1) {
+    openSendMenu();
+    return;
+  }
+  await sendPaperToLibrary(collections.length === 1 ? collections[0] : null);
+}
+
+function chooseSendCollection(collection: LibraryCollection): void {
+  closeSendMenu();
+  void sendPaperToLibrary(collection);
+}
+
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onRateDocumentPointerDown, true);
+  closeSendMenu();
 });
 
 function openRating(): void {
@@ -490,6 +600,26 @@ async function onRateClick(level: number): Promise<void> {
     </div>
 
     <div class="entry-actions">
+      <button
+        ref="sendButtonRef"
+        type="button"
+        class="paper-send-btn"
+        :class="{ 'is-busy': sendBusy }"
+        :disabled="sendBusy"
+        :aria-label="t('paperCard.sendToLibrary')"
+        :data-tooltip="t('paperCard.sendToLibrary')"
+        :aria-haspopup="library.collections.length > 1 ? 'menu' : undefined"
+        :aria-expanded="sendMenuOpen ? 'true' : 'false'"
+        @click="onSendClick"
+      >
+        <span
+          class="icon-svg"
+          :class="{ 'is-spinning': sendBusy }"
+          aria-hidden="true"
+          v-html="iconSvg(sendBusy ? 'loader-circle' : 'send')"
+        ></span>
+        <span>{{ sendBusy ? t("paperCard.sendingToLibrary") : t("paperCard.sendToLibrary") }}</span>
+      </button>
       <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
         <button
           v-if="localPdf"
@@ -607,6 +737,29 @@ async function onRateClick(level: number): Promise<void> {
           <span class="icon-svg" aria-hidden="true" v-html="iconSvg('star')"></span>
         </button>
       </div>
+    </div>
+
+    <div
+      v-if="sendMenuOpen"
+      ref="sendMenuRef"
+      class="paper-send-menu"
+      :style="sendMenuStyle"
+      role="menu"
+      :aria-label="t('paperCard.sendChooseCollection')"
+    >
+      <p class="paper-send-menu-title">{{ t("paperCard.sendChooseCollection") }}</p>
+      <button
+        v-for="collection in library.collections"
+        :key="collection.id"
+        type="button"
+        class="paper-send-menu-item"
+        role="menuitem"
+        @click="chooseSendCollection(collection)"
+      >
+        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('folder')"></span>
+        <span class="paper-send-menu-name">{{ collection.name }}</span>
+        <span class="paper-send-menu-count">{{ collection.paperCount }}</span>
+      </button>
     </div>
 
     <FavoriteTools v-if="favoriteTools && favorite" :paper="paper" :favorite="favorite" />

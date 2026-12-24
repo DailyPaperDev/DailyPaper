@@ -28,6 +28,7 @@ import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
 import { useAppStore } from "../stores/app";
+import { useConfirmStore } from "../stores/confirm";
 import { useCollectorStore } from "../stores/collector";
 import { useConfigStore } from "../stores/config";
 import { useContentStore } from "../stores/content";
@@ -799,8 +800,15 @@ async function migrateDataDir(): Promise<void> {
     pathError.value = t("settingsPage.toasts.migrationNeedDir");
     return;
   }
-  if (!window.confirm(t("settingsPage.toasts.migrationConfirm1", { path: value }))) return;
-  if (!window.confirm(t("settingsPage.toasts.migrationConfirm2"))) return;
+  const confirmDialog = useConfirmStore();
+  if (!(await confirmDialog.ask({
+    message: t("settingsPage.toasts.migrationConfirm1", { path: value }),
+    danger: true,
+  }))) return;
+  if (!(await confirmDialog.ask({
+    message: t("settingsPage.toasts.migrationConfirm2"),
+    danger: true,
+  }))) return;
   migrating.value = true;
   migrationProgress.value = {
     active: true,

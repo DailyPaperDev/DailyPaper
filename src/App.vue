@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 import AppTabs from "./components/layout/AppTabs.vue";
 import DesktopTitleBar from "./components/layout/DesktopTitleBar.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
+import ConfirmDialog from "./components/ui/ConfirmDialog.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
 import { iconSvg } from "./domain";
 import { listen } from "@tauri-apps/api/event";
@@ -234,6 +235,7 @@ function reload(): void {
         <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
       </button>
       <ToastHost v-if="!onboarding.active" />
+      <ConfirmDialog v-if="!onboarding.active" />
       <Suspense>
         <PdfViewer
           v-for="tabId in ui.pdfTabIds"

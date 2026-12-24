@@ -9,6 +9,7 @@ mod jats;
 mod local;
 mod lookup;
 pub(crate) mod metadata;
+mod paper_metadata;
 mod service;
 mod sources;
 mod url_policy;
@@ -30,6 +31,11 @@ pub use lookup::{
     OpenAccessEndpoints, OpenAccessLookup, lookup_open_access, lookup_open_access_with_endpoints,
 };
 pub use metadata::{PdfFileMetadata, extract_pdf_metadata};
+pub use paper_metadata::{
+    CrossrefEndpoints, MetadataLookup, encode_doi_path, extract_doi, lookup_metadata_by_doi,
+    lookup_metadata_by_doi_with_endpoints, lookup_metadata_by_query,
+    lookup_metadata_by_query_with_endpoints,
+};
 pub use service::{
     DownloadResponse, EnsureDownloadResult, FavoritePdfAutoOutcome, FavoritePdfProgress,
     FavoritePdfResponse, PdfService, PdfServiceError,
