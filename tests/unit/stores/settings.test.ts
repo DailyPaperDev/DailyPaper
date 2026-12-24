@@ -217,6 +217,36 @@ describe("useSettingsStore setFeature", () => {
     });
   });
 
+  it("optimistically applies the toggle before the save resolves", async () => {
+    const pending = deferred<{ ok: boolean; features: ReturnType<typeof makeAiFeatures> }>();
+    hoisted.saveAiFeatures.mockReturnValueOnce(pending.promise);
+    const { settings, content } = setup();
+
+    const promise = settings.setFeature("translation", false);
+    expect(settings.featureSaving).toBe(true);
+    expect(content.aiFeatures.translation).toBe(false);
+
+    pending.resolve({ ok: true, features: makeAiFeatures({ translation: false }) });
+    await expect(promise).resolves.toBe(true);
+    expect(content.aiFeatures.translation).toBe(false);
+    expect(settings.featureSaving).toBe(false);
+  });
+
+  it("rolls back the optimistic toggle when the save fails", async () => {
+    const pending = deferred<{ ok: boolean; features: ReturnType<typeof makeAiFeatures> }>();
+    hoisted.saveAiFeatures.mockReturnValueOnce(pending.promise);
+    const { settings, content } = setup();
+
+    const promise = settings.setFeature("insights", false);
+    expect(settings.featureSaving).toBe(true);
+    expect(content.aiFeatures.insights).toBe(false);
+
+    pending.reject(new Error("network down"));
+    await expect(promise).resolves.toBe(false);
+    expect(content.aiFeatures.insights).toBe(true);
+    expect(settings.featureSaving).toBe(false);
+  });
+
   it("ignores toggles while a save is already in flight", async () => {
     const pending = deferred<{ ok: boolean; features: ReturnType<typeof makeAiFeatures> }>();
     hoisted.saveAiFeatures.mockReturnValueOnce(pending.promise);

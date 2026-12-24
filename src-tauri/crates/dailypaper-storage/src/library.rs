@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::collection::sync_paper_keywords;
@@ -75,6 +75,22 @@ pub struct LibraryPaperItem {
     pub volume: String,
     pub issue: String,
     pub pages: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryTrashItem {
+    #[serde(flatten)]
+    pub paper: LibraryPaperItem,
+    pub deleted_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryRefreshTarget {
+    pub paper_id: String,
+    pub doi: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -355,6 +371,182 @@ fn parse_links(raw: &str) -> Vec<PaperLink> {
     serde_json::from_str::<Vec<PaperLink>>(raw).unwrap_or_default()
 }
 
+#[derive(Default)]
+struct LibraryItemRelations {
+    authors_by_paper: HashMap<String, Vec<String>>,
+    extra_by_paper: HashMap<String, LibrarySourceExtra>,
+    attachments_by_paper: HashMap<String, Vec<LibraryAttachment>>,
+    tags_by_paper: HashMap<String, Vec<LibraryTag>>,
+    collections_by_paper: HashMap<String, Vec<String>>,
+}
+
+impl LibraryItemRelations {
+    fn item_for(&self, paper: PaperRecord) -> LibraryPaperItem {
+        LibraryPaperItem {
+            authors: self
+                .authors_by_paper
+                .get(&paper.id)
+                .cloned()
+                .unwrap_or_default(),
+            attachments: self
+                .attachments_by_paper
+                .get(&paper.id)
+                .cloned()
+                .unwrap_or_default(),
+            user_tags: self
+                .tags_by_paper
+                .get(&paper.id)
+                .cloned()
+                .unwrap_or_default(),
+            collection_ids: self
+                .collections_by_paper
+                .get(&paper.id)
+                .cloned()
+                .unwrap_or_default(),
+            volume: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.volume.clone())
+                .unwrap_or_default(),
+            issue: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.issue.clone())
+                .unwrap_or_default(),
+            pages: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.pages.clone())
+                .unwrap_or_default(),
+            paper,
+        }
+    }
+}
+
+async fn load_library_item_relations(
+    pool: &SqlitePool,
+    all_tags: &[LibraryTag],
+) -> Result<LibraryItemRelations, StorageError> {
+    let mut relations = LibraryItemRelations::default();
+    let author_rows = sqlx::query(
+        "SELECT paper_id, authors_json, extra_json FROM paper_sources \
+         ORDER BY paper_id ASC, source ASC, source_id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in author_rows {
+        let paper_id: String = row.try_get("paper_id")?;
+        let raw: String = row.try_get("authors_json")?;
+        let authors = parse_string_list(&raw);
+        if !authors.is_empty() {
+            relations
+                .authors_by_paper
+                .entry(paper_id.clone())
+                .or_insert(authors);
+        }
+        let extra_raw: String = row.try_get("extra_json").unwrap_or_default();
+        if let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&extra_raw) {
+            let entry = relations.extra_by_paper.entry(paper_id).or_default();
+            if entry.volume.is_empty() {
+                entry.volume = extra.volume;
+            }
+            if entry.issue.is_empty() {
+                entry.issue = extra.issue;
+            }
+            if entry.pages.is_empty() {
+                entry.pages = extra.pages;
+            }
+        }
+    }
+
+    let attachment_rows = sqlx::query(
+        "SELECT id, paper_id, display_name, source_url, kind, size_bytes, page_count, added_at \
+         FROM library_attachments ORDER BY added_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in attachment_rows {
+        let attachment = attachment_from_row(&row)?;
+        relations
+            .attachments_by_paper
+            .entry(attachment.paper_id.clone())
+            .or_default()
+            .push(attachment);
+    }
+
+    let tag_by_id: HashMap<String, LibraryTag> = all_tags
+        .iter()
+        .cloned()
+        .map(|tag| (tag.id.clone(), tag))
+        .collect();
+    let paper_tag_rows = sqlx::query(
+        "SELECT pt.paper_id, pt.tag_id FROM library_paper_tags pt \
+         JOIN library_tags t ON t.id = pt.tag_id \
+         ORDER BY t.name COLLATE NOCASE ASC, t.id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in paper_tag_rows {
+        let paper_id: String = row.try_get("paper_id")?;
+        let tag_id: String = row.try_get("tag_id")?;
+        if let Some(tag) = tag_by_id.get(&tag_id) {
+            relations
+                .tags_by_paper
+                .entry(paper_id)
+                .or_default()
+                .push(tag.clone());
+        }
+    }
+
+    let collection_rows = sqlx::query(
+        "SELECT cp.paper_id, cp.collection_id FROM library_collection_papers cp \
+         JOIN library_collections c ON c.id = cp.collection_id \
+         ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    for row in collection_rows {
+        let paper_id: String = row.try_get("paper_id")?;
+        let collection_id: String = row.try_get("collection_id")?;
+        relations
+            .collections_by_paper
+            .entry(paper_id)
+            .or_default()
+            .push(collection_id);
+    }
+    Ok(relations)
+}
+
+async fn load_effective_source_extra(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+) -> Result<LibrarySourceExtra, StorageError> {
+    let rows = sqlx::query(
+        "SELECT extra_json FROM paper_sources WHERE paper_id = ? \
+         ORDER BY source ASC, source_id ASC",
+    )
+    .bind(paper_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut effective = LibrarySourceExtra::default();
+    for row in rows {
+        let raw: String = row.try_get("extra_json").unwrap_or_default();
+        let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&raw) else {
+            continue;
+        };
+        if effective.volume.is_empty() {
+            effective.volume = extra.volume;
+        }
+        if effective.issue.is_empty() {
+            effective.issue = extra.issue;
+        }
+        if effective.pages.is_empty() {
+            effective.pages = extra.pages;
+        }
+    }
+    Ok(effective)
+}
+
 fn attachment_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<LibraryAttachment, StorageError> {
     Ok(LibraryAttachment {
         id: row.try_get("id")?,
@@ -489,6 +681,31 @@ async fn upsert_source(
             .bind(paper_id)
             .execute(&mut *connection)
             .await?;
+        // The updated source becomes the authoritative metadata record; clear
+        // stale authors/keywords on older sources so readers (which take the
+        // first non-empty list ordered by source) pick up the refreshed values.
+        if !metadata.authors.is_empty() {
+            sqlx::query(
+                "UPDATE paper_sources SET authors_json = '[]' \
+                 WHERE paper_id = ? AND NOT (source = ? AND source_id = ?)",
+            )
+            .bind(paper_id)
+            .bind(source)
+            .bind(source_id)
+            .execute(&mut *connection)
+            .await?;
+        }
+        if !metadata.keywords.is_empty() {
+            sqlx::query(
+                "UPDATE paper_sources SET keywords_json = '[]' \
+                 WHERE paper_id = ? AND NOT (source = ? AND source_id = ?)",
+            )
+            .bind(paper_id)
+            .bind(source)
+            .bind(source_id)
+            .execute(&mut *connection)
+            .await?;
+        }
     }
     Ok(())
 }
@@ -501,6 +718,10 @@ async fn ensure_library_member(
     sqlx::query("INSERT OR IGNORE INTO library_papers (paper_id, added_at) VALUES (?, ?)")
         .bind(paper_id)
         .bind(now)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("DELETE FROM library_trash WHERE paper_id = ?")
+        .bind(paper_id)
         .execute(&mut *connection)
         .await?;
     Ok(())
@@ -877,6 +1098,214 @@ impl Storage {
             return Err(invalid("标签不存在"));
         }
         Ok(())
+    }
+
+    pub async fn rename_library_tag(
+        &self,
+        tag_id: &str,
+        name: &str,
+    ) -> Result<LibraryTag, StorageError> {
+        let name = clean_text(name, LIBRARY_MAX_TAG_CHARS);
+        if tag_id.trim().is_empty() {
+            return Err(invalid("标签 ID 无效"));
+        }
+        if name.is_empty() {
+            return Err(invalid("标签名称不能为空"));
+        }
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM library_tags WHERE id = ? LIMIT 1")
+                .bind(tag_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if exists.is_none() {
+            return Err(invalid("标签不存在"));
+        }
+        let duplicate: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM library_tags WHERE name = ? COLLATE NOCASE AND id <> ? LIMIT 1",
+        )
+        .bind(&name)
+        .bind(tag_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if duplicate.is_some() {
+            return Err(invalid("标签名称已存在"));
+        }
+        sqlx::query("UPDATE library_tags SET name = ? WHERE id = ?")
+            .bind(&name)
+            .bind(tag_id)
+            .execute(&mut *transaction)
+            .await?;
+        let paper_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM library_paper_tags WHERE tag_id = ?")
+                .bind(tag_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        let created_at: String =
+            sqlx::query_scalar("SELECT created_at FROM library_tags WHERE id = ?")
+                .bind(tag_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        transaction.commit().await?;
+        Ok(LibraryTag {
+            id: tag_id.to_owned(),
+            name,
+            paper_count: usize::try_from(paper_count.max(0)).unwrap_or(0),
+            created_at,
+        })
+    }
+
+    /// Move a Library paper into the recycle bin. Attachments, collection
+    /// relations, tag relations and PDF files are preserved for restoration.
+    pub async fn delete_library_paper(&self, paper_id: &str) -> Result<(), StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let added_at: Option<String> =
+            sqlx::query_scalar("SELECT added_at FROM library_papers WHERE paper_id = ? LIMIT 1")
+                .bind(paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        let Some(added_at) = added_at else {
+            return Err(invalid("论文不在文献库中"));
+        };
+        let now = sqlite_utc_now(&mut transaction).await?;
+        sqlx::query("DELETE FROM library_papers WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(
+            "INSERT INTO library_trash (paper_id, added_at, deleted_at) VALUES (?, ?, ?) \
+             ON CONFLICT(paper_id) DO UPDATE SET added_at = excluded.added_at, \
+             deleted_at = excluded.deleted_at",
+        )
+        .bind(paper_id)
+        .bind(&added_at)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Restore a paper from the recycle bin, keeping its original added_at.
+    pub async fn restore_library_paper(&self, paper_id: &str) -> Result<(), StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let added_at: Option<String> =
+            sqlx::query_scalar("SELECT added_at FROM library_trash WHERE paper_id = ? LIMIT 1")
+                .bind(paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        let Some(added_at) = added_at else {
+            return Err(invalid("回收站中不存在该论文"));
+        };
+        sqlx::query(
+            "INSERT INTO library_papers (paper_id, added_at) VALUES (?, ?) \
+             ON CONFLICT(paper_id) DO UPDATE SET added_at = excluded.added_at",
+        )
+        .bind(paper_id)
+        .bind(&added_at)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query("DELETE FROM library_trash WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Permanently delete a trashed Library record, removing its attachments,
+    /// collection/tag links and orphan tags while keeping the underlying paper.
+    /// Returns attachment file names so the API layer can delete PDF files.
+    pub async fn purge_library_paper(&self, paper_id: &str) -> Result<Vec<String>, StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let in_trash: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM library_trash WHERE paper_id = ? LIMIT 1")
+                .bind(paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if in_trash.is_none() {
+            return Err(invalid("回收站中不存在该论文"));
+        }
+        let active: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM library_papers WHERE paper_id = ? LIMIT 1")
+                .bind(paper_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if active.is_some() {
+            return Err(invalid("论文仍在文献库中，无法彻底删除"));
+        }
+        let file_rows = sqlx::query("SELECT file_name FROM library_attachments WHERE paper_id = ?")
+            .bind(paper_id)
+            .fetch_all(&mut *transaction)
+            .await?;
+        let file_names = file_rows
+            .into_iter()
+            .map(|row| {
+                row.try_get::<String, _>("file_name")
+                    .map_err(StorageError::from)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        sqlx::query("DELETE FROM library_attachments WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM library_collection_papers WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM library_paper_tags WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(
+            "DELETE FROM library_tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM library_paper_tags)",
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query("DELETE FROM library_trash WHERE paper_id = ?")
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok(file_names)
+    }
+
+    pub async fn library_trash(&self) -> Result<Vec<LibraryTrashItem>, StorageError> {
+        let pool = self.pool();
+        let rows = sqlx::query(
+            "SELECT paper_id, deleted_at FROM library_trash \
+             ORDER BY deleted_at DESC, rowid DESC",
+        )
+        .fetch_all(&pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let entries: Vec<(String, String)> = rows
+            .into_iter()
+            .map(|row| Ok((row.try_get("paper_id")?, row.try_get("deleted_at")?)))
+            .collect::<Result<_, StorageError>>()?;
+        let papers = self.list_papers().await?;
+        let papers_by_id: HashMap<String, PaperRecord> = papers
+            .into_iter()
+            .map(|paper| (paper.id.clone(), paper))
+            .collect();
+        let all_tags = self.library_tags().await?;
+        let relations = load_library_item_relations(&pool, &all_tags).await?;
+        let mut items = Vec::with_capacity(entries.len());
+        for (paper_id, deleted_at) in entries {
+            if let Some(paper) = papers_by_id.get(&paper_id) {
+                items.push(LibraryTrashItem {
+                    paper: relations.item_for(paper.clone()),
+                    deleted_at,
+                });
+            }
+        }
+        Ok(items)
     }
 
     pub async fn add_library_attachment(
@@ -1336,6 +1765,16 @@ impl Storage {
         let existing_links: String = row.try_get("links_json")?;
         let existing_tags: String = row.try_get("tags_json")?;
         let existing_doi: String = row.try_get("doi")?;
+        let existing_extra = load_effective_source_extra(&mut transaction, paper_id).await?;
+        if metadata.volume.trim().is_empty() {
+            metadata.volume = existing_extra.volume;
+        }
+        if metadata.issue.trim().is_empty() {
+            metadata.issue = existing_extra.issue;
+        }
+        if metadata.pages.trim().is_empty() {
+            metadata.pages = existing_extra.pages;
+        }
 
         let mut next_doi = existing_doi.clone();
         if !doi_input.is_empty() && !doi_input.eq_ignore_ascii_case(&existing_doi) {
@@ -1435,6 +1874,73 @@ impl Storage {
             paper,
             created: false,
         })
+    }
+
+    /// Return the DOI/title of a paper that is currently an active Library
+    /// member; `None` when it is missing or only present in the recycle bin.
+    pub async fn library_refresh_target(
+        &self,
+        paper_id: &str,
+    ) -> Result<Option<LibraryRefreshTarget>, StorageError> {
+        let pool = self.pool();
+        let row = sqlx::query(
+            "SELECT p.id, p.doi, p.title FROM papers p \
+             JOIN library_papers lp ON lp.paper_id = p.id \
+             WHERE p.id = ? LIMIT 1",
+        )
+        .bind(paper_id)
+        .fetch_optional(&pool)
+        .await?;
+        row.map(|row| {
+            Ok(LibraryRefreshTarget {
+                paper_id: row.try_get("id")?,
+                doi: row.try_get("doi")?,
+                title: row.try_get("title")?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Apply externally fetched metadata to an active Library paper.
+    pub async fn refresh_library_paper_metadata(
+        &self,
+        paper_id: &str,
+        metadata: LibraryPaperMetadata,
+    ) -> Result<LibraryPaperUpsert, StorageError> {
+        let pool = self.pool();
+        let active: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM library_papers WHERE paper_id = ? LIMIT 1")
+                .bind(paper_id)
+                .fetch_optional(&pool)
+                .await?;
+        if active.is_none() {
+            return Err(invalid("论文不在文献库中"));
+        }
+        let incoming_doi = if metadata.doi.trim().is_empty() {
+            String::new()
+        } else {
+            normalize_library_doi(&metadata.doi)?
+        };
+        let source_id = if incoming_doi.is_empty() {
+            paper_id.to_owned()
+        } else {
+            incoming_doi.clone()
+        };
+        let source_url = if incoming_doi.is_empty() {
+            "https://api.crossref.org/works".to_owned()
+        } else {
+            format!("https://api.crossref.org/works/{incoming_doi}")
+        };
+        self.update_library_paper_metadata(
+            paper_id,
+            LibraryPaperInput {
+                metadata,
+                source: "crossref".to_owned(),
+                source_id,
+                source_url,
+            },
+        )
+        .await
     }
 
     pub async fn find_library_duplicates(
@@ -1543,117 +2049,13 @@ impl Storage {
         if matched.is_empty() {
             return Ok(Vec::new());
         }
-        let matched_ids: BTreeSet<String> =
-            matched.iter().map(|(paper, ..)| paper.id.clone()).collect();
-        let mut authors_by_paper: HashMap<String, Vec<String>> = HashMap::new();
-        let mut extra_by_paper: HashMap<String, LibrarySourceExtra> = HashMap::new();
-        let source_rows = sqlx::query(
-            "SELECT paper_id, authors_json, extra_json FROM paper_sources \
-             ORDER BY paper_id ASC, source ASC, source_id ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in source_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            if !matched_ids.contains(&paper_id) {
-                continue;
-            }
-            let authors = parse_string_list(&row.try_get::<String, _>("authors_json")?);
-            if !authors.is_empty() {
-                authors_by_paper.entry(paper_id.clone()).or_insert(authors);
-            }
-            let raw_extra: String = row.try_get("extra_json").unwrap_or_default();
-            if let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&raw_extra) {
-                let entry = extra_by_paper.entry(paper_id).or_default();
-                if entry.volume.is_empty() {
-                    entry.volume = extra.volume;
-                }
-                if entry.issue.is_empty() {
-                    entry.issue = extra.issue;
-                }
-                if entry.pages.is_empty() {
-                    entry.pages = extra.pages;
-                }
-            }
-        }
-        let mut attachments_by_paper: HashMap<String, Vec<LibraryAttachment>> = HashMap::new();
-        let attachment_rows = sqlx::query(
-            "SELECT id, paper_id, display_name, source_url, kind, size_bytes, page_count, added_at \
-             FROM library_attachments ORDER BY added_at ASC, id ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in attachment_rows {
-            let attachment = attachment_from_row(&row)?;
-            if matched_ids.contains(&attachment.paper_id) {
-                attachments_by_paper
-                    .entry(attachment.paper_id.clone())
-                    .or_default()
-                    .push(attachment);
-            }
-        }
         let all_tags = self.library_tags().await?;
-        let tag_by_id: HashMap<String, LibraryTag> = all_tags
-            .into_iter()
-            .map(|tag| (tag.id.clone(), tag))
-            .collect();
-        let mut tags_by_paper: HashMap<String, Vec<LibraryTag>> = HashMap::new();
-        let tag_rows = sqlx::query(
-            "SELECT pt.paper_id, pt.tag_id FROM library_paper_tags pt \
-             JOIN library_tags t ON t.id = pt.tag_id \
-             ORDER BY t.name COLLATE NOCASE ASC, t.id ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in tag_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            if !matched_ids.contains(&paper_id) {
-                continue;
-            }
-            let tag_id: String = row.try_get("tag_id")?;
-            if let Some(tag) = tag_by_id.get(&tag_id) {
-                tags_by_paper.entry(paper_id).or_default().push(tag.clone());
-            }
-        }
-        let mut collections_by_paper: HashMap<String, Vec<String>> = HashMap::new();
-        let collection_rows = sqlx::query(
-            "SELECT cp.paper_id, cp.collection_id FROM library_collection_papers cp \
-             JOIN library_collections c ON c.id = cp.collection_id \
-             ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in collection_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            if !matched_ids.contains(&paper_id) {
-                continue;
-            }
-            collections_by_paper
-                .entry(paper_id)
-                .or_default()
-                .push(row.try_get("collection_id")?);
-        }
+        let relations = load_library_item_relations(&pool, &all_tags).await?;
 
         let mut candidates: Vec<(bool, LibraryDuplicateCandidate)> = matched
             .into_iter()
             .map(|(paper, reasons, matched_doi, matched_title, strong)| {
-                let extra = extra_by_paper.get(&paper.id).cloned().unwrap_or_default();
-                let item = LibraryPaperItem {
-                    authors: authors_by_paper.get(&paper.id).cloned().unwrap_or_default(),
-                    attachments: attachments_by_paper
-                        .get(&paper.id)
-                        .cloned()
-                        .unwrap_or_default(),
-                    user_tags: tags_by_paper.get(&paper.id).cloned().unwrap_or_default(),
-                    collection_ids: collections_by_paper
-                        .get(&paper.id)
-                        .cloned()
-                        .unwrap_or_default(),
-                    volume: extra.volume,
-                    issue: extra.issue,
-                    pages: extra.pages,
-                    paper,
-                };
+                let item = relations.item_for(paper);
                 (
                     strong,
                     LibraryDuplicateCandidate {
@@ -1722,87 +2124,7 @@ impl Storage {
         let favorites = self.list_favorites().await?;
         let collections = self.library_collections().await?;
         let all_tags = self.library_tags().await?;
-        let tag_by_id: HashMap<String, LibraryTag> = all_tags
-            .iter()
-            .cloned()
-            .map(|tag| (tag.id.clone(), tag))
-            .collect();
-
-        let mut authors_by_paper: HashMap<String, Vec<String>> = HashMap::new();
-        let mut extra_by_paper: HashMap<String, LibrarySourceExtra> = HashMap::new();
-        let author_rows =
-            sqlx::query("SELECT paper_id, authors_json, extra_json FROM paper_sources ORDER BY paper_id ASC, source ASC, source_id ASC")
-                .fetch_all(&pool)
-                .await?;
-        for row in author_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            let raw: String = row.try_get("authors_json")?;
-            let authors = parse_string_list(&raw);
-            if !authors.is_empty() {
-                authors_by_paper.entry(paper_id.clone()).or_insert(authors);
-            }
-            let extra_raw: String = row.try_get("extra_json").unwrap_or_default();
-            if let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&extra_raw) {
-                let entry = extra_by_paper.entry(paper_id).or_default();
-                if entry.volume.is_empty() {
-                    entry.volume = extra.volume;
-                }
-                if entry.issue.is_empty() {
-                    entry.issue = extra.issue;
-                }
-                if entry.pages.is_empty() {
-                    entry.pages = extra.pages;
-                }
-            }
-        }
-
-        let mut attachments_by_paper: HashMap<String, Vec<LibraryAttachment>> = HashMap::new();
-        let attachment_rows = sqlx::query(
-            "SELECT id, paper_id, display_name, source_url, kind, size_bytes, page_count, added_at \
-             FROM library_attachments ORDER BY added_at ASC, id ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in attachment_rows {
-            let attachment = attachment_from_row(&row)?;
-            attachments_by_paper
-                .entry(attachment.paper_id.clone())
-                .or_default()
-                .push(attachment);
-        }
-
-        let mut tags_by_paper: HashMap<String, Vec<LibraryTag>> = HashMap::new();
-        let paper_tag_rows = sqlx::query(
-            "SELECT pt.paper_id, pt.tag_id FROM library_paper_tags pt \
-             JOIN library_tags t ON t.id = pt.tag_id \
-             ORDER BY t.name COLLATE NOCASE ASC, t.id ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in paper_tag_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            let tag_id: String = row.try_get("tag_id")?;
-            if let Some(tag) = tag_by_id.get(&tag_id) {
-                tags_by_paper.entry(paper_id).or_default().push(tag.clone());
-            }
-        }
-
-        let mut collections_by_paper: HashMap<String, Vec<String>> = HashMap::new();
-        let collection_rows = sqlx::query(
-            "SELECT cp.paper_id, cp.collection_id FROM library_collection_papers cp \
-             JOIN library_collections c ON c.id = cp.collection_id \
-             ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
-        )
-        .fetch_all(&pool)
-        .await?;
-        for row in collection_rows {
-            let paper_id: String = row.try_get("paper_id")?;
-            let collection_id: String = row.try_get("collection_id")?;
-            collections_by_paper
-                .entry(paper_id)
-                .or_default()
-                .push(collection_id);
-        }
+        let relations = load_library_item_relations(&pool, &all_tags).await?;
 
         let (collection_paper_ids, tag_paper_ids): (
             Option<BTreeSet<String>>,
@@ -1869,11 +2191,16 @@ impl Storage {
                 haystack.push_str(&paper.journal);
                 haystack.push(' ');
                 haystack.push_str(paper.abstract_text.as_deref().unwrap_or(""));
-                for author in authors_by_paper.get(&paper.id).into_iter().flatten() {
+                for author in relations
+                    .authors_by_paper
+                    .get(&paper.id)
+                    .into_iter()
+                    .flatten()
+                {
                     haystack.push(' ');
                     haystack.push_str(author);
                 }
-                for tag in tags_by_paper.get(&paper.id).into_iter().flatten() {
+                for tag in relations.tags_by_paper.get(&paper.id).into_iter().flatten() {
                     haystack.push(' ');
                     haystack.push_str(&tag.name);
                 }
@@ -1910,7 +2237,8 @@ impl Storage {
                 .unwrap_or_else(|| paper.collected_date.clone())
         };
         let authors_key = |paper: &PaperRecord| {
-            authors_by_paper
+            relations
+                .authors_by_paper
                 .get(&paper.id)
                 .and_then(|authors| authors.first())
                 .map(|author| author.trim().to_lowercase())
@@ -1962,31 +2290,7 @@ impl Storage {
         let id_set: BTreeSet<&str> = page_ids.iter().map(String::as_str).collect();
         let items: Vec<LibraryPaperItem> = page_slice
             .into_iter()
-            .map(|paper| LibraryPaperItem {
-                paper: paper.clone(),
-                authors: authors_by_paper.get(&paper.id).cloned().unwrap_or_default(),
-                attachments: attachments_by_paper
-                    .get(&paper.id)
-                    .cloned()
-                    .unwrap_or_default(),
-                user_tags: tags_by_paper.get(&paper.id).cloned().unwrap_or_default(),
-                collection_ids: collections_by_paper
-                    .get(&paper.id)
-                    .cloned()
-                    .unwrap_or_default(),
-                volume: extra_by_paper
-                    .get(&paper.id)
-                    .map(|extra| extra.volume.clone())
-                    .unwrap_or_default(),
-                issue: extra_by_paper
-                    .get(&paper.id)
-                    .map(|extra| extra.issue.clone())
-                    .unwrap_or_default(),
-                pages: extra_by_paper
-                    .get(&paper.id)
-                    .map(|extra| extra.pages.clone())
-                    .unwrap_or_default(),
-            })
+            .map(|paper| relations.item_for(paper.clone()))
             .collect();
         let ratings = page_ids
             .iter()

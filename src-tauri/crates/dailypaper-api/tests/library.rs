@@ -1,9 +1,11 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dailypaper_api::{
     LibraryPdfImportDecision, LibraryPdfImportResponse, import_library_pdf_with_service,
+    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
 };
-use dailypaper_pdf::PdfService;
+use dailypaper_pdf::{MetadataLookup, PdfService};
 use dailypaper_storage::{
     LibraryAttachmentInput, LibraryPaperInput, LibraryPaperMetadata, Storage,
 };
@@ -265,5 +267,341 @@ async fn adds_pdf_to_existing_paper_or_creates_new_paper_when_confirmed() {
             .unwrap()
             .all_count,
         2
+    );
+}
+
+fn lookup_found(metadata: LibraryPaperMetadata) -> MetadataLookup {
+    MetadataLookup {
+        ok: true,
+        found: true,
+        metadata: Some(metadata),
+        source: Some("Crossref".to_owned()),
+        error: None,
+    }
+}
+
+fn lookup_not_found() -> MetadataLookup {
+    MetadataLookup {
+        ok: true,
+        found: false,
+        metadata: None,
+        source: Some("Crossref".to_owned()),
+        error: None,
+    }
+}
+
+fn lookup_failed(message: &str) -> MetadataLookup {
+    MetadataLookup {
+        ok: false,
+        found: false,
+        metadata: None,
+        source: Some("Crossref".to_owned()),
+        error: Some(message.to_owned()),
+    }
+}
+
+async fn storage_with_biorxiv_paper(
+    doi: &str,
+    title: &str,
+) -> (tempfile::TempDir, Arc<Storage>, String) {
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: LibraryPaperMetadata {
+                doi: doi.to_owned(),
+                title: title.to_owned(),
+                authors: vec!["Old Author".to_owned()],
+                journal: "bioRxiv".to_owned(),
+                published: "2026-01-01".to_owned(),
+                abstract_text: Some("Old abstract.".to_owned()),
+                url: None,
+                keywords: vec!["old".to_owned()],
+                volume: "1".to_owned(),
+                issue: "1".to_owned(),
+                pages: "1".to_owned(),
+            },
+            source: "biorxiv".to_owned(),
+            source_id: if doi.is_empty() {
+                "biorxiv".to_owned()
+            } else {
+                doi.to_owned()
+            },
+            source_url: "https://example.org/preprint".to_owned(),
+        })
+        .await
+        .unwrap();
+    (temp, storage, created.paper.id)
+}
+
+#[tokio::test]
+async fn refresh_metadata_helper_looks_up_by_doi_and_updates_authors() {
+    let (_temp, storage, paper_id) =
+        storage_with_biorxiv_paper("https://doi.org/10.1101/2026.01.01.123", "Preprint title")
+            .await;
+    let doi_calls = Arc::new(AtomicUsize::new(0));
+    let query_calls = Arc::new(AtomicUsize::new(0));
+    let d = doi_calls.clone();
+    let q = query_calls.clone();
+    let response = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        move |doi| {
+            let d = d.clone();
+            async move {
+                d.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(doi, "10.1101/2026.01.01.123");
+                lookup_found(LibraryPaperMetadata {
+                    doi: "10.1038/s41586-026-0001-1".to_owned(),
+                    title: "Published title".to_owned(),
+                    authors: vec!["Ada Lovelace".to_owned(), "Grace Hopper".to_owned()],
+                    journal: "Nature".to_owned(),
+                    published: "2026-06-01".to_owned(),
+                    abstract_text: Some("Refreshed abstract.".to_owned()),
+                    url: Some("https://example.org/published".to_owned()),
+                    keywords: vec!["genome".to_owned()],
+                    volume: "640".to_owned(),
+                    issue: "2".to_owned(),
+                    pages: "100-110".to_owned(),
+                })
+            }
+        },
+        move |_query| {
+            let q = q.clone();
+            async move {
+                q.fetch_add(1, Ordering::SeqCst);
+                lookup_not_found()
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert!(response.ok);
+    assert_eq!(response.paper_id, paper_id);
+    assert!(response.updated);
+    assert_eq!(doi_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(query_calls.load(Ordering::SeqCst), 0);
+
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    let item = &page.items[0];
+    assert_eq!(item.paper.doi, "10.1038/s41586-026-0001-1");
+    assert_eq!(item.paper.title, "Published title");
+    assert_eq!(item.paper.journal, "Nature");
+    assert_eq!(item.paper.published, "2026-06-01");
+    assert_eq!(
+        item.paper.abstract_text.as_deref(),
+        Some("Refreshed abstract.")
+    );
+    assert_eq!(item.paper.tags, vec!["genome"]);
+    assert_eq!(item.authors, vec!["Ada Lovelace", "Grace Hopper"]);
+    assert_eq!(item.volume, "640");
+    assert_eq!(item.issue, "2");
+    assert_eq!(item.pages, "100-110");
+}
+
+#[tokio::test]
+async fn refresh_metadata_helper_falls_back_to_title_query() {
+    let (_temp, storage, paper_id) =
+        storage_with_biorxiv_paper("10.1101/2026.02.02.456", "Fallback query title").await;
+    let doi_calls = Arc::new(AtomicUsize::new(0));
+    let query_calls = Arc::new(AtomicUsize::new(0));
+    let d = doi_calls.clone();
+    let q = query_calls.clone();
+    let response = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        move |_doi| {
+            let d = d.clone();
+            async move {
+                d.fetch_add(1, Ordering::SeqCst);
+                lookup_not_found()
+            }
+        },
+        move |query| {
+            let q = q.clone();
+            async move {
+                q.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(query, "Fallback query title");
+                lookup_found(LibraryPaperMetadata {
+                    doi: "10.1000/fallback".to_owned(),
+                    title: "Fallback query title".to_owned(),
+                    authors: vec!["Query Author".to_owned()],
+                    journal: "Journal of Fallbacks".to_owned(),
+                    published: "2026-08-08".to_owned(),
+                    volume: "7".to_owned(),
+                    ..Default::default()
+                })
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert!(response.updated);
+    assert_eq!(doi_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(query_calls.load(Ordering::SeqCst), 1);
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].authors, vec!["Query Author"]);
+    assert_eq!(page.items[0].paper.journal, "Journal of Fallbacks");
+    assert_eq!(page.items[0].volume, "7");
+}
+
+#[tokio::test]
+async fn refresh_metadata_helper_queries_title_when_paper_has_no_real_doi() {
+    let (_temp, storage, paper_id) = storage_with_biorxiv_paper("", "PDF only refresh title").await;
+    let doi_calls = Arc::new(AtomicUsize::new(0));
+    let query_calls = Arc::new(AtomicUsize::new(0));
+    let d = doi_calls.clone();
+    let q = query_calls.clone();
+    let response = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        move |_doi| {
+            let d = d.clone();
+            async move {
+                d.fetch_add(1, Ordering::SeqCst);
+                lookup_not_found()
+            }
+        },
+        move |query| {
+            let q = q.clone();
+            async move {
+                q.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(query, "PDF only refresh title");
+                lookup_found(LibraryPaperMetadata {
+                    doi: "10.1000/from-query".to_owned(),
+                    title: "PDF only refresh title".to_owned(),
+                    authors: vec!["Found Author".to_owned()],
+                    journal: "Found Journal".to_owned(),
+                    ..Default::default()
+                })
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert!(response.updated);
+    assert_eq!(doi_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(query_calls.load(Ordering::SeqCst), 1);
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].paper.doi, "10.1000/from-query");
+    assert_eq!(page.items[0].authors, vec!["Found Author"]);
+}
+
+#[tokio::test]
+async fn refresh_metadata_helper_rejects_inactive_or_missing_papers_and_reports_errors() {
+    let (_temp, storage, paper_id) =
+        storage_with_biorxiv_paper("10.1101/2026.03.03.789", "Trashed paper").await;
+    storage.delete_library_paper(&paper_id).await.unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let error = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        move |_doi| {
+            let c = c.clone();
+            async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                lookup_not_found()
+            }
+        },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("文献库"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let missing = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        "missing-paper",
+        |_doi| async { lookup_not_found() },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap_err();
+    assert!(missing.contains("文献库"));
+
+    storage.restore_library_paper(&paper_id).await.unwrap();
+    let failed = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        |_doi| async { lookup_failed("元信息查询超时或网络不可用") },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failed, "元信息查询超时或网络不可用");
+
+    let not_found = refresh_library_paper_metadata_with_lookup(
+        &storage,
+        &paper_id,
+        |_doi| async { lookup_not_found() },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap_err();
+    assert!(not_found.contains("未找到"));
+}
+
+#[tokio::test]
+async fn purge_helper_removes_trashed_paper_records_and_pdf_file() {
+    let (temp, storage, service, _source_pdf) = setup().await;
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata("10.1000/purge-helper", "Purge helper paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: "10.1000/purge-helper".to_owned(),
+            source_url: "https://example.org/purge".to_owned(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let file_name = OLD_PDF_FILE;
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-purge-helper".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: file_name.to_owned(),
+            display_name: "Purge helper.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: PDF_BODY.len() as i64,
+            page_count: Some(1),
+        })
+        .await
+        .unwrap();
+    let path = temp.path().join("pdfs/library").join(file_name);
+    fs::write(&path, PDF_BODY).await.unwrap();
+    storage.delete_library_paper(&paper_id).await.unwrap();
+
+    let active_error = purge_library_paper_with_service(&service, "missing-paper")
+        .await
+        .unwrap_err();
+    assert!(active_error.contains("回收站"));
+    purge_library_paper_with_service(&service, &paper_id)
+        .await
+        .unwrap();
+    assert!(!path.exists());
+    assert!(storage.library_trash().await.unwrap().is_empty());
+    assert!(
+        storage
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        purge_library_paper_with_service(&service, &paper_id)
+            .await
+            .is_err()
     );
 }

@@ -19,7 +19,7 @@
   - `recommendation_profile.rs`：推荐偏好关键词/描述校验；AI 扩展关键词/摘要/模型/时间/错误读写；旧/损坏 JSON 容错。
   - `ai/providers.rs`, `ai/records.rs`：AI provider CRUD/默认切换/legacy Key 迁移与同步/掩码/脱敏、AI 功能开关部分更新、摘要翻译与解读缓存。
   - `pdf_records.rs`, `annotations.rs`：PDF 自动下载开关、开放获取链接缓存、本地 PDF 记录、收藏 PDF 尝试状态、标注 page-space quads CRUD（兼容旧单页和跨页 version 2）。
-  - `library.rs` + `0004_library.sql`/`0005_library_membership.sql`：Library 成员表、分组/标签/附件 CRUD 与 `upsert_library_paper`（DOI 去重、无 DOI 合成 `local:`、补全作者/关键词来源）、`library_page` 仅查询库成员并支持多字段双向排序/筛选/分页读模型。
+  - `library.rs` + `0004_library.sql`/`0005_library_membership.sql`/`0006_paper_aliases.sql`/`0007_library_trash.sql`：Library 成员表、分组/标签/附件 CRUD、标签重命名、回收站软删除/恢复/列表、`upsert_library_paper`（DOI 去重、无 DOI 合成 `local:`、补全作者/关键词来源）、`refresh_library_paper_metadata`、`library_page` 仅查询库成员并支持多字段双向排序/筛选/分页读模型。
   - `onboarding.rs`, `migration.rs`, `private_files.rs`：引导元数据、显式数据目录迁移（`VACUUM INTO` 快照、表计数/PDF SHA-1/配置校验、暂存安装与失败清理）与受控私有文件原子读写（拒绝绝对路径/`..`/反斜杠/符号链接，0600/0700 权限）。
   - `paper_sources/mod.rs`：每篇论文的来源元信息读写与列表查询。
 - `dailypaper-recommend`：
@@ -77,3 +77,9 @@
 - **共享实现**：`dailypaper-storage` 新增 `paper_aliases.rs` 与共享 `PaperLink`（collector `PaperLinkRecord`/`PaperLink` 合并为 storage 类型）；推荐偏好文本规范化统一放在 storage `recommendation_profile.rs` 并由 recommend re-export；文件/目录权限 helper 统一到 `dailypaper-paths`（`set_private_file_permissions`/`set_private_directory_permissions`，PDF crate 新增对 paths 的直接依赖），runtime/storage/API/PDF 删除重复实现；storage 内重复 `paper_exists`/时间 SQL 收敛到 `sql.rs`/`sqlite_utc_now`；PDF `sources.rs` 改用 `dailypaper_storage::normalize_dedup_doi`；API `paths::utc_now` 改用 collector `time::utc_now`。
 - **依赖清理**：移除 collector/recommend 未使用的 `unicode-normalization`；recommend 仅测试使用的 `serde_json` 移入 `[dev-dependencies]`；storage 的 `sha2`/`zip` 随备份模块移除，`tempfile` 移入 dev-dependencies；`Cargo.lock` 同步更新。
 - **反馈/存档/来源存储**：删除 `set_feedback_many`/`clear_feedback` 与批量/重置辅助、`existing_preprint_paper_keys`、无调用的 `upsert_paper_source`/`find_paper_by_source`/`validate` 与 `write_private_text`；评分档案保留归档/恢复/删除，来源元信息保留实际使用的读写查询。
+
+## DP-038：Library 回收站、标签重命名与 CrossRef 刷新
+
+- **存储层**：新增 `0007_library_trash.sql`（`library_trash` + `deleted_at` 索引）；`delete_library_paper` 校验活跃成员后移入回收站并保留关系/附件文件，`restore_library_paper` 按原 `added_at` 恢复，`purge_library_paper` 校验回收站/非活跃后开启事务删除附件记录、分组/标签关联与无引用标签并返回待删安全文件名（API 层随后删除 PDF 文件），`library_trash` 复用抽取的 Library 关系装配返回 `LibraryTrashItem`（`deletedAt` 排序倒序）；`ensure_library_member` 在论文重新加入时清理回收站；`rename_library_tag` 校验空名/重名/不存在并返回带 `paper_count` 的标签；`library_refresh_target`/`refresh_library_paper_metadata` 仅针对活跃 Library 论文以 `source=crossref` 更新元数据，并修正 `upsert_source` 显式覆盖时清理旧来源 authors/keywords，确保 Crossref 可刷新作者、卷期页码等（空字段保留旧值）。
+- **IPC 命令**：`library_delete_paper`、`library_restore_paper`、`library_purge_paper`（可测试 helper `purge_library_paper_with_service`）、`library_get_trash`、`library_rename_tag`、`library_refresh_metadata` 均在 `dailypaper-api/src/library.rs` 定义、`dailypaper-api/src/lib.rs` 导出并在 `src-tauri/src/lib.rs` 注册；`library_refresh_metadata` 通过可注入 `refresh_library_paper_metadata_with_lookup` 实现 DOI 优先、DOI 未找到或缺失时按标题查询 Crossref。
+- **测试**：`tests/library.rs` 增加回收站软删除/隐藏/关系保留/排序/恢复原 `added_at`/重读清理/彻底删除关联与孤立标签、标签重命名校验、CrossRef 元数据更新（作者、卷期页码、空字段保留、仅活跃成员）；`dailypaper-api/tests/library.rs` 覆盖 DOI 查询、DOI not found 回退标题、无真实 DOI 仅标题、非活跃/查询失败/未找到错误。

@@ -435,6 +435,74 @@ describe("SettingsPage AI and data sections", () => {
     expect(router.currentRoute.value.query.provider).toBeUndefined();
   });
 
+  it("applies feature toggles optimistically while saving and keeps the confirmed state", async () => {
+    let resolveSave: (value: unknown) => void = () => {};
+    const pending = new Promise((resolve) => {
+      resolveSave = resolve;
+    });
+    setInvokeHandler("save_ai_features", () => pending);
+    setInvokeHandler("get_ai_features", () => ({
+      ok: true,
+      features: aiFeatures({ insights: false }),
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({
+          aiConfigured: true,
+          aiFeatures: aiFeatures({ insights: false }),
+        }));
+      },
+    });
+
+    const toggle = wrapper.find("#ai-feature-insights");
+    expect((toggle.element as HTMLInputElement).checked).toBe(false);
+    await toggle.setValue(true);
+    await settle(2);
+
+    const input = toggle.element as HTMLInputElement;
+    expect(input.checked).toBe(true);
+    expect(input.disabled).toBe(true);
+
+    resolveSave({ ok: true, features: aiFeatures({ insights: true }) });
+    await settle(6);
+    expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    expect((toggle.element as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("rolls back a feature toggle when the save fails", async () => {
+    let rejectSave: (reason: unknown) => void = () => {};
+    const pending = new Promise((_resolve, reject) => {
+      rejectSave = reject;
+    });
+    setInvokeHandler("save_ai_features", () => pending);
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({
+          aiConfigured: true,
+          aiFeatures: aiFeatures({ translation: true }),
+        }));
+      },
+    });
+
+    const toggle = wrapper.find("#ai-feature-translation");
+    expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    await toggle.setValue(false);
+    await settle(2);
+
+    const input = toggle.element as HTMLInputElement;
+    expect(input.checked).toBe(false);
+    expect(input.disabled).toBe(true);
+
+    rejectSave(new Error("save failed"));
+    await settle(6);
+    expect((toggle.element as HTMLInputElement).checked).toBe(true);
+    expect((toggle.element as HTMLInputElement).disabled).toBe(false);
+  });
+
   it("toggles PDF auto-download and edits the data directory path", async () => {
     const { wrapper, pinia } = await mountPage(SettingsPage, {
       route: { name: "settings", query: { section: "data" } },

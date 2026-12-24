@@ -43,11 +43,6 @@ beforeEach(() => {
   setInvokeHandlers({
     get_favorites_page: () => favoritesWithTwo(),
     export_favorites_markdown: () => "# Favorites",
-    save_favorite_note: (args: Record<string, unknown>) => ({
-      ok: true,
-      paperId: args.paperId,
-      favoriteRecord: { paperId: args.paperId, note: args.note },
-    }),
   });
 });
 
@@ -79,14 +74,13 @@ describe("FavoritesPage", () => {
     const cards = list.findAll(".paper-entry");
     expect(cards.map((card) => card.attributes("data-paper-id"))).toEqual(["fav-1", "fav-2"]);
 
-    // FavoriteTools renders note textarea and save action for each favorite.
+    // FavoriteTools renders only PDF lookup tools, without note or AI prompt controls.
     const firstTools = cards[0].find(".favorite-tools");
     expect(firstTools.exists()).toBe(true);
-    const note = cards[0].find('textarea.favorite-note[data-note-for="fav-1"]');
-    expect(note.exists()).toBe(true);
-    expect((note.element as HTMLTextAreaElement).value).toBe("remember this");
-    expect(cards[0].find('[data-action="save-note"]').exists()).toBe(true);
-    expect(cards[0].find('[data-action="copy-ai-prompt"]').exists()).toBe(true);
+    expect(cards[0].find('button[data-action="lookup-pdf"]').exists()).toBe(true);
+    expect(cards[0].find('textarea.favorite-note').exists()).toBe(false);
+    expect(cards[0].find('[data-action="save-note"]').exists()).toBe(false);
+    expect(cards[0].find('[data-action="copy-ai-prompt"]').exists()).toBe(false);
     expect(wrapper.find("#favorites-empty").exists()).toBe(false);
 
     const calls = invocationsOf("get_favorites_page");
@@ -185,7 +179,7 @@ describe("FavoritesPage", () => {
     expect(wrapper.find("#favorites-list .paper-entry[data-paper-id='restored-1']").exists()).toBe(true);
   });
 
-  it("navigates pagination, saves notes and exports markdown", async () => {
+  it("navigates pagination and exports markdown without note controls", async () => {
     const createObjectURL = vi.fn(() => "blob:favorites");
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
@@ -218,18 +212,9 @@ describe("FavoritesPage", () => {
       t("pager.info", { page: 2, totalPages: 3, total: 25 }),
     );
 
-    const textarea = wrapper.find('textarea.favorite-note[data-note-for="fav-page-2"]');
-    await textarea.setValue("updated favorite note");
-    await wrapper.find('.paper-entry[data-paper-id="fav-page-2"] [data-action="save-note"]').trigger("click");
-    await settle(4);
-
-    const noteCall = invocationsOf("save_favorite_note").at(-1);
-    expect(noteCall?.args).toMatchObject({ paperId: "fav-page-2", note: "updated favorite note" });
-    expect(useUiStore(pinia).toast).toMatchObject({
-      message: t("favorites.noteSaved"),
-      visible: true,
-      isError: false,
-    });
+    expect(wrapper.find('textarea.favorite-note').exists()).toBe(false);
+    expect(wrapper.find('[data-action="save-note"]').exists()).toBe(false);
+    expect(wrapper.find('[data-action="copy-ai-prompt"]').exists()).toBe(false);
 
     await wrapper.find("#export-favorites-button").trigger("click");
     await settle(4);

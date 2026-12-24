@@ -62,6 +62,7 @@ export const useSettingsStore = defineStore("settings", () => {
     if (featureSaving.value) return false;
     featureSaving.value = true;
     const previous = content.aiFeatures[key];
+    content.setAiFeatures({ [key]: enabled });
     try {
       const result = await saveAiFeaturesApi({ [key]: enabled });
       content.setAiFeatures(result.features);
@@ -86,6 +87,7 @@ export const useSettingsStore = defineStore("settings", () => {
       ui.showToast(t("stores.settings.featureToggled", { state, label: t(labelKeys[key]) }));
       return true;
     } catch (error) {
+      content.setAiFeatures({ [key]: previous });
       ui.showToast(t("stores.settings.saveFeatureFailed", { error: errorMessage(error) }), true);
       return false;
     } finally {

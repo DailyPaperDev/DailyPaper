@@ -78,10 +78,23 @@ function setupLibraryHandlers(
       collection: { id: args.collectionId, name: args.name, paperCount: 1 },
     }),
     library_delete_collection: () => ({ ok: true }),
+    library_rename_tag: (args: Record<string, unknown>) => ({
+      ok: true,
+      tag: { id: args.tagId, name: args.name, paperCount: 1 },
+    }),
     library_delete_tag: () => ({ ok: true }),
     library_set_paper_collections: () => ({ ok: true }),
     library_set_paper_tags: () => ({ ok: true }),
     library_delete_attachment: () => ({ ok: true }),
+    library_delete_paper: () => ({ ok: true }),
+    library_restore_paper: () => ({ ok: true }),
+    library_purge_paper: () => ({ ok: true }),
+    library_get_trash: () => ({ ok: true, items: [] }),
+    library_refresh_metadata: (args: Record<string, unknown>) => ({
+      ok: true,
+      paperId: args.paperId,
+      updated: true,
+    }),
     library_add_by_doi: () => ({
       ok: true,
       paperId: "doi-1",
@@ -122,11 +135,14 @@ describe("LibraryPage", () => {
     expect(sidebar.find(".library-sidebar-title").text()).toBe(t("library.title"));
     expect(sidebar.find(".library-sidebar-total").text()).toBe("25");
     expect(sidebar.find(".library-all-item").classes()).toContain("is-active");
-    expect(sidebar.findAll(".library-sidebar-row.has-menu").map((row) => row.find(".library-sidebar-item-label").text()))
+    expect(sidebar.findAll(".library-sidebar-row.has-menu:not(.library-tag-row)").map((row) => row.find(".library-sidebar-item-label").text()))
       .toEqual(["Deep Learning", "Methods"]);
     expect(sidebar.findAll(".library-tag-row").map((row) => row.find(".library-sidebar-item-label").text()))
       .toEqual(["reading", "important"]);
-    expect(sidebar.findAll(".library-sidebar-more-btn")).toHaveLength(2);
+    expect(sidebar.findAll(".library-tag-row.has-menu")).toHaveLength(2);
+    expect(sidebar.findAll(".library-sidebar-more-btn")).toHaveLength(4);
+    expect(sidebar.find(".library-trash-item .library-sidebar-item-label").text()).toBe(t("library.trash"));
+    expect(sidebar.find(".library-trash-item .library-sidebar-item-count").text()).toBe("0");
 
     // Main column header, actions and toolbar.
     const main = wrapper.find(".library-main");
@@ -450,7 +466,10 @@ describe("LibraryPage", () => {
       name: "Renamed Collection",
     });
 
-    await wrapper.find(".library-tag-row .library-sidebar-row-actions button").trigger("click");
+    await wrapper.find(".library-tag-row .library-sidebar-more-btn").trigger("click");
+    await settle();
+    expect(wrapper.find(".library-tag-row .library-tag-menu[role='menu']").exists()).toBe(true);
+    await wrapper.find(".library-tag-row .library-tag-menu .library-collection-menu-item.is-danger").trigger("click");
     await settle();
     expect(confirm.current?.message).toBe(t("library.confirmDeleteTag", { name: "reading" }));
     expect(confirm.current?.danger).toBe(true);
@@ -641,5 +660,200 @@ describe("LibraryPage", () => {
     expect(alert.exists()).toBe(true);
     expect(alert.text()).toContain("library offline");
     expect(errorMount.wrapper.find("#library-empty").exists()).toBe(false);
+  });
+
+  it("opens details only on left click and collapses details when clicking blank space", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+      attachTo: document.body,
+    });
+    const row = wrapper.find('.library-row[data-paper-id="lib-paper-1"]');
+
+    await row.trigger("contextmenu", { clientX: 20, clientY: 30 });
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(false);
+    document.body.querySelector<HTMLElement>(".context-menu")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await settle();
+
+    await row.trigger("click", { button: 1 });
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(false);
+
+    await row.trigger("click", { button: 0 });
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(true);
+
+    // Clicking inside details keeps it open.
+    await wrapper.find(".library-details-title").trigger("pointerdown", { button: 0 });
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(true);
+
+    // Clicking blank area in the main pane collapses details.
+    await wrapper.find(".library-stats").trigger("pointerdown", { button: 0 });
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(false);
+  });
+
+  it("renames a tag from its hover action menu", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    const tagRow = wrapper.find(".library-tag-row");
+    await tagRow.find(".library-sidebar-more-btn").trigger("click");
+    await settle();
+    expect(tagRow.find(".library-tag-menu").exists()).toBe(true);
+    await tagRow.find(".library-tag-menu .library-collection-menu-item").trigger("click");
+    await settle();
+
+    const renameForm = tagRow.find(".library-rename-tag-form");
+    expect(renameForm.exists()).toBe(true);
+    await renameForm.find(".library-edit-tag-input").setValue("renamed");
+    await renameForm.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("library_rename_tag").at(-1)?.args).toMatchObject({
+      tagId: "tag-1",
+      name: "renamed",
+    });
+  });
+
+  it("updates metadata from the row context menu", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const refreshButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextRefreshMetadata")));
+    expect(refreshButton).toBeDefined();
+    refreshButton!.click();
+    await settle(8);
+
+    expect(invocationsOf("library_refresh_metadata").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-1",
+    });
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.metadataUpdated"),
+      isError: false,
+    });
+  });
+
+  it("moves deleted rows to trash and restores them quickly", async () => {
+    let trashItems: Array<ReturnType<typeof sampleLibraryPaper> & { deletedAt: string }> = [];
+    setInvokeHandlers({
+      library_get_trash: () => ({ ok: true, items: trashItems }),
+      library_delete_paper: (args: Record<string, unknown>) => {
+        const source = defaultItems().find((item) => item.id === args.paperId);
+        if (source) trashItems = [{ ...source, deletedAt: "2026-06-02T10:00:00Z" }];
+        return { ok: true };
+      },
+      library_restore_paper: (args: Record<string, unknown>) => {
+        trashItems = trashItems.filter((item) => item.id !== args.paperId);
+        return { ok: true };
+      },
+      library_get_page: (args: Record<string, unknown>) => {
+        const active = trashItems.some((item) => item.id === "lib-paper-1")
+          ? defaultItems().filter((item) => item.id !== "lib-paper-1")
+          : defaultItems();
+        return echoLibraryResponse(args, { items: active });
+      },
+    });
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const deleteButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextDeletePaper")));
+    expect(deleteButton).toBeDefined();
+    deleteButton!.click();
+    await settle();
+    const confirm = useConfirmStore(pinia);
+    expect(confirm.current?.message).toBe(t("library.confirmDeletePaper", { title: "Library Paper One" }));
+    expect(confirm.current?.danger).toBe(true);
+    confirm.accept();
+    await settle(8);
+
+    expect(invocationsOf("library_delete_paper").at(-1)?.args).toMatchObject({ paperId: "lib-paper-1" });
+    expect(useUiStore(pinia).toast).toMatchObject({ message: t("library.paperDeleted"), isError: false });
+    expect(wrapper.find('.library-row[data-paper-id="lib-paper-1"]').exists()).toBe(false);
+    expect(wrapper.find(".library-trash-item .library-sidebar-item-count").text()).toBe("1");
+
+    await wrapper.find(".library-trash-item").trigger("click");
+    await settle(8);
+    expect(wrapper.find("#library-trash").exists()).toBe(true);
+    expect(wrapper.find("#library-title").text()).toBe(t("library.trash"));
+    const trashRow = wrapper.find('.library-trash-row[data-paper-id="lib-paper-1"]');
+    expect(trashRow.exists()).toBe(true);
+    expect(trashRow.find(".library-trash-title").text()).toBe("Library Paper One");
+    expect(trashRow.find(".library-trash-meta").text()).toContain(t("library.deletedAt"));
+    expect(trashRow.find(".library-trash-meta").text()).toContain("2026-06-02");
+
+    await trashRow.find(".library-trash-restore").trigger("click");
+    await settle(8);
+    expect(invocationsOf("library_restore_paper").at(-1)?.args).toMatchObject({ paperId: "lib-paper-1" });
+    expect(useUiStore(pinia).toast).toMatchObject({ message: t("library.paperRestored"), isError: false });
+    expect(wrapper.find("#library-trash-empty").exists()).toBe(true);
+
+    await wrapper.find(".library-all-item").trigger("click");
+    await settle(8);
+    expect(wrapper.find("#library-trash").exists()).toBe(false);
+    expect(wrapper.find('.library-row[data-paper-id="lib-paper-1"]').exists()).toBe(true);
+  });
+
+  it("permanently deletes a trashed record after confirmation", async () => {
+    let trashItems: Array<ReturnType<typeof sampleLibraryPaper> & { deletedAt: string }> = [
+      { ...sampleLibraryPaper({ id: "lib-paper-1" }), deletedAt: "2026-06-02T10:00:00Z" },
+    ];
+    setInvokeHandlers({
+      library_get_trash: () => ({ ok: true, items: trashItems }),
+      library_purge_paper: (args: Record<string, unknown>) => {
+        trashItems = trashItems.filter((item) => item.id !== args.paperId);
+        return { ok: true };
+      },
+    });
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find(".library-trash-item").trigger("click");
+    await settle(8);
+    const trashRow = wrapper.find('.library-trash-row[data-paper-id="lib-paper-1"]');
+    expect(trashRow.exists()).toBe(true);
+    const purgeButton = trashRow.find(".library-trash-purge");
+    expect(purgeButton.text()).toBe(t("library.purgePaper"));
+    await purgeButton.trigger("click");
+    await settle();
+
+    const confirm = useConfirmStore(pinia);
+    expect(confirm.current?.message).toBe(
+      t("library.confirmPurgePaper", { title: "Library Paper One" }),
+    );
+    expect(confirm.current?.danger).toBe(true);
+    confirm.accept();
+    await settle(8);
+
+    expect(invocationsOf("library_purge_paper").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-1",
+    });
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.paperPurged"),
+      isError: false,
+    });
+    expect(wrapper.find("#library-trash-empty").exists()).toBe(true);
+    expect(wrapper.find(".library-trash-item .library-sidebar-item-count").text()).toBe("0");
   });
 });

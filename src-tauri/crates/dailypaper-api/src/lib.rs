@@ -46,11 +46,14 @@ pub use feedback::{
 pub use library::{
     LibraryCollectionResponse, LibraryDoiResponse, LibraryOkResponse, LibraryPageResponse,
     LibraryPaperRelationsResponse, LibraryPdfImportDecision, LibraryPdfImportResponse,
-    LibrarySendResponse, import_library_pdf_with_service, library_add_by_doi,
+    LibraryRefreshMetadataResponse, LibrarySendResponse, LibraryTagResponse, LibraryTrashItem,
+    LibraryTrashResponse, import_library_pdf_with_service, library_add_by_doi,
     library_attachment_metadata, library_create_collection, library_delete_attachment,
-    library_delete_collection, library_delete_tag, library_get_page, library_import_pdf,
-    library_read_attachment, library_rename_collection, library_send_paper,
-    library_set_paper_collections, library_set_paper_tags,
+    library_delete_collection, library_delete_paper, library_delete_tag, library_get_page,
+    library_get_trash, library_import_pdf, library_purge_paper, library_read_attachment,
+    library_refresh_metadata, library_rename_collection, library_rename_tag, library_restore_paper,
+    library_send_paper, library_set_paper_collections, library_set_paper_tags,
+    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
 };
 pub use pages::{
     ensure_daily_recommendation, get_pool_page, get_preferences, get_recommendations_page,

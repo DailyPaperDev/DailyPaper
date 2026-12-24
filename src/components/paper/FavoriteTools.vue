@@ -1,21 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { useContentStore } from "../../stores/content";
+import { computed } from "vue";
 import { useFavoritesStore } from "../../stores/favorites";
 import { usePdfStore } from "../../stores/pdf";
-import type { Favorite, Paper } from "../../types/api";
+import type { Paper } from "../../types/api";
 import AppIcon from "../ui/AppIcon.vue";
 import IconButton from "../ui/IconButton.vue";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
 
-const props = defineProps<{ paper: Paper; favorite: Favorite }>();
-const content = useContentStore();
+const props = defineProps<{ paper: Paper }>();
 const favorites = useFavoritesStore();
 const pdf = usePdfStore();
-const noteDraft = ref(props.favorite.note || "");
-const noteId = computed(() => `favorite-note-${props.paper.id.replace(/[^a-zA-Z0-9_-]/g, "")}`);
 const loadingPdf = computed(() => favorites.pdfLoadingIds.has(props.paper.id));
 const downloadingPdf = computed(() => pdf.downloadingIds.has(props.paper.id));
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
@@ -43,15 +39,11 @@ const spinnerTitle = computed(() => {
   if (downloadingPdf.value) return t("favoriteTools.downloadingPdf");
   return pdfProgress.value || t("favoriteTools.fetchingPdf");
 });
-
-watch(() => props.favorite.note, (note) => {
-  if ((note || "") !== noteDraft.value) noteDraft.value = note || "";
-});
 </script>
 
 <template>
   <div class="favorite-tools">
-    <div v-if="loadingPdf || downloadingPdf || showRetry || showDownload || showLookup || content.aiFeatures.insights" class="favorite-tool-row">
+    <div v-if="loadingPdf || downloadingPdf || showRetry || showDownload || showLookup" class="favorite-tool-row">
       <IconButton
         v-if="loadingPdf || downloadingPdf"
         class="icon-color-pdf"
@@ -92,36 +84,6 @@ watch(() => props.favorite.note, (note) => {
         :tooltip="lookupTitle"
         :label="lookupTitle"
         @click="favorites.lookupFavoritePdf(paper.id)"
-      />
-      <IconButton
-        v-if="content.aiFeatures.insights"
-        icon="copy"
-        class="icon-color-copy"
-        data-action="copy-ai-prompt"
-        :data-paper-id="paper.id"
-        :tooltip="t('favoriteTools.copyPrompt')"
-        :label="t('favoriteTools.copyPrompt')"
-        @click="favorites.copyAiPrompt(paper.id)"
-      />
-    </div>
-    <textarea
-      :id="noteId"
-      v-model="noteDraft"
-      class="favorite-note"
-      :data-note-for="paper.id"
-      rows="3"
-      :aria-label="t('favoriteTools.noteAria')"
-      :placeholder="t('favoriteTools.notePlaceholder')"
-    ></textarea>
-    <div class="favorite-note-actions">
-      <IconButton
-        icon="check"
-        class="icon-color-save"
-        data-action="save-note"
-        :data-paper-id="paper.id"
-        :tooltip="t('favoriteTools.saveNote')"
-        :label="t('favoriteTools.saveNote')"
-        @click="favorites.saveFavoriteNote(paper.id, noteDraft)"
       />
     </div>
   </div>

@@ -1385,6 +1385,20 @@ html:not(.onboarding-window-mode) .library-row-menu-item.is-checked {
   font-weight: 600;
 }
 
+html:not(.onboarding-window-mode) .library-row-menu-item.is-danger {
+  color: var(--red);
+}
+
+html:not(.onboarding-window-mode) .library-row-menu-item.is-danger .icon-svg {
+  color: currentColor;
+}
+
+html:not(.onboarding-window-mode) .library-row-menu-item.is-danger:hover,
+html:not(.onboarding-window-mode) .library-row-menu-item.is-danger:focus-visible {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 html:not(.onboarding-window-mode) .library-row-menu-separator {
   flex: none;
   height: 1px;
@@ -1449,6 +1463,117 @@ html:not(.onboarding-window-mode) .library-row-menu-empty {
 }
 
 /* 拖放导入 */
+/* 回收站 */
+html:not(.onboarding-window-mode) .library-sidebar-trash-section {
+  margin-top: auto;
+}
+
+html:not(.onboarding-window-mode) .library-trash-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+html:not(.onboarding-window-mode) .library-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 20px;
+}
+
+html:not(.onboarding-window-mode) .library-trash-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+html:not(.onboarding-window-mode) .library-trash-row:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+}
+
+html:not(.onboarding-window-mode) .library-trash-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+html:not(.onboarding-window-mode) .library-trash-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+html:not(.onboarding-window-mode) .library-trash-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+html:not(.onboarding-window-mode) .library-trash-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+html:not(.onboarding-window-mode) .library-trash-restore,
+html:not(.onboarding-window-mode) .library-trash-purge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+html:not(.onboarding-window-mode) .library-trash-restore {
+  color: var(--blue);
+}
+
+html:not(.onboarding-window-mode) .library-trash-restore:hover,
+html:not(.onboarding-window-mode) .library-trash-restore:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+html:not(.onboarding-window-mode) .library-trash-purge {
+  color: var(--red);
+}
+
+html:not(.onboarding-window-mode) .library-trash-purge:hover,
+html:not(.onboarding-window-mode) .library-trash-purge:focus-visible {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+html:not(.onboarding-window-mode) .library-trash-restore .icon-svg,
+html:not(.onboarding-window-mode) .library-trash-purge .icon-svg {
+  width: 13px;
+  height: 13px;
+}
+
+html:not(.onboarding-window-mode) .library-trash-view .library-empty {
+  flex: 1 1 auto;
+}
+
 html:not(.onboarding-window-mode) .library-drop-progress {
   display: inline-flex;
   flex: none;

@@ -438,9 +438,7 @@ async function onAutoDownloadChange(wanted: boolean): Promise<void> {
 
 async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
   const target = event.target as HTMLInputElement;
-  const wanted = target.checked;
-  const ok = await settings.setFeature(key, wanted);
-  if (!ok) target.checked = !wanted;
+  await settings.setFeature(key, target.checked);
 }
 
 function clearProviderSaveTimer(): void {

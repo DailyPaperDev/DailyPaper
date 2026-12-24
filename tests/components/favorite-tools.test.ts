@@ -4,7 +4,7 @@ import FavoriteTools from "../../src/components/paper/FavoriteTools.vue";
 import { useContentStore } from "../../src/stores/content";
 import { useFavoritesStore } from "../../src/stores/favorites";
 import { usePdfStore } from "../../src/stores/pdf";
-import type { BootstrapData, Favorite, Paper } from "../../src/types/api";
+import type { BootstrapData, Paper } from "../../src/types/api";
 import { createTestPinia, mountWithI18n } from "./helpers";
 import { translate as t } from "../../src/i18n";
 
@@ -26,7 +26,6 @@ function makePaper(partial: Partial<Paper> = {}): Paper {
 
 function setup(options: {
   paper?: Paper;
-  favorite?: Favorite;
   insights?: boolean;
   beforeMount?: (stores: {
     content: ReturnType<typeof useContentStore>;
@@ -48,16 +47,13 @@ function setup(options: {
   }
   options.beforeMount?.({ content, favorites, pdf });
   const lookup = vi.spyOn(favorites, "lookupFavoritePdf").mockResolvedValue();
-  const copy = vi.spyOn(favorites, "copyAiPrompt").mockResolvedValue();
-  const saveNote = vi.spyOn(favorites, "saveFavoriteNote").mockResolvedValue();
   const download = vi.spyOn(pdf, "download").mockResolvedValue();
   const paper = options.paper ?? makePaper();
-  const favorite = options.favorite ?? { paperId: paper.id, note: "initial" };
   const wrapper = mountWithI18n(FavoriteTools, {
-    props: { paper, favorite },
+    props: { paper },
     global: { plugins: [pinia] },
   });
-  return { wrapper, content, favorites, pdf, lookup, copy, saveNote, download };
+  return { wrapper, content, favorites, pdf, lookup, download };
 }
 
 function failedState(overrides: Partial<{
@@ -82,8 +78,8 @@ afterEach(() => {
 });
 
 describe("FavoriteTools", () => {
-  it("renders lookup, copy prompt and note actions and wires clicks", async () => {
-    const { wrapper, lookup, copy, saveNote } = setup();
+  it("renders only PDF lookup tools and omits note and AI prompt actions", () => {
+    const { wrapper, lookup } = setup();
     const row = wrapper.find(".favorite-tool-row");
     expect(row.exists()).toBe(true);
 
@@ -97,31 +93,10 @@ describe("FavoriteTools", () => {
     lookupBtn.element.click();
     expect(lookup).toHaveBeenCalledWith("p1");
 
-    const copyBtn = wrapper.find<HTMLButtonElement>("button[data-action='copy-ai-prompt']");
-    expect(copyBtn.exists()).toBe(true);
-    expect(copyBtn.classes()).toContain("icon-color-copy");
-    expect(copyBtn.attributes("aria-label")).toBe(t("favoriteTools.copyPrompt"));
-    copyBtn.element.click();
-    expect(copy).toHaveBeenCalledWith("p1");
-
-    const note = wrapper.find<HTMLTextAreaElement>("textarea.favorite-note");
-    expect(note.attributes("id")).toBe("favorite-note-p1");
-    expect(note.attributes("data-note-for")).toBe("p1");
-    expect(note.attributes("rows")).toBe("3");
-    expect(note.attributes("aria-label")).toBe(t("favoriteTools.noteAria"));
-    expect(note.attributes("placeholder")).toBe(t("favoriteTools.notePlaceholder"));
-    expect(note.element.value).toBe("initial");
-
-    const save = wrapper.find<HTMLButtonElement>("button[data-action='save-note']");
-    expect(save.exists()).toBe(true);
-    expect(save.classes()).toContain("icon-color-save");
-    expect(save.attributes("aria-label")).toBe(t("favoriteTools.saveNote"));
-    save.element.click();
-    expect(saveNote).toHaveBeenLastCalledWith("p1", "initial");
-
-    await note.setValue("更新后的笔记");
-    save.element.click();
-    expect(saveNote).toHaveBeenLastCalledWith("p1", "更新后的笔记");
+    expect(wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(false);
+    expect(wrapper.find("button[data-action='save-note']").exists()).toBe(false);
+    expect(wrapper.find("textarea.favorite-note").exists()).toBe(false);
+    expect(wrapper.find(".favorite-note-actions").exists()).toBe(false);
   });
 
   it("shows download action when paper has pdfUrl and emits pdf download", async () => {
@@ -139,13 +114,14 @@ describe("FavoriteTools", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
-  it("shows neither lookup nor download when only oaUrl is available", () => {
+  it("hides the tool row when only oaUrl is available", () => {
     const { wrapper } = setup({
       paper: makePaper({ oaUrl: "https://example.test/oa" }),
     });
     expect(wrapper.find("button[data-action='lookup-pdf']").exists()).toBe(false);
     expect(wrapper.find("button[data-action='download-local-pdf']").exists()).toBe(false);
-    expect(wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(true);
+    expect(wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(false);
+    expect(wrapper.find(".favorite-tool-row").exists()).toBe(false);
   });
 
   it("uses checked and last-error lookup tooltips", () => {
@@ -193,7 +169,6 @@ describe("FavoriteTools", () => {
     expect(button.attributes("disabled")).toBeDefined();
     expect(button.attributes("aria-label")).toBe(t("favoriteTools.fetchingPdf"));
     expect(button.find(".icon-svg").classes()).toContain("is-spinning");
-    expect(wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(true);
 
     favorites.pdfProgressById.p1 = "正在查找开放获取 PDF";
     await nextTick();
@@ -235,7 +210,7 @@ describe("FavoriteTools", () => {
     expect(content.localPdf("p1")).not.toBeNull();
     expect(wrapper.find("button[data-action='lookup-pdf']").exists()).toBe(false);
     expect(wrapper.find("button[data-action='download-local-pdf']").exists()).toBe(false);
-    expect(wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(true);
+    expect(wrapper.find(".favorite-tool-row").exists()).toBe(false);
   });
 
   it("shows retry button when auto retrieval is exhausted even if pdfUrl exists", () => {
@@ -282,11 +257,11 @@ describe("FavoriteTools", () => {
     expect(retry.attributes("data-paper-id")).toBe("p1");
   });
 
-  it("hides AI copy prompt and empty tool row when insights are disabled", () => {
+  it("still renders PDF tools without note or AI actions when insights are disabled", () => {
     const withLookup = setup({ insights: false });
     expect(withLookup.wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(false);
     expect(withLookup.wrapper.find("button[data-action='lookup-pdf']").exists()).toBe(true);
-    expect(withLookup.wrapper.find("textarea.favorite-note").exists()).toBe(true);
+    expect(withLookup.wrapper.find("textarea.favorite-note").exists()).toBe(false);
 
     const noTools = setup({
       insights: false,
@@ -300,18 +275,7 @@ describe("FavoriteTools", () => {
       },
     });
     expect(noTools.wrapper.find(".favorite-tool-row").exists()).toBe(false);
-    expect(noTools.wrapper.find("textarea.favorite-note").exists()).toBe(true);
-  });
-
-  it("syncs the note draft when the favorite prop note changes", async () => {
-    const { wrapper } = setup({ favorite: { paperId: "p1", note: "旧笔记" } });
-    const note = wrapper.find<HTMLTextAreaElement>("textarea.favorite-note");
-    expect(note.element.value).toBe("旧笔记");
-    await wrapper.setProps({ favorite: { paperId: "p1", note: "新笔记" } });
-    await nextTick();
-    expect(note.element.value).toBe("新笔记");
-    await wrapper.setProps({ favorite: { paperId: "p1", note: "" } });
-    await nextTick();
-    expect(note.element.value).toBe("");
+    expect(noTools.wrapper.find("textarea.favorite-note").exists()).toBe(false);
+    expect(noTools.wrapper.find("button[data-action='copy-ai-prompt']").exists()).toBe(false);
   });
 });

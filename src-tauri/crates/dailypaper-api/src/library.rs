@@ -8,14 +8,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dailypaper_pdf::{
-    PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
+    MetadataLookup, PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
     extract_pdf_metadata, lookup_metadata_by_doi, lookup_metadata_by_query, lookup_open_access,
     resolve_pdf_path, safe_file_name, validate_pdf_header,
 };
+pub use dailypaper_storage::LibraryTrashItem;
 use dailypaper_storage::{
     LibraryAttachment, LibraryAttachmentInput, LibraryCollection, LibraryDuplicateCandidate,
     LibraryPage, LibraryPaperInput, LibraryPaperMetadata, LibraryTag, LocalPdfRecord,
-    normalize_library_doi,
+    normalize_dedup_doi, normalize_library_doi,
 };
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -50,6 +51,28 @@ pub struct LibraryCollectionResponse {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryOkResponse {
     pub ok: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryTrashResponse {
+    pub ok: bool,
+    pub items: Vec<LibraryTrashItem>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryTagResponse {
+    pub ok: bool,
+    pub tag: LibraryTag,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryRefreshMetadataResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub updated: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -131,6 +154,78 @@ fn clean_optional_id(value: Option<String>, label: &str) -> Result<Option<String
         }
         None => Ok(None),
     }
+}
+
+fn lookup_error(lookup: &MetadataLookup, fallback: &str) -> String {
+    lookup.error.clone().unwrap_or_else(|| fallback.to_owned())
+}
+
+/// Refresh a Library paper's metadata from Crossref. Lookup functions are
+/// injected so the flow can be tested offline without touching the network.
+#[doc(hidden)]
+pub async fn refresh_library_paper_metadata_with_lookup<D, DFut, Q, QFut>(
+    storage: &dailypaper_storage::Storage,
+    paper_id: &str,
+    lookup_doi: D,
+    lookup_query: Q,
+) -> Result<LibraryRefreshMetadataResponse, String>
+where
+    D: FnOnce(String) -> DFut,
+    DFut: std::future::Future<Output = MetadataLookup>,
+    Q: FnOnce(String) -> QFut,
+    QFut: std::future::Future<Output = MetadataLookup>,
+{
+    let target = storage
+        .library_refresh_target(paper_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "论文不在文献库中".to_owned())?;
+    let title = target.title.trim().to_owned();
+    let doi = normalize_dedup_doi(&target.doi);
+    if doi.is_empty() && title.is_empty() {
+        return Err("论文缺少 DOI 和标题，无法刷新元数据".to_owned());
+    }
+    let mut found = None;
+    if !doi.is_empty() {
+        let lookup = lookup_doi(doi.clone()).await;
+        if !lookup.ok {
+            return Err(lookup_error(&lookup, "元信息查询失败"));
+        }
+        if lookup.found {
+            found = lookup.metadata;
+        }
+    }
+    if found.is_none() && !title.is_empty() {
+        let lookup = lookup_query(title.clone()).await;
+        if !lookup.ok {
+            return Err(lookup_error(&lookup, "元信息查询失败"));
+        }
+        if lookup.found {
+            found = lookup.metadata;
+        }
+    }
+    let Some(mut metadata) = found else {
+        return Err(if doi.is_empty() {
+            "未找到匹配的文献元数据".to_owned()
+        } else {
+            "未找到该 DOI 的文献元数据".to_owned()
+        });
+    };
+    if metadata.doi.trim().is_empty() && !doi.is_empty() {
+        metadata.doi = doi;
+    }
+    if metadata.title.trim().is_empty() {
+        metadata.title = title;
+    }
+    storage
+        .refresh_library_paper_metadata(paper_id, metadata)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryRefreshMetadataResponse {
+        ok: true,
+        paper_id: paper_id.to_owned(),
+        updated: true,
+    })
 }
 
 fn new_attachment_id() -> String {
@@ -658,6 +753,101 @@ pub async fn library_delete_tag(
         .await
         .map_err(|error| error.to_string())?;
     Ok(LibraryOkResponse { ok: true })
+}
+
+#[tauri::command]
+pub async fn library_rename_tag(
+    storage: State<'_, dailypaper_storage::Storage>,
+    tag_id: String,
+    name: String,
+) -> Result<LibraryTagResponse, String> {
+    let tag_id = clean_library_id(&tag_id, "标签 ID")?;
+    let tag = storage
+        .rename_library_tag(&tag_id, &name)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryTagResponse { ok: true, tag })
+}
+
+#[tauri::command]
+pub async fn library_delete_paper(
+    storage: State<'_, dailypaper_storage::Storage>,
+    paper_id: String,
+) -> Result<LibraryOkResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    storage
+        .delete_library_paper(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryOkResponse { ok: true })
+}
+
+#[tauri::command]
+pub async fn library_restore_paper(
+    storage: State<'_, dailypaper_storage::Storage>,
+    paper_id: String,
+) -> Result<LibraryOkResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    storage
+        .restore_library_paper(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryOkResponse { ok: true })
+}
+
+#[doc(hidden)]
+pub async fn purge_library_paper_with_service(
+    service: &PdfService,
+    paper_id: &str,
+) -> Result<(), String> {
+    let file_names = service
+        .storage()
+        .purge_library_paper(paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let dir = library_pdf_dir(service);
+    for file_name in file_names {
+        if let Ok(path) = resolve_pdf_path(&dir, &file_name) {
+            let _ = fs::remove_file(path).await;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn library_purge_paper(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+) -> Result<LibraryOkResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    purge_library_paper_with_service(service.inner().as_ref(), &paper_id).await?;
+    Ok(LibraryOkResponse { ok: true })
+}
+
+#[tauri::command]
+pub async fn library_get_trash(
+    storage: State<'_, dailypaper_storage::Storage>,
+) -> Result<LibraryTrashResponse, String> {
+    let items = storage
+        .library_trash()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryTrashResponse { ok: true, items })
+}
+
+#[tauri::command]
+pub async fn library_refresh_metadata(
+    storage: State<'_, dailypaper_storage::Storage>,
+    paper_id: String,
+) -> Result<LibraryRefreshMetadataResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    refresh_library_paper_metadata_with_lookup(
+        storage.inner(),
+        &paper_id,
+        |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |query| async move { lookup_metadata_by_query(&query).await },
+    )
+    .await
 }
 
 async fn resolve_or_use_metadata(

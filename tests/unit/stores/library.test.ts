@@ -7,10 +7,16 @@ const hoisted = vi.hoisted(() => ({
   createCollection: null as any,
   deleteAttachment: null as any,
   deleteCollection: null as any,
+  deletePaper: null as any,
   deleteTag: null as any,
   fetchPage: null as any,
+  getTrash: null as any,
   importPdf: null as any,
+  refreshMetadata: null as any,
+  purgePaper: null as any,
   renameCollection: null as any,
+  renameTag: null as any,
+  restorePaper: null as any,
   sendPaper: null as any,
   setCollections: null as any,
   setTags: null as any,
@@ -21,10 +27,16 @@ vi.mock("../../../src/services/library", () => ({
   createLibraryCollectionApi: (...args: unknown[]) => hoisted.createCollection(...args),
   deleteLibraryAttachmentApi: (...args: unknown[]) => hoisted.deleteAttachment(...args),
   deleteLibraryCollectionApi: (...args: unknown[]) => hoisted.deleteCollection(...args),
+  deleteLibraryPaperApi: (...args: unknown[]) => hoisted.deletePaper(...args),
   deleteLibraryTagApi: (...args: unknown[]) => hoisted.deleteTag(...args),
   fetchLibraryPageApi: (...args: unknown[]) => hoisted.fetchPage(...args),
+  getLibraryTrashApi: (...args: unknown[]) => hoisted.getTrash(...args),
   importLibraryPdfApi: (...args: unknown[]) => hoisted.importPdf(...args),
+  purgeLibraryPaperApi: (...args: unknown[]) => hoisted.purgePaper(...args),
+  refreshLibraryMetadataApi: (...args: unknown[]) => hoisted.refreshMetadata(...args),
   renameLibraryCollectionApi: (...args: unknown[]) => hoisted.renameCollection(...args),
+  renameLibraryTagApi: (...args: unknown[]) => hoisted.renameTag(...args),
+  restoreLibraryPaperApi: (...args: unknown[]) => hoisted.restorePaper(...args),
   sendLibraryPaperApi: (...args: unknown[]) => hoisted.sendPaper(...args),
   setLibraryPaperCollectionsApi: (...args: unknown[]) => hoisted.setCollections(...args),
   setLibraryPaperTagsApi: (...args: unknown[]) => hoisted.setTags(...args),
@@ -67,10 +79,16 @@ beforeEach(() => {
   hoisted.createCollection = vi.fn();
   hoisted.deleteAttachment = vi.fn();
   hoisted.deleteCollection = vi.fn();
+  hoisted.deletePaper = vi.fn().mockResolvedValue({ ok: true });
   hoisted.deleteTag = vi.fn();
   hoisted.fetchPage = vi.fn().mockResolvedValue(makeLibraryPageResponse());
+  hoisted.getTrash = vi.fn().mockResolvedValue({ ok: true, items: [] });
   hoisted.importPdf = vi.fn();
+  hoisted.purgePaper = vi.fn().mockResolvedValue({ ok: true });
+  hoisted.refreshMetadata = vi.fn().mockResolvedValue({ ok: true, paperId: "p1", updated: true });
   hoisted.renameCollection = vi.fn();
+  hoisted.renameTag = vi.fn();
+  hoisted.restorePaper = vi.fn().mockResolvedValue({ ok: true });
   hoisted.sendPaper = vi.fn();
   hoisted.setCollections = vi.fn();
   hoisted.setTags = vi.fn();
@@ -483,4 +501,53 @@ describe("useLibraryStore PDF import, locate, send and DOI add", () => {
     await expect(library.addByDoi("bad")).rejects.toThrow("bad doi");
     expect(library.addingDoi).toBe(false);
   });
+
+describe("useLibraryStore trash, tags and metadata refresh", () => {
+  it("loads trash items and guards concurrent trash requests", async () => {
+    const { library } = setup();
+    const pending = deferred<{ ok: boolean; items: any[] }>();
+    hoisted.getTrash.mockReturnValueOnce(pending.promise);
+    const first = library.loadTrash();
+    const second = library.loadTrash();
+    expect(hoisted.getTrash).toHaveBeenCalledTimes(1);
+    pending.resolve({ ok: true, items: [{ ...makeLibraryPaper({ id: "trash-1" }), deletedAt: "2026-06-01T00:00:00Z" }] });
+    await Promise.all([first, second]);
+    expect(library.trashLoaded).toBe(true);
+    expect(library.trashLoading).toBe(false);
+    expect(library.trashItems).toHaveLength(1);
+    expect(library.trashItems[0].id).toBe("trash-1");
+  });
+
+  it("soft deletes, restores and refreshes metadata while reloading lists", async () => {
+    const { library } = setup();
+    await library.deletePaper("p1");
+    expect(hoisted.deletePaper).toHaveBeenCalledWith("p1");
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(1);
+    expect(hoisted.getTrash).toHaveBeenCalledTimes(1);
+
+    await library.restorePaper("p1");
+    expect(hoisted.restorePaper).toHaveBeenCalledWith("p1");
+    expect(hoisted.getTrash).toHaveBeenCalledTimes(2);
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(2);
+
+    await library.purgePaper("p1");
+    expect(hoisted.purgePaper).toHaveBeenCalledWith("p1");
+    expect(hoisted.getTrash).toHaveBeenCalledTimes(3);
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(2);
+
+    await expect(library.refreshMetadata("p1")).resolves.toBe(true);
+    expect(hoisted.refreshMetadata).toHaveBeenCalledWith("p1");
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(3);
+    expect(library.metadataRefreshingIds.has("p1")).toBe(false);
+  });
+
+  it("renames tags and reloads the page", async () => {
+    const { library } = setup();
+    const tag = { id: "t1", name: "Renamed", paperCount: 1 };
+    hoisted.renameTag.mockResolvedValueOnce({ ok: true, tag });
+    await expect(library.renameTag("t1", "Renamed")).resolves.toEqual(tag);
+    expect(hoisted.renameTag).toHaveBeenCalledWith("t1", "Renamed");
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(1);
+  });
+});
 });
