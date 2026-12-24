@@ -39,6 +39,7 @@ claimed_at: 2026-12-24
 - `+` 菜单展开“添加 PDF / 导入 DOI”；DOI 模式为输入浮层，Enter/点击 `+` 图标提交，`addingDoi` 期间显示 spinner、状态文案并禁用输入与重复提交，完成后关闭并 toast。
 - 表头 `<thead @contextmenu.prevent>` 使用 `ContextMenu` 展示 8 列复选菜单与恢复默认，点击项保持打开，外部点击/Escape 关闭；`useLibraryColumns` 清理旧列菜单状态与监听。
 - `domain/icons.ts` 增加 `link` 图标；更新 i18n 文案与清理旧 refresh/columns 文案。
+- 追加：Library 表格行使用奇偶交替浅背景（`var(--paper)` / 45% `var(--surface-subtle)` 混合）区分相邻行，hover/选中态覆盖不变。
 
 ## 验证
 

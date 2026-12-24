@@ -105,3 +105,4 @@
 
 - `pages/LibraryPage.vue` 头部改为标题/统计内联 + 紧凑搜索框 + `+` 图标菜单：菜单可展开“添加 PDF”或“通过 DOI 添加”；DOI 模式绝对定位输入浮层，Enter/提交图标触发并展示旋转 loading 与状态文案，完成关闭；点击外部/Escape 关闭（加载中不关闭），移除旧 DOI 常驻输入、刷新与列选择按钮。
 - 列显隐入口迁移到 `thead` 右键 `ContextMenu`：列项为 `menuitemcheckbox`（选中显示 check），支持多列连续切换与“恢复默认”；`useLibraryColumns` 移除旧列菜单 refs/监听与 `toggleColumnsMenu`，列宽拖拽/排序/持久化不变。
+- 表格行增加奇偶交替的浅色背景差以便区分相邻行，hover/选中态仍由更高或更晚规则覆盖。

@@ -89,4 +89,5 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - **顶部单行布局**：标题与统计内联，搜索框与 `+` 图标按钮合并到头部右侧；移除列表与回收站刷新按钮、旧“列”文字按钮及第二行 `.library-toolbar`。
 - **`+` 添加菜单**：点击 `+` 展开浮层，提供“添加 PDF”和“导入 DOI”；添加 PDF 直接调用文件选择器；DOI 模式切换为输入浮层，Enter 或点击提交图标触发 `library.addByDoi`，期间显示旋转加载图标与“正在查询并下载…”状态并禁用输入/重复提交，完成后关闭浮层并 toast 提示结果。
 - **表头右键列菜单**：表格 `<thead>` 右键使用 `ContextMenu` 展示列复选菜单（`menuitemcheckbox` + `aria-checked`）与“恢复默认”；点击项保持菜单打开便于连续切换，点击外部/Escape 关闭；`useLibraryColumns` 移除旧列菜单状态与文档监听，仅保留列显隐持久化/排序/列宽逻辑。
+- **表格斑马纹**：表格行使用奇偶交替的轻微背景差（奇数 `var(--paper)`、偶数 `color-mix(in srgb, var(--surface-subtle) 45%, var(--paper))`），hover 与选中态保持原有覆盖色。
 - **测试**：更新页面/CSS/单元测试覆盖 `+` 菜单、DOI 加载态与表头右键列切换/重置/关闭；`domain/icons.ts` 新增 `link` 图标供 DOI 菜单项使用。

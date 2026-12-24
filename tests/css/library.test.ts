@@ -651,6 +651,12 @@ describe("Library 主区域头部、工具栏与表格", () => {
 
   it("表格行、选中态与标题/DOI 省略", () => {
     expectDecls(main(".library-row"), { cursor: "pointer", outline: "none" });
+    expectDecls(main(".library-row:nth-child(odd) .library-td"), {
+      background: "var(--paper)",
+    });
+    expectDecls(main(".library-row:nth-child(even) .library-td"), {
+      background: "color-mix(in srgb, var(--surface-subtle) 45%, var(--paper))",
+    });
     expectDecls(main(".library-row:focus-visible"), {
       outline: "2px solid var(--focus-ring)",
       "outline-offset": "-2px",

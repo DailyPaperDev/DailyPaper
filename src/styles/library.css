@@ -850,6 +850,14 @@ html:not(.onboarding-window-mode) .library-row {
   outline: none;
 }
 
+html:not(.onboarding-window-mode) .library-row:nth-child(odd) .library-td {
+  background: var(--paper);
+}
+
+html:not(.onboarding-window-mode) .library-row:nth-child(even) .library-td {
+  background: color-mix(in srgb, var(--surface-subtle) 45%, var(--paper));
+}
+
 html:not(.onboarding-window-mode) .library-td {
   height: 33px;
   padding: 0 10px;
