@@ -293,7 +293,6 @@ pub fn read_path_config(path: &Path) -> Result<PathConfig, PathError> {
 #[derive(Clone)]
 pub struct RuntimePaths {
     resolved: Arc<RwLock<ResolvedPaths>>,
-    default_data_dir: PathBuf,
     config_path: PathBuf,
     env_data_dir: bool,
     env_db_path: bool,
@@ -306,7 +305,6 @@ impl RuntimePaths {
         Ok(Self {
             config_path: resolved.config_path.clone(),
             resolved: Arc::new(RwLock::new(resolved)),
-            default_data_dir: inputs.default_data_dir.clone(),
             env_data_dir: inputs
                 .env_data_dir
                 .as_deref()
@@ -327,10 +325,6 @@ impl RuntimePaths {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
-    }
-
-    pub fn default_data_dir(&self) -> &Path {
-        &self.default_data_dir
     }
 
     pub fn config_path(&self) -> &Path {
@@ -499,26 +493,30 @@ fn home_dir_from_process() -> Option<PathBuf> {
     }
 }
 
+/// Restrict a directory to owner-only access on Unix.
 #[cfg(unix)]
-fn set_private_directory_permissions(path: &Path) -> std::io::Result<()> {
+pub fn set_private_directory_permissions(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+/// Restrict a directory to owner-only access on Unix.
 #[cfg(not(unix))]
-fn set_private_directory_permissions(_path: &Path) -> std::io::Result<()> {
+pub fn set_private_directory_permissions(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Restrict a file to owner-only access on Unix.
 #[cfg(unix)]
-fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
+pub fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
 }
 
+/// Restrict a file to owner-only access on Unix.
 #[cfg(not(unix))]
-fn set_private_file_permissions(_path: &Path) -> std::io::Result<()> {
+pub fn set_private_file_permissions(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }

@@ -1,0 +1,645 @@
+import "./setup-mocks";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { enableAutoUnmount } from "@vue/test-utils";
+import LibraryPage from "../../src/pages/LibraryPage.vue";
+import { translate as t } from "../../src/i18n";
+import { useConfirmStore } from "../../src/stores/confirm";
+import { useUiStore } from "../../src/stores/ui";
+import type { LibraryPageResponse, LibrarySort } from "../../src/types/api";
+import {
+  libraryCollectionsFixture,
+  libraryResponseFixture,
+  libraryTagsFixture,
+  sampleLibraryPaper,
+} from "./fixtures";
+import {
+  mountPage,
+  resetPageTestState,
+  settle,
+} from "./helpers";
+import {
+  invocationsOf,
+  mockState,
+  setInvokeHandler,
+  setInvokeHandlers,
+} from "./mocks";
+
+enableAutoUnmount(afterEach);
+
+function defaultItems() {
+  return [
+    sampleLibraryPaper(),
+    sampleLibraryPaper({
+      id: "lib-paper-2",
+      title: "Library Paper Two",
+      doi: "10.1000/test.2",
+      journal: "Journal of Testing",
+      attachments: [],
+      userTags: [],
+      collectionIds: [],
+    }),
+  ];
+}
+
+function echoLibraryResponse(
+  args: Record<string, unknown>,
+  overrides: Partial<LibraryPageResponse> = {},
+): LibraryPageResponse {
+  const page = Number(args.page ?? 1);
+  const pageSize = Number(args.pageSize ?? 10);
+  return libraryResponseFixture({
+    page,
+    pageSize,
+    total: 25,
+    totalPages: 3,
+    items: defaultItems(),
+    collections: libraryCollectionsFixture(),
+    tags: libraryTagsFixture(),
+    allCount: 25,
+    query: String(args.query ?? ""),
+    collectionId: (args.collectionId as string | null) ?? null,
+    tagId: (args.tagId as string | null) ?? null,
+    sort: (args.sort as LibrarySort) ?? "added",
+    ...overrides,
+  });
+}
+
+function setupLibraryHandlers(
+  pageHandler: (args: Record<string, unknown>) => unknown = echoLibraryResponse,
+): void {
+  setInvokeHandlers({
+    library_get_page: pageHandler,
+    library_create_collection: (args: Record<string, unknown>) => ({
+      ok: true,
+      collection: { id: "col-new", name: args.name, paperCount: 0 },
+    }),
+    library_rename_collection: (args: Record<string, unknown>) => ({
+      ok: true,
+      collection: { id: args.collectionId, name: args.name, paperCount: 1 },
+    }),
+    library_delete_collection: () => ({ ok: true }),
+    library_delete_tag: () => ({ ok: true }),
+    library_set_paper_collections: () => ({ ok: true }),
+    library_set_paper_tags: () => ({ ok: true }),
+    library_delete_attachment: () => ({ ok: true }),
+    library_add_by_doi: () => ({
+      ok: true,
+      paperId: "doi-1",
+      attachment: {
+        id: "att-doi",
+        kind: "pdf",
+        displayName: "doi-paper.pdf",
+        sizeBytes: 1024,
+        pageCount: 8,
+      },
+      downloadError: null,
+    }),
+  });
+}
+
+beforeEach(() => {
+  resetPageTestState();
+  setupLibraryHandlers();
+});
+
+describe("LibraryPage", () => {
+  it("renders the three-column library structure, sidebar lists, table and pagination", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    expect(wrapper.find("#library-view.tab-view.library-view").exists()).toBe(true);
+    expect(wrapper.find("#library-view").attributes("aria-label")).toBe(t("library.aria"));
+    const layout = wrapper.find(".library-layout");
+    expect(layout.exists()).toBe(true);
+    expect(layout.classes()).not.toContain("has-details");
+
+    // Sidebar: all papers, collections, tags.
+    const sidebar = wrapper.find("aside.library-sidebar");
+    expect(sidebar.exists()).toBe(true);
+    expect(sidebar.attributes("aria-label")).toBe(t("library.sidebarLabel"));
+    expect(sidebar.find(".library-sidebar-title").text()).toBe(t("library.title"));
+    expect(sidebar.find(".library-sidebar-total").text()).toBe("25");
+    expect(sidebar.find(".library-all-item").classes()).toContain("is-active");
+    expect(sidebar.findAll(".library-sidebar-row.has-menu").map((row) => row.find(".library-sidebar-item-label").text()))
+      .toEqual(["Deep Learning", "Methods"]);
+    expect(sidebar.findAll(".library-tag-row").map((row) => row.find(".library-sidebar-item-label").text()))
+      .toEqual(["reading", "important"]);
+    expect(sidebar.findAll(".library-sidebar-more-btn")).toHaveLength(2);
+
+    // Main column header, actions and toolbar.
+    const main = wrapper.find(".library-main");
+    expect(main.exists()).toBe(true);
+    expect(main.find("#library-title").text()).toBe(t("library.title"));
+    expect(main.find(".library-stats").text()).toBe(t("library.totalCount", { total: 25 }));
+    expect(main.find("#library-add-pdf-btn").exists()).toBe(true);
+    expect(main.find(".library-doi-form #library-doi-input").exists()).toBe(true);
+    expect(main.find(".library-doi-submit").attributes("disabled")).toBeDefined();
+    expect(main.find(".library-refresh-btn").exists()).toBe(true);
+    expect(main.find("#library-search-input").exists()).toBe(true);
+    expect(main.find(".library-columns .library-tool-btn").attributes("aria-haspopup")).toBe("menu");
+
+    // Table structure and default visible columns.
+    const table = main.find("#library-list .library-table");
+    expect(table.exists()).toBe(true);
+    expect(table.classes()).toContain("is-fixed-columns");
+    expect(table.attributes("aria-label")).toBe(t("library.aria"));
+    expect(table.attributes("style")).toContain("width:");
+    const headers = table.findAll("thead th");
+    expect(headers.map((header) => header.attributes("data-column"))).toEqual([
+      "title",
+      "authors",
+      "published",
+      "added",
+      "attachments",
+    ]);
+    expect(table.findAll("colgroup col").map((col) => col.attributes("class"))).toEqual([
+      "library-col-title",
+      "library-col-authors",
+      "library-col-published",
+      "library-col-added",
+      "library-col-attachments",
+    ]);
+    expect(headers[0].find(".library-sort-btn").exists()).toBe(true);
+    expect(headers[0].find(".library-col-resizer").attributes("role")).toBe("separator");
+    const rows = table.findAll("tbody tr.library-row");
+    expect(rows.map((row) => row.attributes("data-paper-id"))).toEqual(["lib-paper-1", "lib-paper-2"]);
+    expect(rows[0].find(".library-row-title").text()).toBe("Library Paper One");
+    expect(rows[0].find(".library-row-pdf-btn").text()).toContain("1");
+    expect(rows[1].find(".library-td-attachments .library-cell-empty").text()).toBe("—");
+
+    const pagination = main.find("#library-pagination");
+    expect(pagination.exists()).toBe(true);
+    expect(pagination.find("#library-page-size").exists()).toBe(true);
+    expect(pagination.find(".pagination-info").text()).toBe(
+      t("pager.info", { page: 1, totalPages: 3, total: 25 }),
+    );
+    expect(main.find(".library-details").exists()).toBe(false);
+    expect(main.find("#library-empty").exists()).toBe(false);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      query: "",
+      page: 1,
+      pageSize: 10,
+    });
+  });
+
+  it("hydrates search, collection, tag, sort, page and page size from the URL", async () => {
+    const { wrapper, pinia, router } = await mountPage(LibraryPage, {
+      route: {
+        name: "library",
+        query: {
+          q: "protein",
+          collection: "col-1",
+          tag: "tag-1",
+          sort: "title",
+          page: "2",
+          pageSize: "20",
+        },
+      },
+      settleRounds: 6,
+    });
+
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      query: "protein",
+      collectionId: "col-1",
+      tagId: "tag-1",
+      sort: "title",
+      page: 2,
+      pageSize: 20,
+    });
+    expect(useUiStore(pinia).pageSize).toBe(20);
+    expect((wrapper.find("#library-search-input").element as HTMLInputElement).value).toBe("protein");
+    expect(wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").classes()).toContain("is-active");
+    expect(wrapper.find(".library-tag-row .library-sidebar-item").classes()).toContain("is-active");
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+    const chips = wrapper.findAll(".library-active-filters .keyword-filter-chip").map((chip) => chip.text());
+    expect(chips).toHaveLength(3);
+    expect(chips[0]).toBe("Deep Learning");
+    expect(chips[1]).toBe("#reading");
+    expect(chips[2]).toContain("protein");
+    expect(wrapper.find(".library-active-filters .keyword-filter-count").text()).toBe(
+      t("library.resultCount", { shown: 25, total: 25 }),
+    );
+    expect(wrapper.find('th.library-th-title').attributes("aria-sort")).toBe("ascending");
+    expect(wrapper.find("#library-pagination .pagination-info").text()).toBe(
+      t("pager.info", { page: 2, totalPages: 3, total: 25 }),
+    );
+    expect(router.currentRoute.value.query).toMatchObject({
+      q: "protein",
+      collection: "col-1",
+      tag: "tag-1",
+      sort: "title",
+      page: "2",
+      pageSize: "20",
+    });
+
+    // Clearing the query chip refreshes the list without the query filter.
+    const clearButtons = wrapper.findAll(".library-active-filters .keyword-filter-clear");
+    await clearButtons[2].trigger("click");
+    await new Promise((resolve) => window.setTimeout(resolve, 240));
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      query: "",
+      collectionId: "col-1",
+      tagId: "tag-1",
+    });
+    expect(router.currentRoute.value.query.q).toBeUndefined();
+    expect(wrapper.find(".library-active-filters .keyword-filter-chip").text()).toBe("Deep Learning");
+  });
+
+  it("updates query, filters and sort from toolbar interactions and syncs the URL", async () => {
+    const { wrapper, router } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find("#library-search-input").setValue("cancer");
+    await new Promise((resolve) => window.setTimeout(resolve, 240));
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      query: "cancer",
+      page: 1,
+    });
+    expect(router.currentRoute.value.query.q).toBe("cancer");
+
+    await wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").trigger("click");
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      query: "cancer",
+      collectionId: "col-1",
+    });
+    expect(router.currentRoute.value.query.collection).toBe("col-1");
+    expect(wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").classes()).toContain("is-active");
+
+    await wrapper.find(".library-tag-row .library-sidebar-item").trigger("click");
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
+      collectionId: "col-1",
+      tagId: "tag-1",
+    });
+    expect(router.currentRoute.value.query.tag).toBe("tag-1");
+    expect(wrapper.find(".library-tag-row .library-sidebar-item").classes()).toContain("is-active");
+
+    await wrapper.find('th[data-column="title"] .library-sort-btn').trigger("click");
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ sort: "title" });
+    expect(router.currentRoute.value.query.sort).toBe("title");
+    expect(wrapper.find('th[data-column="title"]').attributes("aria-sort")).toBe("ascending");
+
+    await wrapper.find('#library-pagination [data-action="next-page"]').trigger("click");
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ page: 2 });
+    expect(router.currentRoute.value.query.page).toBe("2");
+  });
+
+  it("toggles table columns from the columns menu and resets defaults", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find(".library-columns .library-tool-btn").trigger("click");
+    const menu = wrapper.find(".library-columns-menu");
+    expect(menu.exists()).toBe(true);
+    expect(menu.attributes("role")).toBe("menu");
+    expect(menu.find(".library-columns-menu-title").exists()).toBe(true);
+    const options = menu.findAll(".library-columns-option");
+    expect(options).toHaveLength(8);
+    expect(options.map((option) => option.find("input").element.checked)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+    ]);
+
+    const journalOption = menu.findAll(".library-columns-option")[1];
+    await journalOption.find("input").setValue(true);
+    await settle();
+    expect(wrapper.find('th[data-column="journal"]').exists()).toBe(true);
+    expect(menu.findAll(".library-columns-option")[1].attributes("aria-checked")).toBe("true");
+    expect(window.localStorage.getItem("dailypaper.library.columns.v1")).toContain("journal");
+
+    await menu.find(".library-columns-menu-foot .text-btn").trigger("click");
+    await settle();
+    expect(wrapper.find('th[data-column="journal"]').exists()).toBe(false);
+    expect(window.localStorage.getItem("dailypaper.library.columns.v1")).toContain("authors");
+  });
+
+  it("opens the details panel on row selection and opens attachments in the PDF viewer", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const ui = useUiStore(pinia);
+
+    const row = wrapper.find('.library-row[data-paper-id="lib-paper-1"]');
+    await row.trigger("click");
+    await settle();
+
+    expect(wrapper.find(".library-layout").classes()).toContain("has-details");
+    const details = wrapper.find("aside.library-details");
+    expect(details.exists()).toBe(true);
+    expect(details.attributes("aria-label")).toBe(t("library.detailsAria"));
+    expect(details.find(".library-details-heading").text()).toBe(t("library.details"));
+    expect(details.find(".library-details-title").text()).toBe("Library Paper One");
+    expect(details.text()).toContain("Alice Example");
+    expect(details.find(".library-details-close").exists()).toBe(true);
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"] .library-row-pdf-btn').trigger("click");
+    await settle();
+    expect(ui.pdfViewerId).toBe("lib-paper-1");
+    expect(ui.pdfViewerVisible).toBe(true);
+    expect(ui.pdfAttachmentFor("lib-paper-1")).toBe("att-1");
+
+    await details.find(".library-details-close").trigger("click");
+    await settle();
+    expect(wrapper.find(".library-layout").classes()).not.toContain("has-details");
+    expect(wrapper.find(".library-details").exists()).toBe(false);
+  });
+
+  it("opens the row context menu to add collections and tags", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+
+    const menu = document.body.querySelector<HTMLElement>(".context-menu[role='menu']");
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe(t("library.contextMenuAria"));
+    expect(menu?.textContent).toContain(t("library.contextOpenPdf"));
+    expect(menu?.textContent).toContain(t("library.contextAddToCollection"));
+    expect(menu?.textContent).toContain("Methods");
+
+    const collectionButton = [...(menu?.querySelectorAll<HTMLButtonElement>(".library-row-menu-item") ?? [])]
+      .find((button) => button.textContent?.includes("Methods"));
+    collectionButton?.click();
+    await settle(6);
+
+    expect(invocationsOf("library_set_paper_collections").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-1",
+      collectionIds: ["col-1", "col-2"],
+    });
+    expect(document.body.querySelector(".context-menu")).toBeNull();
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const addTagsButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextAddTags")));
+    addTagsButton?.click();
+    await settle();
+    const tagInput = document.body.querySelector<HTMLInputElement>("#library-row-menu-tag-input");
+    expect(tagInput).not.toBeNull();
+    tagInput!.value = "newtag, second";
+    tagInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    const tagForm = document.body.querySelector<HTMLFormElement>(".library-row-menu-tag-form");
+    tagForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle(6);
+
+    expect(invocationsOf("library_set_paper_tags").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-1",
+      tags: ["reading", "newtag", "second"],
+    });
+  });
+
+  it("creates and renames collections, and deletes tags through confirmations", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const confirm = useConfirmStore(pinia);
+
+    const newCollectionButton = wrapper.find(
+      `.library-sidebar-section-head button[aria-label="${t("library.newCollection")}"]`,
+    );
+    expect(newCollectionButton.exists()).toBe(true);
+    await newCollectionButton.trigger("click");
+    const newForm = wrapper.find(".library-new-collection-form");
+    expect(newForm.exists()).toBe(true);
+    await newForm.find(".library-new-collection-input").setValue("New Collection");
+    await newForm.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("library_create_collection").at(-1)?.args).toMatchObject({ name: "New Collection" });
+    expect(wrapper.find(".library-new-collection-form").exists()).toBe(false);
+
+    await wrapper.find(".library-sidebar-more-btn").trigger("click");
+    expect(wrapper.find(".library-collection-menu[role='menu']").exists()).toBe(true);
+    await wrapper.find(".library-collection-menu-item").trigger("click");
+    await settle();
+    const renameForm = wrapper.find(".library-rename-collection-form");
+    expect(renameForm.exists()).toBe(true);
+    await renameForm.find(".library-edit-collection-input").setValue("Renamed Collection");
+    await renameForm.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("library_rename_collection").at(-1)?.args).toMatchObject({
+      collectionId: "col-1",
+      name: "Renamed Collection",
+    });
+
+    await wrapper.find(".library-tag-row .library-sidebar-row-actions button").trigger("click");
+    await settle();
+    expect(confirm.current?.message).toBe(t("library.confirmDeleteTag", { name: "reading" }));
+    expect(confirm.current?.danger).toBe(true);
+    confirm.accept();
+    await settle(6);
+    expect(invocationsOf("library_delete_tag").at(-1)?.args).toMatchObject({ tagId: "tag-1" });
+  });
+
+  it("adds a paper by DOI with download feedback", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    const input = wrapper.find("#library-doi-input");
+    const submit = wrapper.find(".library-doi-submit");
+    expect(submit.attributes("disabled")).toBeDefined();
+    await input.setValue("10.1000/abc");
+    expect(submit.attributes("disabled")).toBeUndefined();
+    await wrapper.find(".library-doi-form").trigger("submit");
+    await settle(6);
+
+    expect(invocationsOf("library_add_by_doi").at(-1)?.args).toMatchObject({
+      doi: "10.1000/abc",
+      autoDownloadPdf: true,
+    });
+    expect((input.element as HTMLInputElement).value).toBe("");
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.doiAddedDownloaded"),
+      visible: true,
+      isError: false,
+    });
+  });
+
+  it("opens the duplicate dialog during PDF import and commits the chosen decision", async () => {
+    mockState.dialogResults.push("/tmp/incoming.pdf");
+    setInvokeHandler("library_import_pdf", (args: Record<string, unknown>) => {
+      if (args.decision) {
+        return {
+          ok: true,
+          paperId: "lib-paper-1",
+          metadataMatched: true,
+          attachment: null,
+          needsConfirmation: false,
+          metadata: null,
+          duplicateCandidates: [],
+        };
+      }
+      return {
+        ok: true,
+        paperId: "",
+        metadataMatched: false,
+        attachment: null,
+        needsConfirmation: true,
+        metadata: {
+          doi: "10.1000/test.1",
+          title: "Incoming Paper",
+          authors: ["Incoming Author"],
+          journal: "Journal of Testing",
+          published: "2026-01-01",
+          keywords: [],
+        },
+        duplicateCandidates: [{
+          paper: sampleLibraryPaper({ id: "lib-paper-1", title: "Library Paper One" }),
+          matchReasons: ["doi"],
+        }],
+      };
+    });
+
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find("#library-add-pdf-btn").trigger("click");
+    await settle(8);
+
+    expect(mockState.dialogCalls.at(-1)).toMatchObject({ directory: false, multiple: false });
+    const dialog = document.body.querySelector(".duplicate-dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain(t("library.duplicateTitle"));
+    expect(dialog?.textContent).toContain("Incoming Paper");
+    expect(dialog?.textContent).toContain("Library Paper One");
+    expect(dialog?.querySelector(".duplicate-match-badge")?.textContent).toBe(t("library.duplicateMatchDoi"));
+    expect(dialog?.querySelector(".duplicate-jump-btn")).not.toBeNull();
+
+    const confirmButton = dialog?.querySelector<HTMLButtonElement>(".duplicate-confirm-btn");
+    expect(confirmButton?.disabled).toBe(false);
+    confirmButton?.click();
+    await settle(8);
+
+    const calls = invocationsOf("library_import_pdf");
+    expect(calls).toHaveLength(2);
+    expect(calls[0].args).toMatchObject({
+      filePath: "/tmp/incoming.pdf",
+      paperId: null,
+      decision: null,
+    });
+    expect(calls[1].args).toMatchObject({
+      filePath: "/tmp/incoming.pdf",
+      decision: {
+        action: "replaceAttachment",
+        paperId: "lib-paper-1",
+        attachmentId: "att-1",
+      },
+    });
+    expect(document.body.querySelector(".duplicate-dialog")).toBeNull();
+    expect(useUiStore(pinia).toast.message).toBe(t("library.pdfReplacedExisting"));
+  });
+
+  it("shows the drag overlay for dragged PDFs and clears it on leave", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    expect(mockState.dragDropHandlers.length).toBeGreaterThan(0);
+    const handler = mockState.dragDropHandlers.at(-1)!;
+
+    handler({ payload: { type: "enter", paths: ["/tmp/dropped.pdf"] } });
+    await settle();
+    expect(wrapper.find(".library-drop-overlay").exists()).toBe(true);
+    expect(wrapper.find(".library-drop-card strong").text()).toBe(t("library.dropTitle"));
+
+    handler({ payload: { type: "leave", paths: [] } });
+    await settle();
+    expect(wrapper.find(".library-drop-overlay").exists()).toBe(false);
+  });
+
+  it("renders empty library, filtered empty and error states", async () => {
+    setupLibraryHandlers((args) => echoLibraryResponse(args, {
+      items: [],
+      collections: [],
+      tags: [],
+      allCount: 0,
+      total: 0,
+      totalPages: 1,
+    }));
+    const emptyMount = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const empty = emptyMount.wrapper.find("#library-empty.library-empty");
+    expect(empty.exists()).toBe(true);
+    expect(empty.find(".empty-title").text()).toBe(t("library.emptyTitle"));
+    expect(empty.find(".empty-hint").text()).toBe(t("library.emptyHint"));
+    expect(emptyMount.wrapper.find(".library-sidebar-empty").exists()).toBe(true);
+    expect(emptyMount.wrapper.findAll(".library-sidebar-empty")).toHaveLength(2);
+    expect(emptyMount.wrapper.find(".library-table").exists()).toBe(false);
+    emptyMount.wrapper.unmount();
+
+    resetPageTestState();
+    setupLibraryHandlers((args) => {
+      if (!args.query) {
+        return echoLibraryResponse(args, { items: defaultItems(), total: 25, totalPages: 3 });
+      }
+      return echoLibraryResponse(args, {
+        items: [],
+        allCount: 5,
+        total: 0,
+        totalPages: 1,
+        query: String(args.query ?? ""),
+      });
+    });
+    const filteredMount = await mountPage(LibraryPage, {
+      route: { name: "library", query: { q: "missing" } },
+      settleRounds: 6,
+    });
+    const filteredEmpty = filteredMount.wrapper.find("#library-empty.library-empty");
+    expect(filteredEmpty.exists()).toBe(true);
+    expect(filteredEmpty.find(".empty-title").text()).toBe(t("library.emptyFiltered"));
+    const resetButton = filteredEmpty.find(".text-btn");
+    expect(resetButton.text()).toBe(t("library.resetFilters"));
+    await resetButton.trigger("click");
+    await settle(6);
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ query: "" });
+    expect(filteredMount.wrapper.find("#library-list .paper-entry, #library-list tbody tr").exists()).toBe(true);
+    filteredMount.wrapper.unmount();
+
+    resetPageTestState();
+    setInvokeHandler("library_get_page", () => {
+      throw new Error("library offline");
+    });
+    const errorMount = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const alert = errorMount.wrapper.find('.settings-status.settings-error[role="alert"]');
+    expect(alert.exists()).toBe(true);
+    expect(alert.text()).toContain("library offline");
+    expect(errorMount.wrapper.find("#library-empty").exists()).toBe(false);
+  });
+});

@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { shallowRef } from "vue";
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   title?: string;
   message: string;
   confirmLabel?: string;

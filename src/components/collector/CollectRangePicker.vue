@@ -22,6 +22,11 @@ const emit = defineEmits<{
   (event: "update:modelValue", value: CollectRangeValue): void;
 }>();
 
+const MODES = [
+  { value: "days" as const, labelKey: "collectRange.modeDays" },
+  { value: "custom" as const, labelKey: "collectRange.modeCustom" },
+];
+
 const { t } = useI18n();
 const inputId = `collect-range-days-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -66,21 +71,15 @@ function onDateInput(field: "since" | "until", event: Event): void {
     <div class="collect-range-top">
       <div class="collect-range-modes" role="group" :aria-label="t('collectRange.modeAria')">
         <button
+          v-for="mode in MODES"
+          :key="mode.value"
           type="button"
           class="collect-range-mode"
-          :class="{ 'is-active': modelValue.mode === 'days' }"
-          :aria-pressed="modelValue.mode === 'days'"
+          :class="{ 'is-active': modelValue.mode === mode.value }"
+          :aria-pressed="modelValue.mode === mode.value"
           :disabled="disabled"
-          @click="setMode('days')"
-        >{{ t("collectRange.modeDays") }}</button>
-        <button
-          type="button"
-          class="collect-range-mode"
-          :class="{ 'is-active': modelValue.mode === 'custom' }"
-          :aria-pressed="modelValue.mode === 'custom'"
-          :disabled="disabled"
-          @click="setMode('custom')"
-        >{{ t("collectRange.modeCustom") }}</button>
+          @click="setMode(mode.value)"
+        >{{ t(mode.labelKey) }}</button>
       </div>
       <label v-if="modelValue.mode === 'days'" class="collect-range-days" :for="inputId">
         <span>{{ t("collectRange.daysLabel") }}</span>

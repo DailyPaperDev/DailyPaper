@@ -21,52 +21,7 @@ pub struct PaperSourceRecord {
     pub fetched_at: String,
 }
 
-impl PaperSourceRecord {
-    fn validate(&self) -> Result<(), StorageError> {
-        if self.paper_id.trim().is_empty() || self.source.trim().is_empty() {
-            return Err(StorageError::InvalidRecord);
-        }
-        Ok(())
-    }
-}
-
 impl Storage {
-    pub async fn upsert_paper_source(
-        &self,
-        record: &PaperSourceRecord,
-    ) -> Result<(), StorageError> {
-        let pool = self.pool();
-        record.validate()?;
-        let authors = serde_json::to_string(&record.authors)?;
-        let keywords = serde_json::to_string(&record.keywords)?;
-        let extra = serde_json::to_string(&record.extra)?;
-        sqlx::query(
-            "INSERT INTO paper_sources \
-             (paper_id, source, source_id, source_url, published, journal, issn, \
-              authors_json, keywords_json, extra_json, fetched_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             ON CONFLICT(paper_id, source, source_id) DO UPDATE SET \
-             source_url = excluded.source_url, published = excluded.published, \
-             journal = excluded.journal, issn = excluded.issn, \
-             authors_json = excluded.authors_json, keywords_json = excluded.keywords_json, \
-             extra_json = excluded.extra_json, fetched_at = excluded.fetched_at",
-        )
-        .bind(&record.paper_id)
-        .bind(&record.source)
-        .bind(&record.source_id)
-        .bind(&record.source_url)
-        .bind(&record.published)
-        .bind(&record.journal)
-        .bind(&record.issn)
-        .bind(authors)
-        .bind(keywords)
-        .bind(extra)
-        .bind(&record.fetched_at)
-        .execute(&pool)
-        .await?;
-        Ok(())
-    }
-
     pub async fn paper_sources(
         &self,
         paper_id: &str,
@@ -100,24 +55,5 @@ impl Storage {
                 })
             })
             .collect()
-    }
-
-    pub async fn find_paper_by_source(
-        &self,
-        source: &str,
-        source_id: &str,
-    ) -> Result<Option<String>, StorageError> {
-        let pool = self.pool();
-        if source.trim().is_empty() || source_id.trim().is_empty() {
-            return Err(StorageError::InvalidRecord);
-        }
-        let paper_id: Option<String> = sqlx::query_scalar(
-            "SELECT paper_id FROM paper_sources WHERE source = ? AND source_id = ? LIMIT 1",
-        )
-        .bind(source)
-        .bind(source_id)
-        .fetch_optional(&pool)
-        .await?;
-        Ok(paper_id)
     }
 }

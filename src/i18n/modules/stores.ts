@@ -2,9 +2,6 @@ export const storeMessages = {
   "zh-CN": {
     stores: {
       settings: {
-        statusNoKey: "未配置 API Key",
-        statusProvider: "{name} · {model}（{hint}）",
-        statusConfigured: "已配置",
         readFailed: "读取 AI 设置失败：{error}",
         enabled: "已开启",
         disabled: "已关闭",
@@ -31,9 +28,6 @@ export const storeMessages = {
         testRequestFailed: "测试失败：{error}",
       },
       pdf: {
-        statusOn: "自动下载已开启 · {dir}",
-        statusOff: "自动下载已关闭 · {dir}",
-        defaultDir: "默认目录",
         readFailed: "读取 PDF 设置失败：{error}",
         autoEnabled: "已开启自动下载 PDF",
         autoDisabled: "已关闭自动下载 PDF",
@@ -54,16 +48,6 @@ export const storeMessages = {
         scheduleDaily: "每日 {times}",
         scheduleUnset: "未设置",
         collecting: "正在采集…",
-        reading: "读取中…",
-        lastFailed: "上次采集失败：{error}",
-        notCollected: "尚未采集，可从公开来源获取首批论文。",
-        noMatches: "采集完成，暂无匹配论文；可调整期刊后重试。",
-        neverRun: "尚未运行过采集",
-        lastRun: "上次采集：{time}",
-        lastHitNoNew: "上次采集：命中 {hits} 条，无新增",
-        lastRunAdded: "上次采集：新增 {added} 篇",
-        applied: "已入池",
-        preview: "（预览）",
         readStatusFailed: "读取采集状态失败：{error}",
         readJournalsFailed: "读取期刊列表失败：{error}",
         atLeastOneJournal: "至少选择一个期刊",
@@ -128,9 +112,6 @@ export const storeMessages = {
   "en-US": {
     stores: {
       settings: {
-        statusNoKey: "No API key configured",
-        statusProvider: "{name} · {model} ({hint})",
-        statusConfigured: "Configured",
         readFailed: "Failed to load AI settings: {error}",
         enabled: "Enabled",
         disabled: "Disabled",
@@ -157,9 +138,6 @@ export const storeMessages = {
         testRequestFailed: "Test request failed: {error}",
       },
       pdf: {
-        statusOn: "Auto-download on · {dir}",
-        statusOff: "Auto-download off · {dir}",
-        defaultDir: "default directory",
         readFailed: "Failed to load PDF settings: {error}",
         autoEnabled: "PDF auto-download enabled",
         autoDisabled: "PDF auto-download disabled",
@@ -180,16 +158,6 @@ export const storeMessages = {
         scheduleDaily: "Daily at {times}",
         scheduleUnset: "Not set",
         collecting: "Collecting…",
-        reading: "Loading…",
-        lastFailed: "Last collection failed: {error}",
-        notCollected: "No collection has run yet. Fetch the first papers from public sources.",
-        noMatches: "Collection completed with no matching papers. Adjust the journals and try again.",
-        neverRun: "Collection has not run yet",
-        lastRun: "Last collection: {time}",
-        lastHitNoNew: "Last collection: {hits} hits, no new papers",
-        lastRunAdded: "Last collection: {added} new papers",
-        applied: " added to the pool",
-        preview: " (preview)",
         readStatusFailed: "Failed to load collection status: {error}",
         readJournalsFailed: "Failed to load journal list: {error}",
         atLeastOneJournal: "Select at least one journal",

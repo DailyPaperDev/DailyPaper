@@ -1,7 +1,6 @@
-import { errorMessage } from "../domain";
+import { errorMessage, paperAnchorTop, restorePaperAnchor } from "../domain";
 import { defineStore } from "pinia";
 import { nextTick, ref } from "vue";
-import { paperAnchorTop, restorePaperAnchor } from "../domain";
 import {
   archiveFeedbackApi,
   deleteFeedbackArchiveApi,
@@ -35,7 +34,6 @@ export const usePreferencesStore = defineStore("preferences", () => {
   const profileSaving = ref(false);
   const profileError = ref("");
   const hiddenCount = ref(0);
-  const loading = ref(false);
   const loaded = ref(false);
   let archiveTimer: number | undefined;
   let deleteTimer: number | undefined;
@@ -56,8 +54,19 @@ export const usePreferencesStore = defineStore("preferences", () => {
     }
   }
 
+  async function withSaving(errorKey: string, action: () => Promise<void>): Promise<void> {
+    if (saving.value) return;
+    saving.value = true;
+    try {
+      await action();
+    } catch (error) {
+      ui.showToast(t(errorKey, { error: errorMessage(error) }), true);
+    } finally {
+      saving.value = false;
+    }
+  }
+
   async function refresh(): Promise<void> {
-    loading.value = true;
     try {
       const response = await getPreferencesApi();
       content.applyPreferences(response);
@@ -65,8 +74,6 @@ export const usePreferencesStore = defineStore("preferences", () => {
       loaded.value = true;
     } catch (error) {
       ui.showToast(t("stores.preferences.readFailed", { error: errorMessage(error) }), true);
-    } finally {
-      loading.value = false;
     }
   }
 
@@ -76,16 +83,15 @@ export const usePreferencesStore = defineStore("preferences", () => {
   }
 
   async function submitRating(paperId: string, clickedRating: number): Promise<void> {
-    if (saving.value || !content.ready) return;
-    saving.value = true;
-    const current = content.ratingOf(paperId);
-    const nextRating = current === clickedRating ? null : clickedRating;
-    const beforeIds = recommendation.loaded && recommendation.record
-      ? recommendation.record.recommendedIds
-      : null;
-    const wasComplete = Boolean(beforeIds && isRecordComplete(beforeIds));
-    const anchorTop = paperAnchorTop(paperId);
-    try {
+    if (!content.ready) return;
+    await withSaving("stores.preferences.saveFailed", async () => {
+      const current = content.ratingOf(paperId);
+      const nextRating = current === clickedRating ? null : clickedRating;
+      const beforeIds = recommendation.loaded && recommendation.record
+        ? recommendation.record.recommendedIds
+        : null;
+      const wasComplete = Boolean(beforeIds && isRecordComplete(beforeIds));
+      const anchorTop = paperAnchorTop(paperId);
       const result = await saveFeedbackApi(paperId, nextRating);
       content.setRating(paperId, result.rating ?? null);
       if (nextRating === 1) ui.showHidden = false;
@@ -109,11 +115,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
       else if (nextRating === 1 && ui.currentPage === "pool") ui.showToast(t("stores.preferences.markedNotInterested"));
       else if (nextRating === 1) ui.showToast(t("stores.preferences.hidden"));
       else ui.showToast(t("stores.preferences.saved"));
-    } catch (error) {
-      ui.showToast(t("stores.preferences.saveFailed", { error: errorMessage(error) }), true);
-    } finally {
-      saving.value = false;
-    }
+    });
   }
 
   async function archiveAllRatings(): Promise<void> {
@@ -127,25 +129,19 @@ export const usePreferencesStore = defineStore("preferences", () => {
       return;
     }
     disarmArchive();
-    saving.value = true;
-    try {
+    await withSaving("stores.preferences.archiveFailed", async () => {
       const result = await archiveFeedbackApi();
       content.clearRatings();
       ui.showHidden = false;
       await Promise.all([recommendation.reload(), pool.reload(), refresh()]);
       ui.showToast(t("stores.preferences.archived", { count: result.archive?.count ?? 0 }));
-    } catch (error) {
-      ui.showToast(t("stores.preferences.archiveFailed", { error: errorMessage(error) }), true);
-    } finally {
-      saving.value = false;
-    }
+    });
   }
 
   async function restoreArchive(archiveItem: RatingArchive): Promise<void> {
     if (saving.value) return;
     disarmDelete();
-    saving.value = true;
-    try {
+    await withSaving("stores.preferences.restoreFailed", async () => {
       const result = await restoreFeedbackArchiveApi(archiveItem.id);
       content.replaceRatings(result.restoredArchive?.ratings || {});
       ui.showHidden = false;
@@ -160,11 +156,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
           ? t("stores.preferences.restoredWithArchive")
           : t("stores.preferences.restored"),
       );
-    } catch (error) {
-      ui.showToast(t("stores.preferences.restoreFailed", { error: errorMessage(error) }), true);
-    } finally {
-      saving.value = false;
-    }
+    });
   }
 
   async function deleteArchive(archiveItem: RatingArchive): Promise<void> {
@@ -179,16 +171,17 @@ export const usePreferencesStore = defineStore("preferences", () => {
       return;
     }
     disarmDelete();
-    saving.value = true;
-    try {
+    await withSaving("stores.preferences.deleteFailed", async () => {
       await deleteFeedbackArchiveApi(archiveItem.id);
       await refresh();
       ui.showToast(t("stores.preferences.archiveDeleted"));
-    } catch (error) {
-      ui.showToast(t("stores.preferences.deleteFailed", { error: errorMessage(error) }), true);
-    } finally {
-      saving.value = false;
-    }
+    });
+  }
+
+  async function ensureDailyRebuilt(date: string, complete: boolean): Promise<{ rebuilt: boolean; completed: boolean }> {
+    if (complete) return { rebuilt: false, completed: true };
+    const refreshed = await rebuildDailyRecommendationApi(date);
+    return { rebuilt: Boolean(refreshed.rebuilt), completed: false };
   }
 
   async function saveProfile(keywords: string[], description: string, aiEnabled: boolean, quiet = false): Promise<void> {
@@ -206,18 +199,10 @@ export const usePreferencesStore = defineStore("preferences", () => {
 
       let rebuilt = false;
       let completed = false;
-      let targetDate: string | null = null;
-      let targetIds: string[] | null | undefined;
       if (recommendation.loaded && recommendation.record) {
-        targetDate = recommendation.record.date;
-        targetIds = recommendation.record.recommendedIds;
-        if (Array.isArray(targetIds)) {
-          if (!isRecordComplete(targetIds)) {
-            const refreshed = await rebuildDailyRecommendationApi(targetDate);
-            rebuilt = Boolean(refreshed.rebuilt);
-          } else {
-            completed = true;
-          }
+        const record = recommendation.record;
+        if (Array.isArray(record.recommendedIds)) {
+          ({ rebuilt, completed } = await ensureDailyRebuilt(record.date, isRecordComplete(record.recommendedIds)));
         }
       } else {
         const status = await fetchRecommendationPageApi({
@@ -227,14 +212,7 @@ export const usePreferencesStore = defineStore("preferences", () => {
           showHidden: ui.showHidden,
         });
         if (status.record && Array.isArray(status.record.recommendedIds)) {
-          targetDate = status.record.date;
-          targetIds = status.record.recommendedIds;
-          if (!status.complete) {
-            const refreshed = await rebuildDailyRecommendationApi(targetDate);
-            rebuilt = Boolean(refreshed.rebuilt);
-          } else {
-            completed = true;
-          }
+          ({ rebuilt, completed } = await ensureDailyRebuilt(status.record.date, status.complete));
         }
       }
 
@@ -274,7 +252,6 @@ export const usePreferencesStore = defineStore("preferences", () => {
     profileSaving,
     profileError,
     hiddenCount,
-    loading,
     loaded,
     refresh,
     submitRating,

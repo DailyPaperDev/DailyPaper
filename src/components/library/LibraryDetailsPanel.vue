@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
+import AppIcon from "../ui/AppIcon.vue";
 import { useI18n } from "vue-i18n";
-import { formatBytes, iconSvg } from "../../domain";
+import { formatBytes } from "../../domain";
+import {
+  libraryAddedDate,
+  libraryAuthorsText,
+  libraryDoiText,
+  libraryDoiUrl,
+  libraryJournalText,
+} from "../../domain/library";
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { useContentStore } from "../../stores/content";
 import { useReadingStore } from "../../stores/reading";
@@ -12,6 +20,7 @@ import type {
   LibraryTag,
 } from "../../types/api";
 import AppSelect from "../ui/AppSelect.vue";
+import IconButton from "../ui/IconButton.vue";
 
 const { t } = useI18n();
 
@@ -48,14 +57,6 @@ const titleRef = ref<HTMLElement | null>(null);
 const authorsRef = ref<HTMLElement | null>(null);
 const abstractRef = ref<HTMLElement | null>(null);
 const linksRef = ref<HTMLElement | null>(null);
-const titleExpanded = ref(false);
-const authorsExpanded = ref(false);
-const abstractExpanded = ref(false);
-const linksExpanded = ref(false);
-const titleOverflow = ref(false);
-const authorsOverflow = ref(false);
-const abstractOverflow = ref(false);
-const linksOverflow = ref(false);
 
 const {
   resourceGroups,
@@ -75,25 +76,13 @@ const {
   () => props.paper.links,
 );
 
-const authorsText = computed(() => (props.paper.authors || [])
-  .map((author) => String(author || "").trim())
-  .filter(Boolean)
-  .join(", "));
-const journal = computed(() => {
-  const value = (props.paper.journal || "").trim();
-  return value && value.toLowerCase() !== "library" ? value : "";
-});
+const authorsText = computed(() => libraryAuthorsText(props.paper));
+const journal = computed(() => libraryJournalText(props.paper));
 const volume = computed(() => (props.paper.volume || "").trim());
 const issue = computed(() => (props.paper.issue || "").trim());
 const pages = computed(() => (props.paper.pages || "").trim());
-const displayDoi = computed(() => {
-  const value = (props.paper.doi || "").trim();
-  return value && !value.toLowerCase().startsWith("local:") ? value : "";
-});
-const doiUrl = computed(() => `https://doi.org/${displayDoi.value
-  .split("/")
-  .map((part) => encodeURIComponent(part))
-  .join("/")}`);
+const displayDoi = computed(() => libraryDoiText(props.paper));
+const doiUrl = computed(() => libraryDoiUrl(displayDoi.value));
 const abstractText = computed(() => (props.paper.abstract || "").trim());
 const translationEnabled = computed(() => content.aiFeatures.translation);
 const showChinese = computed(() => (
@@ -105,9 +94,21 @@ const shownAbstract = computed(() => (
   showChinese.value ? (props.paper.abstractZh || "").trim() : abstractText.value
 ));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
-const addedDate = computed(() => (
-  props.paper.poolAddedAt || props.paper.collectedDate || ""
-).slice(0, 10));
+const addedDate = computed(() => libraryAddedDate(props.paper));
+const metaRows = computed(() => {
+  const rows: { key: string; label: string; value: string }[] = [];
+  if (journal.value) rows.push({ key: "journal", label: t("library.metaJournal"), value: journal.value });
+  if (showDetailedInfo.value) {
+    const volumeIssue = [volume.value, issue.value].filter(Boolean).join(" · ");
+    if (volumeIssue) rows.push({ key: "volume", label: t("library.metaVolumeIssue"), value: volumeIssue });
+    if (pages.value) rows.push({ key: "pages", label: t("library.metaPages"), value: pages.value });
+  }
+  if (props.paper.published) rows.push({ key: "published", label: t("library.metaPublished"), value: props.paper.published });
+  if (showDetailedInfo.value && addedDate.value) {
+    rows.push({ key: "added", label: t("library.metaAdded"), value: addedDate.value });
+  }
+  return rows;
+});
 const attachments = computed(() => props.paper.attachments || []);
 const userTags = computed(() => props.paper.userTags || []);
 const collectionIds = computed(() => props.paper.collectionIds || []);
@@ -164,36 +165,27 @@ function submitTags(): void {
   emit("add-tags", props.paper, names);
 }
 
-function overflows(element: HTMLElement | null, expanded: boolean): boolean {
-  if (!element || expanded) return false;
-  return element.scrollHeight > element.clientHeight + 1;
+function expandable(element: Ref<HTMLElement | null>) {
+  const expanded = ref(false);
+  const overflow = ref(false);
+  function measure(): void {
+    overflow.value = !expanded.value && !!element.value
+      && element.value.scrollHeight > element.value.clientHeight + 1;
+  }
+  function toggle(): void {
+    expanded.value = !expanded.value;
+    void nextTick(measure);
+  }
+  return { expanded, overflow, measure, toggle };
 }
+
+const { expanded: titleExpanded, overflow: titleOverflow, measure: measureTitle, toggle: toggleTitleExpanded } = expandable(titleRef);
+const { expanded: authorsExpanded, overflow: authorsOverflow, measure: measureAuthors, toggle: toggleAuthorsExpanded } = expandable(authorsRef);
+const { expanded: abstractExpanded, overflow: abstractOverflow, measure: measureAbstract, toggle: toggleAbstractExpanded } = expandable(abstractRef);
+const { expanded: linksExpanded, overflow: linksOverflow, measure: measureLinks, toggle: toggleLinksExpanded } = expandable(linksRef);
 
 function measureOverflows(): void {
-  if (!titleExpanded.value) titleOverflow.value = overflows(titleRef.value, false);
-  if (!authorsExpanded.value) authorsOverflow.value = overflows(authorsRef.value, false);
-  if (!abstractExpanded.value) abstractOverflow.value = overflows(abstractRef.value, false);
-  if (!linksExpanded.value) linksOverflow.value = overflows(linksRef.value, false);
-}
-
-function toggleTitleExpanded(): void {
-  titleExpanded.value = !titleExpanded.value;
-  void nextTick(measureOverflows);
-}
-
-function toggleAuthorsExpanded(): void {
-  authorsExpanded.value = !authorsExpanded.value;
-  void nextTick(measureOverflows);
-}
-
-function toggleAbstractExpanded(): void {
-  abstractExpanded.value = !abstractExpanded.value;
-  void nextTick(measureOverflows);
-}
-
-function toggleLinksExpanded(): void {
-  linksExpanded.value = !linksExpanded.value;
-  void nextTick(measureOverflows);
+  for (const measure of [measureTitle, measureAuthors, measureAbstract, measureLinks]) measure();
 }
 
 watch(shownAbstract, () => {
@@ -221,26 +213,22 @@ onBeforeUnmount(() => {
     <header class="library-details-head">
       <span class="library-details-heading">{{ t("library.details") }}</span>
       <div class="library-details-head-actions">
-        <button
-          type="button"
-          class="icon-btn library-details-info-btn"
-          :class="{ 'is-active': showDetailedInfo }"
-          :data-tooltip="t('library.detailedInfo')"
-          :aria-label="t('library.detailedInfo')"
+        <IconButton
+          icon="info"
+          class="library-details-info-btn"
+          :active="showDetailedInfo"
+          :tooltip="t('library.detailedInfo')"
+          :label="t('library.detailedInfo')"
           :aria-pressed="showDetailedInfo ? 'true' : 'false'"
           @click="showDetailedInfo = !showDetailedInfo"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('info')"></span>
-        </button>
-        <button
-          type="button"
-          class="icon-btn library-details-close"
-          :data-tooltip="t('library.closeDetails')"
-          :aria-label="t('library.closeDetails')"
+        />
+        <IconButton
+          icon="x"
+          class="library-details-close"
+          :tooltip="t('library.closeDetails')"
+          :label="t('library.closeDetails')"
           @click="emit('close')"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
-        </button>
+        />
       </div>
     </header>
 
@@ -251,22 +239,15 @@ onBeforeUnmount(() => {
           class="library-details-title library-clamp-5"
           :class="{ 'is-expanded': titleExpanded }"
         >{{ paper.title }}</h3>
-        <button
+        <IconButton
           v-if="titleOverflow"
-          type="button"
-          class="icon-btn icon-color-action library-details-expand-btn"
-          :data-tooltip="titleExpanded ? t('library.collapseContent') : t('library.expandContent')"
-          :aria-label="titleExpanded ? t('library.collapseContent') : t('library.expandContent')"
+          icon="chevron-down"
+          class="icon-color-action library-details-expand-btn"
+          :tooltip="titleExpanded ? t('library.collapseContent') : t('library.expandContent')"
+          :label="titleExpanded ? t('library.collapseContent') : t('library.expandContent')"
           :aria-expanded="titleExpanded ? 'true' : 'false'"
           @click="toggleTitleExpanded"
-        >
-          <span
-            class="icon-svg"
-            :class="{ 'is-expanded': titleExpanded }"
-            aria-hidden="true"
-            v-html="iconSvg('chevron-down')"
-          ></span>
-        </button>
+        />
       </div>
 
       <div class="library-details-meta">
@@ -275,50 +256,23 @@ onBeforeUnmount(() => {
           <div class="library-detail-value">
             <span
               ref="authorsRef"
-              class="library-detail-clamp library-clamp-5"
+              class="library-clamp-5"
               :class="{ 'is-expanded': authorsExpanded }"
             >{{ authorsText }}</span>
-            <button
+            <IconButton
               v-if="authorsOverflow"
-              type="button"
-              class="icon-btn icon-color-action library-details-expand-btn"
-              :data-tooltip="authorsExpanded ? t('library.collapseContent') : t('library.expandContent')"
-              :aria-label="authorsExpanded ? t('library.collapseContent') : t('library.expandContent')"
+              icon="chevron-down"
+              class="icon-color-action library-details-expand-btn"
+              :tooltip="authorsExpanded ? t('library.collapseContent') : t('library.expandContent')"
+              :label="authorsExpanded ? t('library.collapseContent') : t('library.expandContent')"
               :aria-expanded="authorsExpanded ? 'true' : 'false'"
               @click="toggleAuthorsExpanded"
-            >
-              <span
-                class="icon-svg"
-                :class="{ 'is-expanded': authorsExpanded }"
-                aria-hidden="true"
-                v-html="iconSvg('chevron-down')"
-              ></span>
-            </button>
+            />
           </div>
         </div>
-        <div v-if="journal" class="library-detail-line">
-          <span class="library-detail-label">{{ t("library.metaJournal") }}</span>
-          <span class="library-detail-value">{{ journal }}</span>
-        </div>
-        <template v-if="showDetailedInfo">
-          <div v-if="volume || issue" class="library-detail-line">
-            <span class="library-detail-label">{{ t("library.metaVolumeIssue") }}</span>
-            <span class="library-detail-value">
-              {{ [volume, issue].filter(Boolean).join(" · ") }}
-            </span>
-          </div>
-          <div v-if="pages" class="library-detail-line">
-            <span class="library-detail-label">{{ t("library.metaPages") }}</span>
-            <span class="library-detail-value">{{ pages }}</span>
-          </div>
-        </template>
-        <div v-if="paper.published" class="library-detail-line">
-          <span class="library-detail-label">{{ t("library.metaPublished") }}</span>
-          <span class="library-detail-value">{{ paper.published }}</span>
-        </div>
-        <div v-if="showDetailedInfo && addedDate" class="library-detail-line">
-          <span class="library-detail-label">{{ t("library.metaAdded") }}</span>
-          <span class="library-detail-value">{{ addedDate }}</span>
+        <div v-for="row in metaRows" :key="row.key" class="library-detail-line">
+          <span class="library-detail-label">{{ row.label }}</span>
+          <span class="library-detail-value">{{ row.value }}</span>
         </div>
         <div v-if="displayDoi" class="library-detail-line">
           <span class="library-detail-label">{{ t("library.metaDoi") }}</span>
@@ -346,44 +300,34 @@ onBeforeUnmount(() => {
         >{{ shownAbstract }}</p>
         <p v-else class="library-details-empty">{{ t("library.noAbstract") }}</p>
         <div v-if="abstractText && (translationEnabled || abstractOverflow)" class="library-details-abstract-actions">
-          <button
+          <IconButton
             v-if="translationEnabled"
-            type="button"
-            class="icon-btn icon-color-language"
-            :class="{ 'is-active': showChinese }"
+            class="icon-color-language"
+            :active="showChinese"
             :disabled="translating"
-            :data-tooltip="translating
+            :tooltip="translating
               ? t('paperCard.translating')
               : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
-            :aria-label="translating
+            :label="translating
               ? t('paperCard.translating')
               : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
             :aria-pressed="showChinese ? 'true' : 'false'"
             @click="reading.translateAbstract(paper.id)"
           >
-            <span
-              class="icon-svg"
-              :class="{ 'is-spinning': translating }"
-              aria-hidden="true"
-              v-html="iconSvg(translating ? 'loader-circle' : 'languages')"
-            ></span>
-          </button>
-          <button
+            <AppIcon
+              :name="translating ? 'loader-circle' : 'languages'"
+              :spinning="translating"
+            />
+          </IconButton>
+          <IconButton
             v-if="abstractOverflow"
-            type="button"
-            class="icon-btn icon-color-action"
-            :data-tooltip="abstractExpanded ? t('library.collapseContent') : t('library.expandContent')"
-            :aria-label="abstractExpanded ? t('library.collapseContent') : t('library.expandContent')"
+            icon="chevron-down"
+            class="icon-color-action"
+            :tooltip="abstractExpanded ? t('library.collapseContent') : t('library.expandContent')"
+            :label="abstractExpanded ? t('library.collapseContent') : t('library.expandContent')"
             :aria-expanded="abstractExpanded ? 'true' : 'false'"
             @click="toggleAbstractExpanded"
-          >
-            <span
-              class="icon-svg"
-              :class="{ 'is-expanded': abstractExpanded }"
-              aria-hidden="true"
-              v-html="iconSvg('chevron-down')"
-            ></span>
-          </button>
+          />
         </div>
       </section>
 
@@ -407,7 +351,7 @@ onBeforeUnmount(() => {
               :data-tooltip="group.links[0].tooltip"
               :aria-label="group.links[0].tooltip"
             >
-              <span v-if="group.icon" class="icon-svg" aria-hidden="true" v-html="iconSvg(group.icon)"></span>
+              <AppIcon v-if="group.icon" :name="group.icon" />
               <span v-else class="icon-badge" aria-hidden="true">{{ group.badge }}</span>
             </a>
             <div
@@ -420,20 +364,19 @@ onBeforeUnmount(() => {
               @focusout="onGroupFocusOut(group.key, $event)"
               @keydown.esc.stop.prevent="onGroupEscape(group.key)"
             >
-              <button
+              <IconButton
                 :id="groupButtonId(group.key)"
-                type="button"
-                class="icon-btn resource-group-btn"
+                class="resource-group-btn"
                 :class="`icon-color-${group.color}`"
-                :aria-label="t('paperCard.groupLinksAria', { type: group.typeLabel, count: group.links.length })"
+                :label="t('paperCard.groupLinksAria', { type: group.typeLabel, count: group.links.length })"
                 :aria-expanded="openGroupKey === group.key ? 'true' : 'false'"
                 :aria-controls="groupPanelId(group.key)"
                 @click="toggleGroup(group.key, $event)"
               >
-                <span v-if="group.icon" class="icon-svg" aria-hidden="true" v-html="iconSvg(group.icon)"></span>
+                <AppIcon v-if="group.icon" :name="group.icon" />
                 <span v-else class="icon-badge" aria-hidden="true">{{ group.badge }}</span>
                 <span class="resource-count-badge" aria-hidden="true">{{ group.links.length }}</span>
-              </button>
+              </IconButton>
               <div
                 v-if="openGroupKey === group.key"
                 :id="groupPanelId(group.key)"
@@ -471,22 +414,15 @@ onBeforeUnmount(() => {
             <span class="icon-badge" aria-hidden="true">{{ t("paperCard.supplementBadge") }}</span>
           </a>
         </div>
-        <button
+        <IconButton
           v-if="linksOverflow"
-          type="button"
-          class="icon-btn icon-color-action library-details-expand-btn"
-          :data-tooltip="linksExpanded ? t('library.collapseContent') : t('library.expandContent')"
-          :aria-label="linksExpanded ? t('library.collapseContent') : t('library.expandContent')"
+          icon="chevron-down"
+          class="icon-color-action library-details-expand-btn"
+          :tooltip="linksExpanded ? t('library.collapseContent') : t('library.expandContent')"
+          :label="linksExpanded ? t('library.collapseContent') : t('library.expandContent')"
           :aria-expanded="linksExpanded ? 'true' : 'false'"
           @click="toggleLinksExpanded"
-        >
-          <span
-            class="icon-svg"
-            :class="{ 'is-expanded': linksExpanded }"
-            aria-hidden="true"
-            v-html="iconSvg('chevron-down')"
-          ></span>
-        </button>
+        />
       </section>
 
       <section class="library-details-section">
@@ -498,12 +434,10 @@ onBeforeUnmount(() => {
             :disabled="addingPdf"
             @click="emit('add-pdf', paper)"
           >
-            <span
-              class="icon-svg"
-              :class="{ 'is-spinning': addingPdf }"
-              aria-hidden="true"
-              v-html="iconSvg(addingPdf ? 'loader-circle' : 'plus')"
-            ></span>
+            <AppIcon
+              :name="addingPdf ? 'loader-circle' : 'plus'"
+              :spinning="addingPdf"
+            />
             {{ addingPdf ? t("library.addingPdf") : t("library.addPdf") }}
           </button>
         </div>
@@ -516,22 +450,20 @@ onBeforeUnmount(() => {
               :data-tooltip="t('library.attachmentOpen', { name: attachment.displayName })"
               @click="emit('open-attachment', paper, attachment)"
             >
-              <span class="icon-svg library-pdf-icon" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+              <AppIcon name="file-pdf" class="library-pdf-icon" />
               <span class="library-attachment-body">
                 <span class="library-attachment-name">{{ attachment.displayName }}</span>
                 <span class="library-attachment-meta">{{ attachmentMeta(attachment) }}</span>
               </span>
             </button>
-            <button
-              type="button"
-              class="icon-btn library-attachment-delete"
+            <IconButton
+              icon="trash-2"
+              class="library-attachment-delete"
               :disabled="deletingIds.has(attachment.id)"
-              :aria-label="t('library.attachmentDelete', { name: attachment.displayName })"
-              :data-tooltip="t('library.attachmentDelete', { name: attachment.displayName })"
+              :label="t('library.attachmentDelete', { name: attachment.displayName })"
+              :tooltip="t('library.attachmentDelete', { name: attachment.displayName })"
               @click="emit('delete-attachment', paper, attachment)"
-            >
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
-            </button>
+            />
           </div>
         </div>
         <p v-else class="library-details-empty">{{ t("library.noAttachments") }}</p>
@@ -546,13 +478,13 @@ onBeforeUnmount(() => {
             :aria-expanded="newCollectionOpen ? 'true' : 'false'"
             @click="toggleNewCollection"
           >
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg(newCollectionOpen ? 'x' : 'plus')"></span>
+            <AppIcon :name="newCollectionOpen ? 'x' : 'plus'" />
             {{ t("library.newCollection") }}
           </button>
         </div>
         <form
           v-if="newCollectionOpen"
-          class="library-details-inline-form"
+          class="library-inline-form"
           @submit.prevent="submitNewCollection"
         >
           <input
@@ -564,22 +496,17 @@ onBeforeUnmount(() => {
             :aria-label="t('library.collectionNamePlaceholder')"
             @keydown.escape.prevent="toggleNewCollection"
           >
-          <button
+          <IconButton
             type="submit"
-            class="icon-btn"
+            icon="check"
             :disabled="!newCollectionName.trim()"
-            :aria-label="t('common.confirm')"
-          >
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('check')"></span>
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            :aria-label="t('common.cancel')"
+            :label="t('common.confirm')"
+          />
+          <IconButton
+            icon="x"
+            :label="t('common.cancel')"
             @click="toggleNewCollection"
-          >
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
-          </button>
+          />
         </form>
         <div v-if="assignedCollections.length || collectionOptions.length > 1" class="library-chip-list">
           <span v-for="collection in assignedCollections" :key="collection.id" class="library-chip is-collection">
@@ -591,7 +518,7 @@ onBeforeUnmount(() => {
               :aria-label="t('library.removeFromCollection', { name: collection.name })"
               @click="emit('remove-collection', paper, collection.id)"
             >
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+              <AppIcon name="x" />
             </button>
           </span>
           <AppSelect
@@ -620,7 +547,7 @@ onBeforeUnmount(() => {
               :aria-label="t('library.removeTag', { name: tag.name })"
               @click="emit('remove-tag', paper, tag)"
             >
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+              <AppIcon name="x" />
             </button>
           </span>
           <input

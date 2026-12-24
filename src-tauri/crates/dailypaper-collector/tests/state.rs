@@ -50,10 +50,7 @@ async fn round_trips_state_and_falls_back_on_missing_or_corrupt_files() {
     assert!(loaded.seen_keys.is_empty());
     assert!(loaded.last_run_at.is_none());
 
-    storage
-        .write_private_text(STATE_PATH, "{not json")
-        .await
-        .unwrap();
+    std::fs::write(storage.data_dir().join(STATE_PATH), "{not json").unwrap();
     assert_eq!(load_state(&storage).await, CollectorState::default());
 
     storage
@@ -128,10 +125,7 @@ async fn writes_staging_payload_and_respects_journal_selection_state() {
     save_journal_selection(&storage, &[]).await.unwrap();
     assert_eq!(load_journal_selection(&storage).await, Some(Vec::new()));
 
-    storage
-        .write_private_text(JOURNALS_PATH, "broken")
-        .await
-        .unwrap();
+    std::fs::write(storage.data_dir().join(JOURNALS_PATH), "broken").unwrap();
     assert_eq!(load_journal_selection(&storage).await, None);
     storage
         .write_private_json(JOURNALS_PATH, &json!({"journals": "bad"}))

@@ -32,18 +32,6 @@ function onJournalChange(value: string): void {
 function onSortChange(value: string): void {
   pool.setSort(value as PoolSort);
 }
-
-function onClearKeyword(): void {
-  pool.setKeyword("");
-}
-
-function onClearJournal(): void {
-  pool.setJournal("all");
-}
-
-function onClearPublished(): void {
-  pool.setPublished("");
-}
 </script>
 
 <template>
@@ -104,7 +92,7 @@ function onClearPublished(): void {
           class="text-btn keyword-filter-clear"
           data-action="clear-keyword"
           :aria-label="t('pool.clearKeywordAria', { keyword: pool.keyword })"
-          @click="onClearKeyword"
+          @click="pool.setKeyword('')"
         >{{ t("pool.clear") }}</button>
       </span>
       <span v-if="pool.journal !== 'all'" class="filter-chip-group is-journal">
@@ -114,7 +102,7 @@ function onClearPublished(): void {
           class="text-btn keyword-filter-clear"
           data-action="clear-journal"
           :aria-label="t('pool.clearJournalAria', { journal: pool.journal })"
-          @click="onClearJournal"
+          @click="pool.setJournal('all')"
         >{{ t("pool.clear") }}</button>
       </span>
       <span v-if="pool.published" class="filter-chip-group is-date">
@@ -124,7 +112,7 @@ function onClearPublished(): void {
           class="text-btn keyword-filter-clear"
           data-action="clear-published"
           :aria-label="t('pool.clearDateAria', { date: pool.published })"
-          @click="onClearPublished"
+          @click="pool.setPublished('')"
         >{{ t("pool.clear") }}</button>
       </span>
       <span class="keyword-filter-count">{{ t("pool.total", { count: pool.total }) }}</span>

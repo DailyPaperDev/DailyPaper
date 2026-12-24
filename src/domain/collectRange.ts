@@ -9,13 +9,13 @@ export interface CollectRangeValue {
   until: string;
 }
 
-export interface CollectRangePreview {
+interface CollectRangePreview {
   since: string;
   until: string;
   days: number;
 }
 
-export type CollectRangeErrorKey =
+type CollectRangeErrorKey =
   | "invalidDays"
   | "invalidDates"
   | "invalidOrder"
@@ -23,9 +23,15 @@ export type CollectRangeErrorKey =
 
 export const COLLECT_RANGE_PRESETS = [7, 30, 90, 180] as const;
 export const COLLECT_RANGE_MAX_DAYS = 3650;
-export const DEFAULT_COLLECT_RANGE_DAYS = 30;
+const DEFAULT_COLLECT_RANGE_DAYS = 30;
 
 const DAY_MS = 86_400_000;
+
+function inclusiveDaySpan(since: string, until: string): number {
+  return Math.round(
+    (Date.parse(`${until}T00:00:00Z`) - Date.parse(`${since}T00:00:00Z`)) / DAY_MS,
+  ) + 1;
+}
 
 export function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -36,7 +42,7 @@ export function isValidIsoDate(value: string): boolean {
     && date.getUTCDate() === day;
 }
 
-export function shiftIsoDate(value: string, deltaDays: number): string | null {
+function shiftIsoDate(value: string, deltaDays: number): string | null {
   if (!isValidIsoDate(value)) return null;
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day) + deltaDays * DAY_MS);
@@ -72,7 +78,7 @@ export function collectRangeError(value: CollectRangeValue): CollectRangeErrorKe
   }
   if (!isValidIsoDate(value.since) || !isValidIsoDate(value.until)) return "invalidDates";
   if (value.since > value.until) return "invalidOrder";
-  const span = Math.round((Date.parse(`${value.until}T00:00:00Z`) - Date.parse(`${value.since}T00:00:00Z`)) / DAY_MS) + 1;
+  const span = inclusiveDaySpan(value.since, value.until);
   if (!Number.isFinite(span) || span > COLLECT_RANGE_MAX_DAYS) return "rangeTooLong";
   return null;
 }
@@ -85,8 +91,7 @@ export function collectRangePreview(value: CollectRangeValue): CollectRangePrevi
     if (!since) return null;
     return { since, until, days: value.days };
   }
-  const days = Math.round((Date.parse(`${value.until}T00:00:00Z`) - Date.parse(`${value.since}T00:00:00Z`)) / DAY_MS) + 1;
-  return { since: value.since, until: value.until, days };
+  return { since: value.since, until: value.until, days: inclusiveDaySpan(value.since, value.until) };
 }
 
 export function collectRangeRequest(value: CollectRangeValue): CollectRangeRequest | null {

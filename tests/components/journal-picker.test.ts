@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import JournalPicker from "../../src/components/settings/JournalPicker.vue";
+import { COLLECT_SOURCE_OPTIONS } from "../../src/components/settings/sources";
+import { mountWithI18n } from "./helpers";
+import { translate as t } from "../../src/i18n";
+
+const CORE = ["Nature", "Science"];
+const EXTENDED = ["Cell", "PNAS"];
+
+function mountPicker(props: Record<string, unknown> = {}) {
+  return mountWithI18n(JournalPicker, {
+    props: { core: CORE, extended: EXTENDED, selected: ["Nature"], ...props },
+  });
+}
+
+describe("JournalPicker", () => {
+  it("renders settings variant with groups, checkbox states and aria label", () => {
+    const wrapper = mountPicker();
+    const root = wrapper.find(".collector-journals");
+    expect(root.exists()).toBe(true);
+    expect(root.attributes("aria-label")).toBe(t("settingsPage.collector.journalsAria"));
+    expect(wrapper.find(".onboarding-journals").exists()).toBe(false);
+    expect(wrapper.find(".onboarding-journal-actions").exists()).toBe(false);
+
+    const groups = wrapper.findAll(".journal-group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0].find(".journal-group-title").text()).toBe(t("settingsPage.collector.coreJournals"));
+    expect(groups[1].find(".journal-group-title").text()).toBe(t("settingsPage.collector.extendedJournals"));
+
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    expect(boxes.map((b) => b.attributes("value"))).toEqual(["Nature", "Science", "Cell", "PNAS"]);
+    expect(boxes.map((b) => b.element.checked)).toEqual([true, false, false, false]);
+    expect(wrapper.findAll(".collector-journal-item span").map((s) => s.text())).toEqual([
+      "Nature", "Science", "Cell", "PNAS",
+    ]);
+
+    const actions = wrapper.find(".settings-actions");
+    expect(actions.exists()).toBe(true);
+    expect(actions.findAll("button").map((b) => b.text())).toEqual([
+      t("settingsPage.collector.selectAll"),
+      t("settingsPage.collector.selectCore"),
+      t("settingsPage.collector.clear"),
+    ]);
+  });
+
+  it("emits selection changes when toggling checkboxes", async () => {
+    const wrapper = mountPicker({ selected: ["Nature"] });
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    await boxes[1].setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["Nature", "Science"]]]);
+    await boxes[0].setValue(false);
+    expect(wrapper.emitted("update:selected")?.[1]).toEqual([[]]);
+  });
+
+  it("does not duplicate an already selected journal", () => {
+    const wrapper = mountPicker({ selected: ["Nature", "Science"] });
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    // Simulate a change event with checked=true for already selected Nature
+    boxes[0].element.checked = true;
+    boxes[0].element.dispatchEvent(new Event("change"));
+    expect(wrapper.emitted("update:selected")).toEqual([[["Nature", "Science"]]]);
+  });
+
+  it("emits select-all, select-core and clear from settings actions", async () => {
+    const wrapper = mountPicker();
+    const buttons = wrapper.findAll(".settings-actions button");
+    await buttons[0].trigger("click");
+    await buttons[1].trigger("click");
+    await buttons[2].trigger("click");
+    expect(wrapper.emitted("select-all")).toHaveLength(1);
+    expect(wrapper.emitted("select-core")).toHaveLength(1);
+    expect(wrapper.emitted("clear")).toHaveLength(1);
+  });
+
+  it("filters out empty groups", () => {
+    const wrapper = mountPicker({ core: ["Nature"], extended: [] });
+    expect(wrapper.findAll(".journal-group")).toHaveLength(1);
+    expect(wrapper.findAll(".collector-journal-item input")).toHaveLength(1);
+
+    const onlyExtended = mountPicker({ core: [], extended: ["Cell"] });
+    expect(onlyExtended.findAll(".journal-group")).toHaveLength(1);
+    expect(onlyExtended.find(".journal-group-title").text()).toBe(
+      t("settingsPage.collector.extendedJournals"),
+    );
+  });
+
+  it("renders onboarding variant with actions above list and count", async () => {
+    const wrapper = mountPicker({ variant: "onboarding", availableCount: 12 });
+    expect(wrapper.find(".onboarding-journals").exists()).toBe(true);
+    expect(wrapper.find(".collector-journals").exists()).toBe(false);
+    expect(wrapper.find(".onboarding-journals").attributes("aria-label")).toBeUndefined();
+    expect(wrapper.find(".settings-actions").exists()).toBe(false);
+
+    const actions = wrapper.find(".onboarding-journal-actions");
+    expect(actions.exists()).toBe(true);
+    expect(actions.findAll("button").map((b) => b.text())).toEqual([
+      t("onboarding.selectAll"),
+      t("onboarding.selectCore"),
+      t("onboarding.clear"),
+    ]);
+    expect(actions.find(".onboarding-count").text()).toBe("1 / 12");
+
+    const titles = wrapper.findAll(".journal-group-title").map((el) => el.text());
+    expect(titles).toEqual([t("onboarding.coreJournals"), t("onboarding.extendedJournals")]);
+
+    await actions.findAll("button")[0].trigger("click");
+    await actions.findAll("button")[1].trigger("click");
+    await actions.findAll("button")[2].trigger("click");
+    expect(wrapper.emitted("select-all")).toHaveLength(1);
+    expect(wrapper.emitted("select-core")).toHaveLength(1);
+    expect(wrapper.emitted("clear")).toHaveLength(1);
+
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    await boxes[2].setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["Nature", "Cell"]]]);
+  });
+});
+
+describe("settings/sources", () => {
+  it("lists collection source options", () => {
+    expect(COLLECT_SOURCE_OPTIONS).toEqual([
+      { id: "europepmc", label: "Europe PMC" },
+      { id: "pubmed", label: "PubMed" },
+      { id: "biorxiv", label: "bioRxiv" },
+    ]);
+  });
+});

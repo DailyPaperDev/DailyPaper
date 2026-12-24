@@ -6,7 +6,6 @@ import {
   computeFit,
   errorMessage,
   highlightText,
-  iconSvg,
   shortTitleOf,
 } from "../../domain";
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
@@ -21,6 +20,8 @@ import { useReadingStore } from "../../stores/reading";
 import type { LibraryCollection, Paper } from "../../types/api";
 import FavoriteTools from "./FavoriteTools.vue";
 import FlowerIcon from "../ui/FlowerIcon.vue";
+import AppIcon from "../ui/AppIcon.vue";
+import IconButton from "../ui/IconButton.vue";
 import { useI18n } from "vue-i18n";
 
 const { t, locale } = useI18n();
@@ -79,20 +80,10 @@ const {
   () => props.paper.links,
 );
 
-function openKeyword(tag: string): void {
-  void router.push({ name: "recommend", query: { view: "pool", keyword: tag } });
-}
-
-function openJournal(): void {
-  const journal = props.paper.journal.trim();
-  if (!journal) return;
-  void router.push({ name: "recommend", query: { view: "pool", journal } });
-}
-
-function openPublishedDate(): void {
-  const published = props.paper.published.trim();
-  if (!published) return;
-  void router.push({ name: "recommend", query: { view: "pool", published } });
+function openPoolFilter(key: "keyword" | "journal" | "published", value: string): void {
+  const query = value.trim();
+  if (!query) return;
+  void router.push({ name: "recommend", query: { view: "pool", [key]: query } });
 }
 
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
@@ -109,10 +100,6 @@ const fit = computed(() => {
 // Unified card fields: every paper shows 摘要 / 方法 / 贡献 in the same order.
 // Missing data uses one consistent placeholder instead of a different card layout.
 const abstractText = computed(() => props.paper.abstract || "");
-const methodText = computed(() => props.paper.method || "");
-const contributionText = computed(() => props.paper.contribution || "");
-const methodPoints = computed(() => insightPoints(methodText.value));
-const contributionPoints = computed(() => insightPoints(contributionText.value));
 const showChinese = computed(() => (
   translationEnabled.value
   && reading.showChinese(props.paper.id)
@@ -122,8 +109,32 @@ const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh
 const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
 const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
-const generatingMethod = computed(() => reading.isGeneratingInsight(props.paper.id, "method"));
-const generatingContribution = computed(() => reading.isGeneratingInsight(props.paper.id, "contribution"));
+
+const insightRows = computed(() => (["method", "contribution"] as const).map((field) => {
+  const isMethod = field === "method";
+  const suffix = isMethod ? "Method" : "Contribution";
+  const text = (isMethod ? props.paper.method : props.paper.contribution) || "";
+  const expandedState = reading.isExpanded(props.paper.id, field);
+  const long = reading.isLong(text);
+  const generating = reading.isGeneratingInsight(props.paper.id, field);
+  const generatedAt = isMethod ? props.paper.methodGeneratedAt : props.paper.contributionGeneratedAt;
+  return {
+    field,
+    text,
+    expanded: expandedState,
+    long,
+    generating,
+    points: insightPoints(text),
+    showActions: long || !text || Boolean(generatedAt),
+    label: t(isMethod ? "paperCard.methodShort" : "paperCard.contributionShort"),
+    labelClass: isMethod ? "is-method" : "is-contribution",
+    labelTooltip: locale.value === "en-US"
+      ? t(isMethod ? "paperCard.method" : "paperCard.contribution")
+      : undefined,
+    expandLabel: t(`paperCard.${expandedState ? "collapse" : "expand"}${suffix}`),
+    generateLabel: t(`paperCard.${generating ? "generating" : "generate"}${suffix}`),
+  };
+}));
 
 const ratingExpanded = ref(false);
 const previewRating = ref<number | null>(null);
@@ -150,7 +161,7 @@ watch(currentRating, () => {
 function onRateDocumentPointerDown(event: PointerEvent): void {
   const root = rateRoot.value;
   if (root && event.target instanceof Node && !root.contains(event.target)) {
-    closeRating();
+    void closeRating();
   }
 }
 
@@ -185,9 +196,7 @@ function positionSendMenu(): void {
     left: `${Math.round(left)}px`,
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
-    ...(openUp
-      ? { bottom: `${Math.round(window.innerHeight - rect.top + 6)}px` }
-      : { top: `${Math.round(rect.bottom + 6)}px` }),
+    [openUp ? "bottom" : "top"]: `${Math.round(openUp ? window.innerHeight - rect.top + 6 : rect.bottom + 6)}px`,
   };
 }
 
@@ -327,7 +336,7 @@ async function onRateClick(level: number): Promise<void> {
             type="button"
             class="rate-toggle"
             :aria-label="ratingToggleLabel"
-            :aria-expanded="'false'"
+            aria-expanded="false"
             :data-tooltip="ratingToggleLabel"
             @click="openRating"
           >
@@ -361,29 +370,29 @@ async function onRateClick(level: number): Promise<void> {
           </div>
         </div>
         <div class="entry-meta">
-        <button
-          v-if="paper.journal.trim()"
-          type="button"
-          class="entry-journal entry-link is-journal"
-          data-action="aggregate-journal"
-          :data-journal="paper.journal"
-          :data-tooltip="t('paperCard.tooltipJournal', { journal: paper.journal })"
-          :aria-label="t('paperCard.tooltipJournal', { journal: paper.journal })"
-          @click="openJournal"
-        ><span v-html="highlightText(paper.journal, tokens)"></span></button>
-        <span v-else class="entry-journal">—</span>
-        <span class="entry-sep" aria-hidden="true">·</span>
-        <button
-          v-if="paper.published.trim()"
-          type="button"
-          class="entry-date entry-link is-date"
-          data-action="aggregate-published"
-          :data-published="paper.published"
-          :data-tooltip="t('paperCard.tooltipDate', { date: paper.published })"
-          :aria-label="t('paperCard.tooltipDate', { date: paper.published })"
-          @click="openPublishedDate"
-        >{{ paper.published }}</button>
-        <span v-else class="entry-date">—</span>
+          <button
+            v-if="paper.journal.trim()"
+            type="button"
+            class="entry-journal entry-link is-journal"
+            data-action="aggregate-journal"
+            :data-journal="paper.journal"
+            :data-tooltip="t('paperCard.tooltipJournal', { journal: paper.journal })"
+            :aria-label="t('paperCard.tooltipJournal', { journal: paper.journal })"
+            @click="openPoolFilter('journal', paper.journal)"
+          ><span v-html="highlightText(paper.journal, tokens)"></span></button>
+          <span v-else class="entry-journal">—</span>
+          <span class="entry-sep" aria-hidden="true">·</span>
+          <button
+            v-if="paper.published.trim()"
+            type="button"
+            class="entry-date entry-link is-date"
+            data-action="aggregate-published"
+            :data-published="paper.published"
+            :data-tooltip="t('paperCard.tooltipDate', { date: paper.published })"
+            :aria-label="t('paperCard.tooltipDate', { date: paper.published })"
+            @click="openPoolFilter('published', paper.published)"
+          >{{ paper.published }}</button>
+          <span v-else class="entry-date">—</span>
         </div>
       </div>
       <div v-if="tags.length" class="entry-tags" role="group" :aria-label="t('paperCard.tagsGroup')">
@@ -396,7 +405,7 @@ async function onRateClick(level: number): Promise<void> {
             :data-keyword="tag"
             :data-tooltip="t('paperCard.aggregateKeyword', { tag })"
             :aria-label="t('paperCard.aggregateKeyword', { tag })"
-            @click="openKeyword(tag)"
+            @click="openPoolFilter('keyword', tag)"
           ><span v-html="highlightText(tag, tokens)"></span></button>
         </template>
       </div>
@@ -409,7 +418,7 @@ async function onRateClick(level: number): Promise<void> {
         :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
       >
         <span v-html="highlightText(paper.title, tokens)"></span>
-        <span class="title-external-icon icon-svg" aria-hidden="true" v-html="iconSvg('external-link')"></span>
+        <AppIcon name="external-link" class="title-external-icon" />
       </a>
     </h2>
     <p v-if="fit" class="entry-fit" :class="`is-${fit.tone}`">
@@ -443,161 +452,83 @@ async function onRateClick(level: number): Promise<void> {
         ></span>
         <span v-else class="entry-placeholder">—</span>
         <div v-if="longAbstract || (abstractText && translationEnabled)" class="abstract-actions">
-          <button
+          <IconButton
             v-if="longAbstract"
-            type="button"
-            class="icon-btn icon-color-action"
+            class="icon-color-action"
             data-action="toggle-abstract"
             :data-paper-id="paper.id"
-            :data-tooltip="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
-            :aria-label="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
+            :tooltip="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
+            :label="expanded ? t('paperCard.collapseAbstract') : t('paperCard.expandAbstract')"
             :aria-expanded="expanded ? 'true' : 'false'"
             @click="reading.toggleAbstract(paper.id)"
           >
-            <span
-              class="icon-svg"
-              :class="{ 'is-expanded': expanded }"
-              aria-hidden="true"
-              v-html="iconSvg('chevron-down')"
-            ></span>
-          </button>
-          <button
+            <AppIcon name="chevron-down" :expanded="expanded" />
+          </IconButton>
+          <IconButton
             v-if="abstractText && translationEnabled"
-            type="button"
-            class="icon-btn icon-color-language"
-            :class="{ 'is-active': showChinese }"
+            class="icon-color-language"
+            :active="showChinese"
             data-action="toggle-language"
             :data-paper-id="paper.id"
             :disabled="translating"
-            :data-tooltip="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
-            :aria-label="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
+            :tooltip="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
+            :label="translating ? t('paperCard.translating') : (showChinese ? t('paperCard.showEnglish') : t('paperCard.showChinese'))"
             :aria-pressed="showChinese ? 'true' : 'false'"
             @click="reading.translateAbstract(paper.id)"
           >
-            <span
-              class="icon-svg"
-              :class="{ 'is-spinning': translating }"
-              aria-hidden="true"
-              v-html="iconSvg(translating ? 'loader-circle' : 'languages')"
-            ></span>
-          </button>
+            <AppIcon :name="translating ? 'loader-circle' : 'languages'" :spinning="translating" />
+          </IconButton>
         </div>
       </div>
     </div>
 
-    <div v-if="insightsEnabled" class="entry-line">
-      <span
-        class="entry-label is-method"
-        :data-tooltip="locale === 'en-US' ? t('paperCard.method') : undefined"
-      >{{ t("paperCard.methodShort") }}</span>
-      <div class="entry-text">
-        <ul
-          v-if="methodPoints.length"
-          class="insight-points"
-          :class="{ 'is-expanded': reading.isExpanded(paper.id, 'method') }"
-        >
-          <li v-for="(point, pointIndex) in methodPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
-        </ul>
-        <span v-else class="entry-placeholder">—</span>
-        <div v-if="reading.isLong(methodText) || !methodText || paper.methodGeneratedAt" class="abstract-actions">
-          <button
-            v-if="reading.isLong(methodText)"
-            type="button"
-            class="icon-btn icon-color-action"
-            data-action="toggle-field"
-            data-field="method"
-            :data-paper-id="paper.id"
-            :data-tooltip="reading.isExpanded(paper.id, 'method') ? t('paperCard.collapseMethod') : t('paperCard.expandMethod')"
-            :aria-label="reading.isExpanded(paper.id, 'method') ? t('paperCard.collapseMethod') : t('paperCard.expandMethod')"
-            :aria-expanded="reading.isExpanded(paper.id, 'method') ? 'true' : 'false'"
-            @click="reading.toggleField(paper.id, 'method')"
+    <template v-if="insightsEnabled">
+      <div v-for="row in insightRows" :key="row.field" class="entry-line">
+        <span
+          class="entry-label"
+          :class="row.labelClass"
+          :data-tooltip="row.labelTooltip"
+        >{{ row.label }}</span>
+        <div class="entry-text">
+          <ul
+            v-if="row.points.length"
+            class="insight-points"
+            :class="{ 'is-expanded': row.expanded }"
           >
-            <span
-              class="icon-svg"
-              :class="{ 'is-expanded': reading.isExpanded(paper.id, 'method') }"
-              aria-hidden="true"
-              v-html="iconSvg('chevron-down')"
-            ></span>
-          </button>
-          <button
-            v-if="!methodText"
-            type="button"
-            class="icon-btn icon-color-insight"
-            data-action="generate-insight"
-            data-field="method"
-            :data-paper-id="paper.id"
-            :disabled="generatingMethod"
-            :data-tooltip="generatingMethod ? t('paperCard.generatingMethod') : t('paperCard.generateMethod')"
-            :aria-label="generatingMethod ? t('paperCard.generatingMethod') : t('paperCard.generateMethod')"
-            @click="reading.generateInsight(paper.id, 'method')"
-          >
-            <span
-              class="icon-svg"
-              :class="{ 'is-spinning': generatingMethod }"
-              aria-hidden="true"
-              v-html="iconSvg(generatingMethod ? 'loader-circle' : 'sparkles')"
-            ></span>
-          </button>
+            <li v-for="(point, pointIndex) in row.points" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
+          </ul>
+          <span v-else class="entry-placeholder">—</span>
+          <div v-if="row.showActions" class="abstract-actions">
+            <IconButton
+              v-if="row.long"
+              class="icon-color-action"
+              data-action="toggle-field"
+              :data-field="row.field"
+              :data-paper-id="paper.id"
+              :tooltip="row.expandLabel"
+              :label="row.expandLabel"
+              :aria-expanded="row.expanded ? 'true' : 'false'"
+              @click="reading.toggleField(paper.id, row.field)"
+            >
+              <AppIcon name="chevron-down" :expanded="row.expanded" />
+            </IconButton>
+            <IconButton
+              v-if="!row.text"
+              class="icon-color-insight"
+              data-action="generate-insight"
+              :data-field="row.field"
+              :data-paper-id="paper.id"
+              :disabled="row.generating"
+              :tooltip="row.generateLabel"
+              :label="row.generateLabel"
+              @click="reading.generateInsight(paper.id, row.field)"
+            >
+              <AppIcon :name="row.generating ? 'loader-circle' : 'sparkles'" :spinning="row.generating" />
+            </IconButton>
+          </div>
         </div>
       </div>
-    </div>
-
-    <div v-if="insightsEnabled" class="entry-line">
-      <span
-        class="entry-label is-contribution"
-        :data-tooltip="locale === 'en-US' ? t('paperCard.contribution') : undefined"
-      >{{ t("paperCard.contributionShort") }}</span>
-      <div class="entry-text">
-        <ul
-          v-if="contributionPoints.length"
-          class="insight-points"
-          :class="{ 'is-expanded': reading.isExpanded(paper.id, 'contribution') }"
-        >
-          <li v-for="(point, pointIndex) in contributionPoints" :key="pointIndex" v-html="highlightText(point, tokens)"></li>
-        </ul>
-        <span v-else class="entry-placeholder">—</span>
-        <div v-if="reading.isLong(contributionText) || !contributionText || paper.contributionGeneratedAt" class="abstract-actions">
-          <button
-            v-if="reading.isLong(contributionText)"
-            type="button"
-            class="icon-btn icon-color-action"
-            data-action="toggle-field"
-            data-field="contribution"
-            :data-paper-id="paper.id"
-            :data-tooltip="reading.isExpanded(paper.id, 'contribution') ? t('paperCard.collapseContribution') : t('paperCard.expandContribution')"
-            :aria-label="reading.isExpanded(paper.id, 'contribution') ? t('paperCard.collapseContribution') : t('paperCard.expandContribution')"
-            :aria-expanded="reading.isExpanded(paper.id, 'contribution') ? 'true' : 'false'"
-            @click="reading.toggleField(paper.id, 'contribution')"
-          >
-            <span
-              class="icon-svg"
-              :class="{ 'is-expanded': reading.isExpanded(paper.id, 'contribution') }"
-              aria-hidden="true"
-              v-html="iconSvg('chevron-down')"
-            ></span>
-          </button>
-          <button
-            v-if="!contributionText"
-            type="button"
-            class="icon-btn icon-color-insight"
-            data-action="generate-insight"
-            data-field="contribution"
-            :data-paper-id="paper.id"
-            :disabled="generatingContribution"
-            :data-tooltip="generatingContribution ? t('paperCard.generatingContribution') : t('paperCard.generateContribution')"
-            :aria-label="generatingContribution ? t('paperCard.generatingContribution') : t('paperCard.generateContribution')"
-            @click="reading.generateInsight(paper.id, 'contribution')"
-          >
-            <span
-              class="icon-svg"
-              :class="{ 'is-spinning': generatingContribution }"
-              aria-hidden="true"
-              v-html="iconSvg(generatingContribution ? 'loader-circle' : 'sparkles')"
-            ></span>
-          </button>
-        </div>
-      </div>
-    </div>
+    </template>
 
     <div class="entry-actions">
       <button
@@ -612,27 +543,20 @@ async function onRateClick(level: number): Promise<void> {
         :aria-expanded="sendMenuOpen ? 'true' : 'false'"
         @click="onSendClick"
       >
-        <span
-          class="icon-svg"
-          :class="{ 'is-spinning': sendBusy }"
-          aria-hidden="true"
-          v-html="iconSvg(sendBusy ? 'loader-circle' : 'send')"
-        ></span>
+        <AppIcon :name="sendBusy ? 'loader-circle' : 'send'" :spinning="sendBusy" />
         <span>{{ sendBusy ? t("paperCard.sendingToLibrary") : t("paperCard.sendToLibrary") }}</span>
       </button>
       <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
-        <button
+        <IconButton
           v-if="localPdf"
-          type="button"
-          class="icon-btn icon-color-pdf"
+          icon="file-pdf"
+          class="icon-color-pdf"
           data-action="open-local-pdf"
           :data-paper-id="paper.id"
-          :data-tooltip="t('paperCard.openLocalPdf')"
-          :aria-label="t('paperCard.openLocalPdf')"
+          :tooltip="t('paperCard.openLocalPdf')"
+          :label="t('paperCard.openLocalPdf')"
           @click="pdf.open(paper.id)"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
-        </button>
+        />
         <a
           v-else-if="remotePdfUrl"
           class="icon-btn icon-color-pdf"
@@ -643,7 +567,7 @@ async function onRateClick(level: number): Promise<void> {
           :data-tooltip="t('paperCard.openRemotePdf')"
           :aria-label="t('paperCard.openRemotePdf')"
         >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+          <AppIcon name="file-pdf" />
         </a>
         <template v-for="group in resourceGroups" :key="group.key">
           <a
@@ -657,7 +581,7 @@ async function onRateClick(level: number): Promise<void> {
             :data-tooltip="group.links[0].tooltip"
             :aria-label="group.links[0].tooltip"
           >
-            <span v-if="group.icon" class="icon-svg" aria-hidden="true" v-html="iconSvg(group.icon)"></span>
+            <AppIcon v-if="group.icon" :name="group.icon" />
             <span v-else class="icon-badge" aria-hidden="true">{{ group.badge }}</span>
           </a>
           <div
@@ -670,23 +594,22 @@ async function onRateClick(level: number): Promise<void> {
             @focusout="onGroupFocusOut(group.key, $event)"
             @keydown.esc.stop.prevent="onGroupEscape(group.key)"
           >
-            <button
+            <IconButton
               :id="groupButtonId(group.key)"
-              type="button"
-              class="icon-btn resource-group-btn"
+              class="resource-group-btn"
               :class="`icon-color-${group.color}`"
               data-action="open-resource-group"
               :data-paper-id="paper.id"
               :data-resource-group="group.key"
-              :aria-label="t('paperCard.groupLinksAria', { type: group.typeLabel, count: group.links.length })"
+              :label="t('paperCard.groupLinksAria', { type: group.typeLabel, count: group.links.length })"
               :aria-expanded="openGroupKey === group.key ? 'true' : 'false'"
               :aria-controls="groupPanelId(group.key)"
               @click="toggleGroup(group.key, $event)"
             >
-              <span v-if="group.icon" class="icon-svg" aria-hidden="true" v-html="iconSvg(group.icon)"></span>
+              <AppIcon v-if="group.icon" :name="group.icon" />
               <span v-else class="icon-badge" aria-hidden="true">{{ group.badge }}</span>
               <span class="resource-count-badge" aria-hidden="true">{{ group.links.length }}</span>
-            </button>
+            </IconButton>
             <div
               v-if="openGroupKey === group.key"
               :id="groupPanelId(group.key)"
@@ -724,18 +647,16 @@ async function onRateClick(level: number): Promise<void> {
         >
           <span class="icon-badge" aria-hidden="true">{{ t("paperCard.supplementBadge") }}</span>
         </a>
-        <button
-          type="button"
-          class="icon-btn fav-btn"
+        <IconButton
+          icon="star"
+          class="fav-btn"
           :class="{ 'is-favorite': favorite }"
           :data-favorite-id="paper.id"
           :aria-pressed="favorite ? 'true' : 'false'"
-          :data-tooltip="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
-          :aria-label="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
+          :tooltip="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
+          :label="favorite ? t('paperCard.favoriteRemove') : t('paperCard.favoriteAdd')"
           @click="favorites.toggleFavorite(paper.id, !favorite)"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('star')"></span>
-        </button>
+        />
       </div>
     </div>
 
@@ -756,7 +677,7 @@ async function onRateClick(level: number): Promise<void> {
         role="menuitem"
         @click="chooseSendCollection(collection)"
       >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('folder')"></span>
+        <AppIcon name="folder" />
         <span class="paper-send-menu-name">{{ collection.name }}</span>
         <span class="paper-send-menu-count">{{ collection.paperCount }}</span>
       </button>

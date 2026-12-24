@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dailypaper_storage::{
-    CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
-    PaperLinkRecord, Storage, StorageError, is_preprint_identifier,
+    CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus, Storage,
+    StorageError, is_preprint_identifier,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -250,13 +250,6 @@ pub fn resolve_window_at(
         until: end_date,
         collected_date,
     }
-}
-
-pub fn deduplicate(
-    candidates: Vec<CollectedPaper>,
-    existing_keys: BTreeSet<String>,
-) -> (Vec<CollectedPaper>, usize) {
-    deduplicate_with_upgrades(candidates, existing_keys, BTreeSet::new())
 }
 
 fn deduplicate_with_upgrades(
@@ -586,14 +579,7 @@ fn to_storage_candidate(paper: &CollectedPaper) -> CollectionCandidate {
         published: paper.published.clone(),
         abstract_text: paper.abstract_text.clone(),
         tags: paper.tags.clone(),
-        links: paper
-            .links
-            .iter()
-            .map(|link| PaperLinkRecord {
-                label: link.label.clone(),
-                url: link.url.clone(),
-            })
-            .collect(),
+        links: paper.links.clone(),
         source: paper.source.clone(),
         source_id: paper.source_id.clone(),
         source_url: paper.source_url.clone(),

@@ -34,24 +34,16 @@ export function useResourceGroupPopover(
       if (!url) continue;
       const info = resolveResourceIcon({ label: link.label, url });
       const key = info.icon ? `icon:${info.icon}` : `badge:${info.badge}`;
-      let group = groups.get(key);
-      if (!group) {
-        group = {
-          key,
-          icon: info.icon,
-          badge: info.badge,
-          color: info.color,
-          typeLabel: info.typeLabel,
-          links: [],
-        };
-        groups.set(key, group);
-      }
-      group.links.push({
-        ...info,
-        key: `${url}-${index}`,
-        url,
-        pathLabel: compactUrl(url),
-      });
+      const group = groups.get(key) ?? {
+        key,
+        icon: info.icon,
+        badge: info.badge,
+        color: info.color,
+        typeLabel: info.typeLabel,
+        links: [],
+      };
+      group.links.push({ ...info, key: `${url}-${index}`, url, pathLabel: compactUrl(url) });
+      groups.set(key, group);
     }
     return [...groups.values()];
   });
@@ -142,11 +134,7 @@ export function useResourceGroupPopover(
     clearGroupCloseTimer();
     groupCloseTimer = window.setTimeout(() => {
       groupCloseTimer = undefined;
-      if (openGroupKey.value === key && pinnedGroupKey.value !== key) {
-        openGroupKey.value = null;
-        groupPanelStyle.value = {};
-        groupAnchor = null;
-      }
+      if (openGroupKey.value === key && pinnedGroupKey.value !== key) closeGroup(false);
     }, 150);
   }
 

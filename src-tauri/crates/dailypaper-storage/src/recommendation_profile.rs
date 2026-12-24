@@ -50,7 +50,7 @@ impl Default for RecommendationProfile {
     }
 }
 
-fn normalize(value: &str) -> String {
+pub fn normalize_profile_text(value: &str) -> String {
     value.nfkc().collect::<String>().to_lowercase()
 }
 
@@ -75,7 +75,7 @@ fn parse_keyword_values(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn clean_profile_keywords(values: &[String]) -> Vec<String> {
+pub fn clean_profile_keywords(values: &[String]) -> Vec<String> {
     let mut result = Vec::new();
     let mut seen = BTreeSet::new();
     for raw in values {
@@ -83,7 +83,7 @@ fn clean_profile_keywords(values: &[String]) -> Vec<String> {
         if text.is_empty() {
             continue;
         }
-        let key = normalize(&text);
+        let key = normalize_profile_text(&text);
         if !seen.insert(key) {
             continue;
         }
@@ -112,7 +112,7 @@ fn validate_profile_input(
                 "单个关键词不能超过 {MAX_KEYWORD_LENGTH} 个字符"
             )));
         }
-        let key = normalize(&text);
+        let key = normalize_profile_text(&text);
         if !seen.insert(key) {
             continue;
         }

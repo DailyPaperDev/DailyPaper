@@ -124,33 +124,6 @@ async fn lists_papers_with_camel_case_mapping_and_insight_fields() {
 }
 
 #[tokio::test]
-async fn aggregates_keyword_counts_by_count_then_name() {
-    let (_temp, storage, pool) = seeded_storage().await;
-    sqlx::query("INSERT INTO keywords (name, normalized) VALUES ('Alpha', 'alpha')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let alpha: i64 = sqlx::query_scalar("SELECT id FROM keywords WHERE normalized = 'alpha'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO paper_keywords (paper_id, keyword_id, position) VALUES ('paper-1', ?, 2)",
-    )
-    .bind(alpha)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let keywords = storage.keyword_counts().await.unwrap();
-    assert_eq!(keywords.len(), 3);
-    assert_eq!(keywords[0].count, 2);
-    assert!(keywords[0].name <= keywords[1].name);
-    assert_eq!(keywords[2].name, "Alpha");
-    assert_eq!(keywords[2].count, 1);
-    assert_eq!(keywords[0].normalized, "crispr");
-}
-
-#[tokio::test]
 async fn exports_favorites_markdown_with_notes_links_and_ratings() {
     let (_temp, storage, pool) = seeded_storage().await;
     storage.set_favorite("paper-1", true).await.unwrap();

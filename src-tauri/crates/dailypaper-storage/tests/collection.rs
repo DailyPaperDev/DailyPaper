@@ -4,8 +4,8 @@ use tempfile::tempdir;
 mod support;
 
 use dailypaper_storage::{
-    CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
-    PaperLinkRecord, Storage, StorageError,
+    CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus, PaperLink,
+    Storage, StorageError,
 };
 
 fn candidate(id: &str, doi: &str, title: &str) -> CollectionCandidate {
@@ -23,7 +23,7 @@ fn candidate(id: &str, doi: &str, title: &str) -> CollectionCandidate {
             "genome editing".to_owned(),
             "ＡＩ".to_owned(),
         ],
-        links: vec![PaperLinkRecord {
+        links: vec![PaperLink {
             label: "DOI".to_owned(),
             url: format!("https://doi.org/{doi}"),
         }],

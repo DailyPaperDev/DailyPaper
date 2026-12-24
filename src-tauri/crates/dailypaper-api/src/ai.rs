@@ -177,11 +177,6 @@ pub async fn save_ai_features(
 }
 
 #[tauri::command]
-pub async fn get_ai_settings(storage: State<'_, Storage>) -> Result<AiSettingsResponse, String> {
-    settings_response(&storage).await
-}
-
-#[tauri::command]
 pub async fn save_ai_settings(
     storage: State<'_, Storage>,
     api_key: Option<String>,

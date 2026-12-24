@@ -78,11 +78,13 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
-前端检查与构建：
+前端检查、构建与 Vitest 测试（覆盖 domain/composables/stores、UI/功能组件、页面与 CSS/布局）：
 
 ```sh
 npm run typecheck
 npm run build
+npm test
+npm run test:css
 ```
 
 Rust 格式化、检查与完整测试：
@@ -112,7 +114,7 @@ GitHub Actions 发布工作流位于 `.github/workflows/release.yml`：推送与
 ## 数据目录与配置
 
 - debug 构建默认数据目录为仓库 `runtime/`；发布构建默认使用操作系统 app-data 下的 `data/`。
-- 当前数据目录位置保存在操作系统 app-data 的私有 `data-location.json`，后续启动据此恢复；在线迁移在设置页/引导中执行，迁移旧数据前校验并保留回滚备份。
+- 当前数据目录位置保存在操作系统 app-data 的私有 `data-location.json`，后续启动据此恢复；在线迁移在设置页/引导中执行，迁移旧数据前校验并在失败时保留原数据目录。
 - `DAILYPAPER_DATA_DIR` 可显式指定数据目录；`DAILYPAPER_DB_PATH`、`DAILYPAPER_PDF_DIR`、`DAILYPAPER_PATHS_CONFIG` 可覆盖单个路径资源；`DAILYPAPER_COLLECTOR_CONFIG` 可指定采集配置 JSON；`DAILYPAPER_COLLECTOR_EMAIL` 可提供公开采集联系邮箱。数据目录选择在界面中使用系统文件夹选择器，不要求手动输入路径。
 - 环境变量显式覆盖存在时不执行空库切换/在线目录迁移，请先移除覆盖。
 

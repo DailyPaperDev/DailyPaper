@@ -6,7 +6,7 @@ import type {
 } from "../types/api";
 import { translate as t } from "../i18n";
 
-export interface FitContext {
+interface FitContext {
   recommendation: RecommendationInfo;
   papers: Paper[];
   ratingsLabels: Record<string, string>;

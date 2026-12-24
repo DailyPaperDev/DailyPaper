@@ -1,10 +1,26 @@
 /* 采集时间范围选择器：设置页与引导窗口共用 */
 .collect-range {
+  --cr-body: var(--body);
+  --cr-ink: var(--ink);
+  --cr-muted: var(--muted);
+  --cr-faint: var(--faint);
+  --cr-line: var(--line);
+  --cr-line-soft: var(--line-soft);
+  --cr-input-border: var(--line);
+  --cr-paper: var(--paper);
+  --cr-subtle: var(--surface-subtle);
+  --cr-hover: var(--surface-hover);
+  --cr-input: var(--input-bg);
+  --cr-focus: var(--accent);
+  --cr-focus-ring: var(--focus-ring-soft);
+  --cr-focus-width: 2px;
+  --cr-danger: var(--red);
+  --cr-chip-weight: 600;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  color: var(--body);
+  color: var(--cr-body);
 }
 
 .collect-range.is-disabled {
@@ -24,7 +40,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--ui-radius-md, 10px);
-  background: var(--surface-subtle);
+  background: var(--cr-subtle);
 }
 
 .collect-range-mode {
@@ -33,36 +49,29 @@
   border: 1px solid transparent;
   border-radius: var(--ui-radius-sm, 8px);
   background: transparent;
-  color: var(--muted);
-  font-family: inherit;
+  color: var(--cr-muted);
   font-size: 12.5px;
   font-weight: 400;
   line-height: 1;
-  cursor: pointer;
   transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 
 .collect-range-mode:hover:not(:disabled) {
-  color: var(--ink);
+  color: var(--cr-ink);
 }
 
 .collect-range-mode.is-active {
-  border-color: var(--line-soft);
-  background: var(--paper);
-  color: var(--ink);
+  border-color: var(--cr-line-soft);
+  background: var(--cr-paper);
+  color: var(--cr-ink);
   font-weight: 500;
-}
-
-.collect-range-mode:disabled,
-.collect-range-chip:disabled {
-  cursor: not-allowed;
 }
 
 .collect-range-days {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: var(--muted);
+  color: var(--cr-muted);
   font-size: 12.5px;
   line-height: 1.4;
 }
@@ -71,21 +80,19 @@
   width: 78px;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--cr-input-border);
   border-radius: var(--ui-radius-md, 10px);
-  background: var(--input-bg);
-  color: var(--ink);
-  font-family: inherit;
+  background: var(--cr-input);
+  color: var(--cr-ink);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   text-align: center;
-  box-sizing: border-box;
 }
 
 .collect-range-days-input:focus,
 .collect-range-date input:focus {
-  border-color: var(--accent);
-  outline: 2px solid var(--focus-ring-soft);
+  border-color: var(--cr-focus);
+  outline: var(--cr-focus-width) solid var(--cr-focus-ring);
   outline-offset: 1px;
 }
 
@@ -98,28 +105,26 @@
 .collect-range-chip {
   height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--cr-line-soft);
   border-radius: 999px;
   background: transparent;
-  color: var(--muted);
-  font-family: inherit;
+  color: var(--cr-muted);
   font-size: 12.5px;
   line-height: 1;
-  cursor: pointer;
   transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
 }
 
 .collect-range-chip:hover:not(:disabled) {
-  border-color: var(--line);
-  background: var(--surface-hover);
-  color: var(--ink);
+  border-color: var(--cr-line);
+  background: var(--cr-hover);
+  color: var(--cr-ink);
 }
 
 .collect-range-chip.is-active {
-  border-color: var(--line);
-  background: var(--surface-subtle);
-  color: var(--ink);
-  font-weight: 600;
+  border-color: var(--cr-line);
+  background: var(--cr-subtle);
+  color: var(--cr-ink);
+  font-weight: var(--cr-chip-weight);
 }
 
 .collect-range-dates {
@@ -135,7 +140,7 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
-  color: var(--muted);
+  color: var(--cr-muted);
   font-size: 11.5px;
   line-height: 1.4;
 }
@@ -145,105 +150,54 @@
   height: 34px;
   min-width: 0;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--cr-input-border);
   border-radius: var(--ui-radius-md, 10px);
-  background: var(--input-bg);
-  color: var(--ink);
-  font-family: inherit;
+  background: var(--cr-input);
+  color: var(--cr-ink);
   font-size: 13px;
-  box-sizing: border-box;
 }
 
 .collect-range-arrow {
   padding-bottom: 9px;
-  color: var(--faint);
+  color: var(--cr-faint);
   font-size: 13px;
 }
 
 .collect-range-summary {
   margin: 0;
-  color: var(--muted);
+  color: var(--cr-muted);
   font-size: 12px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
 .collect-range-summary.is-error {
-  color: var(--red);
+  color: var(--cr-danger);
 }
 
 .collect-range-hint {
   margin: -4px 0 0;
-  color: var(--faint);
+  color: var(--cr-faint);
   font-size: 11.5px;
   line-height: 1.5;
 }
 
 /* 引导窗口：沿用 Apple 风格扁平暖色变量 */
 html.onboarding-window-mode .collect-range {
-  color: var(--ob-primary);
-}
-
-html.onboarding-window-mode .collect-range-modes {
-  background: var(--ob-hover);
-}
-
-html.onboarding-window-mode .collect-range-mode {
-  color: var(--ob-secondary);
-}
-
-html.onboarding-window-mode .collect-range-mode:hover:not(:disabled) {
-  color: var(--ob-primary);
-}
-
-html.onboarding-window-mode .collect-range-mode.is-active {
-  border-color: var(--ob-border-soft);
-  background: var(--ob-elevated);
-  color: var(--ob-primary);
-}
-
-html.onboarding-window-mode .collect-range-days,
-html.onboarding-window-mode .collect-range-date,
-html.onboarding-window-mode .collect-range-summary {
-  color: var(--ob-secondary);
-}
-
-html.onboarding-window-mode .collect-range-days-input,
-html.onboarding-window-mode .collect-range-date input {
-  border-color: var(--ob-input-border);
-  background: transparent;
-  color: var(--ob-primary);
-}
-
-html.onboarding-window-mode .collect-range-days-input:focus,
-html.onboarding-window-mode .collect-range-date input:focus {
-  border-color: var(--ob-primary);
-  outline: 3px solid var(--ob-focus-ring);
-}
-
-html.onboarding-window-mode .collect-range-chip {
-  border-color: var(--ob-border-soft);
-  color: var(--ob-secondary);
-}
-
-html.onboarding-window-mode .collect-range-chip:hover:not(:disabled) {
-  border-color: var(--ob-border);
-  background: var(--ob-hover);
-  color: var(--ob-primary);
-}
-
-html.onboarding-window-mode .collect-range-chip.is-active {
-  border-color: var(--ob-border);
-  background: var(--ob-hover);
-  color: var(--ob-primary);
-  font-weight: 500;
-}
-
-html.onboarding-window-mode .collect-range-summary.is-error {
-  color: var(--ob-danger);
-}
-
-html.onboarding-window-mode .collect-range-hint,
-html.onboarding-window-mode .collect-range-arrow {
-  color: var(--ob-tertiary);
+  --cr-body: var(--ob-primary);
+  --cr-ink: var(--ob-primary);
+  --cr-muted: var(--ob-secondary);
+  --cr-faint: var(--ob-tertiary);
+  --cr-line: var(--ob-border);
+  --cr-line-soft: var(--ob-border-soft);
+  --cr-input-border: var(--ob-input-border);
+  --cr-paper: var(--ob-elevated);
+  --cr-subtle: var(--ob-hover);
+  --cr-hover: var(--ob-hover);
+  --cr-input: transparent;
+  --cr-focus: var(--ob-primary);
+  --cr-focus-ring: var(--ob-focus-ring);
+  --cr-focus-width: 3px;
+  --cr-danger: var(--ob-danger);
+  --cr-chip-weight: 500;
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { iconSvg } from "../../domain";
+import AppIcon from "../ui/AppIcon.vue";
 import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
@@ -37,7 +37,7 @@ const emit = defineEmits<{
       :aria-label="t('pdfToolbar.notes')"
       @click="emit('toggle-notes')"
     >
-      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('panel-right')"></span>
+      <AppIcon name="panel-right" />
     </button>
     <button
       type="button"
@@ -48,7 +48,7 @@ const emit = defineEmits<{
       :aria-label="windowStandalone ? t('pdfToolbar.restoreMain') : t('pdfToolbar.detachWindow')"
       @click="emit('toggle-window')"
     >
-      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('picture-in-picture-2')"></span>
+      <AppIcon name="picture-in-picture-2" />
     </button>
     <button
       type="button"
@@ -61,7 +61,7 @@ const emit = defineEmits<{
       :aria-label="t('pdfToolbar.metadata')"
       @click="emit('toggle-info')"
     >
-      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('info')"></span>
+      <AppIcon name="info" />
     </button>
   </div>
 </template>

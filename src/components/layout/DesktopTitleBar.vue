@@ -2,7 +2,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { errorMessage, iconSvg } from "../../domain";
+import { errorMessage } from "../../domain";
+import AppIcon from "../ui/AppIcon.vue";
+import IconButton from "../ui/IconButton.vue";
 import { useConfigStore } from "../../stores/config";
 import { useCollectorStore } from "../../stores/collector";
 import { useContentStore } from "../../stores/content";
@@ -146,17 +148,15 @@ onBeforeUnmount(() => {
           :aria-current="ui.pdfViewerId === tab.id ? 'page' : undefined"
           @click="ui.activatePdfTab(tab.id)"
         >
-          <span class="icon-svg desktop-pdf-tab-icon" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+          <AppIcon name="file-pdf" class="desktop-pdf-tab-icon" />
           <span class="desktop-pdf-tab-title">{{ tab.title }}</span>
         </button>
-        <button
-          type="button"
+        <IconButton
+          icon="x"
           class="desktop-pdf-tab-close"
-          :aria-label="t('titlebar.closePdfTab', { title: tab.title })"
+          :label="t('titlebar.closePdfTab', { title: tab.title })"
           @click="ui.closePdfTab(tab.id)"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
-        </button>
+        />
       </div>
     </nav>
     <div v-if="pdfWindow" class="desktop-titlebar-document" :data-tooltip="pdfWindowTitle">
@@ -181,47 +181,39 @@ onBeforeUnmount(() => {
         </span>
         <span class="desktop-titlebar-progress-text">{{ collector.percent }}%</span>
       </button>
-      <button
-        type="button"
+      <IconButton
+        :icon="theme.resolved === 'dark' ? 'sun' : 'moon'"
         class="desktop-titlebar-btn theme-toggle"
         id="theme-toggle"
-        :data-tooltip="theme.resolved === 'dark' ? t('titlebar.lightMode') : t('titlebar.darkMode')"
-        :aria-label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
+        :tooltip="theme.resolved === 'dark' ? t('titlebar.lightMode') : t('titlebar.darkMode')"
+        :label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
         @click="toggleTheme"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
-      </button>
+      />
       <span class="desktop-titlebar-divider" aria-hidden="true"></span>
-      <button
-        type="button"
+      <IconButton
+        icon="minus"
         class="desktop-titlebar-btn window-control"
         id="desktop-window-minimize"
-        :data-tooltip="t('titlebar.minimize')"
-        :aria-label="t('titlebar.minimize')"
+        :tooltip="t('titlebar.minimize')"
+        :label="t('titlebar.minimize')"
         @click="minimize"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
-      </button>
-      <button
-        type="button"
+      />
+      <IconButton
+        :icon="maximized ? 'copy' : 'square'"
         class="desktop-titlebar-btn window-control"
         id="desktop-window-maximize"
-        :data-tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
-        :aria-label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
+        :tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
+        :label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
         @click="toggleMaximize"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg(maximized ? 'copy' : 'square')"></span>
-      </button>
-      <button
-        type="button"
+      />
+      <IconButton
+        icon="x"
         class="desktop-titlebar-btn window-control is-close"
         id="desktop-window-close"
-        :data-tooltip="t('titlebar.close')"
-        :aria-label="t('titlebar.closeWindow')"
+        :tooltip="t('titlebar.close')"
+        :label="t('titlebar.closeWindow')"
         @click="close"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
-      </button>
+      />
     </div>
   </header>
 </template>

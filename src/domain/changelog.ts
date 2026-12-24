@@ -1,14 +1,12 @@
 import changelogData from "../../changelog.json";
 import { currentLocale } from "../i18n";
 
-export type ChangelogLocale = "zh-CN" | "en-US";
-
-export interface LocalizedChangelogText {
+interface LocalizedChangelogText {
   "zh-CN": string;
   "en-US": string;
 }
 
-export interface ChangelogEntry {
+interface ChangelogEntry {
   version: string;
   date: string;
   title: LocalizedChangelogText;

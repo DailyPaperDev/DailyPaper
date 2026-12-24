@@ -8,7 +8,6 @@ import { useI18n } from "vue-i18n";
 
 const { t } = useI18n();
 
-defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{
   (event: "configure-ai"): void;
 }>();
@@ -37,7 +36,7 @@ function syncProfileDraft(): void {
   autoSaveReady = false;
   const active = document.activeElement;
   const editingText = active instanceof HTMLElement
-    && (active.id === "recommend-keywords-input" || active.id === "recommend-description-input");
+    && active.id.startsWith("recommend-") && active.id.endsWith("-input");
   if (!editingText) {
     keywordDraft.value = (profile.value?.keywords || []).join("，");
     descriptionDraft.value = profile.value?.description || "";
@@ -52,8 +51,6 @@ watch(aiFeatureEnabled, syncProfileDraft);
 onMounted(() => {
   void preferences.refresh();
 });
-
-
 
 const profileErrorText = computed<string>(() => localError.value || preferences.profileError);
 
@@ -123,10 +120,13 @@ function formatArchiveTime(value: string): string {
   });
 }
 
+const ARCHIVE_SOURCE_KEYS: Record<string, string> = {
+  auto: "recommendationSettings.archiveAuto",
+  reset: "recommendationSettings.archiveReset",
+};
+
 function archiveSourceLabel(source: string): string {
-  if (source === "auto") return t("recommendationSettings.archiveAuto");
-  if (source === "reset") return t("recommendationSettings.archiveReset");
-  return t("recommendationSettings.archiveManual");
+  return t(ARCHIVE_SOURCE_KEYS[source] || "recommendationSettings.archiveManual");
 }
 </script>
 

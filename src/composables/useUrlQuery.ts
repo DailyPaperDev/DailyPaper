@@ -6,8 +6,8 @@ import type {
 } from "vue-router";
 import { router } from "../router";
 
-export type QueryPatchValue = string | number | boolean | null | undefined;
-export type RouteTargetBuilder = (current: RouteLocationNormalizedLoaded) => RouteLocationRaw | null;
+type QueryPatchValue = string | number | boolean | null | undefined;
+type RouteTargetBuilder = (current: RouteLocationNormalizedLoaded) => RouteLocationRaw | null;
 
 export function applyQueryPatch(
   query: LocationQuery,
@@ -37,7 +37,7 @@ export function currentRouteTarget(
 
 let routeQueue: Promise<void> = Promise.resolve();
 
-export function queueRouteReplace(build: RouteTargetBuilder): Promise<void> {
+function queueRouteReplace(build: RouteTargetBuilder): Promise<void> {
   const run = async (): Promise<void> => {
     try {
       const current = router.currentRoute.value;
@@ -55,7 +55,7 @@ export function queueRouteReplace(build: RouteTargetBuilder): Promise<void> {
   return next;
 }
 
-export interface RouteWriter {
+interface RouteWriter {
   write: (build: RouteTargetBuilder) => Promise<void>;
   patch: (patch: Record<string, QueryPatchValue>) => Promise<void>;
   isWriting: () => boolean;

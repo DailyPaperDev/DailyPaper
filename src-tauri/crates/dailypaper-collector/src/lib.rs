@@ -26,11 +26,12 @@ pub use config_store::{
     BUNDLED_COLLECTOR_CONFIG, USER_CONFIG_PATH, ensure_user_config, load_config,
     save_collector_preferences_config, save_schedule_config,
 };
+pub use dailypaper_storage::PaperLink;
 pub use http::{CollectorHttpError, HttpFetcher, HttpOptions};
 pub use journal_selection::{
     CollectorJournalGroups, CollectorJournals, JournalSelectionError, get_journals, save_journals,
 };
-pub use models::{CollectedPaper, PaperLink, ProviderReport, TagRule};
+pub use models::{CollectedPaper, ProviderReport, TagRule};
 pub use normalize::{
     auto_tags, dedup_keys, make_paper_id, normalize_doi, normalize_title, parse_date,
     require_abstract,
@@ -49,12 +50,11 @@ pub use scheduler::{
 };
 pub use service::{
     CollectError, CollectOptions, CollectRange, CollectionWindow, MAX_COLLECT_RANGE_DAYS,
-    ResolvedCollectRange, RunReport, collect, collect_with_progress, deduplicate, resolve_window,
+    ResolvedCollectRange, RunReport, collect, collect_with_progress, resolve_window,
     resolve_window_at,
 };
 pub use state::{
-    CollectorHistory, CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, history,
-    load_journal_selection, load_state, merge_seen_keys, save_journal_selection, save_state,
-    write_staging,
+    CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, load_journal_selection, load_state,
+    merge_seen_keys, save_journal_selection, save_state, write_staging,
 };
 pub use text::{clean_text, html_to_text};

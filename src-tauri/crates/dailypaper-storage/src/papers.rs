@@ -68,14 +68,6 @@ pub struct PaperRecord {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct KeywordCount {
-    pub name: String,
-    pub normalized: String,
-    pub count: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 pub struct KeywordLookup {
     pub name: String,
     pub paper_ids: BTreeSet<String>,
@@ -208,27 +200,5 @@ impl Storage {
             paper_ids.insert(row.try_get("paper_id")?);
         }
         Ok(Some(KeywordLookup { name, paper_ids }))
-    }
-
-    pub async fn keyword_counts(&self) -> Result<Vec<KeywordCount>, StorageError> {
-        let pool = self.pool();
-        let mut connection = pool.acquire().await?;
-        let rows = sqlx::query(
-            "SELECT k.name, k.normalized, COUNT(pk.paper_id) AS count \
-             FROM keywords k JOIN paper_keywords pk ON pk.keyword_id = k.id \
-             GROUP BY k.id, k.name, k.normalized \
-             ORDER BY count DESC, k.name ASC",
-        )
-        .fetch_all(&mut *connection)
-        .await?;
-        let mut keywords = Vec::with_capacity(rows.len());
-        for row in rows {
-            keywords.push(KeywordCount {
-                name: row.try_get("name")?,
-                normalized: row.try_get("normalized")?,
-                count: row.try_get("count")?,
-            });
-        }
-        Ok(keywords)
     }
 }

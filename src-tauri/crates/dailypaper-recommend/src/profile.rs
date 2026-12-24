@@ -1,45 +1,10 @@
 //! Recommendation intent profile normalization and AI feature gating.
 
-use std::collections::BTreeSet;
-
 use dailypaper_storage::RecommendationProfile;
-use unicode_normalization::UnicodeNormalization;
-
-pub const MAX_PROFILE_KEYWORDS: usize = 20;
-pub const MAX_KEYWORD_LENGTH: usize = 40;
-pub const MAX_DESCRIPTION_LENGTH: usize = 1000;
-
-pub fn normalize(value: &str) -> String {
-    value.nfkc().collect::<String>().to_lowercase()
-}
-
-fn collapse_whitespace(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn truncate_chars(value: &str, limit: usize) -> String {
-    value.chars().take(limit).collect()
-}
-
-pub fn clean_profile_keywords(values: &[String]) -> Vec<String> {
-    let mut result = Vec::new();
-    let mut seen = BTreeSet::new();
-    for raw in values {
-        let text = collapse_whitespace(raw);
-        if text.is_empty() {
-            continue;
-        }
-        let key = normalize(&text);
-        if !seen.insert(key) {
-            continue;
-        }
-        result.push(truncate_chars(&text, MAX_KEYWORD_LENGTH));
-        if result.len() >= MAX_PROFILE_KEYWORDS {
-            break;
-        }
-    }
-    result
-}
+pub use dailypaper_storage::{
+    MAX_DESCRIPTION_LENGTH, MAX_KEYWORD_LENGTH, MAX_PROFILE_KEYWORDS, clean_profile_keywords,
+    normalize_profile_text as normalize,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntentProfile {

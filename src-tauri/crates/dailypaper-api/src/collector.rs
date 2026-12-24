@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use dailypaper_collector::{
-    CollectRange, CollectorHistory, CollectorJournals, CollectorManager, CollectorScheduleResponse,
-    CollectorStatus, TriggerResult,
+    CollectRange, CollectorJournals, CollectorManager, CollectorScheduleResponse, CollectorStatus,
+    TriggerResult,
 };
 use tauri::State;
 
@@ -13,13 +13,6 @@ pub async fn get_collector_status(
     manager: State<'_, Arc<CollectorManager>>,
 ) -> Result<CollectorStatus, String> {
     manager.status().await.map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub async fn get_collector_schedule(
-    manager: State<'_, Arc<CollectorManager>>,
-) -> Result<CollectorScheduleResponse, String> {
-    Ok(manager.schedule_response())
 }
 
 #[tauri::command]
@@ -82,11 +75,4 @@ pub async fn save_collector_journals(
         .save_journals(&journals)
         .await
         .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub async fn get_collector_history(
-    manager: State<'_, Arc<CollectorManager>>,
-) -> Result<CollectorHistory, String> {
-    Ok(manager.history().await)
 }

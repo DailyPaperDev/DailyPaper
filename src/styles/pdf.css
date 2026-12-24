@@ -1,20 +1,13 @@
 /* 本地开放获取 PDF 查看器 */
 html.pdf-viewer-open,
-html.pdf-viewer-open body {
-  overflow: hidden;
-  scrollbar-width: none;
-}
-
-html.pdf-viewer-open::-webkit-scrollbar,
-html.pdf-viewer-open body::-webkit-scrollbar {
-  display: none;
-}
-
+html.pdf-viewer-open body,
 html.pdf-viewer-open #app {
   overflow: hidden;
   scrollbar-width: none;
 }
 
+html.pdf-viewer-open::-webkit-scrollbar,
+html.pdf-viewer-open body::-webkit-scrollbar,
 html.pdf-viewer-open #app::-webkit-scrollbar {
   display: none;
 }
@@ -25,7 +18,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
   overscroll-behavior: contain;
 }
 
@@ -45,39 +37,30 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding: 10px 16px;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
+  gap: 7px 12px;
+  color: var(--pdf-ink);
 }
 
 .pdf-overlay-heading {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .pdf-overlay-name {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--body);
-  white-space: nowrap;
+  max-width: min(44vw, 420px);
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.pdf-overlay-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  white-space: nowrap;
 }
 
 .pdf-overlay-body {
-  flex: 1;
-  min-height: 0;
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-height: 0;
 }
 
 .pdf-frame {
@@ -91,130 +74,49 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 .pdf-overlay-hint {
   padding: 24px 16px;
   text-align: center;
-  color: var(--muted);
   font-size: 14px;
 }
 
-.pdf-overlay-hint.is-error {
-  color: var(--red);
-}
 
-@media (max-width: 560px) {
-  .pdf-overlay-bar {
-    padding: 8px 10px;
-  }
-  .pdf-overlay-actions {
-    gap: 8px;
-  }
-  .pdf-overlay-name {
-    max-width: 210px;
-  }
-}
-
-/* PDF 阅读器：PDFium 渲染、标注与备注、light/dark 主题变量 */
+/* PDF 阅读器：变量由 ui-kit 主题覆盖，这里只保留 PDF 专属值 */
 .pdf-overlay,
 .desktop-titlebar-pdf-tools {
   --pdf-paper: #ffffff;
-  --pdf-swatch-border: rgb(32 37 34 / 0.22);
-  --pdf-stage-bg: #e9e8e1;
-  --pdf-toolbar-bg: #ffffff;
-  --pdf-panel-bg: #faf9f5;
-  --pdf-card-bg: #ffffff;
-  --pdf-quote-bg: #f3f2ec;
-  --pdf-ink: #202522;
-  --pdf-body: #343a36;
-  --pdf-muted: #727a75;
-  --pdf-line: #dcdcd4;
-  --pdf-line-soft: #e9e8e1;
-  --pdf-accent: #0c6b5d;
-  --pdf-accent-soft: #e7f2ee;
-  --pdf-accent-ink: #ffffff;
-  --pdf-hover: #f1f0ea;
-  --pdf-danger: #9c4037;
-  --pdf-danger-soft: #fbeeee;
-  --pdf-control-bg: #ffffff;
-  --pdf-control-hover: #f4f3ee;
-  --pdf-control-border: #d5d5cc;
-  --pdf-input-bg: #ffffff;
-  --pdf-selection-bg: rgb(12 107 93 / 0.28);
-  --pdf-page-shadow: 0 2px 12px rgb(32 37 34 / 0.16);
-  --pdf-menu-shadow: 0 4px 18px rgb(32 37 34 / 0.18);
-  --epdf-accent: var(--pdf-accent);
+  --pdf-toolbar-bg: var(--paper);
+  --pdf-panel-bg: var(--paper);
+  --pdf-quote-bg: var(--surface-subtle);
+  --pdf-ink: var(--ink);
+  --pdf-body: var(--body);
+  --pdf-muted: var(--muted);
+  --pdf-line: var(--line);
+  --pdf-line-soft: var(--line-soft);
+  --pdf-accent: var(--blue);
+  --pdf-accent-soft: var(--surface-hover);
+  --pdf-accent-ink: var(--paper);
+  --pdf-hover: var(--surface-hover);
+  --pdf-danger: var(--red);
+  --pdf-control-bg: var(--paper);
+  --pdf-control-hover: var(--surface-hover);
+  --pdf-control-border: var(--line);
+  --epdf-page-shadow: none;
   --epdf-page-background: #ffffff;
-  --epdf-page-shadow: var(--pdf-page-shadow);
+  --epdf-accent: var(--blue);
   --epdf-text-selection: var(--pdf-selection-bg);
   --epdf-text-selection-handle: var(--pdf-accent);
-  --epdf-scrollbar-thumb: rgb(32 37 34 / 0.34);
   background: var(--pdf-stage-bg);
   color: var(--pdf-body);
   overflow: hidden;
 }
 
-:root[data-theme="dark"] .pdf-overlay,
-:root[data-theme="dark"] .desktop-titlebar-pdf-tools {
-  --pdf-swatch-border: rgb(241 243 239 / 0.28);
-  --pdf-stage-bg: #0f1110;
-  --pdf-toolbar-bg: #1c1f1d;
-  --pdf-panel-bg: #191c1a;
-  --pdf-card-bg: #222623;
-  --pdf-quote-bg: #151816;
-  --pdf-ink: #f1f3ef;
-  --pdf-body: #d8dcd7;
-  --pdf-muted: #9aa39b;
-  --pdf-line: #343a35;
-  --pdf-line-soft: #2a2e2b;
-  --pdf-accent: #62c7b1;
-  --pdf-accent-soft: #1d3a33;
-  --pdf-accent-ink: #0d231f;
-  --pdf-hover: #262b27;
-  --pdf-danger: #f0958a;
-  --pdf-danger-soft: #3b2421;
-  --pdf-control-bg: #242925;
-  --pdf-control-hover: #2d342f;
-  --pdf-control-border: #3a423c;
-  --pdf-input-bg: #151816;
-  --pdf-selection-bg: rgb(98 199 177 / 0.32);
-  --pdf-page-shadow: 0 4px 24px rgb(0 0 0 / 0.55);
-  --pdf-menu-shadow: 0 6px 22px rgb(0 0 0 / 0.45);
-  --epdf-scrollbar-thumb: rgb(241 243 239 / 0.38);
-}
-
-.pdf-overlay-bar {
-  background: var(--pdf-toolbar-bg);
-  border-bottom-color: var(--pdf-line);
-  color: var(--pdf-ink);
-  padding: 8px 14px;
-  gap: 7px 12px;
-}
-
-.pdf-overlay-heading {
-  flex: 1 1 auto;
-  gap: 8px;
-}
-
-.pdf-overlay-name {
-  color: var(--pdf-ink);
-  max-width: min(44vw, 420px);
-}
-
 .pdf-overlay .text-btn {
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--pdf-accent);
-  padding: 4px 6px;
-  font-size: 13px;
-  line-height: 1.4;
   white-space: nowrap;
 }
 
-.pdf-overlay .text-btn:hover {
-  background: var(--pdf-hover);
-  text-decoration: none;
-}
-
 .pdf-page-status {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 2px;
   padding: 0 2px;
   border: 0;
   border-radius: 6px;
@@ -237,33 +139,21 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 }
 
 .pdf-tool-btn,
-.pdf-tool-link {
+.pdf-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.pdf-tool-btn {
   min-height: 28px;
   padding: 3px 8px;
   border: 1px solid var(--pdf-control-border);
-  border-radius: 4px;
   background: var(--pdf-control-bg);
-  color: var(--pdf-body);
   font-size: 12.5px;
   line-height: 1.35;
   text-decoration: none;
   white-space: nowrap;
-}
-
-.pdf-tool-btn:hover:not(:disabled),
-.pdf-tool-link:hover {
-  background: var(--pdf-control-hover);
-  color: var(--pdf-ink);
-  text-decoration: none;
-}
-
-.pdf-tool-btn.is-active {
-  border-color: var(--pdf-accent);
-  background: var(--pdf-accent);
-  color: var(--pdf-accent-ink);
 }
 
 .pdf-tool-btn:disabled {
@@ -272,23 +162,10 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 
 .pdf-icon-btn {
   position: relative;
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
   width: 30px;
   min-width: 30px;
   padding: 0;
-}
-
-.pdf-icon-btn .icon-svg,
-.pdf-selection-btn .icon-svg,
-.pdf-note-delete .icon-svg {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
 }
 
 .pdf-zoom-dock {
@@ -312,74 +189,52 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   opacity: 1;
 }
 
+.pdf-zoom-dock-btn,
+.pdf-zoom-dock-level {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
 .pdf-zoom-dock-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 28px;
   padding: 0;
-  border: 0;
   border-radius: 50%;
-  background: transparent;
   color: var(--pdf-body);
-  cursor: pointer;
 }
 
-.pdf-zoom-dock-btn:hover:not(:disabled) {
+.pdf-zoom-dock-btn:hover:not(:disabled),
+.pdf-zoom-dock-level:hover:not(:disabled) {
   background: var(--pdf-control-hover);
   color: var(--pdf-ink);
 }
 
-.pdf-zoom-dock-btn:disabled {
+.pdf-zoom-dock-btn:disabled,
+.pdf-zoom-dock-level:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.pdf-zoom-dock-btn .icon-svg {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-}
-
 .pdf-zoom-dock-level {
   min-width: 42px;
-  height: 28px;
   padding: 0 4px;
-  border: 0;
   border-radius: 999px;
-  background: transparent;
   color: var(--pdf-ink);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: center;
-  cursor: pointer;
-}
-
-.pdf-zoom-dock-level:hover:not(:disabled) {
-  background: var(--pdf-control-hover);
-}
-
-.pdf-zoom-dock-level:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pdf-zoom-dock {
     transition: none;
   }
-}
-
-.pdf-overlay-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .pdf-reader-shell {
@@ -427,14 +282,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   justify-content: center;
   gap: 8px;
   height: 100%;
-}
-
-.pdf-overlay-hint {
-  color: var(--pdf-muted);
-}
-
-.pdf-overlay-hint.is-error {
-  color: var(--pdf-danger);
 }
 
 .pdf-error-actions {
@@ -486,19 +333,21 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   cursor: pointer;
 }
 
-.pdf-mark-line {
+.pdf-mark-line,
+.pdf-mark-hit {
   fill: none;
-  stroke-width: 2;
   stroke-linecap: round;
+}
+
+.pdf-mark-line {
+  stroke-width: 2;
   opacity: 0.92;
   pointer-events: none;
 }
 
 .pdf-mark-hit {
-  fill: none;
   stroke: transparent;
   stroke-width: 12;
-  stroke-linecap: round;
   pointer-events: stroke;
   cursor: pointer;
 }
@@ -539,11 +388,7 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   gap: 3px 4px;
   max-width: calc(100vw - 16px);
   padding: 5px 6px;
-  border: 1px solid var(--pdf-line);
-  border-radius: 7px;
-  background: var(--pdf-toolbar-bg);
   color: var(--pdf-ink);
-  box-shadow: none;
   pointer-events: auto;
   user-select: none;
   -webkit-user-select: none;
@@ -555,22 +400,27 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   align-items: center;
 }
 
-.pdf-color-trigger {
+.pdf-color-trigger,
+.pdf-selection-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 26px;
-  flex: none;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
+}
+
+.pdf-color-trigger {
+  flex: none;
   cursor: pointer;
 }
 
 .pdf-color-trigger:hover,
-.pdf-color-trigger[aria-expanded="true"] {
+.pdf-color-trigger[aria-expanded="true"],
+.pdf-selection-btn:hover:not(:disabled) {
   background: var(--pdf-hover);
 }
 
@@ -579,13 +429,17 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   outline-offset: 1px;
 }
 
-.pdf-color-dot {
-  display: block;
+.pdf-color-dot,
+.pdf-color-swatch {
   width: 16px;
   height: 16px;
   flex: none;
   border: 1.5px solid var(--pdf-swatch-border);
   border-radius: 50%;
+}
+
+.pdf-color-dot {
+  display: block;
 }
 
 .pdf-color-popover {
@@ -611,18 +465,12 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   border: 1px solid var(--pdf-line);
   border-radius: 7px;
   background: var(--pdf-toolbar-bg);
-  box-shadow: none;
 }
 
 .pdf-color-swatch {
   appearance: none;
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  flex: none;
   padding: 0;
-  border: 1.5px solid var(--pdf-swatch-border);
-  border-radius: 50%;
   cursor: pointer;
 }
 
@@ -641,21 +489,8 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 }
 
 .pdf-selection-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
   color: var(--pdf-ink);
   line-height: 1;
-}
-
-.pdf-selection-btn:hover:not(:disabled) {
-  background: var(--pdf-hover);
 }
 
 .pdf-selection-btn.is-note {
@@ -666,25 +501,24 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   display: none;
   flex: 0 0 320px;
   flex-direction: column;
-  width: 320px;
   min-height: 0;
-  border-left: 1px solid var(--pdf-line);
-  background: var(--pdf-panel-bg);
-  color: var(--pdf-body);
 }
 
 .pdf-notes-panel.is-open {
   display: flex;
 }
 
-.pdf-notes-head {
+.pdf-notes-head,
+.pdf-thumbnails-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
   border-bottom: 1px solid var(--pdf-line);
-  color: var(--pdf-ink);
+}
+
+.pdf-notes-head {
+  padding: 10px 12px;
   font-size: 13.5px;
 }
 
@@ -700,25 +534,14 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   text-align: center;
 }
 
-.pdf-notes-close {
+.pdf-notes-close,
+.pdf-metadata-close {
   width: 28px;
   min-width: 28px;
   height: 28px;
   min-height: 28px;
   border: 0;
-  border-radius: 4px;
   background: transparent;
-  color: var(--pdf-muted);
-}
-
-.pdf-notes-close .icon-svg {
-  width: 15px;
-  height: 15px;
-}
-
-.pdf-notes-close:hover {
-  background: var(--pdf-hover);
-  color: var(--pdf-ink);
 }
 
 .pdf-notes-body {
@@ -740,7 +563,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 
 .pdf-notes-empty {
   padding: 18px 8px;
-  color: var(--pdf-muted);
   font-size: 13px;
   line-height: 1.65;
   text-align: center;
@@ -760,13 +582,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border: 1px solid var(--pdf-line-soft);
-  border-radius: 6px;
-  background: var(--pdf-card-bg);
-}
-
-.pdf-note-card.is-selected {
-  border-color: var(--pdf-accent);
 }
 
 .pdf-note-card-head {
@@ -790,7 +605,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 .pdf-note-kind {
   display: inline-flex;
   align-items: center;
-  color: var(--pdf-muted);
   font-size: 11px;
 }
 
@@ -813,24 +627,13 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 .pdf-note-input {
   width: 100%;
   min-height: 64px;
-  padding: 6px 8px;
-  border: 1px solid var(--pdf-control-border);
-  border-radius: 4px;
-  background: var(--pdf-input-bg);
-  color: var(--pdf-ink);
   font: inherit;
-  font-size: 13px;
   line-height: 1.5;
   resize: vertical;
 }
 
 .pdf-note-input::placeholder {
   color: var(--pdf-muted);
-}
-
-.pdf-note-input:focus {
-  outline: none;
-  border-color: var(--pdf-accent);
 }
 
 .pdf-note-foot {
@@ -849,25 +652,32 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   margin-left: auto;
 }
 
-.pdf-note-edit {
+.pdf-note-edit,
+.pdf-note-delete {
   width: 26px;
   min-width: 26px;
   height: 24px;
   min-height: 24px;
   border: 0;
-  border-radius: 4px;
   background: transparent;
-  color: var(--pdf-muted);
 }
 
-.pdf-note-edit .icon-svg {
-  width: 14px;
-  height: 14px;
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-overlay-hint.is-error {
+  color: var(--pdf-danger);
 }
 
-.pdf-note-edit:hover:not(:disabled) {
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-edit:hover:not(:disabled) {
   background: var(--pdf-hover);
   color: var(--pdf-ink);
+}
+
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-delete {
+  color: var(--pdf-danger);
+}
+
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-delete:hover:not(:disabled) {
+  background: var(--red-soft);
+  color: var(--pdf-danger);
 }
 
 .pdf-note-status {
@@ -879,24 +689,16 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   color: var(--pdf-danger);
 }
 
-.pdf-note-delete {
-  width: 26px;
-  min-width: 26px;
-  height: 24px;
-  min-height: 24px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--pdf-danger);
-}
-
+.pdf-note-edit .icon-svg,
 .pdf-note-delete .icon-svg {
   width: 14px;
   height: 14px;
 }
 
-.pdf-note-delete:hover:not(:disabled) {
-  background: var(--pdf-danger-soft);
+.pdf-zoom-dock-btn .icon-svg,
+.pdf-notes-close .icon-svg {
+  width: 15px;
+  height: 15px;
 }
 
 @media (max-width: 900px) {
@@ -927,7 +729,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 @media (max-width: 700px) {
   .pdf-overlay-bar {
     gap: 5px 8px;
-    padding: 7px 10px;
   }
 
   .pdf-overlay-heading {
@@ -944,21 +745,15 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
     gap: 4px 5px;
   }
 
-  .pdf-tool-btn,
-  .pdf-tool-link {
+  .pdf-tool-btn {
     min-height: 27px;
     font-size: 12px;
   }
 
-  .pdf-tool-btn.pdf-icon-btn,
-  .pdf-tool-link.pdf-icon-btn {
+  .pdf-tool-btn.pdf-icon-btn {
     width: 28px;
     min-width: 28px;
     padding: 0;
-  }
-
-  .pdf-page-status {
-    font-size: 11.5px;
   }
 
   .pdf-selection-btn {
@@ -966,7 +761,6 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
     height: 26px;
   }
 }
-
 
 /* PDF 独立窗口：文件名 + 极简 PDF 控件集成到自绘标题栏 */
 html .desktop-titlebar-document {
@@ -983,8 +777,6 @@ html .desktop-titlebar-document {
 html .desktop-titlebar-document-name {
   min-width: 0;
   overflow: hidden;
-  font-size: 12.5px;
-  font-weight: 620;
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1010,12 +802,7 @@ html .desktop-titlebar-document-status .pdf-page-status {
   line-height: 1.55;
 }
 
-html .desktop-titlebar-pdf-tools {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
+html .desktop-titlebar-pdf-tools,
 html .desktop-titlebar-pdf-tools .pdf-titlebar-tools {
   display: flex;
   align-items: center;
@@ -1038,23 +825,11 @@ html .desktop-titlebar-pdf-tools .pdf-tool-btn {
   min-height: 24px;
   border-color: transparent;
   background: transparent;
-  color: var(--muted);
 }
 
 html .desktop-titlebar-pdf-tools .pdf-tool-btn.pdf-icon-btn {
   width: 28px;
   min-width: 28px;
-}
-
-html .desktop-titlebar-pdf-tools .pdf-tool-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-html .desktop-titlebar-pdf-tools .pdf-tool-btn.is-active {
-  border-color: var(--pdf-accent);
-  background: var(--pdf-accent);
-  color: var(--pdf-accent-ink);
 }
 
 /* PDF 独立窗口与全屏沉浸模式 */
@@ -1120,13 +895,6 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
 }
 
 /* PDF 页码输入与左侧页面缩略图侧栏 */
-.pdf-page-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--pdf-muted);
-}
-
 .pdf-page-input {
   width: 3.2em;
   min-width: 3.2em;
@@ -1170,23 +938,12 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   min-width: 0;
   min-height: 0;
   max-width: 65%;
-  border-right: 1px solid var(--pdf-line);
-  background: var(--pdf-panel-bg);
-  color: var(--pdf-body);
   user-select: none;
 }
 
 .pdf-thumbnails-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--pdf-line);
-  color: var(--pdf-muted);
   font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
 }
 
 .pdf-thumbnails-count {
@@ -1215,7 +972,6 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   width: 100%;
   padding: 4px;
   border: 0;
-  border-radius: 6px;
   background: transparent;
   color: var(--pdf-muted);
   cursor: pointer;
@@ -1225,18 +981,12 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   color: var(--pdf-body);
 }
 
-.pdf-thumbnail-item.is-active {
-  background: transparent;
-  color: var(--pdf-muted);
-}
-
 .pdf-thumbnail-frame {
   display: block;
   width: 100%;
   padding: 0;
   overflow: hidden;
   border: 0;
-  border-radius: 3px;
   background: transparent;
   line-height: 0;
 }
@@ -1247,11 +997,6 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   height: auto;
   border-radius: 3px;
   background: #ffffff;
-}
-
-.pdf-thumbnail-item.is-active .pdf-thumbnail-frame {
-  outline: 2px solid var(--pdf-accent);
-  outline-offset: 2px;
 }
 
 .pdf-thumbnail-placeholder {
@@ -1274,6 +1019,13 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   font-variant-numeric: tabular-nums;
 }
 
+.pdf-thumbnails-resizer,
+.pdf-thumbnails-reveal {
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+
 .pdf-thumbnails-resizer {
   position: relative;
   flex: 0 0 7px;
@@ -1281,9 +1033,6 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   min-height: 0;
   margin-left: -1px;
   background: transparent;
-  cursor: col-resize;
-  touch-action: none;
-  z-index: 3;
 }
 
 .pdf-thumbnails-resizer::after {
@@ -1314,9 +1063,6 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   border: 0;
   border-right: 1px solid var(--pdf-line);
   background: var(--pdf-panel-bg);
-  cursor: col-resize;
-  touch-action: none;
-  z-index: 3;
 }
 
 .pdf-thumbnails-reveal:hover {
@@ -1386,22 +1132,6 @@ html.pdf-thumbnail-resizing * {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
-}
-
-.pdf-metadata-close {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--pdf-muted);
-  cursor: pointer;
-}
-
-.pdf-metadata-close:hover {
-  background: var(--pdf-control-hover);
-  color: var(--pdf-ink);
 }
 
 .pdf-metadata-body {

@@ -9,7 +9,7 @@ export function insightPoints(text: string | null | undefined): string[] {
     .map((raw) => raw.trim())
     .filter(Boolean)
     .map((line) => line
-      .replace(/^(?:[-*•·]+|\d+\s*[.、)]|[（(]\d+[）)])\s*/, "")
+      .replace(/^(?:[-•·]+|\*(?!\*)|\d+\s*[.、)]|[（(]\d+[）)])\s*/, "")
       .replace(/^\*\*(.+)\*\*\s*$/, "$1")
       .trim())
     .filter(Boolean);

@@ -39,12 +39,6 @@ export const useSettingsStore = defineStore("settings", () => {
   const activeProvider = computed<AiProvider | null>(
     () => providers.value.find((item) => item.id === defaultId.value) ?? providers.value[0] ?? null,
   );
-  const statusText = computed<string>(() => {
-    const active = activeProvider.value;
-    if (!active?.configured) return t("stores.settings.statusNoKey");
-    return t("stores.settings.statusProvider", { name: active.name, model: active.model, hint: active.apiKeyHint || t("stores.settings.statusConfigured") });
-  });
-
   function applyProviderState(data: AiProvidersResponse): void {
     providers.value = data.providers;
     defaultId.value = data.defaultId;
@@ -111,47 +105,48 @@ export const useSettingsStore = defineStore("settings", () => {
     }
   }
 
-  async function create(input: ProviderInput, quiet = false): Promise<boolean> {
+  async function mutateProvider(
+    request: () => Promise<AiProvidersResponse>,
+    failKey: string,
+    successKey?: string,
+    after?: () => Promise<void>,
+  ): Promise<boolean> {
     try {
-      applyProviderState(await createProviderApi(input));
-      if (!quiet) ui.showToast(t("stores.settings.providerAdded"));
+      applyProviderState(await request());
+      if (successKey) ui.showToast(t(successKey));
+      if (after) await after();
       return true;
     } catch (error) {
-      ui.showToast(t("stores.settings.addFailed", { error: errorMessage(error) }), true);
+      ui.showToast(t(failKey, { error: errorMessage(error) }), true);
       return false;
     }
   }
 
+  async function create(input: ProviderInput, quiet = false): Promise<boolean> {
+    return mutateProvider(
+      () => createProviderApi(input),
+      "stores.settings.addFailed",
+      quiet ? undefined : "stores.settings.providerAdded",
+    );
+  }
+
   async function update(id: string, input: ProviderInput, quiet = false): Promise<boolean> {
-    try {
-      applyProviderState(await updateProviderApi(id, input));
-      if (!quiet) ui.showToast(t("stores.settings.providerSaved"));
-      await resumePendingTranslation();
-      return true;
-    } catch (error) {
-      ui.showToast(t("stores.settings.saveFailed", { error: errorMessage(error) }), true);
-      return false;
-    }
+    return mutateProvider(
+      () => updateProviderApi(id, input),
+      "stores.settings.saveFailed",
+      quiet ? undefined : "stores.settings.providerSaved",
+      resumePendingTranslation,
+    );
   }
 
   async function remove(id: string): Promise<void> {
     const confirmDialog = useConfirmStore();
     if (!(await confirmDialog.ask({ message: t("stores.settings.deleteConfirm"), danger: true }))) return;
-    try {
-      applyProviderState(await deleteProviderApi(id));
-      ui.showToast(t("stores.settings.providerDeleted"));
-    } catch (error) {
-      ui.showToast(t("stores.settings.deleteFailed", { error: errorMessage(error) }), true);
-    }
+    await mutateProvider(() => deleteProviderApi(id), "stores.settings.deleteFailed", "stores.settings.providerDeleted");
   }
 
   async function setDefault(id: string): Promise<void> {
-    try {
-      applyProviderState(await setDefaultProviderApi(id));
-      ui.showToast(t("stores.settings.defaultSwitched"));
-    } catch (error) {
-      ui.showToast(t("stores.settings.switchFailed", { error: errorMessage(error) }), true);
-    }
+    await mutateProvider(() => setDefaultProviderApi(id), "stores.settings.switchFailed", "stores.settings.defaultSwitched");
   }
 
   async function test(id: string): Promise<void> {
@@ -185,7 +180,7 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   return {
-    providers, activeProvider, statusText, featureSaving,
+    providers, activeProvider, featureSaving,
     refresh, clear, create, update, remove, setDefault, test, setFeature,
   };
 });

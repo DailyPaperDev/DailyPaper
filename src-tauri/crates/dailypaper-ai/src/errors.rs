@@ -53,10 +53,6 @@ pub fn missing_input_error() -> AiError {
     AiError::new(AiErrorCategory::Input, "论文没有可翻译的摘要")
 }
 
-pub fn empty_output_error() -> AiError {
-    AiError::new(AiErrorCategory::Empty, "模型返回了空译文")
-}
-
 /// Classify a provider failure into a safe category without echoing the raw
 /// message, API key or URL details.
 pub fn classify_provider_error(error_name: &str, error_message: &str, service: &str) -> AiError {

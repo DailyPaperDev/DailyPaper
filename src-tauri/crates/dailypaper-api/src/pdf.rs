@@ -1,20 +1,12 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dailypaper_pdf::{DownloadResponse, FavoritePdfResponse, PdfService};
-use dailypaper_storage::{LocalPdfRecord, PdfAnnotation};
+use dailypaper_storage::PdfAnnotation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
 use crate::validation::{clean_annotation_id, clean_paper_id};
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalPdfsResponse {
-    pub ok: bool,
-    pub local_pdfs: BTreeMap<String, LocalPdfRecord>,
-}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -52,8 +44,6 @@ pub struct PdfMetadataResponse {
     pub ok: bool,
     pub paper_id: String,
     pub file_name: String,
-    pub source_url: String,
-    pub downloaded_at: String,
     pub file_size: u64,
     pub page_count: usize,
     pub title: Option<String>,
@@ -163,8 +153,6 @@ pub async fn get_pdf_metadata(
         ok: true,
         paper_id,
         file_name: record.file_name,
-        source_url: record.source_url,
-        downloaded_at: record.downloaded_at,
         file_size: metadata.file_size,
         page_count: metadata.page_count,
         title: metadata.title,
@@ -270,19 +258,5 @@ pub async fn delete_annotation(
     Ok(PdfAnnotationDeleteResponse {
         ok: true,
         annotation_id: deleted,
-    })
-}
-
-#[tauri::command]
-pub async fn list_local_pdfs(
-    service: State<'_, Arc<PdfService>>,
-) -> Result<LocalPdfsResponse, String> {
-    let local_pdfs = service
-        .local_pdfs_state()
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(LocalPdfsResponse {
-        ok: true,
-        local_pdfs,
     })
 }

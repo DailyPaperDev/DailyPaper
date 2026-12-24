@@ -32,14 +32,14 @@
 
 ## 自定义推荐偏好与 AI 辅助
 
-- `get_recommendation_profile` 读取、`save_recommendation_profile` 保存关键词/描述/`aiEnabled`；关键词去空白/NFKC 小写去重，单关键词 ≤40 字符、最多 20 个，描述 ≤1000 字符；启用 AI 时必须填写关键词或描述、推荐 AI 功能开启且存在已配置默认 provider；错误以安全消息返回。
+- 偏好读取复用页面读模型（`get_preferences` 等）、`save_recommendation_profile` 保存关键词/描述/`aiEnabled`；关键词去空白/NFKC 小写去重，单关键词 ≤40 字符、最多 20 个，描述 ≤1000 字符；启用 AI 时必须填写关键词或描述、推荐 AI 功能开启且存在已配置默认 provider；错误以安全消息返回。
 - AI 扩展由 `dailypaper-ai` 基于 `rig` 调用，生成扩展关键词/摘要/模型/时间并保存为派生字段；调用失败回退本地关键词/描述匹配并保存安全错误信息（`aiStatus.fallback`）。
 - `get_preferences` 返回评分统计/正负标签、隐藏计数、原始偏好、评分档案、AI 配置状态与 AI 功能开关；页面据开关隐藏/启用 AI 行。
 
 ## 评分与归档
 
-- 评分值 1–5，0/null 表示取消；`save_feedback` / `save_feedback_bulk`（跳过未知论文与非法值，可替换或合并）、`reset_feedback` 先归档再清空，避免静默丢失历史。
-- `archive_feedback(label?, clear?)`：当前评分快照归档（空评分报错，标签 ≤80 字符，空标签自动生成含本地时间的名称）；`list_feedback_archives` 倒序返回含统计与评分的档案；`restore_feedback_archive` 重新启用档案（当前不同评分先自动归档）；`delete_feedback_archive` 删除档案（显式确认）。
+- 评分值 1–5，0/null 表示取消；`save_feedback` 保存单篇评分，旧评分历史通过评分档案保留，避免静默丢失。
+- `archive_feedback(label?, clear?)`：当前评分快照归档（空评分报错，标签 ≤80 字符，空标签自动生成含本地时间的名称）；评分档案列表随偏好/档案读模型返回（含统计与评分）；`restore_feedback_archive` 重新启用档案（当前不同评分先自动归档）；`delete_feedback_archive` 删除档案（显式确认）。
 
 
 ## DP-031：设置页推荐分区

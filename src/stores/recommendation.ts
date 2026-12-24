@@ -28,7 +28,6 @@ export const useRecommendationStore = defineStore("recommendation", () => {
   const hasGroups = ref(false);
   const showEmpty = ref(false);
   const emptyKind = ref("no-record");
-  const meta = ref("");
   const hiddenRecommended = ref(0);
   const hiddenAll = ref(0);
   const pageSections = ref<RecommendationSection[]>([]);
@@ -55,7 +54,6 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     hasGroups.value = response.hasGroups;
     showEmpty.value = response.showEmpty;
     emptyKind.value = response.emptyKind;
-    meta.value = response.meta;
     hiddenRecommended.value = response.hiddenRecommended;
     hiddenAll.value = response.hiddenAll;
     pageSections.value = response.sections;
@@ -143,7 +141,6 @@ export const useRecommendationStore = defineStore("recommendation", () => {
     hasGroups,
     showEmpty,
     emptyKind,
-    meta,
     hiddenRecommended,
     hiddenAll,
     sections,

@@ -1,14 +1,11 @@
 /* 自绘标题栏中的桌面 PDF 多标签页（Chrome 风格） */
 html .desktop-pdf-tabs {
   display: flex;
-  align-items: flex-end;
   align-self: stretch;
   flex: 0 1 auto;
-  gap: 2px;
   width: min(38vw, 480px);
   min-width: 0;
   margin-left: 10px;
-  padding-top: 6px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -24,28 +21,12 @@ html .desktop-pdf-tab {
   flex: 1 1 0;
   min-width: 64px;
   max-width: 140px;
-  height: 32px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
   transition: color 0.12s ease;
 }
 
-html .desktop-pdf-tab:hover,
 html .desktop-pdf-tab:focus-within {
   background: var(--surface-hover);
   color: var(--ink);
-}
-
-html .desktop-pdf-tab.is-active {
-  background: transparent;
-  color: var(--ink);
-}
-
-html .desktop-pdf-tab.is-active .desktop-pdf-tab-title {
-  color: var(--accent-dark);
-  font-weight: 720;
 }
 
 html .desktop-pdf-tab-main {
@@ -74,43 +55,18 @@ html .desktop-pdf-tab-icon {
   flex: none;
   width: 13px;
   height: 13px;
-  color: #d24b43;
 }
 
 html .desktop-pdf-tab-title {
   overflow: hidden;
-  font-size: 11.5px;
-  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-html .desktop-pdf-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  margin-right: 4px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  opacity: 0.6;
 }
 
 html .desktop-pdf-tab:hover .desktop-pdf-tab-close,
 html .desktop-pdf-tab.is-active .desktop-pdf-tab-close,
 html .desktop-pdf-tab-close:focus-visible {
   opacity: 1;
-}
-
-html .desktop-pdf-tab-close:hover,
-html .desktop-pdf-tab-close:focus-visible {
-  background: transparent;
-  color: var(--ink);
 }
 
 html .desktop-pdf-tab-close .icon-svg {
@@ -126,30 +82,8 @@ html .desktop-titlebar-actions {
   padding-right: 4px;
 }
 
-html .desktop-titlebar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 28px;
-  align-self: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-html .desktop-titlebar-btn:hover,
-html .desktop-titlebar-btn:focus-visible {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-html .desktop-titlebar-btn:disabled,
-html .desktop-titlebar-btn[aria-disabled="true"] {
-  cursor: wait;
+html .desktop-titlebar-btn.window-control {
+  align-self: stretch;
 }
 
 html .desktop-titlebar-btn .icon-svg {
@@ -161,39 +95,21 @@ html .desktop-titlebar-btn.is-busy .icon-svg {
   animation: icon-spin 0.9s linear infinite;
 }
 
-html .desktop-titlebar-btn.window-control {
-  align-self: stretch;
-  width: 42px;
-  height: auto;
-  border-radius: 0;
-}
-
-html .desktop-titlebar-btn.window-control.is-close:hover,
-html .desktop-titlebar-btn.window-control.is-close:focus-visible {
-  background: #c42b1c;
-  color: #ffffff;
+html .desktop-titlebar-btn:disabled,
+html .desktop-titlebar-btn[aria-disabled="true"] {
+  cursor: wait;
 }
 
 html .desktop-titlebar-divider {
   width: 1px;
-  height: 16px;
-  margin: 0 5px;
-  background: var(--line);
 }
 
 html .desktop-titlebar-progress {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
   margin-right: 4px;
-  padding: 0 9px;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-dark);
   font-size: 11px;
-  font-weight: 650;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -209,14 +125,12 @@ html .desktop-titlebar-progress-track {
   height: 3px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--progress-track);
 }
 
 html .desktop-titlebar-progress-track > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
   transition: width 0.2s ease;
 }
 
@@ -225,89 +139,36 @@ html #sticky-bar {
   inset: var(--desktop-titlebar-height) auto 0 0;
   z-index: 30;
   width: var(--desktop-sidebar-width);
-  border-right: 1px solid var(--line);
   border-bottom: 0;
-  background: var(--paper);
   backdrop-filter: none;
 }
 
 html .sticky-bar-inner {
   box-sizing: border-box;
+  display: flex;
+  gap: 10px;
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 14px 12px 12px;
   align-items: stretch;
   flex-direction: column;
   justify-content: flex-start;
-}
-
-html .desktop-app-brand {
-  display: none;
 }
 
 html .sticky-bar .view-tabs {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: stretch;
-  gap: 3px;
-}
-
-html[data-sidebar="collapsed"] {
-  --desktop-sidebar-width: 52px;
-}
-
-html .sticky-bar .view-tab {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 9px;
-  border: 0;
-  border-left: 2px solid transparent;
-  border-radius: 6px;
-  padding: 10px 12px;
-  text-align: left;
-}
-
-html .sticky-bar .view-tab .tab-icon {
-  display: inline-flex;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-}
-
-html .sticky-bar .view-tab .tab-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-html .sticky-bar .view-tab .tab-count {
-  margin-left: auto;
-}
-
-html .sticky-bar .view-tab:hover {
-  background: var(--surface-hover);
-}
-
-html .sticky-bar .view-tab.is-active,
-html .sticky-bar .view-tab.is-active:hover {
-  border-left-color: transparent;
-  background: transparent;
-  color: var(--accent-dark);
-  font-weight: 700;
-}
-
-html .sticky-bar .view-tab.is-active .tab-icon {
-  color: var(--accent-dark);
+  margin-top: 0;
+  border-bottom: 0;
 }
 
 html .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   margin-top: auto;
-  padding-top: 10px;
 }
 
 html .sidebar-update-card {
@@ -315,7 +176,6 @@ html .sidebar-update-card {
   flex-direction: column;
   gap: 7px;
   min-width: 0;
-  padding: 4px 8px 6px;
   color: var(--body);
 }
 
@@ -345,17 +205,8 @@ html .sidebar-update-copy {
   min-width: 0;
 }
 
-html .sidebar-update-title {
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
+html .sidebar-update-title,
 html .sidebar-update-text {
-  color: var(--muted);
-  font-size: 11px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -371,7 +222,8 @@ html .sidebar-update-progress {
   background: var(--line-soft);
 }
 
-html .sidebar-update-progress > span {
+html .sidebar-update-progress > span,
+html .sidebar-update-rail-progress > span {
   display: block;
   height: 100%;
   background: var(--accent);
@@ -384,10 +236,8 @@ html .sidebar-update-action {
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: var(--accent-dark);
   font: inherit;
   font-size: 11.5px;
-  font-weight: 650;
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
@@ -396,35 +246,10 @@ html .sidebar-update-action {
 html .sidebar-update-action:hover,
 html .sidebar-update-action:focus-visible {
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 html .sidebar-update-card[data-status="error"] .sidebar-update-action {
   color: var(--red);
-}
-
-html .sidebar-update-rail {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 38px;
-  margin: 0 auto;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-html .sidebar-update-rail:hover,
-html .sidebar-update-rail:focus-visible {
-  background: var(--surface-hover);
-  color: var(--ink);
 }
 
 html .sidebar-update-rail[aria-disabled="true"] {
@@ -455,13 +280,6 @@ html .sidebar-update-rail-progress {
   background: var(--line-soft);
 }
 
-html .sidebar-update-rail-progress > span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.2s ease;
-}
-
 html .sidebar-update-dot {
   position: absolute;
   top: 8px;
@@ -481,64 +299,14 @@ html .sidebar-footer .sidebar-collapse-btn {
 }
 
 html .sidebar-collapse-btn {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 560;
   line-height: 1.5;
-  text-align: left;
   white-space: nowrap;
-}
-
-html .sidebar-collapse-btn:hover,
-html .sidebar-collapse-btn:focus-visible {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-html .sidebar-collapse-btn .icon-svg {
-  display: inline-flex;
-  flex: none;
-  width: 16px;
-  height: 16px;
-}
-
-html[data-sidebar="collapsed"] .sticky-bar-inner {
-  padding: 14px 8px 12px;
-}
-
-html[data-sidebar="collapsed"] .sidebar-footer {
-  align-items: center;
-  gap: 4px;
-  padding-top: 8px;
-}
-
-html[data-sidebar="collapsed"] .sidebar-update-rail {
-  width: 40px;
-  height: 36px;
-}
-
-html[data-sidebar="collapsed"] .sticky-bar .view-tab {
-  justify-content: center;
-  padding: 10px 0;
 }
 
 html[data-sidebar="collapsed"] .sticky-bar .view-tab .tab-label,
 html[data-sidebar="collapsed"] .sticky-bar .view-tab .tab-count,
 html[data-sidebar="collapsed"] .sidebar-collapse-label {
   display: none;
-}
-
-html[data-sidebar="collapsed"] .sidebar-collapse-btn {
-  justify-content: center;
-  padding: 9px 0;
 }
 
 html #app > main.page-width {
@@ -565,4 +333,3 @@ html .back-to-top {
   right: 28px;
   bottom: 28px;
 }
-

@@ -1,4 +1,5 @@
 import type {
+  AiProviderInput,
   AiProvidersResponse,
   ProviderTestResult,
 } from "../types/api";
@@ -11,15 +12,7 @@ import {
   updateDesktopAiProvider,
 } from "./desktop";
 
-export interface ProviderInput {
-  name?: string;
-  providerType?: string;
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-  isDefault?: boolean;
-  clearApiKey?: boolean;
-}
+export type ProviderInput = AiProviderInput;
 
 export function getProvidersApi(): Promise<AiProvidersResponse> {
   return getDesktopAiProviders();

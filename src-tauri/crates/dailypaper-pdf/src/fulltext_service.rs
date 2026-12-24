@@ -14,6 +14,7 @@ use std::{
 };
 
 use dailypaper_net::SharedClient;
+use dailypaper_paths::{set_private_directory_permissions, set_private_file_permissions};
 use dailypaper_storage::{LocalPdfRecord, StorageError};
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
@@ -456,26 +457,6 @@ async fn read_markdown_cache(cache_dir: &Path, pdf_path: &Path) -> Option<Cached
     })
 }
 
-fn set_private_dir_permissions(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
-
-fn set_private_file_permissions(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
-
 fn collect_asset_files(root: &Path, directory: &Path, images: &mut Vec<String>) -> io::Result<()> {
     let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|entry| entry.file_name());
@@ -576,7 +557,7 @@ fn parse_in_staging(
     let meta_path = staging.join("meta.json");
     fs::write(&meta_path, format!("{payload}\n"))
         .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
-    set_private_file_permissions(&meta_path);
+    let _ = set_private_file_permissions(&meta_path);
     Ok((text, images, meta))
 }
 
@@ -617,18 +598,18 @@ async fn rebuild_markdown_cache(
     tokio::task::spawn_blocking(move || -> Result<CachedMarkdown, FullTextError> {
         fs::create_dir_all(&cache_parent)
             .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
-        set_private_dir_permissions(&cache_parent);
+        let _ = set_private_directory_permissions(&cache_parent);
         let _ = remove_path(&staging);
         fs::create_dir_all(&staging)
             .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
-        set_private_dir_permissions(&staging);
+        let _ = set_private_directory_permissions(&staging);
         let result = (|| -> Result<CachedMarkdown, FullTextError> {
             let (text, images, _meta) = parse_in_staging(&paper_id, &pdf_path, &staging)?;
             remove_path(&cache_dir)
                 .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
             fs::rename(&staging, &cache_dir)
                 .map_err(|_| FullTextError::extract("PDF 全文解析失败，无法获取论文全文"))?;
-            set_private_dir_permissions(&cache_dir);
+            let _ = set_private_directory_permissions(&cache_dir);
             Ok(CachedMarkdown {
                 text,
                 images,

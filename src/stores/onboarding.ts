@@ -112,6 +112,6 @@ export const useOnboardingStore = defineStore("onboarding", () => {
 
   return {
     loaded, active, status, step, collectionStarted, saving, lastError,
-    load, refresh, saveDataDir, complete, open, closeReplay, go, setCollectionStarted,
+    load, saveDataDir, complete, open, closeReplay, go, setCollectionStarted,
   };
 });

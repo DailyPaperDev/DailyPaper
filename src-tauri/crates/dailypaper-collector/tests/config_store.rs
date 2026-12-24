@@ -143,10 +143,7 @@ async fn rejects_invalid_schedule_and_corrupt_config_without_overwriting() {
         before
     );
 
-    storage
-        .write_private_text(USER_CONFIG_PATH, "{broken")
-        .await
-        .unwrap();
+    std::fs::write(storage.data_dir().join(USER_CONFIG_PATH), "{broken").unwrap();
     assert!(load_config(&storage).await.is_err());
     assert!(
         save_schedule_config(&storage, &["06:00".to_owned()], None)

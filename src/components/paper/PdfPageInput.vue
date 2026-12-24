@@ -17,6 +17,7 @@ const emit = defineEmits<{
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const draft = ref("");
+let skipBlurCommit = false;
 
 function currentText(): string {
   return props.ready ? String(props.page) : "";
@@ -31,6 +32,7 @@ watch(
 );
 
 function onFocus(): void {
+  skipBlurCommit = false;
   draft.value = currentText();
   void nextTick(() => inputRef.value?.select());
 }
@@ -41,28 +43,37 @@ function commit(): void {
     return;
   }
   const raw = draft.value.trim();
-  if (!/^\d+$/.test(raw)) {
-    draft.value = currentText();
-    return;
-  }
-  const parsed = Number.parseInt(raw, 10);
+  const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : NaN;
   if (!Number.isFinite(parsed) || parsed < 1) {
     draft.value = currentText();
     return;
   }
-  const target = Math.min(props.pageCount, Math.max(1, parsed));
+  const target = Math.min(props.pageCount, parsed);
   draft.value = String(target);
   if (target !== props.page) emit("go", target);
 }
 
 function onEnter(): void {
   commit();
-  inputRef.value?.blur();
+  const input = inputRef.value;
+  if (input && document.activeElement === input) {
+    // Enter 已提交一次，随后触发的 blur 不应重复 emit
+    skipBlurCommit = true;
+    input.blur();
+  }
 }
 
 function onEscape(): void {
   draft.value = currentText();
   inputRef.value?.blur();
+}
+
+function onBlur(): void {
+  if (skipBlurCommit) {
+    skipBlurCommit = false;
+    return;
+  }
+  commit();
 }
 </script>
 
@@ -84,7 +95,7 @@ function onEscape(): void {
       @input="draft = ($event.target as HTMLInputElement).value"
       @keydown.enter.prevent="onEnter"
       @keydown.esc.stop.prevent="onEscape"
-      @blur="commit"
+      @blur="onBlur"
     >
     <span class="pdf-page-total" aria-hidden="true">/ {{ ready ? pageCount : "…" }}</span>
   </span>

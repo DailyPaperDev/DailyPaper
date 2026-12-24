@@ -122,27 +122,28 @@ export const useContentStore = defineStore("content", () => {
     else delete favoritesById[id];
   }
 
-  function syncFavoriteRecords(paperIds: string[], records: Favorite[]): void {
+  function syncRecordMap<T>(
+    target: Record<string, T>,
+    paperIds: string[],
+    lookup: (paperId: string) => T | undefined,
+  ): void {
     const idSet = new Set(paperIds);
-    const byId = new Map(records.map((item) => [item.paperId, item]));
-    for (const id of Object.keys(favoritesById)) {
-      if (idSet.has(id)) delete favoritesById[id];
+    for (const id of Object.keys(target)) {
+      if (idSet.has(id)) delete target[id];
     }
     for (const id of idSet) {
-      const record = byId.get(id);
-      if (record) favoritesById[id] = record;
+      const item = lookup(id);
+      if (item) target[id] = item;
     }
   }
 
+  function syncFavoriteRecords(paperIds: string[], records: Favorite[]): void {
+    const byId = new Map(records.map((item) => [item.paperId, item]));
+    syncRecordMap(favoritesById, paperIds, (id) => byId.get(id));
+  }
+
   function syncLocalPdfs(paperIds: string[], payload: Record<string, LocalPdf>): void {
-    const idSet = new Set(paperIds);
-    for (const id of Object.keys(localPdfsById)) {
-      if (idSet.has(id)) delete localPdfsById[id];
-    }
-    for (const id of idSet) {
-      const item = payload[id];
-      if (item) localPdfsById[id] = item;
-    }
+    syncRecordMap(localPdfsById, paperIds, (id) => payload[id]);
   }
 
   function applyPage(

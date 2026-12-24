@@ -7,7 +7,7 @@ import {
   saveDesktopRecommendationProfile,
 } from "./desktop";
 
-export interface RecommendationProfileInput {
+interface RecommendationProfileInput {
   keywords: string[];
   description: string;
   aiEnabled: boolean;

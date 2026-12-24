@@ -9,7 +9,7 @@ use sqlx::{Row, SqliteConnection};
 use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{Storage, StorageError};
 
-const ARCHIVE_SOURCES: [&str; 3] = ["manual", "reset", "auto"];
+const ARCHIVE_SOURCES: [&str; 2] = ["manual", "auto"];
 const MAX_ARCHIVE_LABEL_LENGTH: usize = 80;
 const AUTO_ARCHIVE_LABEL: &str = "启用前自动归档";
 
@@ -18,18 +18,6 @@ const AUTO_ARCHIVE_LABEL: &str = "启用前自动归档";
 pub struct FeedbackSaveResult {
     pub paper_id: String,
     pub rating: Option<i64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct FeedbackBulkResult {
-    pub updated: usize,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct FeedbackClearResult {
-    pub archive: Option<RatingArchive>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -209,27 +197,6 @@ async fn insert_archive(
     })
 }
 
-fn parse_bulk_rating(raw: &Value) -> Option<i64> {
-    match raw {
-        Value::Number(number) => {
-            if let Some(value) = number.as_i64() {
-                return (1..=5).contains(&value).then_some(value);
-            }
-            let value = number.as_f64()?;
-            if value.fract() == 0.0 && (1.0..=5.0).contains(&value) {
-                Some(value as i64)
-            } else {
-                None
-            }
-        }
-        Value::String(text) => {
-            let value: i64 = text.parse().ok()?;
-            (value.to_string() == *text && (1..=5).contains(&value)).then_some(value)
-        }
-        _ => None,
-    }
-}
-
 impl Storage {
     pub async fn load_ratings(&self) -> Result<BTreeMap<String, i64>, StorageError> {
         let pool = self.pool();
@@ -295,72 +262,6 @@ impl Storage {
             paper_id: paper_id.to_owned(),
             rating,
         })
-    }
-
-    pub async fn set_feedback_many(
-        &self,
-        ratings: &Value,
-        replace: bool,
-    ) -> Result<FeedbackBulkResult, StorageError> {
-        let Some(object) = ratings.as_object() else {
-            return Err(StorageError::InvalidValue("ratings 必须是对象".to_owned()));
-        };
-        let pool = self.pool();
-        let mut transaction = pool.begin().await?;
-        let rows = sqlx::query("SELECT id FROM papers")
-            .fetch_all(&mut *transaction)
-            .await?;
-        let known: std::collections::BTreeSet<String> = rows
-            .into_iter()
-            .map(|row| row.try_get::<String, _>("id"))
-            .collect::<Result<_, _>>()?;
-        let mut clean = BTreeMap::new();
-        for (paper_id, raw) in object {
-            if !known.contains(paper_id) {
-                continue;
-            }
-            if let Some(value) = parse_bulk_rating(raw) {
-                clean.insert(paper_id.clone(), value);
-            }
-        }
-        let now = sqlite_utc_now(&mut transaction).await?;
-        if replace {
-            sqlx::query("DELETE FROM feedback")
-                .execute(&mut *transaction)
-                .await?;
-        }
-        for (paper_id, value) in &clean {
-            sqlx::query(
-                "INSERT INTO feedback (paper_id, rating, updated_at) VALUES (?, ?, ?) \
-                 ON CONFLICT(paper_id) DO UPDATE SET \
-                 rating = excluded.rating, updated_at = excluded.updated_at",
-            )
-            .bind(paper_id)
-            .bind(value)
-            .bind(&now)
-            .execute(&mut *transaction)
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(FeedbackBulkResult {
-            updated: clean.len(),
-        })
-    }
-
-    pub async fn clear_feedback(&self) -> Result<FeedbackClearResult, StorageError> {
-        let pool = self.pool();
-        let mut transaction = pool.begin().await?;
-        let ratings = load_active_ratings(&mut transaction).await?;
-        let archive = if ratings.is_empty() {
-            None
-        } else {
-            Some(insert_archive(&mut transaction, &ratings, None, "reset").await?)
-        };
-        sqlx::query("DELETE FROM feedback")
-            .execute(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
-        Ok(FeedbackClearResult { archive })
     }
 
     pub async fn archive_feedback(

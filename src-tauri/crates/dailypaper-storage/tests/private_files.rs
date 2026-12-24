@@ -67,15 +67,15 @@ async fn writes_and_reads_private_json_and_text_atomically() {
     );
 
     storage
-        .write_private_text("collector/latest.json", "{\"raw\":true}")
+        .write_private_json("collector/latest.json", &json!({"raw": true}))
         .await
         .unwrap();
     assert_eq!(
         storage
-            .read_private_text("collector/latest.json")
+            .read_private_json("collector/latest.json")
             .await
             .unwrap(),
-        Some("{\"raw\":true}".to_owned())
+        Some(json!({"raw": true}))
     );
 
     let config_dir = temp.path().join("config");
@@ -125,7 +125,7 @@ async fn rejects_unsafe_relative_paths_and_preserves_read_errors() {
             "expected invalid path for {path:?}"
         );
         assert!(matches!(
-            storage.write_private_text(path, "x").await,
+            storage.write_private_json(path, &json!({"x": 1})).await,
             Err(StorageError::InvalidPath)
         ));
         assert!(matches!(
@@ -139,10 +139,7 @@ async fn rejects_unsafe_relative_paths_and_preserves_read_errors() {
         Err(StorageError::InvalidPath)
     ));
 
-    storage
-        .write_private_text("broken.json", "{not json")
-        .await
-        .unwrap();
+    std::fs::write(storage.data_dir().join("broken.json"), "{not json").unwrap();
     assert!(matches!(
         storage.read_private_json("broken.json").await,
         Err(StorageError::InvalidStoredData(_))

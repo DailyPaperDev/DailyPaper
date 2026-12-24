@@ -1,4 +1,4 @@
-//! Shared filesystem and SQLite snapshot helpers for backup/migration paths.
+//! Shared filesystem and SQLite snapshot helpers for migration paths.
 
 use std::path::{Path, PathBuf};
 

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from "vue";
+import { onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import PoolControls from "./PoolControls.vue";
 import PaperCard from "../paper/PaperCard.vue";
-import AppSelect from "../ui/AppSelect.vue";
+import PagerBar from "../ui/PagerBar.vue";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { parsePoolRouteState, type PoolRouteState } from "../../domain/urlState";
 import { usePoolStore } from "../../stores/pool";
@@ -69,15 +69,6 @@ function resetFilters(): void {
   pool.resetFilters();
 }
 
-const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
-  value: size,
-  label: t("pager.pageSizeOptionShort", { size }),
-})));
-
-function onPageSizeChange(value: string): void {
-  pool.setPageSize(Number(value));
-}
-
 watch(() => route.fullPath, () => {
   if (!isPoolView() || writer.isWriting()) return;
   syncFromRoute();
@@ -93,32 +84,21 @@ onMounted(syncFromRoute);
   <div class="recommend-view-body pool-view" id="pool-view" :aria-label="t('pool.title')">
     <PoolControls />
 
-    <div v-if="pool.total > 0" class="pagination-bar" id="archive-pagination" :aria-label="t('pool.paginationAria')">
-      <label class="pagination-size" for="archive-page-size">{{ t("pager.perPage") }}</label>
-      <AppSelect
-        id="archive-page-size"
-        class="is-page-size is-compact"
-        :model-value="ui.pageSize"
-        :options="pageSizeOptions"
-        :aria-label="t('pager.perPageAria')"
-        @update:model-value="onPageSizeChange"
-      />
-      <span class="pagination-info">{{ t("pager.info", { page: pool.page, totalPages: pool.totalPages, total: pool.total }) }}</span>
-      <button
-        type="button"
-        class="text-btn"
-        data-action="prev-page"
-        :disabled="!pool.hasPrev"
-        @click="pool.setPage(pool.page - 1)"
-      >{{ t("pager.prev") }}</button>
-      <button
-        type="button"
-        class="text-btn"
-        data-action="next-page"
-        :disabled="!pool.hasNext"
-        @click="pool.setPage(pool.page + 1)"
-      >{{ t("pager.next") }}</button>
-    </div>
+    <PagerBar
+      v-if="pool.total > 0"
+      id="archive-pagination"
+      :aria-label="t('pool.paginationAria')"
+      :page="pool.page"
+      :total-pages="pool.totalPages"
+      :total="pool.total"
+      :has-prev="pool.hasPrev"
+      :has-next="pool.hasNext"
+      show-page-size
+      page-size-id="archive-page-size"
+      @prev="pool.setPage(pool.page - 1)"
+      @next="pool.setPage(pool.page + 1)"
+      @update:page-size="pool.setPageSize"
+    />
 
     <p v-if="pool.error" class="settings-status settings-error" role="alert">{{ pool.error }}</p>
 

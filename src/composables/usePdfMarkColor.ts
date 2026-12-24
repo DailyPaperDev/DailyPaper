@@ -4,10 +4,13 @@ import { PDF_MARK_COLORS, withAlpha } from "../domain/pdfAnnotations";
 
 const MARK_COLOR_KEY = "dailypaper.pdfMarkColor";
 
+function isMarkColor(value: string): boolean {
+  return PDF_MARK_COLORS.some((item) => item.value === value);
+}
+
 function loadMarkColor(): string {
   const stored = readStorage(MARK_COLOR_KEY);
-  if (stored && PDF_MARK_COLORS.some((item) => item.value === stored)) return stored;
-  return PDF_MARK_COLORS[0].value;
+  return stored && isMarkColor(stored) ? stored : PDF_MARK_COLORS[0].value;
 }
 
 export function usePdfMarkColor() {
@@ -24,18 +27,14 @@ export function usePdfMarkColor() {
   const colorTriggerRef = ref<HTMLButtonElement | null>(null);
 
   function selectMarkColor(color: string): void {
-    if (!PDF_MARK_COLORS.some((item) => item.value === color)) return;
+    if (!isMarkColor(color)) return;
     markColor.value = color;
     writeStorage(MARK_COLOR_KEY, color);
   }
 
-  function positionColorPalette(): void {
+  function openColorPalette(): void {
     const rect = colorTriggerRef.value?.getBoundingClientRect();
     colorPaletteBelow.value = Boolean(rect && rect.top < 64);
-  }
-
-  function openColorPalette(): void {
-    positionColorPalette();
     colorPaletteOpen.value = true;
   }
 
@@ -45,19 +44,17 @@ export function usePdfMarkColor() {
     if (restoreFocus) void nextTick(() => colorTriggerRef.value?.focus());
   }
 
+  function toggleColorPalette(): void {
+    if (colorPaletteOpen.value) colorPaletteOpen.value = false;
+    else openColorPalette();
+  }
+
   function onColorTriggerClick(event: MouseEvent): void {
-    if (event.detail === 0) {
-      if (colorPaletteOpen.value) colorPaletteOpen.value = false;
-      else openColorPalette();
+    if (event.detail === 0 || !window.matchMedia("(hover: hover)").matches) {
+      toggleColorPalette();
       return;
     }
-    if (window.matchMedia("(hover: hover)").matches) {
-      openColorPalette();
-    } else if (colorPaletteOpen.value) {
-      colorPaletteOpen.value = false;
-    } else {
-      openColorPalette();
-    }
+    openColorPalette();
   }
 
   function onColorPickerPointerEnter(event: PointerEvent): void {

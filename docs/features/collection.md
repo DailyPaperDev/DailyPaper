@@ -19,7 +19,7 @@
 ## 定时调度与手动触发
 
 - `scheduler.rs` 按配置的多时间点（Asia/Shanghai）计算下一个运行时刻；`CollectorManager` 维护单任务锁，防止手动与定时并发采集，记录上次运行时间、下一运行时间、最近报告/错误。
-- Tauri 启动后注册后台调度轮询；IPC 命令：`get_collector_status`、`get_collector_schedule`、`update_collector_schedule`、`trigger_collect`、`get_collector_journals`、`save_collector_journals`、`get_collector_history`。`trigger_collect(apply, source)` 支持指定来源，运行中返回冲突/运行状态；设置页/引导显示实时进度与失败来源错误。
+- Tauri 启动后注册后台调度轮询；IPC 命令：`get_collector_status`、`update_collector_schedule`、`trigger_collect`、`get_collector_journals`、`save_collector_journals`。`trigger_collect(apply, source)` 支持指定来源，运行中返回冲突/运行状态；设置页/引导显示实时进度与失败来源错误。
 - 采集状态与前端 stores 以 `collector-progress` 事件驱动实时更新：`collector` store 在触发/刷新前确保已注册 `listen` 监听；收到运行中快照立即更新 `running`/`progress`，收到结束快照后去抖调用 `get_collector_status` 刷新最终报告并检查更新。仅当事件监听注册失败或运行状态无法从事件恢复时才回退到 800ms 状态轮询。`trigger` 返回是否成功启动（运行中/启动失败返回 `false`），引导页在启动失败时回滚“已开始采集”状态，避免停留错误的完成态。采集运行中若执行路径迁移会被拒绝（由 API 状态检查）。
 
 

@@ -2,7 +2,7 @@ import { computed, ref } from "vue";
 import type { PageInfo } from "../types/api";
 import { useUiStore } from "../stores/ui";
 
-export interface PagedRequestOptions<TPage extends PageInfo> {
+interface PagedRequestOptions<TPage extends PageInfo> {
   fetchPage: (page: number, pageSize: number) => Promise<TPage>;
   applyPage: (response: TPage) => void;
   onError: (cause: unknown) => void;

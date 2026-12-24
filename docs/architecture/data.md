@@ -14,7 +14,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 - **Library**：`library_papers`（库成员，`paper_id` 主键 + `added_at`，Library 查询/计数只包含成员，池论文需经导入/添加 PDF/DOI/发送才成为成员）、`library_collections`（分组名大小写不敏感唯一）、`library_collection_papers`（分组-论文关联）、`library_tags`（标签名大小写不敏感唯一）、`library_paper_tags`（论文-标签关联）、`library_attachments`（单论文多 PDF：显示名、来源 URL、`kind=uploaded|downloaded`、大小、页数、安全文件名）；关联表随论文/分组/标签删除级联。手动导入的新论文写入 `papers`（无 DOI 时使用 `local:<paper_id>` 合成 DOI，创建/复用 `runs` 与 `journals` 以兼容既有外键；以 `pool_only=1` 参与既有论文池/每日推荐候选，但不属于公开来源采集批次）。卷期页码存于 `paper_sources.extra_json`。预印本与期刊版本合并或替换 PDF 更新元信息后，主 `papers` 字段以期刊/新元信息为准，旧 DOI/标题保存在 `paper_aliases`。
 - **推荐**：`recommendation_profile`（关键词/描述/AI 派生字段与错误）、`daily_recommendations`（`recommend_date` 主键、`created_at`、`pool_count`、`target_size`、`recommended_json` 论文 ID 列表）。
 - **AI 与配置**：`ai_providers`（provider 类型/base URL/model/API Key/默认标记/时间）、`app_settings`（AI 功能开关、legacy Key 等）、`meta`（引导/同步状态）、`journals`（期刊范围/分组）。
-- **移动与恢复**：storage 提供 `migrate_data_dir*`（`VACUUM INTO` 数据库快照、表计数校验、PDF SHA-1 校验、私有配置复制、暂存原子安装与失败清理）、受控私有文件原子读写与 `create_backup`/`inspect_backup`/`restore_backup` 校验型 ZIP（WAL 一致快照、manifest 大小/SHA-256、数据库完整性/必需表检查、dry-run、显式覆盖前回滚备份与失败恢复）。
+- **移动**：storage 提供 `migrate_data_dir*`（`VACUUM INTO` 数据库快照、表计数校验、PDF SHA-1 校验、私有配置复制、暂存原子安装与失败清理）与受控私有文件原子读写。
 
 ## 数据目录与路径解析
 
@@ -36,12 +36,12 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 | `collector-journals.json` | 期刊选择 |
 | `paths.json` | 可选的显式路径配置 |
 
-日志输出到操作系统 app log 目录；应用重建/迁移时保留原数据目录作为回滚备份。
+日志输出到操作系统 app log 目录；应用迁移时保留原数据目录作为回滚保护。
 
 ## 私有数据安全
 
 - 不提交 `runtime/`、数据库、PDF、日志、缓存、备份、临时数据库、`node_modules/`、`dist/`、`src-tauri/target/` 或 API Key。
 - 配置中心 `config/app.json` 与应用配置通过 storage 私有文件原子读写，不写入 localStorage 作为权威来源；界面主题等展示缓存可保留本地偏好但启动以配置中心为准。
 - 私有 JSON/文本文件仅经 storage 校验后的相对路径读写，拒绝绝对路径、`..`、反斜杠与符号链接读取；POSIX 下使用 0600/0700 权限。
-- 数据迁移、旧数据导入与恢复在修改目标前校验，失败保持原目标并清理暂存；恢复前应先退出应用，显式覆盖先创建回滚备份。
+- 数据迁移在修改目标前校验，失败保持原目标并清理暂存；迁移前建议退出应用。
 - API Key 仅保存在本地数据库，公开 API/日志/Debug 输出只暴露掩码或安全错误分类。

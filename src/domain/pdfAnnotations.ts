@@ -17,7 +17,7 @@ export function pdfKindLabel(kind: PdfAnnotationKind): string {
   return t(`annotations.kind.${kind}`);
 }
 
-export interface TextQuadLike {
+interface TextQuadLike {
   upperLeft: { x: number; y: number };
   upperRight: { x: number; y: number };
   lowerLeft: { x: number; y: number };
@@ -37,28 +37,19 @@ export function quadNumbers(quad: TextQuadLike): number[] {
   ].map((value) => Math.round(value * 10000) / 10000);
 }
 
-export function quadCorners(quad: number[]): Array<[number, number]> {
+function quadCorners(quad: number[]): Array<[number, number]> {
   if (quad.length !== 8) return [];
-  return [
-    [quad[0], quad[1]],
-    [quad[2], quad[3]],
-    [quad[4], quad[5]],
-    [quad[6], quad[7]],
-  ];
+  return [0, 2, 4, 6].map((index) => [quad[index], quad[index + 1]] as [number, number]);
 }
 
 export function annotationPages(annotation: PdfAnnotation): PdfAnnotationPage[] {
-  const pages = Array.isArray(annotation.pages)
-    ? annotation.pages.filter((page) => Array.isArray(page.quads) && page.quads.length > 0)
-    : [];
+  const pages = (Array.isArray(annotation.pages) ? annotation.pages : [])
+    .filter((page) => page.quads?.length);
   if (pages.length) return [...pages].sort((left, right) => left.pageIndex - right.pageIndex);
-  if (Array.isArray(annotation.quads) && annotation.quads.length > 0) {
-    return [{ pageIndex: annotation.pageIndex, quads: annotation.quads }];
-  }
-  return [{ pageIndex: annotation.pageIndex, quads: [] }];
+  return [{ pageIndex: annotation.pageIndex, quads: annotation.quads?.length ? annotation.quads : [] }];
 }
 
-export function annotationPageIndexes(annotation: PdfAnnotation): number[] {
+function annotationPageIndexes(annotation: PdfAnnotation): number[] {
   return [...new Set(annotationPages(annotation).map((page) => page.pageIndex))];
 }
 
@@ -85,7 +76,7 @@ export function sortAnnotations(items: PdfAnnotation[]): PdfAnnotation[] {
   ));
 }
 
-export interface AnnotationPageMark {
+interface AnnotationPageMark {
   annotation: PdfAnnotation;
   quads: number[][];
   showNoteBadge: boolean;
@@ -123,22 +114,22 @@ export function withAlpha(hex: string, alpha: number): string {
   return `rgb(${red} ${green} ${blue} / ${alpha})`;
 }
 
-export interface PdfPointTransform {
+interface PdfPointTransform {
   toPixels(point: { x: number; y: number }): { x: number; y: number };
 }
 
-export interface PdfPageContextLike {
+interface PdfPageContextLike {
   transform: PdfPointTransform;
 }
 
-export interface AnnotationRevealRect {
+interface AnnotationRevealRect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export interface AnnotationMarkLine {
+interface AnnotationMarkLine {
   x1: number;
   y1: number;
   x2: number;
@@ -185,32 +176,29 @@ export function annotationMarkLines(
   quads: number[][],
   pageContext: PdfPageContextLike,
 ): AnnotationMarkLine[] {
-  const lines: AnnotationMarkLine[] = [];
-  for (const quad of quads) {
+  return quads.flatMap((quad) => {
     const corners = quadCorners(quad);
-    if (corners.length !== 4) continue;
+    if (corners.length !== 4) return [];
     const [upperLeft, upperRight, lowerRight, lowerLeft] = corners;
-    const start = annotation.kind === "strikeout"
-      ? [(upperLeft[0] + lowerLeft[0]) / 2, (upperLeft[1] + lowerLeft[1]) / 2]
-      : lowerLeft;
-    const end = annotation.kind === "strikeout"
-      ? [(upperRight[0] + lowerRight[0]) / 2, (upperRight[1] + lowerRight[1]) / 2]
-      : lowerRight;
-    const p1 = pageContext.transform.toPixels({ x: start[0], y: start[1] });
-    const p2 = pageContext.transform.toPixels({ x: end[0], y: end[1] });
-    lines.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
-  }
-  return lines;
+    const strikeout = annotation.kind === "strikeout";
+    const start = strikeout
+      ? { x: (upperLeft[0] + lowerLeft[0]) / 2, y: (upperLeft[1] + lowerLeft[1]) / 2 }
+      : { x: lowerLeft[0], y: lowerLeft[1] };
+    const end = strikeout
+      ? { x: (upperRight[0] + lowerRight[0]) / 2, y: (upperRight[1] + lowerRight[1]) / 2 }
+      : { x: lowerRight[0], y: lowerRight[1] };
+    const p1 = pageContext.transform.toPixels(start);
+    const p2 = pageContext.transform.toPixels(end);
+    return [{ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }];
+  });
 }
 
 export function annotationNoteBadgeTransform(
   quads: number[][],
   pageContext: PdfPageContextLike,
 ): string {
-  const quad = quads[quads.length - 1] || [];
-  const corners = quadCorners(quad);
+  const corners = quadCorners(quads[quads.length - 1] || []);
   if (corners.length !== 4) return "translate(0 0)";
-  const upperRight = corners[1];
-  const point = pageContext.transform.toPixels({ x: upperRight[0], y: upperRight[1] });
+  const point = pageContext.transform.toPixels({ x: corners[1][0], y: corners[1][1] });
   return `translate(${(point.x + 5).toFixed(2)} ${(point.y - 2).toFixed(2)})`;
 }

@@ -1,7 +1,6 @@
-import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
-import { computed, nextTick, reactive, ref } from "vue";
-import { paperAnchorTop, restorePaperAnchor } from "../domain";
+import { nextTick, reactive, ref } from "vue";
+import { errorMessage, paperAnchorTop, restorePaperAnchor } from "../domain";
 import { sortAnnotations } from "../domain/pdfAnnotations";
 import {
   createAnnotationApi,
@@ -17,6 +16,13 @@ import { useContentStore } from "./content";
 import { useUiStore } from "./ui";
 import { translate as t } from "../i18n";
 
+interface AnnotationCacheEntry {
+  items: PdfAnnotation[];
+  loading: boolean;
+  error: string;
+  seq: number;
+}
+
 export const usePdfStore = defineStore("pdf", () => {
   const content = useContentStore();
   const ui = useUiStore();
@@ -24,17 +30,7 @@ export const usePdfStore = defineStore("pdf", () => {
   const autoDownload = ref(true);
   const dir = ref("");
   const downloadingIds = reactive(new Set<string>());
-  const statusText = computed(() => (
-    t(autoDownload.value ? "stores.pdf.statusOn" : "stores.pdf.statusOff", {
-      dir: dir.value || t("stores.pdf.defaultDir"),
-    })
-  ));
-  interface AnnotationCacheEntry {
-    items: PdfAnnotation[];
-    loading: boolean;
-    error: string;
-    seq: number;
-  }
+
   const annotationCache = reactive<Record<string, AnnotationCacheEntry>>({});
 
   function annotationEntry(paperId: string): AnnotationCacheEntry {
@@ -45,18 +41,15 @@ export const usePdfStore = defineStore("pdf", () => {
   }
 
   function annotationsFor(paperId: string | null | undefined): PdfAnnotation[] {
-    if (!paperId) return [];
-    return annotationCache[paperId]?.items ?? [];
+    return paperId ? annotationCache[paperId]?.items ?? [] : [];
   }
 
   function annotationsLoadingFor(paperId: string | null | undefined): boolean {
-    if (!paperId) return false;
-    return annotationCache[paperId]?.loading ?? false;
+    return paperId ? annotationCache[paperId]?.loading ?? false : false;
   }
 
   function annotationsErrorFor(paperId: string | null | undefined): string {
-    if (!paperId) return "";
-    return annotationCache[paperId]?.error ?? "";
+    return paperId ? annotationCache[paperId]?.error ?? "" : "";
   }
 
   function localPdf(paperId: string): LocalPdf | null {
@@ -83,7 +76,7 @@ export const usePdfStore = defineStore("pdf", () => {
       const settings = await savePdfSettingsApi(enabled);
       autoDownload.value = settings.autoDownload;
       dir.value = settings.dir;
-      ui.showToast(settings.autoDownload ? t("stores.pdf.autoEnabled") : t("stores.pdf.autoDisabled"));
+      ui.showToast(t(settings.autoDownload ? "stores.pdf.autoEnabled" : "stores.pdf.autoDisabled"));
     } catch (error) {
       ui.showToast(t("stores.pdf.saveFailed", { error: errorMessage(error) }), true);
     }
@@ -130,15 +123,17 @@ export const usePdfStore = defineStore("pdf", () => {
     }
   }
 
+  function mergeAnnotation(paperId: string, annotation: PdfAnnotation, upsert: boolean): void {
+    const entry = annotationCache[paperId];
+    if (!entry) return;
+    entry.items = sortAnnotations(upsert
+      ? [...entry.items.filter((item) => item.id !== annotation.id), annotation]
+      : entry.items.map((item) => (item.id === annotation.id ? annotation : item)));
+  }
+
   async function createAnnotation(paperId: string, payload: PdfAnnotationCreate): Promise<PdfAnnotation> {
     const result = await createAnnotationApi(paperId, payload);
-    const entry = annotationCache[paperId];
-    if (entry) {
-      entry.items = sortAnnotations([
-        ...entry.items.filter((item) => item.id !== result.annotation.id),
-        result.annotation,
-      ]);
-    }
+    mergeAnnotation(paperId, result.annotation, true);
     return result.annotation;
   }
 
@@ -148,21 +143,14 @@ export const usePdfStore = defineStore("pdf", () => {
     patch: { note?: string; color?: string },
   ): Promise<PdfAnnotation> {
     const result = await updateAnnotationApi(paperId, annotationId, patch);
-    const entry = annotationCache[paperId];
-    if (entry) {
-      entry.items = sortAnnotations(
-        entry.items.map((item) => (item.id === annotationId ? result.annotation : item)),
-      );
-    }
+    mergeAnnotation(paperId, result.annotation, false);
     return result.annotation;
   }
 
   async function deleteAnnotation(paperId: string, annotationId: string): Promise<void> {
     await deleteAnnotationApi(paperId, annotationId);
     const entry = annotationCache[paperId];
-    if (entry) {
-      entry.items = entry.items.filter((item) => item.id !== annotationId);
-    }
+    if (entry) entry.items = entry.items.filter((item) => item.id !== annotationId);
   }
 
   function clearAnnotations(paperId?: string): void {
@@ -176,7 +164,6 @@ export const usePdfStore = defineStore("pdf", () => {
   return {
     autoDownload,
     downloadingIds,
-    statusText,
     annotationsFor,
     annotationsLoadingFor,
     annotationsErrorFor,

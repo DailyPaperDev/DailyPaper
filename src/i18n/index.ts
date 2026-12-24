@@ -11,7 +11,7 @@ import { onboardingMessages } from "./modules/onboarding";
 import { collectorMessages } from "./modules/collector";
 import { libraryMessages } from "./modules/library";
 
-export type AppLocale = "zh-CN" | "en-US";
+type AppLocale = "zh-CN" | "en-US";
 
 export const i18n = createI18n({
   legacy: false,

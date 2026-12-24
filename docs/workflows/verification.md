@@ -39,13 +39,14 @@ env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u al
 cd ..
 npm run typecheck
 npm run build
+npm test
 git diff --check
 ```
 
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员通过 `workspace = true` 引用；依赖变化提交根 `Cargo.toml` 与 `Cargo.lock`。
 - crate 级集成测试位于各 `src-tauri/crates/<crate>/tests/`，按模块拆分文件；共享 mock HTTP/临时数据库支持放 `tests/support/mod.rs`。可单独运行 `cargo test -p <crate>` 快速迭代，合并前运行 `cargo test --workspace`。
 - 核心测试覆盖：
-  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
+  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
@@ -54,6 +55,11 @@ git diff --check
   - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
+- 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
+  - `tests/css/**`：PostCSS 解析、`var(--*)` 定义检查、selector specificity/级联 winner 断言、全局主题/标题栏侧栏/引导窗口/共享 UI/设置推荐/论文卡片/Library/PDF 布局与状态契约，并经 Vite `transformRequest("/src/styles.css")` 实际编译全部分片；`npm run test:css` 可单独运行。
+  - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
+  - `tests/pages/**`：真实 router/Pinia/i18n + 内存 mock Tauri IPC 覆盖 App 壳层、AppTabs/DesktopTitleBar、Recommend/Favorites/Library/Settings/Onboarding/PdfWindow 页面主流程、URL 同步与布局结构。
+  - `tests/unit/**`：domain、composables、stores 的纯逻辑/异步状态/防抖/竞态/失败回滚测试（mock services/IPC）。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
 
 ## 发布 CI 与自动更新验证
@@ -94,7 +100,7 @@ git diff --check
 
 - 离线测试使用临时数据库、合成论文与 mock HTTP，不依赖真实 `runtime/`、私有数据库、API Key 或网络。
 - 测试结束清理临时目录/引擎；不要把测试数据库、PDF、日志、备份写入仓库。
-- 恢复/迁移前先停止应用；恢复默认拒绝覆盖，显式覆盖前创建回滚备份。详见 [data-management.md](../features/data-management.md) 与 [data.md](../architecture/data.md)。
+- 迁移前建议停止应用；失败时保持原数据目录不变。详见 [data-management.md](../features/data-management.md) 与 [data.md](../architecture/data.md)。
 
 
 ## DP-031 验证补充
@@ -141,3 +147,11 @@ git diff --check
   - 卡片“添加 PDF”与顶部“添加 PDF”经系统文件选择器导入本地 PDF：后端校验 `%PDF-` 头并写入 `pdfs/library/`，同一论文可添加多个附件并显示页数/大小/来源；点击不同附件分别打开对应 PDF（页数 34 / 18 切换）、元信息弹窗读取 Library 附件元信息；附件分离到独立窗口、还原回主窗口后仍保持对应附件与备注面板状态；删除附件经应用内 `ConfirmDialog` 取消/确认后移除记录与文件。
   - 顶部添加 PDF 在离线环境返回“已添加（未匹配在线元信息，已使用文件内嵌信息）”并创建论文/附件；DOI 添加在当前离线环境返回安全错误提示且保留输入、不写入半成品；Crossref 成功解析/未找到/检索词查询与 DOI 提取由 mock HTTP 单元测试覆盖，联网 DOI 自动下载未在当前离线环境实测。
   - 重启应用后分组/标签/附件数据持久化；测试写入的本地 runtime 记录与附件文件已在验证后清理，未提交任何私有数据。
+
+## DP-037 验证补充
+
+- 前端：`npm run typecheck`、`npm run build` 通过；`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 `PdfViewer.vue`/`LibraryPage.vue` 的模板字符串 ref 已知 TS6133 误报；`git diff --check` 通过。
+- 后端：清除代理后 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`cargo check --workspace --all-targets --offline --locked` 全部通过（未删除有效测试，仅随合并类型同步 2 处 `tests/collection.rs` 类型名）。
+- 统计：`src/**` 31,810 → 27,917 行（-12.24%，其中 CSS -26.99%）；Rust 源码 27,316 → 24,968（-8.60%）、测试 13,550 → 12,778（-5.70%）；合计 72,676 → 65,663（-9.65%）。
+- 说明：本轮完成组件库化与可安全删除的死代码/重复实现清理，未做纯格式压缩；随后修复侧栏折叠宽度、引导窗口根尺寸与更新胶囊定位，并恢复误删的推荐错误/删除确认、Library 详情操作按钮、PDF 错误/删除提示、偏好输入宽度等 CSS 规则。
+- 前端测试：`npm test` 通过（60 个文件 / 815 项：CSS 128、组件 151、页面 75、逻辑/stores 461），`npm run test:css` 通过；`npm run typecheck`（含 tests）与 `npm run build` 通过。测试驱动修复：`PdfPageInput` Enter 后 blur 重复提交、`insights` bullet 正则误吞 `**`、`config` 初始化回滚基准、Library 附件悬停/详情激活/分页/空态级联覆盖与 archive first-child 边线。

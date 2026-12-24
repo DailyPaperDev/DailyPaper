@@ -21,8 +21,7 @@ use crate::{
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
     progress::{CollectionProgress, ProgressListener, ProgressSnapshot},
     service::{CollectOptions, CollectRange, ResolvedCollectRange, collect_with_progress},
-    state::{self, CollectorHistory},
-    time,
+    state, time,
 };
 
 const POLL_INTERVAL_SECONDS: u64 = 30;
@@ -216,13 +215,6 @@ impl CollectorManager {
         schedule_state(&self.config(), time::now_seconds())
     }
 
-    pub fn schedule_response(&self) -> CollectorScheduleResponse {
-        CollectorScheduleResponse {
-            ok: true,
-            schedule: self.schedule_status(),
-        }
-    }
-
     pub async fn journals(&self) -> CollectorJournals {
         get_journals(&self.storage, &self.config()).await
     }
@@ -232,10 +224,6 @@ impl CollectorManager {
         journals: &[String],
     ) -> Result<CollectorJournals, JournalSelectionError> {
         save_journals(&self.storage, &self.config(), journals).await
-    }
-
-    pub async fn history(&self) -> CollectorHistory {
-        state::history(&self.storage).await
     }
 
     pub async fn status(&self) -> Result<CollectorStatus, StorageError> {

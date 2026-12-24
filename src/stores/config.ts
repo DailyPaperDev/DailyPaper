@@ -1,6 +1,6 @@
 import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import {
   getDesktopAppConfig,
   saveDesktopAppConfig,
@@ -11,7 +11,7 @@ import type { AppConfig } from "../types/api";
 import { setAppLocale } from "../i18n";
 import { useThemeStore } from "./theme";
 
-export function defaultAppConfig(): AppConfig {
+function defaultAppConfig(): AppConfig {
   return {
     general: { language: "zh-CN", minimizeToTray: false, launchAtStartup: false },
     appearance: {
@@ -28,7 +28,7 @@ export function defaultAppConfig(): AppConfig {
   };
 }
 
-export const FONT_STACKS: Record<string, string> = {
+const FONT_STACKS: Record<string, string> = {
   system: 'Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
   sans: '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
   serif: '"Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif',
@@ -38,7 +38,6 @@ export const FONT_STACKS: Record<string, string> = {
 export const useConfigStore = defineStore("config", () => {
   const theme = useThemeStore();
   const config = ref<AppConfig>(defaultAppConfig());
-  const loaded = ref(false);
   const saving = ref(false);
   const lastError = ref("");
   let initializing: Promise<void> | null = null;
@@ -69,6 +68,7 @@ export const useConfigStore = defineStore("config", () => {
       try {
         const data = await getDesktopAppConfig();
         config.value = data;
+        lastSavedConfig = data;
         applyAppearance(data);
         await syncBackendRuntime(data);
         try {
@@ -80,6 +80,7 @@ export const useConfigStore = defineStore("config", () => {
             };
             const saved = await saveDesktopAppConfig(next);
             config.value = saved;
+            lastSavedConfig = saved;
             applyAppearance(saved);
           }
         } catch {
@@ -87,8 +88,6 @@ export const useConfigStore = defineStore("config", () => {
         }
       } catch {
         applyAppearance(config.value);
-      } finally {
-        loaded.value = true;
       }
     })();
     return initializing;
@@ -126,8 +125,7 @@ export const useConfigStore = defineStore("config", () => {
     return ok;
   }
 
-  async function save(next: AppConfig, options: { quiet?: boolean } = {}): Promise<boolean> {
-    void options;
+  async function save(next: AppConfig): Promise<boolean> {
     lastError.value = "";
     config.value = next;
     applyAppearance(next);
@@ -187,16 +185,11 @@ export const useConfigStore = defineStore("config", () => {
     await update({ appearance: { ...config.value.appearance, theme: theme.preference } });
   }
 
-  const app = computed(() => config.value.appearance);
-
   return {
     config,
-    app,
-    loaded,
     saving,
     lastError,
     init,
-    save,
     update,
     setLaunchAtStartup,
     setMinimizeToTray,

@@ -45,12 +45,6 @@ export const useFavoritesStore = defineStore("favorites", () => {
     }
     return papers;
   });
-  const meta = computed<string>(() => (
-    totalFavorites.value
-      ? t("favorites.metaCount", { count: totalFavorites.value })
-      : t("favorites.metaEmpty")
-  ));
-
   function emptyPdfState(paperId: string): FavoritePdfAttemptState {
     return {
       paperId,
@@ -318,10 +312,8 @@ export const useFavoritesStore = defineStore("favorites", () => {
     totalFavorites,
     hiddenCount,
     visiblePapers,
-    meta,
     hasPrev,
     hasNext,
-    load,
     markHiddenLocally,
     reload,
     applyRouteState,
