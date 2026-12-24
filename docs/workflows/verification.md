@@ -45,7 +45,7 @@ git diff --check
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员通过 `workspace = true` 引用；依赖变化提交根 `Cargo.toml` 与 `Cargo.lock`。
 - crate 级集成测试位于各 `src-tauri/crates/<crate>/tests/`，按模块拆分文件；共享 mock HTTP/临时数据库支持放 `tests/support/mod.rs`。可单独运行 `cargo test -p <crate>` 快速迭代，合并前运行 `cargo test --workspace`。
 - 核心测试覆盖：
-  - `dailypaper-storage`：schema 初始化/增量迁移、bootstrap/签名、paper sources、采集事务、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 去重与分页搜索排序（`tests/library.rs`）。
+  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、旧数据导入、显式数据目录迁移、校验型 ZIP 备份/恢复、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
@@ -106,6 +106,7 @@ git diff --check
 
 ## DP-032 验证补充
 
+- PDF 去重与版本合并：`cargo test -p dailypaper-storage --test library --test collection` 覆盖 DOI/标题规范化、Library 成员重复候选（标题相似度与附件/分组返回）、预印本与期刊自动合并（期刊优先、旧 DOI/标题别名、预印本不降级期刊）、替换元信息更新与别名、采集批次期刊升级；`cargo test -p dailypaper-collector --test service upgrades_existing_preprint` 覆盖采集服务放行期刊版本并合并；`cargo test -p dailypaper-api --test library` 覆盖 `import_library_pdf_with_service` 的重复确认/替换（删除旧附件与文件、更新元信息、保留旧别名/分组）、追加附件、强制新增与重复 DOI 拒绝；前端 `npm run typecheck`、`npm run build` 通过。
 - `npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 与清除 `ALL_PROXY` 后的 `cargo test --workspace --offline` 全部通过（含 `dailypaper-pdf --test metadata` 的 PDF 元信息提取与无效 PDF 拒绝测试）；`git diff --check` 通过。
 - 启动：冷启动先显示主题化内联 splash，随后并行预加载配置/bootstrap/初始路由并平滑切换主界面，无长时间白屏。
 - 中英文与 tooltip：设置页/引导切换中文/English 全站即时生效并持久化；英文论文卡片显示 `Abs.` / `Meth.` / `Contrib.` 且不遮挡正文；hover 不足 1 秒不显示 tooltip，超过 1 秒显示完整英文（如 `Abstract`），移出/按下/滚动/Escape 取消待显示；中文卡片保持两字标签。
