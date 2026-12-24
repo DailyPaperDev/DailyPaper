@@ -78,11 +78,12 @@ npm run tauri:dev
 npm run tauri:build
 ```
 
-前端检查与构建：
+前端检查、构建与 CSS 回归测试：
 
 ```sh
 npm run typecheck
 npm run build
+npm run test:css
 ```
 
 Rust 格式化、检查与完整测试：

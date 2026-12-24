@@ -54,19 +54,20 @@ claimed_at: 2026-12-24
 
 | 分组 | 基线 | 当前 | 净变化 | 比例 |
 | --- | ---: | ---: | ---: | ---: |
-| 前端 `src/**` | 31,810 | 27,772 | -4,038 | -12.69% |
-| 其中 CSS | 11,280 | 8,106 | -3,174 | -28.14% |
+| 前端 `src/**` | 31,810 | 27,917 | -3,893 | -12.24% |
+| 其中 CSS | 11,280 | 8,236 | -3,044 | -26.99% |
 | 其中 Vue | 10,227 | 9,130 | -1,097 | -10.73% |
-| 其中 TS | 10,303 | 10,536 | +233 | +2.26%（拆分出 composables/domain 共享模块） |
+| 其中 TS | 10,303 | 10,551 | +248 | +2.41%（拆分出 composables/domain 共享模块） |
 | Rust 非测试源码 | 27,316 | 24,968 | -2,348 | -8.60% |
 | Rust 测试 | 13,550 | 12,778 | -772 | -5.70% |
-| **合计** | **72,676** | **65,518** | **-7,158** | **-9.85%** |
+| **合计** | **72,676** | **65,663** | **-7,013** | **-9.65%** |
 
-说明：初始“仅删代码至少 30%”目标未达成；本轮实际净减少 9.85%，减少全部来自删除死代码/重复实现/无效 CSS 与抽取共享模块，没有做多行合并成一行的格式压缩。若需达到 30% 需进一步做结构性重写或删减功能/测试，另行评估。
+说明：初始“仅删代码至少 30%”目标未达成；本轮实际净减少 9.65%，减少全部来自删除死代码/重复实现/无效 CSS 与抽取共享模块，没有做多行合并成一行的格式压缩。若需达到 30% 需进一步做结构性重写或删减功能/测试，另行评估。
 
 ## 验证
 
-- 前端：`npm run typecheck` 通过、`npm run build` 通过、`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 6 个模板字符串 ref 的已知 TS6133 误报；`git diff --check` 通过。
+- 前端：`npm run typecheck`（含 tests 与 vitest.config.ts）通过、`npm run build` 通过、`npm run test:css` 通过（8 项 Vitest/PostCSS/Vite CSS 管线测试）、`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 6 个模板字符串 ref 的已知 TS6133 误报；`git diff --check` 通过。
+- CSS 回归审计：修复误删的侧栏折叠 52px 宽度变量与更新胶囊 `position: relative`、引导窗口 `html.onboarding-window-mode` 根尺寸/`body` 重置、偏好输入宽度与错误/危险状态、清空评分 armed 状态、评分档案删除 armed/hover 状态、Library 详情新建分组/添加 PDF/关闭/展开/附件删除/空态按钮样式、PDF 错误提示与删除按钮危险样式、分页标签颜色与引导表单细节。
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`cargo check --workspace --all-targets --offline --locked` 全部通过。
 - 未执行真实桌面 GUI 手工冒烟（视觉/交互行为由构建与现有逻辑保持；CSS 去重后建议后续启动桌面快速检查 Library/Settings/PDF）。
 

@@ -29,3 +29,7 @@
 .view-head + .controls {
   margin-top: 10px;
 }
+
+.pagination-size {
+  color: var(--muted);
+}

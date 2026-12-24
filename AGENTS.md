@@ -31,7 +31,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `changelog.json` | 应用更新日志唯一数据源（发布说明中英文条目，设置页经 `domain/changelog.ts` 读取；发版只需修改此 JSON） |
-| `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `index.html` | 标准 Tauri/Vue 根配置、依赖脚本、类型检查与 Vite 构建入口；`index.html` 内联主题化启动 splash（挂载后由 Vue 替换） |
+| `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `vitest.config.ts`, `index.html` | 标准 Tauri/Vue 根配置、依赖脚本（含 `test:css`）、类型检查、Vite 构建与 Vitest CSS 测试入口；`index.html` 内联主题化启动 splash（挂载后由 Vue 替换） |
 | `public/favicon.svg` | 应用 favicon（生成 `src-tauri/icons/` 的源图） |
 | `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv 来源，非论文语料），由 collector crate 内嵌并在启动时确保写入/迁移数据目录配置 |
 | `.github/workflows/release.yml` | GitHub Actions 发布 CI：标签版本校验、三平台 Tauri 安装包构建、updater 签名与 `latest.json` 上传、全部成功后发布 GitHub Release |
@@ -148,3 +148,4 @@
 | `docs/features/*.md` | 推荐、论文阅读、采集、引导设置与数据管理功能说明 |
 | `.agent/tasks/README.md`, `.agent/tasks/DP-*.md` | 任务索引与任务记录（含 `DP-028-tauri-rust-migration.md`） |
 | `src-tauri/crates/*/tests/` | Rust crate 集成测试（离线、合成数据）；新增/修改行为同步添加对应测试 |
+| `tests/css/styles.test.ts` | 前端 CSS 回归测试（Vitest + PostCSS + Vite CSS 管线）：解析/自定义属性/折叠侧栏与引导窗口布局/危险与错误态/Library 按钮样式 |

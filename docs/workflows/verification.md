@@ -39,6 +39,7 @@ env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u al
 cd ..
 npm run typecheck
 npm run build
+npm run test:css
 git diff --check
 ```
 
@@ -54,6 +55,7 @@ git diff --check
   - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
+- 前端 CSS 回归测试位于 `tests/css/styles.test.ts`（Vitest，经 Vite CSS 管线转换 `src/styles.css` 与全部 `@import` 分片）：校验 PostCSS 可解析、全部 `var(--*)` 已定义（JS 注入字体变量白名单）、折叠侧栏宽度变量/软引导窗口根尺寸/更新胶囊定位、交互危险与错误状态、Library 详情操作与表单宽度等关键规则；`vitest.config.ts` 提供测试配置，`npm run test:css` 运行。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
 
 ## 发布 CI 与自动更新验证
@@ -146,5 +148,6 @@ git diff --check
 
 - 前端：`npm run typecheck`、`npm run build` 通过；`npx vue-tsc --noEmit --noUnusedLocals --noUnusedParameters` 仅剩 `PdfViewer.vue`/`LibraryPage.vue` 的模板字符串 ref 已知 TS6133 误报；`git diff --check` 通过。
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`cargo check --workspace --all-targets --offline --locked` 全部通过（未删除有效测试，仅随合并类型同步 2 处 `tests/collection.rs` 类型名）。
-- 统计：`src/**` 31,810 → 27,772 行（-12.69%，其中 CSS -28.14%）；Rust 源码 27,316 → 24,968（-8.60%）、测试 13,550 → 12,778（-5.70%）；合计 72,676 → 65,518（-9.85%）。
-- 说明：本轮完成组件库化与可安全删除的死代码/重复实现清理，未做纯格式压缩；尚未进行真实桌面 GUI 冒烟（建议后续启动验证 Library/Settings/PDF 样式）。
+- 统计：`src/**` 31,810 → 27,917 行（-12.24%，其中 CSS -26.99%）；Rust 源码 27,316 → 24,968（-8.60%）、测试 13,550 → 12,778（-5.70%）；合计 72,676 → 65,663（-9.65%）。
+- 说明：本轮完成组件库化与可安全删除的死代码/重复实现清理，未做纯格式压缩；随后修复侧栏折叠宽度、引导窗口根尺寸与更新胶囊定位，并恢复误删的推荐错误/删除确认、Library 详情操作按钮、PDF 错误/删除提示、偏好输入宽度等 CSS 规则。
+- CSS 测试：`npm run test:css` 通过（8 项，含 Vite CSS 管线转换）；`npm run typecheck`（含 tests）与 `npm run build` 通过。

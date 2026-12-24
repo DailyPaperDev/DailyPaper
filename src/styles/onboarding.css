@@ -789,6 +789,10 @@ html[data-theme="dark"] .onboarding-page {
   transition: color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+.onboarding-provider .advanced-details summary::-webkit-details-marker {
+  display: none;
+}
+
 .onboarding-provider .advanced-details summary::after {
   content: "";
   width: 5px;

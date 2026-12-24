@@ -204,6 +204,8 @@ html:not(.onboarding-window-mode) .favorite-note {
 
 html:not(.onboarding-window-mode) .pref-textarea,
 html:not(.onboarding-window-mode) .favorite-note {
+  display: block;
+  width: 100%;
   height: auto;
   min-height: 72px;
   padding: 10px 12px;
@@ -212,6 +214,12 @@ html:not(.onboarding-window-mode) .favorite-note {
 }
 
 html:not(.onboarding-window-mode) .settings-panel input:hover,
+html:not(.onboarding-window-mode) .pref-input,
+html:not(.onboarding-window-mode) .pref-textarea {
+  display: block;
+  width: 100%;
+}
+
 html:not(.onboarding-window-mode) .pref-input:hover,
 html:not(.onboarding-window-mode) .pref-textarea:hover,
 html:not(.onboarding-window-mode) .favorite-note:hover {
@@ -1651,6 +1659,10 @@ html:not(.onboarding-window-mode) .pref-line {
   line-height: 1.65;
 }
 
+html:not(.onboarding-window-mode) .pref-line.pref-error {
+  color: var(--red);
+}
+
 html:not(.onboarding-window-mode) .pref-line #toggle-hidden,
 html:not(.onboarding-window-mode) #clear-ratings,
 html:not(.onboarding-window-mode) #toggle-hidden {
@@ -1666,6 +1678,10 @@ html:not(.onboarding-window-mode) #toggle-hidden:hover {
   text-decoration: none;
 }
 
+html:not(.onboarding-window-mode) #clear-ratings.is-armed {
+  color: var(--red);
+}
+
 html:not(.onboarding-window-mode) .pref-actions {
   margin: 4px 0 0;
   gap: 8px;
@@ -1678,6 +1694,7 @@ html:not(.onboarding-window-mode) .pref-section {
 }
 
 html:not(.onboarding-window-mode) .pref-field {
+  display: block;
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 12px;
@@ -1720,6 +1737,15 @@ html:not(.onboarding-window-mode) .archive-meta {
 
 html:not(.onboarding-window-mode) .archive-actions {
   gap: 2px;
+}
+
+html:not(.onboarding-window-mode) .archive-actions .archive-delete {
+  color: var(--muted);
+}
+
+html:not(.onboarding-window-mode) .archive-actions .archive-delete.is-armed,
+html:not(.onboarding-window-mode) .archive-actions .archive-delete:hover {
+  color: var(--red);
 }
 
 html:not(.onboarding-window-mode) .settings-inline-progress {
