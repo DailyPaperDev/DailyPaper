@@ -161,3 +161,8 @@ git diff --check
 - 前端：`npm run typecheck`、`npm test`（61 个文件 / 837 项）、`npm run build`、`git diff --check` 通过。新增/更新测试覆盖：侧栏折叠按钮透明背景与折叠态图标选中/悬停无圆形背景、AI 开关乐观更新/失败回滚与 checkbox hover 无块级白条、PaperCard 纯图标发送按钮/原小红花评分、收藏页无笔记与 AI 提示词、Library 左键详情/空白收起/右键删除与 CrossRef 更新/标签三点菜单与重命名/回收站删除恢复与彻底删除及 CSS 契约。
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo test --offline -p dailypaper-storage -p dailypaper-api -p dailypaper-pdf` 全部通过（storage `library` 17 项、api `library` 7 项）。
 - 真实桌面：已启动开发应用由用户人工检查 Library 左键/右键/空白点击、标签悬停三点菜单、右键 CrossRef 更新、删除入回收站、恢复与彻底删除、侧栏折叠图标高亮、设置页 AI 复选框 hover 与开关乐观更新；小红花维持原整朵计数显示。
+
+## DP-040 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（62 个文件 / 839 项）、`npm run build`、`git diff --check` 通过；新增 `tests/components/library-details-panel.test.ts` 覆盖标题/作者/摘要/链接展开→折叠闭环与收起后短内容隐藏按钮。
+- 真实桌面：重启开发应用后可在 Library 详情面板点击任一展开按钮验证箭头旋转、按钮保持可见，再次点击可折叠回截断状态。

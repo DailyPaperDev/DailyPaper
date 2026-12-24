@@ -100,3 +100,8 @@
 - **论文卡片与收藏页**：`PaperCard` 发送到 Library 改为 28×28 纯图标按钮（保留现有菜单/tooltip）；小红花评分保持原方案（折叠态 N 朵填充花、展开 5 朵选择按钮）；`FavoriteTools` 移除复制提示词与笔记保存，收藏页卡片仅保留 PDF 工具。
 - **Library 交互**：行仅左键打开详情、空白点击自动收起、右键不打开详情；标签侧栏改为与分组一致的悬停三点菜单（内联重命名/删除）；详情资源链接静止态彩色、hover/focus 资源色背景；行右键新增 CrossRef 更新元信息与删除记录（移入回收站）；侧栏回收站视图显示删除记录并支持快速恢复与确认后的彻底删除（清理附件/分组/标签并移除记录）。
 - **前端服务与类型**：`types/api.ts` 新增 `LibraryTrashItem`/`LibraryTrashResponse`/`LibraryTagResponse`/`LibraryRefreshMetadataResponse`；`services/desktop.ts`/`services/library.ts` 新增删除/恢复/彻底删除/回收站/标签重命名/刷新元信息封装；i18n 补充中英文回收站、标签菜单与 CrossRef 更新文案。
+
+## DP-040：Library 详情展开/折叠状态
+
+- `components/library/LibraryDetailsPanel.vue` 的 `expandable()` 在展开态跳过溢出重测，避免展开后 `scrollHeight` 与 `clientHeight` 相等把 `overflow` 置 false 并卸载 `v-if="*Overflow"` 折叠按钮；折叠后再重新测量并在内容不再溢出时隐藏按钮。
+- 链接区域折叠类改为 `:class="{ 'is-collapsed': !linksExpanded }"`，确保未展开时始终以 140px 限高参与首次/尺寸变化测量，展开与折叠切换对称。

@@ -1,7 +1,7 @@
 ---
 id: DP-040
 title: 修复 Library 详情面板展开后无法折叠
-status: in_progress
+status: done
 priority: P1
 area: ui
 created: 2026-12-24
@@ -30,6 +30,13 @@ claimed_at: 2026-12-24
 - 窗口尺寸变化或内容变化后溢出测量仍正确，短内容不显示展开按钮。
 - 前端测试、类型检查与文档更新通过。
 
+## 实现
+
+- `LibraryDetailsPanel.vue` `expandable().measure()` 在 `expanded` 为真时直接返回，保留折叠按钮并维持展开态箭头；折叠后重新按 `scrollHeight > clientHeight + 1` 测量并在不再溢出时隐藏按钮。
+- 链接容器 `library-details-links` 改为未展开即 `is-collapsed`，保证首次测量与窗口 resize 可正确判断 140px 限高溢出。
+- 新增 `tests/components/library-details-panel.test.ts`，通过模拟展开/折叠时元素高度验证四个区域的按钮保留、`aria-expanded`/文案切换、类名恢复与短内容隐藏按钮。
+
 ## 验证
 
-（实现完成后补充）
+- 前端：`npm run typecheck`、`npx vitest run`（62 文件 / 839 项）、`npm run build`、`git diff --check` 通过。
+- 文档：已同步 `docs/features/library.md`、`docs/architecture/frontend.md`、`docs/workflows/verification.md`、`docs/README.md` 与本任务索引。
