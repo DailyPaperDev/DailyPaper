@@ -4,6 +4,7 @@ import type {
   AiFeatures,
   AppConfig,
   AiFeaturesResponse,
+  AiProviderInput,
   AiProvidersResponse,
   AiSettingsResponse,
   BootstrapData,
@@ -28,8 +29,6 @@ import type {
   LibraryPaperMetadata,
   LibrarySendResponse,
   LibrarySort,
-  LocalPdfsResponse,
-  MetadataLookup,
   PdfAnnotationCreate,
   PdfAnnotationDeleteResponse,
   PdfAnnotationMutationResponse,
@@ -53,90 +52,19 @@ import type {
   TranslationResponse,
 } from "../types/api";
 
-export interface DesktopRuntimeInfo {
-  version: string;
-  dataDir: string;
-  databasePath: string;
-  pdfDir: string;
-  configPath: string;
-}
-
-export interface DesktopCollectorTriggerResult {
-  ok: boolean;
+interface DesktopCollectorTriggerResult {
   running: boolean;
-  message?: string;
 }
 
-export interface DesktopAiProviderInput {
-  name?: string;
-  providerType?: string;
-  baseUrl?: string;
-  model?: string;
-  apiKey?: string;
-  isDefault?: boolean;
-  clearApiKey?: boolean;
-}
-
-export interface DesktopCollectorHistory {
-  ok: boolean;
-  runs: unknown[];
-  lastRunAt: string | null;
-}
-
-export interface LegacyDataSummary {
-  tables: Record<string, number>;
-  paperCount: number;
-  ratingCount: number;
-  favoriteCount: number;
-  annotationCount: number;
-  pdfFileCount: number;
-  pdfBytes: number;
-  configFiles: string[];
-  skippedEntries: string[];
-}
-
-export interface LegacyImportRequest {
-  sourceDir: string;
-  targetDir: string;
-}
-
-export type LegacyImportStage = "validate" | "database" | "pdfs" | "config" | "finalize";
-
-export interface LegacyImportProgress {
-  stage: LegacyImportStage;
-  percent: number;
-  completed: number;
-  total: number;
-}
-
-export interface LegacyImportReport {
-  sourceDir: string;
-  targetDir: string;
-  tables: Record<string, number>;
-  paperCount: number;
-  addedTables: string[];
-  pdfFileCount: number;
-  pdfBytes: number;
-  copiedConfigFiles: string[];
-  skippedEntries: string[];
-  verified: boolean;
-  sourcePreserved: boolean;
-}
-
-export const LEGACY_IMPORT_PROGRESS_EVENT = "legacy-import-progress";
-export const COLLECTOR_PROGRESS_EVENT = "collector-progress";
+const COLLECTOR_PROGRESS_EVENT = "collector-progress";
 export const PDF_RESTORE_EVENT = "pdf-restore-to-main";
 
-export function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo> {
-  return invoke<DesktopRuntimeInfo>("get_runtime_info");
+export function getDesktopRuntimeInfo(): Promise<unknown> {
+  return invoke<unknown>("get_runtime_info");
 }
 
 export function openDesktopExternalUrl(url: string): Promise<void> {
   return invoke<{ ok: boolean }>("open_external_url", { url }).then(() => undefined);
-}
-
-export function listDesktopLocalPdfs(): Promise<LocalPdfsResponse> {
-  return invoke<LocalPdfsResponse>("list_local_pdfs");
 }
 
 export function getDesktopFavoritesPage(
@@ -155,7 +83,7 @@ export function exportDesktopFavoritesMarkdown(): Promise<string> {
   return invoke<string>("export_favorites_markdown");
 }
 
-export interface DesktopPoolPageQuery {
+interface DesktopPoolPageQuery {
   date?: string | null;
   q?: string;
   keyword?: string;
@@ -179,7 +107,7 @@ export function getDesktopPoolPage(query: DesktopPoolPageQuery): Promise<PoolPag
   });
 }
 
-export interface DesktopRecommendationPageQuery {
+interface DesktopRecommendationPageQuery {
   date?: string | null;
   page: number;
   pageSize: number;
@@ -209,22 +137,6 @@ export function rebuildDesktopDailyRecommendation(date: string): Promise<DailyMu
   return invoke<DailyMutationResponse>("rebuild_daily_recommendation", { date, size: null });
 }
 
-export function inspectLegacyData(sourceDir: string): Promise<LegacyDataSummary> {
-  return invoke<LegacyDataSummary>("inspect_legacy_data", { sourceDir });
-}
-
-export function importLegacyData(request: LegacyImportRequest): Promise<LegacyImportReport> {
-  return invoke<LegacyImportReport>("import_legacy_data", { request });
-}
-
-export function onLegacyImportProgress(
-  handler: (progress: LegacyImportProgress) => void,
-): Promise<UnlistenFn> {
-  return listen<LegacyImportProgress>(LEGACY_IMPORT_PROGRESS_EVENT, (event) => {
-    handler(event.payload);
-  });
-}
-
 export function onDesktopCollectorProgress(
   handler: (progress: CollectorProgress) => void,
 ): Promise<UnlistenFn> {
@@ -235,10 +147,6 @@ export function onDesktopCollectorProgress(
 
 export function getDesktopCollectorStatus(): Promise<CollectorStatus> {
   return invoke<CollectorStatus>("get_collector_status");
-}
-
-export function getDesktopCollectorSchedule(): Promise<CollectorScheduleResponse> {
-  return invoke<CollectorScheduleResponse>("get_collector_schedule");
 }
 
 export function saveDesktopCollectorSchedule(
@@ -266,10 +174,6 @@ export function saveDesktopCollectorJournals(
   return invoke<CollectorJournalsResponse>("save_collector_journals", { journals });
 }
 
-export function getDesktopCollectorHistory(): Promise<DesktopCollectorHistory> {
-  return invoke<DesktopCollectorHistory>("get_collector_history");
-}
-
 export function getDesktopAiFeatures(): Promise<AiFeaturesResponse> {
   return invoke<AiFeaturesResponse>("get_ai_features");
 }
@@ -278,10 +182,6 @@ export function saveDesktopAiFeatures(
   features: Partial<AiFeatures>,
 ): Promise<AiFeaturesResponse> {
   return invoke<AiFeaturesResponse>("save_ai_features", { features });
-}
-
-export function getDesktopAiSettings(): Promise<AiSettingsResponse> {
-  return invoke<AiSettingsResponse>("get_ai_settings");
 }
 
 export function saveDesktopAiSettings(
@@ -296,14 +196,14 @@ export function getDesktopAiProviders(): Promise<AiProvidersResponse> {
 }
 
 export function createDesktopAiProvider(
-  input: DesktopAiProviderInput,
+  input: AiProviderInput,
 ): Promise<AiProvidersResponse> {
   return invoke<AiProvidersResponse>("create_ai_provider", { input });
 }
 
 export function updateDesktopAiProvider(
   providerId: string,
-  input: DesktopAiProviderInput,
+  input: AiProviderInput,
 ): Promise<AiProvidersResponse> {
   return invoke<AiProvidersResponse>("update_ai_provider", { providerId, input });
 }
@@ -397,7 +297,7 @@ export function getDesktopPdfMetadata(paperId: string): Promise<PdfMetadataRespo
   return invoke<PdfMetadataResponse>("get_pdf_metadata", { paperId });
 }
 
-export interface DesktopLibraryPageQuery {
+interface DesktopLibraryPageQuery {
   query?: string;
   collectionId?: string | null;
   tagId?: string | null;
@@ -414,16 +314,6 @@ export function getDesktopLibraryPage(query: DesktopLibraryPageQuery): Promise<L
     sort: query.sort ?? "added",
     page: query.page,
     pageSize: query.pageSize,
-  });
-}
-
-export function lookupDesktopLibraryMetadata(options: {
-  doi?: string | null;
-  query?: string | null;
-}): Promise<MetadataLookup> {
-  return invoke<MetadataLookup>("library_lookup_metadata", {
-    doi: options.doi ?? null,
-    query: options.query ?? null,
   });
 }
 

@@ -1,7 +1,7 @@
 import type { PoolPageResponse, PoolSort } from "../types/api";
 import { getDesktopPoolPage } from "./desktop";
 
-export interface PoolQuery {
+interface PoolQuery {
   date?: string | null;
   q?: string;
   keyword?: string;

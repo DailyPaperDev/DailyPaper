@@ -148,10 +148,6 @@ export const useLibraryStore = defineStore("library", () => {
     return collections.value;
   }
 
-  async function reload(): Promise<void> {
-    if (loaded.value) await load();
-  }
-
   async function refresh(): Promise<void> {
     await load();
   }
@@ -263,9 +259,7 @@ export const useLibraryStore = defineStore("library", () => {
     activeTag,
     hasPrev,
     hasNext,
-    load,
     ensureCollections,
-    reload,
     refresh,
     applyRouteState,
     setQuery,

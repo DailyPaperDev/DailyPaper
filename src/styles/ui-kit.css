@@ -18,7 +18,6 @@ html:not(.onboarding-window-mode) body {
 
 html:not(.onboarding-window-mode) input,
 html:not(.onboarding-window-mode) textarea,
-html:not(.onboarding-window-mode) [contenteditable="true"],
 html:not(.onboarding-window-mode) .paper-entry .entry-title,
 html:not(.onboarding-window-mode) .paper-entry .entry-title *,
 html:not(.onboarding-window-mode) .paper-entry .abstract-text,
@@ -61,7 +60,8 @@ html:not(.onboarding-window-mode) .primary-btn:hover {
   color: var(--paper);
 }
 
-html:not(.onboarding-window-mode) .primary-btn:disabled {
+html:not(.onboarding-window-mode) .primary-btn:disabled,
+html:not(.onboarding-window-mode) .text-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -87,11 +87,6 @@ html:not(.onboarding-window-mode) .text-btn:hover {
   background: var(--surface-hover);
   color: var(--ink);
   text-decoration: none;
-}
-
-html:not(.onboarding-window-mode) .text-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 html:not(.onboarding-window-mode) .icon-btn {
@@ -182,17 +177,12 @@ html:not(.onboarding-window-mode) .app-tooltip {
 }
 
 /* ---------- 输入、下拉与文本域 ---------- */
-html:not(.onboarding-window-mode) .control-select,
 html:not(.onboarding-window-mode) #search-input,
-html:not(.onboarding-window-mode) .settings-panel .settings-select,
 html:not(.onboarding-window-mode) .settings-panel .settings-field input:not([type="checkbox"]):not([type="range"]),
 html:not(.onboarding-window-mode) .settings-panel .settings-path-picker input,
-html:not(.onboarding-window-mode) .settings-panel .settings-range-row .settings-number,
 html:not(.onboarding-window-mode) .schedule-row input[type="time"],
 html:not(.onboarding-window-mode) .provider-form input,
-html:not(.onboarding-window-mode) .provider-form select,
 html:not(.onboarding-window-mode) .provider-grid input,
-html:not(.onboarding-window-mode) .provider-grid select,
 html:not(.onboarding-window-mode) .advanced-details input,
 html:not(.onboarding-window-mode) .pref-input,
 html:not(.onboarding-window-mode) .pref-textarea,
@@ -221,59 +211,23 @@ html:not(.onboarding-window-mode) .favorite-note {
   resize: vertical;
 }
 
-html:not(.onboarding-window-mode) .control-select,
-html:not(.onboarding-window-mode) .settings-panel .settings-select,
-html:not(.onboarding-window-mode) .provider-form select,
-html:not(.onboarding-window-mode) .provider-grid select {
-  padding-right: 30px;
-}
-
-html:not(.onboarding-window-mode) .control-select:hover,
 html:not(.onboarding-window-mode) .settings-panel input:hover,
-html:not(.onboarding-window-mode) .settings-panel select:hover,
 html:not(.onboarding-window-mode) .pref-input:hover,
 html:not(.onboarding-window-mode) .pref-textarea:hover,
 html:not(.onboarding-window-mode) .favorite-note:hover {
   border-color: var(--line-strong);
 }
 
-html:not(.onboarding-window-mode) .control-select:focus,
 html:not(.onboarding-window-mode) #search-input:focus,
 html:not(.onboarding-window-mode) .settings-panel input:not([type="checkbox"]):not([type="range"]):focus,
-html:not(.onboarding-window-mode) .settings-panel select:focus,
 html:not(.onboarding-window-mode) .provider-form input:focus,
-html:not(.onboarding-window-mode) .provider-form select:focus,
 html:not(.onboarding-window-mode) .provider-grid input:focus,
-html:not(.onboarding-window-mode) .provider-grid select:focus,
 html:not(.onboarding-window-mode) .pref-input:focus,
 html:not(.onboarding-window-mode) .pref-textarea:focus,
 html:not(.onboarding-window-mode) .favorite-note:focus {
   border-color: var(--ink);
   outline: none;
   box-shadow: var(--ui-ring);
-}
-
-html:not(.onboarding-window-mode) select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23707680' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 12px;
-  padding-right: 30px;
-}
-
-html:not(.onboarding-window-mode)[data-theme="dark"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa0a8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-
-html:not(.onboarding-window-mode) select option {
-  background-color: var(--paper);
-  color: var(--ink);
-}
-
-html:not(.onboarding-window-mode) .settings-panel .settings-switch input {
-  box-shadow: none;
 }
 
 html:not(.onboarding-window-mode) .provider-check input,
@@ -412,6 +366,15 @@ html:not(.onboarding-window-mode) .desktop-pdf-tab-icon {
 html:not(.onboarding-window-mode) .desktop-pdf-tab-title {
   font-size: 12px;
   font-weight: 400;
+}
+
+html:not(.onboarding-window-mode) .desktop-pdf-tab-close {
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  opacity: 0.6;
 }
 
 html:not(.onboarding-window-mode) .desktop-titlebar-document-name {
@@ -656,9 +619,6 @@ html:not(.onboarding-window-mode) .view-tools {
   margin-top: 0;
 }
 
-html:not(.onboarding-window-mode) .recommend-meta {
-  display: none;
-}
 
 html:not(.onboarding-window-mode) .pagination-bar {
   gap: 8px;
@@ -672,18 +632,7 @@ html:not(.onboarding-window-mode) .pagination-info {
   font-size: 12px;
 }
 
-html:not(.onboarding-window-mode) .pagination-bar .control-select {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 26px 0 10px;
-  font-size: 12.5px;
-}
 
-html:not(.onboarding-window-mode) .summary-row {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
 
 html:not(.onboarding-window-mode) .controls {
   padding: 12px;
@@ -732,9 +681,6 @@ html:not(.onboarding-window-mode) .filter-chip-group.is-date .keyword-filter-chi
   color: var(--amber);
 }
 
-html:not(.onboarding-window-mode) .keyword-filter-label {
-  display: none;
-}
 
 html:not(.onboarding-window-mode) .keyword-filter-chip {
   padding: 0;
@@ -915,9 +861,6 @@ html:not(.onboarding-window-mode) .entry-label {
   letter-spacing: 0.06em;
 }
 
-html:not(.onboarding-window-mode) .entry-label.is-method {
-  color: var(--muted);
-}
 
 html:not(.onboarding-window-mode) .entry-label.is-contribution {
   color: var(--contribution);
@@ -976,13 +919,6 @@ html:not(.onboarding-window-mode) .fit-dimension strong {
   font-weight: 500;
 }
 
-html:not(.onboarding-window-mode) .fit-dimension.is-positive,
-html:not(.onboarding-window-mode) .fit-dimension.is-negative,
-html:not(.onboarding-window-mode) .fit-dimension.is-explore {
-  border-color: var(--line-soft);
-  background: transparent;
-  color: var(--muted);
-}
 
 html:not(.onboarding-window-mode) .fit-dimension.is-negative strong {
   color: var(--red);
@@ -1080,13 +1016,6 @@ html:not(.onboarding-window-mode) .favorite-tools {
   border-top: 1px solid var(--line-soft);
 }
 
-html:not(.onboarding-window-mode) .fav-note-label {
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.05em;
-}
 
 html:not(.onboarding-window-mode) .favorite-note {
   margin-top: 6px;
@@ -1223,8 +1152,7 @@ html:not(.onboarding-window-mode) .settings-view .settings-panel {
 }
 
 html:not(.onboarding-window-mode) .settings-card,
-html:not(.onboarding-window-mode) .settings-card.pref-section,
-html:not(.onboarding-window-mode) .preferences-panel {
+html:not(.onboarding-window-mode) .settings-card.pref-section {
   gap: 14px;
   padding: 18px 20px;
   border: 1px solid var(--line-soft);
@@ -1294,7 +1222,8 @@ html:not(.onboarding-window-mode) .settings-row-toggle {
   font-weight: 400;
 }
 
-html:not(.onboarding-window-mode) .settings-row-toggle + .settings-row-toggle {
+html:not(.onboarding-window-mode) .settings-row-toggle + .settings-row-toggle,
+html:not(.onboarding-window-mode) .settings-source-row + .settings-source-row {
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
 }
@@ -1306,39 +1235,85 @@ html:not(.onboarding-window-mode) .settings-source-row > strong {
   font-weight: 400;
 }
 
-html:not(.onboarding-window-mode) .settings-switch {
+/* 通用开关组件 */
+.app-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
+.app-switch input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
   width: 40px;
   height: 24px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
-html:not(.onboarding-window-mode) .settings-switch-track {
+.app-switch-track {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: var(--ui-radius-pill);
   background: var(--line-control);
+  transition: background-color 0.16s ease;
 }
 
-html:not(.onboarding-window-mode) .settings-switch-track::after {
+.app-switch-track::after {
+  content: "";
+  position: absolute;
   top: 3px;
   left: 3px;
   width: 18px;
   height: 18px;
   border: 1px solid var(--line-soft);
+  border-radius: 50%;
   background: var(--paper);
-  box-shadow: none;
   box-sizing: border-box;
+  transition: transform 0.16s ease;
 }
 
-html:not(.onboarding-window-mode) .settings-panel .settings-switch input:checked + .settings-switch-track {
+.app-switch input:checked + .app-switch-track {
   background: var(--ink);
 }
 
-html:not(.onboarding-window-mode) .settings-panel .settings-switch input:checked + .settings-switch-track::after {
+.app-switch input:checked + .app-switch-track::after {
   transform: translateX(16px);
 }
 
-html:not(.onboarding-window-mode)[data-theme="dark"] .settings-switch-track::after {
+.app-switch input:focus-visible + .app-switch-track {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.app-switch input:disabled {
+  cursor: not-allowed;
+}
+
+.app-switch input:disabled + .app-switch-track {
+  opacity: 0.45;
+}
+
+.app-switch-label {
+  color: var(--body);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] .app-switch-track::after {
   background: var(--ink);
 }
 
-html:not(.onboarding-window-mode)[data-theme="dark"] .settings-panel .settings-switch input:checked + .settings-switch-track::after {
+:root[data-theme="dark"] .app-switch input:checked + .app-switch-track::after {
   background: var(--paper);
 }
 
@@ -1400,11 +1375,6 @@ html:not(.onboarding-window-mode) .settings-panel .settings-field input {
 
 html:not(.onboarding-window-mode) .settings-source-list {
   gap: 0;
-}
-
-html:not(.onboarding-window-mode) .settings-source-row + .settings-source-row {
-  padding-top: 10px;
-  border-top: 1px solid var(--line-soft);
 }
 
 html:not(.onboarding-window-mode) .schedule-editor {
@@ -1526,9 +1496,6 @@ html:not(.onboarding-window-mode) .provider-form {
   border-top: 0;
 }
 
-html:not(.onboarding-window-mode) .provider-form-title {
-  display: none;
-}
 
 html:not(.onboarding-window-mode) .provider-grid {
   gap: 12px;
@@ -1728,12 +1695,6 @@ html:not(.onboarding-window-mode) .pref-ai-row .provider-check {
   color: var(--body);
 }
 
-html:not(.onboarding-window-mode) .pref-ai-summary,
-html:not(.onboarding-window-mode) .pref-hint {
-  color: var(--faint);
-  font-size: 12px;
-}
-
 html:not(.onboarding-window-mode) .archive-list {
   border: 0;
   border-radius: 0;
@@ -1780,69 +1741,17 @@ html:not(.onboarding-window-mode) .migration-progress .progress-fill {
 /* ---------- PDF 阅读器 ---------- */
 html:not(.onboarding-window-mode) .pdf-overlay,
 html:not(.onboarding-window-mode) .desktop-titlebar-pdf-tools {
-  --pdf-paper: #ffffff;
   --pdf-swatch-border: rgba(31, 28, 24, 0.2);
   --pdf-stage-bg: #f0ece3;
-  --pdf-toolbar-bg: var(--paper);
-  --pdf-panel-bg: var(--paper);
-  --pdf-card-bg: var(--paper);
-  --pdf-quote-bg: var(--surface-subtle);
-  --pdf-ink: var(--ink);
-  --pdf-body: var(--body);
-  --pdf-muted: var(--muted);
-  --pdf-line: var(--line);
-  --pdf-line-soft: var(--line-soft);
-  --pdf-accent: var(--blue);
-  --pdf-accent-soft: var(--surface-hover);
-  --pdf-accent-ink: var(--paper);
-  --pdf-hover: var(--surface-hover);
-  --pdf-danger: var(--red);
-  --pdf-danger-soft: var(--red-soft);
-  --pdf-control-bg: var(--paper);
-  --pdf-control-hover: var(--surface-hover);
-  --pdf-control-border: var(--line);
-  --pdf-input-bg: var(--input-bg);
   --pdf-selection-bg: rgba(45, 98, 137, 0.2);
-  --pdf-page-shadow: none;
-  --pdf-menu-shadow: none;
-  --epdf-page-shadow: none;
-  --epdf-page-background: #ffffff;
-  --epdf-accent: var(--blue);
-  --epdf-text-selection: var(--pdf-selection-bg);
   --epdf-scrollbar-thumb: rgba(31, 28, 24, 0.26);
 }
 
 :root[data-theme="dark"] .pdf-overlay,
 :root[data-theme="dark"] .desktop-titlebar-pdf-tools {
-  --pdf-paper: #ffffff;
   --pdf-swatch-border: rgba(255, 255, 255, 0.22);
   --pdf-stage-bg: #101113;
-  --pdf-toolbar-bg: var(--paper);
-  --pdf-panel-bg: var(--paper);
-  --pdf-card-bg: var(--paper);
-  --pdf-quote-bg: var(--surface-subtle);
-  --pdf-ink: var(--ink);
-  --pdf-body: var(--body);
-  --pdf-muted: var(--muted);
-  --pdf-line: var(--line);
-  --pdf-line-soft: var(--line-soft);
-  --pdf-accent: var(--blue);
-  --pdf-accent-soft: var(--surface-hover);
-  --pdf-accent-ink: var(--paper);
-  --pdf-hover: var(--surface-hover);
-  --pdf-danger: var(--red);
-  --pdf-danger-soft: var(--red-soft);
-  --pdf-control-bg: var(--paper);
-  --pdf-control-hover: var(--surface-hover);
-  --pdf-control-border: var(--line);
-  --pdf-input-bg: var(--input-bg);
   --pdf-selection-bg: rgba(123, 165, 225, 0.3);
-  --pdf-page-shadow: none;
-  --pdf-menu-shadow: none;
-  --epdf-page-shadow: none;
-  --epdf-page-background: #ffffff;
-  --epdf-accent: var(--blue);
-  --epdf-text-selection: var(--pdf-selection-bg);
   --epdf-scrollbar-thumb: rgba(255, 255, 255, 0.32);
 }
 
@@ -1870,7 +1779,6 @@ html:not(.onboarding-window-mode) .pdf-icon-btn:hover {
   color: var(--ink);
 }
 
-html:not(.onboarding-window-mode) .pdf-menu,
 html:not(.onboarding-window-mode) .pdf-color-popover,
 html:not(.onboarding-window-mode) .pdf-notes-panel,
 html:not(.onboarding-window-mode) .pdf-thumbnails-panel,
@@ -2016,7 +1924,8 @@ html:not(.onboarding-window-mode) .pdf-mark-note-badge {
   cursor: not-allowed;
 }
 
-.app-select__label {
+.app-select__label,
+.app-select-option-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2088,13 +1997,6 @@ html:not(.onboarding-window-mode) .pdf-mark-note-badge {
   font-weight: 500;
 }
 
-.app-select-option-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .app-select-check {
   flex: none;
   width: 14px;
@@ -2163,7 +2065,7 @@ html:not(.onboarding-window-mode) .context-menu {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
 }
 
-html:not(.onboarding-window-mode) .confirm-overlay {
+html:not(.onboarding-window-mode) .app-modal-overlay {
   position: fixed;
   inset: 0;
   z-index: 200;
@@ -2174,9 +2076,10 @@ html:not(.onboarding-window-mode) .confirm-overlay {
   background: rgba(0, 0, 0, 0.42);
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog {
+html:not(.onboarding-window-mode) .app-modal-dialog {
   box-sizing: border-box;
   width: min(420px, 100%);
+  max-width: calc(100vw - 48px);
   padding: 16px 18px 14px;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
@@ -2185,7 +2088,7 @@ html:not(.onboarding-window-mode) .confirm-dialog {
   color: var(--body);
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog-head {
+html:not(.onboarding-window-mode) .app-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2193,7 +2096,7 @@ html:not(.onboarding-window-mode) .confirm-dialog-head {
   margin-bottom: 8px;
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog-head h2 {
+html:not(.onboarding-window-mode) .app-modal-head h2 {
   margin: 0;
   color: var(--ink);
   font-size: 15px;
@@ -2201,14 +2104,14 @@ html:not(.onboarding-window-mode) .confirm-dialog-head h2 {
   line-height: 1.4;
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog-close {
+html:not(.onboarding-window-mode) .app-modal-close {
   flex: none;
   width: 28px;
   height: 28px;
   border-radius: 6px;
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog-close .icon-svg {
+html:not(.onboarding-window-mode) .app-modal-close .icon-svg {
   width: 15px;
   height: 15px;
 }
@@ -2224,7 +2127,7 @@ html:not(.onboarding-window-mode) .confirm-dialog-message {
   -webkit-user-select: text;
 }
 
-html:not(.onboarding-window-mode) .confirm-dialog-actions {
+html:not(.onboarding-window-mode) .app-modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;

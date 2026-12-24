@@ -1,7 +1,6 @@
 mod support;
 
 use dailypaper_storage::{Storage, StorageError};
-use serde_json::json;
 use tempfile::tempdir;
 
 async fn seeded_storage() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) {
@@ -33,7 +32,7 @@ async fn seeded_storage() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) {
 }
 
 #[tokio::test]
-async fn saves_updates_cancels_and_bulk_writes_ratings() {
+async fn saves_updates_and_cancels_ratings() {
     let (_temp, storage, pool) = seeded_storage().await;
     assert_eq!(
         storage
@@ -82,45 +81,6 @@ async fn saves_updates_cancels_and_bulk_writes_ratings() {
         .await
         .unwrap();
     assert_eq!(count, 0);
-
-    let bulk = storage
-        .set_feedback_many(
-            &json!({
-                "paper-1": 4,
-                "paper-2": "2",
-                "paper-3": 9,
-                "unknown": 5,
-                "paper-x": true
-            }),
-            true,
-        )
-        .await
-        .unwrap();
-    assert_eq!(bulk.updated, 2);
-    let ratings: Vec<(String, i64)> =
-        sqlx::query_as("SELECT paper_id, rating FROM feedback ORDER BY paper_id")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        ratings,
-        vec![("paper-1".to_owned(), 4), ("paper-2".to_owned(), 2)]
-    );
-
-    let merged = storage
-        .set_feedback_many(&json!({"paper-3": 1}), false)
-        .await
-        .unwrap();
-    assert_eq!(merged.updated, 1);
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM feedback")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 3);
-    assert!(matches!(
-        storage.set_feedback_many(&json!([1, 2]), true).await,
-        Err(StorageError::InvalidValue(message)) if message == "ratings 必须是对象"
-    ));
 }
 
 #[tokio::test]
@@ -172,12 +132,6 @@ async fn archives_lists_restores_and_deletes_rating_snapshots() {
         .await
         .unwrap();
     assert!(unchanged.archived_current.is_none());
-
-    let cleared = storage.clear_feedback().await.unwrap().archive.unwrap();
-    assert_eq!(cleared.source, "reset");
-    assert_eq!(cleared.ratings.len(), 3);
-    assert!(!cleared.label.is_empty());
-    assert!(storage.clear_feedback().await.unwrap().archive.is_none());
 
     storage.set_feedback("paper-1", Some(2)).await.unwrap();
     let auto_label = storage.archive_feedback(None, false).await.unwrap().archive;

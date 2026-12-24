@@ -2,7 +2,7 @@ import { reactive } from "vue";
 import { errorMessage } from "../domain";
 import type { PdfAnnotation } from "../types/api";
 
-export type NoteSaveState = "saving" | "saved" | "unsaved" | "error";
+type NoteSaveState = "saving" | "saved" | "unsaved" | "error";
 
 interface PdfNotesOptions {
   targetPaperId: () => string | null;
@@ -24,6 +24,10 @@ export function usePdfNotes(options: PdfNotesOptions) {
   const notePending = new Map<string, { paperId: string; note: string }>();
   const noteSaving = reactive<Record<string, boolean>>({});
 
+  function clearRecord<K extends string>(record: Partial<Record<K, unknown>>): void {
+    for (const key of Object.keys(record)) delete record[key as K];
+  }
+
   function syncDrafts(): void {
     for (const item of options.annotations()) {
       if (!(item.id in draftNotes)) draftNotes[item.id] = item.note;
@@ -33,10 +37,10 @@ export function usePdfNotes(options: PdfNotesOptions) {
   function clearNoteState(): void {
     for (const timer of noteTimers.values()) window.clearTimeout(timer);
     noteTimers.clear();
-    for (const key of Object.keys(draftNotes)) delete draftNotes[key];
-    for (const key of Object.keys(noteDirty)) delete noteDirty[key];
-    for (const key of Object.keys(savedNotice)) delete savedNotice[key];
-    for (const key of Object.keys(noteSaving)) delete noteSaving[key];
+    clearRecord(draftNotes);
+    clearRecord(noteDirty);
+    clearRecord(savedNotice);
+    clearRecord(noteSaving);
   }
 
   function clearNoteTimer(annotationId: string): void {
@@ -129,17 +133,10 @@ export function usePdfNotes(options: PdfNotesOptions) {
     }
   }
 
-  function waitForNoteIdle(annotationId: string): Promise<void> {
-    return new Promise((resolve) => {
-      const check = (): void => {
-        if (!noteSaving[annotationId] && !notePending.has(annotationId)) {
-          resolve();
-          return;
-        }
-        window.setTimeout(check, 15);
-      };
-      check();
-    });
+  async function waitForNoteIdle(annotationId: string): Promise<void> {
+    while (noteSaving[annotationId] || notePending.has(annotationId)) {
+      await new Promise((resolve) => window.setTimeout(resolve, 15));
+    }
   }
 
   async function flushAllNotesComplete(): Promise<void> {
@@ -157,8 +154,7 @@ export function usePdfNotes(options: PdfNotesOptions) {
   }
 
   function removeNoteState(annotationId: string): void {
-    clearNoteTimer(annotationId);
-    notePending.delete(annotationId);
+    cancelPendingNote(annotationId);
     delete draftNotes[annotationId];
     delete noteDirty[annotationId];
     delete savedNotice[annotationId];

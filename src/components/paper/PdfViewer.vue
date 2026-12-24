@@ -31,6 +31,8 @@ import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
 import { RenderLayer, RenderToken, type RenderCapability } from "@embedpdf/vue/render";
 import PdfPageInput from "./PdfPageInput.vue";
 import PdfToolbarControls from "./PdfToolbarControls.vue";
+import PdfMetadataDialog from "./PdfMetadataDialog.vue";
+import AppIcon from "../ui/AppIcon.vue";
 import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
 import type { SelectionCapability } from "@embedpdf/vue/selection";
 import { Scrollbar, Stage, StageToken } from "@embedpdf/vue/stage";
@@ -52,7 +54,8 @@ import {
 import { currentRouteTarget, useRouteWriter } from "../../composables/useUrlQuery";
 import { usePdfMarkColor } from "../../composables/usePdfMarkColor";
 import { usePdfNotes } from "../../composables/usePdfNotes";
-import { errorMessage, formatBytes, iconSvg, readStorage, writeStorage } from "../../domain";
+import { errorMessage, readStorage, writeStorage } from "../../domain";
+import type { IconName } from "../../domain";
 import {
   parsePdfAnchorX,
   parsePdfAnchorY,
@@ -95,7 +98,6 @@ const THUMBNAIL_STORAGE_KEY = "dailypaper.pdfThumbnailWidth";
 const THUMBNAIL_DEFAULT_WIDTH = 180;
 const THUMBNAIL_MIN_WIDTH = 96;
 const THUMBNAIL_MAX_WIDTH = 360;
-const THUMBNAIL_HIDE_THRESHOLD = THUMBNAIL_MIN_WIDTH;
 const THUMBNAIL_WORKERS = 2;
 
 const props = withDefaults(defineProps<{ standalone?: boolean; paperId?: string; active?: boolean }>(), {
@@ -216,23 +218,23 @@ let thumbnailSession = 0;
 let thumbnailRevokers: Array<() => void> = [];
 let thumbnailResizeDragging = false;
 
+function clampThumbnailWidth(value: number): number {
+  return Math.min(THUMBNAIL_MAX_WIDTH, Math.max(THUMBNAIL_MIN_WIDTH, Math.round(value)));
+}
+
+function persistThumbnailWidth(): void {
+  writeStorage(THUMBNAIL_STORAGE_KEY, String(thumbnailWidth.value));
+}
+
 function initialThumbnailWidth(): number {
   const stored = Number(readStorage(THUMBNAIL_STORAGE_KEY));
-  if (Number.isFinite(stored) && stored > 0) {
-    return Math.min(THUMBNAIL_MAX_WIDTH, Math.max(THUMBNAIL_MIN_WIDTH, Math.round(stored)));
-  }
+  if (Number.isFinite(stored) && stored > 0) return clampThumbnailWidth(stored);
   return THUMBNAIL_DEFAULT_WIDTH;
 }
 
 function clearThumbnails(): void {
   thumbnailSession += 1;
-  for (const revoke of thumbnailRevokers) {
-    try {
-      revoke();
-    } catch {
-      // Revoking an already released object URL is harmless.
-    }
-  }
+  for (const revoke of thumbnailRevokers) revoke();
   thumbnailRevokers = [];
   thumbnails.value = {};
 }
@@ -242,24 +244,20 @@ async function generateThumbnails(): Promise<void> {
   const session = thumbnailSession;
   const kernel = kernelRef.value;
   if (!kernel || !activePaperId.value) return;
-  let render: RenderCapability | null = null;
+  let renderCap: RenderCapability | null = null;
   try {
-    render = kernel.tryCapability(RenderToken, documentId.value);
+    renderCap = kernel.tryCapability(RenderToken, documentId.value);
   } catch {
     return;
   }
-  if (!render) return;
-  const renderCap = render;
+  if (!renderCap) return;
   const total = toolbar.pageCount;
   let cursor = 0;
   const worker = async (): Promise<void> => {
-    while (session === thumbnailSession) {
-      const index = cursor;
-      cursor += 1;
-      if (index >= total) return;
+    while (session === thumbnailSession && cursor < total) {
+      const index = cursor++;
       try {
-        const image = await renderCap.renderThumbnail(index);
-        const object = await image.objectUrl();
+        const object = await (await renderCap.renderThumbnail(index)).objectUrl();
         if (session !== thumbnailSession) {
           object.revoke();
           return;
@@ -271,9 +269,7 @@ async function generateThumbnails(): Promise<void> {
       }
     }
   };
-  await Promise.all(
-    Array.from({ length: Math.min(THUMBNAIL_WORKERS, total) }, () => worker()),
-  );
+  await Promise.all(Array.from({ length: Math.min(THUMBNAIL_WORKERS, total) }, () => worker()));
 }
 
 function startThumbnailResize(event: PointerEvent): void {
@@ -291,15 +287,12 @@ function onThumbnailResizeMove(event: PointerEvent): void {
   const rect = shellRef.value?.getBoundingClientRect();
   if (!rect) return;
   const raw = event.clientX - rect.left;
-  if (raw < THUMBNAIL_HIDE_THRESHOLD) {
+  if (raw < THUMBNAIL_MIN_WIDTH) {
     thumbnailsHidden.value = true;
     return;
   }
   thumbnailsHidden.value = false;
-  thumbnailWidth.value = Math.min(
-    THUMBNAIL_MAX_WIDTH,
-    Math.max(THUMBNAIL_MIN_WIDTH, Math.round(raw)),
-  );
+  thumbnailWidth.value = clampThumbnailWidth(raw);
 }
 
 function stopThumbnailResize(): void {
@@ -309,18 +302,18 @@ function stopThumbnailResize(): void {
   window.removeEventListener("pointermove", onThumbnailResizeMove);
   window.removeEventListener("pointerup", stopThumbnailResize);
   window.removeEventListener("pointercancel", stopThumbnailResize);
-  writeStorage(THUMBNAIL_STORAGE_KEY, String(thumbnailWidth.value));
+  persistThumbnailWidth();
 }
 
 function resetThumbnailWidth(): void {
   thumbnailsHidden.value = false;
   thumbnailWidth.value = THUMBNAIL_DEFAULT_WIDTH;
-  writeStorage(THUMBNAIL_STORAGE_KEY, String(THUMBNAIL_DEFAULT_WIDTH));
+  persistThumbnailWidth();
 }
 
 function revealThumbnails(): void {
   thumbnailsHidden.value = false;
-  writeStorage(THUMBNAIL_STORAGE_KEY, String(thumbnailWidth.value));
+  persistThumbnailWidth();
 }
 
 interface PdfRouteViewState {
@@ -382,48 +375,6 @@ const loadFailure = ref("");
 let selectionStash: Promise<SelectionPayload | null> | null = null;
 
 const zoomPercent = computed(() => Math.round((typeof zoom.value === "number" ? zoom.value : toolbar.zoomLevel) * 100));
-
-interface MetadataRow {
-  key: string;
-  label: string;
-  value: string;
-}
-
-const metadataRows = computed<MetadataRow[]>(() => {
-  const info = pdfMetadata.value;
-  if (!info) return [];
-  const rows: MetadataRow[] = [];
-  const add = (key: string, label: string, value: string | null | undefined): void => {
-    const text = value?.trim();
-    if (text) rows.push({ key, label, value: text });
-  };
-  add("title", t("pdfViewer.metadata.title"), info.title);
-  add("author", t("pdfViewer.metadata.author"), info.author);
-  add("subject", t("pdfViewer.metadata.subject"), info.subject);
-  add("keywords", t("pdfViewer.metadata.keywords"), info.keywords);
-  add("creator", t("pdfViewer.metadata.creator"), info.creator);
-  add("producer", t("pdfViewer.metadata.producer"), info.producer);
-  add("creationDate", t("pdfViewer.metadata.creationDate"), info.creationDate);
-  add("modificationDate", t("pdfViewer.metadata.modificationDate"), info.modificationDate);
-  rows.push({ key: "pageCount", label: t("pdfViewer.metadata.pageCount"), value: String(info.pageCount) });
-  rows.push({ key: "fileSize", label: t("pdfViewer.metadata.fileSize"), value: formatBytes(info.fileSize) });
-  add("fileName", t("pdfViewer.metadata.fileName"), info.fileName);
-  return rows;
-});
-const metadataHasDocumentFields = computed(() => {
-  const info = pdfMetadata.value;
-  if (!info) return false;
-  return [
-    info.title,
-    info.author,
-    info.subject,
-    info.keywords,
-    info.creator,
-    info.producer,
-    info.creationDate,
-    info.modificationDate,
-  ].some((value) => Boolean(value?.trim()));
-});
 
 const initialDocuments = [{ source: loadPdfSource }];
 
@@ -570,6 +521,12 @@ function resetMetadataState(): void {
   metadataError.value = "";
 }
 
+function isCurrentMetadataRequest(request: number, target: string, targetAttachment: string | null): boolean {
+  return request === metadataRequest
+    && activePaperId.value === target
+    && attachmentId.value === targetAttachment;
+}
+
 async function loadMetadata(): Promise<void> {
   const target = activePaperId.value;
   if (!target) return;
@@ -579,18 +536,10 @@ async function loadMetadata(): Promise<void> {
   metadataError.value = "";
   try {
     const result = await getPdfMetadataApi(target, targetAttachment);
-    if (
-      request !== metadataRequest
-      || activePaperId.value !== target
-      || attachmentId.value !== targetAttachment
-    ) return;
+    if (!isCurrentMetadataRequest(request, target, targetAttachment)) return;
     pdfMetadata.value = result;
   } catch (error) {
-    if (
-      request !== metadataRequest
-      || activePaperId.value !== target
-      || attachmentId.value !== targetAttachment
-    ) return;
+    if (!isCurrentMetadataRequest(request, target, targetAttachment)) return;
     metadataError.value = t("pdfViewer.metadata.failed", { error: errorMessage(error) });
   } finally {
     if (request === metadataRequest) metadataLoading.value = false;
@@ -621,6 +570,13 @@ function getSelection(): SelectionCapability | null {
   return kernel.tryCapability(SelectionToken, documentId.value);
 }
 
+function withStage(action: (stage: StageCapability) => void): void {
+  const stage = getStage();
+  if (!stage) return;
+  action(stage);
+  window.requestAnimationFrame(refreshDocState);
+}
+
 function refreshDocState(): void {
   const kernel = kernelRef.value;
   if (!kernel) return;
@@ -634,9 +590,9 @@ function refreshDocState(): void {
   toolbar.ready = true;
   toolbar.pageCount = doc.pageCount || (stage ? stage.getPageCount() : 0);
   if (stage) {
-    toolbar.zoomLevel = stage.getZoomLevel();
-    toolbar.zoomMode = stage.getZoomMode();
     const currentZoom = stage.getZoomLevel();
+    toolbar.zoomLevel = currentZoom;
+    toolbar.zoomMode = stage.getZoomMode();
     if (typeof zoom.value === "number" && zoom.value !== currentZoom) zoom.value = currentZoom;
     const currentPage = stage.getCurrentPageIndex();
     if (page.value !== currentPage) page.value = currentPage;
@@ -688,46 +644,28 @@ function onViewerReady(kernel: Kernel): void {
 }
 
 function goToPage(index: number): void {
-  const stage = getStage();
-  if (!stage) return;
   const clamped = Math.max(0, Math.min(Math.max(0, toolbar.pageCount - 1), index));
-  stage.goToPage(clamped);
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.goToPage(clamped));
 }
 
 function zoomIn(): void {
-  const stage = getStage();
-  if (!stage) return;
-  stage.zoomIn();
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.zoomIn());
 }
 
 function zoomOut(): void {
-  const stage = getStage();
-  if (!stage) return;
-  stage.zoomOut();
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.zoomOut());
 }
 
 function resetZoom(): void {
-  const stage = getStage();
-  if (!stage) return;
-  stage.zoomTo(1);
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.zoomTo(1));
 }
 
 function fitWidth(): void {
-  const stage = getStage();
-  if (!stage) return;
-  stage.fitWidth();
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.fitWidth());
 }
 
 function scrollViewer(deltaY: number): void {
-  const stage = getStage();
-  if (!stage) return;
-  stage.scrollBy({ top: deltaY, behavior: "smooth" });
-  window.requestAnimationFrame(refreshDocState);
+  withStage((stage) => stage.scrollBy({ top: deltaY, behavior: "smooth" }));
 }
 
 function retryViewer(): void {
@@ -775,11 +713,26 @@ function ensureToolbarHideScheduled(delay: number): void {
   }, delay);
 }
 
-function revealImmersiveToolbar(delay = 2600): void {
+function showImmersiveToolbar(): void {
   clearToolbarHideTimer();
   immersiveToolbarVisible.value = true;
   syncImmersiveTitlebar();
+}
+
+function revealImmersiveToolbar(delay = 2600): void {
+  showImmersiveToolbar();
   if (delay > 0) ensureToolbarHideScheduled(delay);
+}
+
+function focusToolbar(): void {
+  if (!fullscreen.value) return;
+  toolbarFocused = true;
+  showImmersiveToolbar();
+}
+
+function blurToolbar(): void {
+  toolbarFocused = false;
+  if (fullscreen.value) ensureToolbarHideScheduled(1000);
 }
 
 function applyFullscreenState(active: boolean, announce = false): void {
@@ -789,10 +742,9 @@ function applyFullscreenState(active: boolean, announce = false): void {
   if (active) {
     if (changed || announce) revealImmersiveToolbar(2600);
   } else {
-    clearToolbarHideTimer();
-    immersiveToolbarVisible.value = true;
     toolbarPointerInside = false;
     toolbarFocused = false;
+    showImmersiveToolbar();
   }
   syncImmersiveTitlebar();
 }
@@ -807,21 +759,18 @@ async function refreshFullscreenState(): Promise<void> {
   }
 }
 
-async function setWindowFullscreen(active: boolean, announce = false): Promise<void> {
+async function toggleFullscreen(): Promise<void> {
   if (fullscreenBusy.value) return;
+  const next = !fullscreen.value;
   fullscreenBusy.value = true;
   try {
-    await currentWindow.setFullscreen(active);
-    applyFullscreenState(active, announce);
+    await currentWindow.setFullscreen(next);
+    applyFullscreenState(next, true);
   } catch (error) {
-    ui.showToast(t(active ? "pdfViewer.enterFullscreenFailed" : "pdfViewer.exitFullscreenFailed", { error: errorMessage(error) }), true);
+    ui.showToast(t(`pdfViewer.${next ? "enter" : "exit"}FullscreenFailed`, { error: errorMessage(error) }), true);
   } finally {
     fullscreenBusy.value = false;
   }
-}
-
-async function toggleFullscreen(): Promise<void> {
-  await setWindowFullscreen(!fullscreen.value, true);
 }
 
 async function exitFullscreenIfNeeded(): Promise<void> {
@@ -838,9 +787,7 @@ async function exitFullscreenIfNeeded(): Promise<void> {
 function onOverlayPointerMove(event: PointerEvent): void {
   if (!fullscreen.value) return;
   if (event.clientY <= 72) {
-    clearToolbarHideTimer();
-    immersiveToolbarVisible.value = true;
-    syncImmersiveTitlebar();
+    showImmersiveToolbar();
     return;
   }
   if (immersiveToolbarVisible.value && !toolbarPointerInside && !toolbarFocused) {
@@ -851,9 +798,7 @@ function onOverlayPointerMove(event: PointerEvent): void {
 function onToolbarPointerEnter(): void {
   if (!fullscreen.value) return;
   toolbarPointerInside = true;
-  clearToolbarHideTimer();
-  immersiveToolbarVisible.value = true;
-  syncImmersiveTitlebar();
+  showImmersiveToolbar();
 }
 
 function onToolbarPointerLeave(): void {
@@ -862,53 +807,43 @@ function onToolbarPointerLeave(): void {
 }
 
 function onToolbarFocusIn(): void {
-  if (!fullscreen.value) return;
-  toolbarFocused = true;
-  clearToolbarHideTimer();
-  immersiveToolbarVisible.value = true;
-  syncImmersiveTitlebar();
+  focusToolbar();
 }
 
 function onToolbarFocusOut(event: FocusEvent): void {
   const container = event.currentTarget;
   const next = event.relatedTarget;
   if (container instanceof HTMLElement && next instanceof Node && container.contains(next)) return;
-  toolbarFocused = false;
-  if (fullscreen.value) ensureToolbarHideScheduled(1000);
+  blurToolbar();
 }
 
 function onDocumentFocusIn(event: FocusEvent): void {
   if (!fullscreen.value || !props.standalone) return;
   const target = event.target;
   if (!(target instanceof Element) || !target.closest("#desktop-titlebar")) return;
-  toolbarFocused = true;
-  clearToolbarHideTimer();
-  immersiveToolbarVisible.value = true;
-  syncImmersiveTitlebar();
+  focusToolbar();
 }
 
 function onDocumentFocusOut(event: FocusEvent): void {
   if (!fullscreen.value || !props.standalone) return;
   const next = event.relatedTarget;
   if (next instanceof Element && next.closest("#desktop-titlebar")) return;
-  toolbarFocused = false;
-  ensureToolbarHideScheduled(1000);
+  blurToolbar();
 }
 
 function currentWindowViewState(): PdfWindowViewState {
-  const stage = getStage();
   let pageNumber = page.value + 1;
   let anchorX: number | null = null;
   let anchorY: number | null = null;
-  if (stage) {
-    try {
-      const anchor = stage.getViewpoint().anchor;
+  try {
+    const anchor = getStage()?.getViewpoint().anchor;
+    if (anchor) {
       pageNumber = anchor.pageIndex + 1;
       anchorX = anchor.fractionX;
       anchorY = anchor.fractionY;
-    } catch {
-      // Keep page/zoom state even if the viewpoint query is unavailable.
     }
+  } catch {
+    // Keep page/zoom state even if the viewpoint query is unavailable.
   }
   return {
     page: pageNumber,
@@ -922,42 +857,42 @@ function currentWindowViewState(): PdfWindowViewState {
   };
 }
 
-async function detachToWindow(): Promise<void> {
-  if (props.standalone || detaching.value) return;
+async function movePdfWindow(
+  busy: { value: boolean },
+  guard: boolean,
+  failKey: string,
+  move: (target: string, view: PdfWindowViewState, windowTitle: string) => Promise<void>,
+): Promise<void> {
   const target = activePaperId.value;
-  if (!target) return;
-  detaching.value = true;
+  if (guard || busy.value || !target) return;
+  busy.value = true;
   try {
     await flushAllNotesComplete();
     const view = currentWindowViewState();
     const windowTitle = paper.value?.title || paper.value?.shortTitle || title.value;
+    await move(target, view, windowTitle);
+  } catch (error) {
+    ui.showToast(t(failKey, { error: errorMessage(error) }), true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function detachToWindow(): Promise<void> {
+  return movePdfWindow(detaching, props.standalone, "pdfViewer.detachFailed", async (target, view, windowTitle) => {
     await openPdfWindowApi(target, windowTitle, view);
     await exitFullscreenIfNeeded();
     ui.closePdfTab(target);
     ui.showToast(t("pdfViewer.detached"));
-  } catch (error) {
-    ui.showToast(t("pdfViewer.detachFailed", { error: errorMessage(error) }), true);
-  } finally {
-    detaching.value = false;
-  }
+  });
 }
 
-async function restoreToMainWindow(): Promise<void> {
-  if (!props.standalone || restoring.value) return;
-  const target = activePaperId.value;
-  if (!target) return;
-  restoring.value = true;
-  try {
-    await flushAllNotesComplete();
-    const view = currentWindowViewState();
+function restoreToMainWindow(): Promise<void> {
+  return movePdfWindow(restoring, !props.standalone, "pdfViewer.restoreFailed", async (target, view) => {
     await exitFullscreenIfNeeded();
     await restorePdfWindowApi(target, view);
     await currentWindow.close();
-  } catch (error) {
-    ui.showToast(t("pdfViewer.restoreFailed", { error: errorMessage(error) }), true);
-  } finally {
-    restoring.value = false;
-  }
+  });
 }
 
 async function togglePdfWindow(): Promise<void> {
@@ -989,7 +924,6 @@ async function captureSelectionPayload(): Promise<SelectionPayload | null> {
   const selection = getSelection();
   if (!selection || !selection.hasSelection()) return null;
   const snapshot = selection.getSnapshot();
-  const pages: PdfAnnotationPage[] = [];
   const byPage = new Map<number, number[][]>();
   for (const entry of snapshot.pages) {
     if (!entry.segments.length) continue;
@@ -1001,22 +935,19 @@ async function captureSelectionPayload(): Promise<SelectionPayload | null> {
     if (!quads.length) continue;
     const existing = byPage.get(pageIndex);
     if (existing) existing.push(...quads);
-    else {
-      const collected = [...quads];
-      byPage.set(pageIndex, collected);
-      pages.push({ pageIndex, quads: collected });
-    }
+    else byPage.set(pageIndex, [...quads]);
   }
-  pages.sort((left, right) => left.pageIndex - right.pageIndex);
-  if (!pages.length) return null;
+  if (!byPage.size) return null;
+  const pages: PdfAnnotationPage[] = [...byPage.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([pageIndex, quads]) => ({ pageIndex, quads }));
   let quote = "";
   try {
     quote = (await selection.readText()).trim();
   } catch {
     quote = "";
   }
-  if (quote.length > MAX_QUOTE_LENGTH) quote = quote.slice(0, MAX_QUOTE_LENGTH);
-  return { pages, quote };
+  return { pages, quote: quote.slice(0, MAX_QUOTE_LENGTH) };
 }
 
 function stashSelection(): void {
@@ -1065,9 +996,32 @@ async function markSelection(action: MarkAction): Promise<void> {
   }
 }
 
-const quadPolygon = annotationQuadPolygon;
-const markLines = annotationMarkLines;
-const noteBadgeTransform = annotationNoteBadgeTransform;
+const markActions = computed<Array<{ action: MarkAction; icon: IconName; label: string }>>(() => [
+  { action: "highlight", icon: "highlighter", label: pdfKindLabel("highlight") },
+  { action: "underline", icon: "underline", label: pdfKindLabel("underline") },
+  { action: "strikeout", icon: "strikethrough", label: pdfKindLabel("strikeout") },
+  { action: "note", icon: "message-square", label: t("pdfViewer.addNote") },
+]);
+
+const pageInputBindings = computed(() => ({
+  active: overlayVisible.value,
+  page: page.value + 1,
+  pageCount: toolbar.pageCount,
+  ready: toolbar.ready,
+  onGo: (target: number) => goToPage(target - 1),
+}));
+
+const toolbarControlBindings = computed(() => ({
+  active: overlayVisible.value,
+  notesOpen: notesOpen.value,
+  infoOpen: infoOpen.value,
+  movingWindow: movingPdfWindow.value,
+  windowStandalone: props.standalone,
+  canToggleWindow: Boolean(activePaperId.value),
+  onToggleNotes: toggleNotes,
+  onToggleInfo: toggleMetadata,
+  onToggleWindow: togglePdfWindow,
+}));
 
 watch(
   () => [toolbar.ready, toolbar.pageCount, kernelRef.value, activePaperId.value] as const,
@@ -1120,17 +1074,10 @@ watch(activeSourceKey, () => {
   const initialView = restored ? restoredToViewState(restored) : readRouteView(id);
   pendingView = initialView;
   pendingAnnotationId = initialView.annotationId;
-  viewRestored = false;
-  if (id) {
-    notesOpen.value = initialView.notes ?? false;
-    void pdf.loadAnnotations(id);
-  } else {
-    notesOpen.value = false;
-    pendingView = emptyPdfViewState();
-    pendingAnnotationId = null;
-    viewRestored = true;
-    pdf.clearAnnotations();
-  }
+  viewRestored = !id;
+  notesOpen.value = id ? (initialView.notes ?? false) : false;
+  if (id) void pdf.loadAnnotations(id);
+  else pdf.clearAnnotations();
 }, { immediate: true });
 
 function applyRestoredView(restored: PdfPendingRestore): void {
@@ -1143,14 +1090,11 @@ function applyRestoredView(restored: PdfPendingRestore): void {
   if (toolbar.ready) applyPendingView();
 }
 
-watch(
-  () => ui.pendingPdfRestore,
-  (pending) => {
-    if (!pending || pending.paperId !== activePaperId.value) return;
-    const restored = ui.takePendingPdfRestore(pending.paperId);
-    if (restored) applyRestoredView(restored);
-  },
-);
+watch(() => ui.pendingPdfRestore, (pending) => {
+  if (!pending || pending.paperId !== activePaperId.value) return;
+  const restored = ui.takePendingPdfRestore(pending.paperId);
+  if (restored) applyRestoredView(restored);
+});
 
 watch(
   () => [paperAnnotations.value, paperAnnotationsLoading.value] as const,
@@ -1167,11 +1111,8 @@ watch(
     }
     selectedId.value = found.id;
     if (viewRestored && toolbar.ready && pendingView.page === null) {
-      const stage = getStage();
-      if (stage) {
-        stage.goToPage(annotationPages(found)[0]?.pageIndex ?? found.pageIndex);
-        window.requestAnimationFrame(refreshDocState);
-      }
+      const pageIndex = annotationPages(found)[0]?.pageIndex ?? found.pageIndex;
+      withStage((stage) => stage.goToPage(pageIndex));
     }
   },
 );
@@ -1224,23 +1165,32 @@ watch(
 watch(paperAnnotations, syncDrafts, { immediate: true, deep: false });
 
 function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  return target instanceof HTMLElement
+    && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
+
+const KEY_ACTIONS: Record<string, () => void> = {
+  PageUp: () => goToPage(page.value - 1),
+  ArrowLeft: () => goToPage(page.value - 1),
+  PageDown: () => goToPage(page.value + 1),
+  ArrowRight: () => goToPage(page.value + 1),
+  ArrowUp: () => scrollViewer(-120),
+  ArrowDown: () => scrollViewer(120),
+  "+": zoomIn,
+  "=": zoomIn,
+  "-": zoomOut,
+  "_": zoomOut,
+  "0": fitWidth,
+};
 
 function onKey(event: KeyboardEvent): void {
   if (!props.standalone && !overlayVisible.value) return;
   if (event.key === "F11") {
-    if (props.standalone || overlayVisible.value) {
-      event.preventDefault();
-      void toggleFullscreen();
-    }
+    event.preventDefault();
+    void toggleFullscreen();
     return;
   }
   if (event.key === "Escape") {
-    if (!props.standalone && !overlayVisible.value) return;
     if (infoOpen.value) {
       event.preventDefault();
       closeMetadata();
@@ -1261,46 +1211,12 @@ function onKey(event: KeyboardEvent): void {
     void close();
     return;
   }
-  if (!props.standalone && !overlayVisible.value) return;
-  if (infoOpen.value) return;
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (infoOpen.value || event.ctrlKey || event.metaKey || event.altKey) return;
   if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
-  switch (event.key) {
-    case "PageUp":
-    case "ArrowLeft":
-      event.preventDefault();
-      goToPage(page.value - 1);
-      break;
-    case "PageDown":
-    case "ArrowRight":
-      event.preventDefault();
-      goToPage(page.value + 1);
-      break;
-    case "ArrowUp":
-      event.preventDefault();
-      scrollViewer(-120);
-      break;
-    case "ArrowDown":
-      event.preventDefault();
-      scrollViewer(120);
-      break;
-    case "+":
-    case "=":
-      event.preventDefault();
-      zoomIn();
-      break;
-    case "-":
-    case "_":
-      event.preventDefault();
-      zoomOut();
-      break;
-    case "0":
-      event.preventDefault();
-      fitWidth();
-      break;
-    default:
-      break;
-  }
+  const action = KEY_ACTIONS[event.key];
+  if (!action) return;
+  event.preventDefault();
+  action();
 }
 
 watch(overlayVisible, (visible) => {
@@ -1399,25 +1315,15 @@ onBeforeUnmount(() => {
           :aria-label="t('pdfViewer.back')"
           @click="close"
         >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-left')"></span>
+          <AppIcon name="arrow-left" />
         </button>
         <span class="pdf-overlay-name">{{ title }}</span>
-        <PdfPageInput :active="overlayVisible" :page="page + 1" :page-count="toolbar.pageCount" :ready="toolbar.ready" @go="goToPage($event - 1)" />
+        <PdfPageInput v-bind="pageInputBindings" />
       </div>
-      <PdfToolbarControls
-        :active="overlayVisible"
-        :notes-open="notesOpen"
-        :info-open="infoOpen"
-        :moving-window="movingPdfWindow"
-        :window-standalone="standalone"
-        :can-toggle-window="Boolean(activePaperId)"
-        @toggle-notes="toggleNotes"
-        @toggle-info="toggleMetadata"
-        @toggle-window="togglePdfWindow"
-      />
+      <PdfToolbarControls v-bind="toolbarControlBindings" />
     </div>
     <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-status">
-      <PdfPageInput :active="true" :page="page + 1" :page-count="toolbar.pageCount" :ready="toolbar.ready" @go="goToPage($event - 1)" />
+      <PdfPageInput v-bind="pageInputBindings" />
     </Teleport>
     <Teleport v-if="standalone" defer to="#desktop-titlebar-pdf-tools">
       <div
@@ -1427,17 +1333,7 @@ onBeforeUnmount(() => {
         @focusin="onToolbarFocusIn"
         @focusout="onToolbarFocusOut"
       >
-        <PdfToolbarControls
-          :active="true"
-          :notes-open="notesOpen"
-          :info-open="infoOpen"
-          :moving-window="movingPdfWindow"
-          :window-standalone="standalone"
-          :can-toggle-window="Boolean(activePaperId)"
-          @toggle-notes="toggleNotes"
-          @toggle-info="toggleMetadata"
-          @toggle-window="togglePdfWindow"
-        />
+        <PdfToolbarControls v-bind="toolbarControlBindings" />
       </div>
     </Teleport>
     <div class="pdf-overlay-body">
@@ -1578,13 +1474,13 @@ onBeforeUnmount(() => {
                           v-for="(quad, quadIndex) in mark.quads"
                           :key="quadIndex"
                           class="pdf-mark-highlight"
-                          :points="quadPolygon(quad, pageContext)"
+                          :points="annotationQuadPolygon(quad, pageContext)"
                           :fill="mark.annotation.color"
                         />
                       </template>
                       <template v-else>
                         <line
-                          v-for="(line, lineIndex) in markLines(mark.annotation, mark.quads, pageContext)"
+                          v-for="(line, lineIndex) in annotationMarkLines(mark.annotation, mark.quads, pageContext)"
                           :key="lineIndex"
                           class="pdf-mark-line"
                           :x1="line.x1"
@@ -1594,7 +1490,7 @@ onBeforeUnmount(() => {
                           :stroke="mark.annotation.color"
                         />
                         <line
-                          v-for="(line, lineIndex) in markLines(mark.annotation, mark.quads, pageContext)"
+                          v-for="(line, lineIndex) in annotationMarkLines(mark.annotation, mark.quads, pageContext)"
                           :key="`hit-${lineIndex}`"
                           class="pdf-mark-hit"
                           :x1="line.x1"
@@ -1606,7 +1502,7 @@ onBeforeUnmount(() => {
                       <g
                         v-if="mark.showNoteBadge"
                         class="pdf-mark-note-badge"
-                        :transform="noteBadgeTransform(mark.quads, pageContext)"
+                        :transform="annotationNoteBadgeTransform(mark.quads, pageContext)"
                         role="button"
                         tabindex="0"
                         :aria-label="t('pdfViewer.viewNoteAria', { page: annotationPageLabel(mark.annotation) })"
@@ -1671,17 +1567,19 @@ onBeforeUnmount(() => {
                         </div>
                       </div>
                       <span class="pdf-selection-divider" aria-hidden="true"></span>
-                      <button type="button" class="pdf-selection-btn" data-mark-action="highlight" :data-tooltip="pdfKindLabel('highlight')" :aria-label="pdfKindLabel('highlight')" :disabled="creating" @click="markSelection('highlight')">
-                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('highlighter')"></span>
-                      </button>
-                      <button type="button" class="pdf-selection-btn" data-mark-action="underline" :data-tooltip="pdfKindLabel('underline')" :aria-label="pdfKindLabel('underline')" :disabled="creating" @click="markSelection('underline')">
-                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('underline')"></span>
-                      </button>
-                      <button type="button" class="pdf-selection-btn" data-mark-action="strikeout" :data-tooltip="pdfKindLabel('strikeout')" :aria-label="pdfKindLabel('strikeout')" :disabled="creating" @click="markSelection('strikeout')">
-                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('strikethrough')"></span>
-                      </button>
-                      <button type="button" class="pdf-selection-btn is-note" data-mark-action="note" :data-tooltip="t('pdfViewer.addNote')" :aria-label="t('pdfViewer.addNote')" :disabled="creating" @click="markSelection('note')">
-                        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('message-square')"></span>
+                      <button
+                        v-for="action in markActions"
+                        :key="action.action"
+                        type="button"
+                        class="pdf-selection-btn"
+                        :class="{ 'is-note': action.action === 'note' }"
+                        :data-mark-action="action.action"
+                        :data-tooltip="action.label"
+                        :aria-label="action.label"
+                        :disabled="creating"
+                        @click="markSelection(action.action)"
+                      >
+                        <AppIcon :name="action.icon" />
                       </button>
                     </div>
                   </SelectionMenu>
@@ -1702,7 +1600,7 @@ onBeforeUnmount(() => {
               :aria-label="t('pdfToolbar.zoomOut')"
               @click.stop="zoomOut"
             >
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('minus')"></span>
+              <AppIcon name="minus" />
             </button>
             <button
               type="button"
@@ -1722,7 +1620,7 @@ onBeforeUnmount(() => {
               :aria-label="t('pdfToolbar.zoomIn')"
               @click.stop="zoomIn"
             >
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('plus')"></span>
+              <AppIcon name="plus" />
             </button>
           </div>
         </div>
@@ -1730,7 +1628,7 @@ onBeforeUnmount(() => {
           <div class="pdf-notes-head">
             <strong>{{ t("pdfViewer.notesTitle") }} <span class="pdf-notes-count">{{ paperAnnotations.length }}</span></strong>
             <button type="button" class="pdf-icon-btn pdf-notes-close" :id="domId('pdf-notes-close')" :data-tooltip="t('pdfViewer.notesHideTooltip')" :aria-label="t('pdfViewer.notesHideAria')" @click="notesOpen = false">
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+              <AppIcon name="x" />
             </button>
           </div>
           <div class="pdf-notes-body">
@@ -1778,7 +1676,7 @@ onBeforeUnmount(() => {
                       :aria-label="t('pdfViewer.addNote')"
                       @click.stop="startNoteEdit(annotation)"
                     >
-                      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('pencil')"></span>
+                      <AppIcon name="pencil" />
                     </button>
                     <button
                       type="button"
@@ -1788,7 +1686,7 @@ onBeforeUnmount(() => {
                       :disabled="deletingIds.has(annotation.id)"
                       @click="deleteAnnotation(annotation)"
                     >
-                      <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
+                      <AppIcon name="trash-2" />
                     </button>
                   </div>
                 </div>
@@ -1798,48 +1696,14 @@ onBeforeUnmount(() => {
         </aside>
       </div>
     </div>
-    <div
+    <PdfMetadataDialog
       v-if="infoOpen"
-      class="pdf-metadata-backdrop"
-      @click="closeMetadata"
-    ></div>
-    <section
-      v-if="infoOpen"
-      class="pdf-metadata-dialog"
-      :id="domId('pdf-metadata-panel')"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="t('pdfViewer.metadata.panelTitle')"
-    >
-      <header class="pdf-metadata-head">
-        <strong>{{ t("pdfViewer.metadata.panelTitle") }}</strong>
-        <button
-          type="button"
-          class="pdf-icon-btn pdf-metadata-close"
-          :id="domId('pdf-metadata-close')"
-          :data-tooltip="t('common.close')"
-          :aria-label="t('common.close')"
-          @click="closeMetadata"
-        >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
-        </button>
-      </header>
-      <div class="pdf-metadata-body">
-        <div v-if="metadataLoading" class="pdf-overlay-hint" role="status">{{ t("pdfViewer.metadata.loading") }}</div>
-        <div v-else-if="metadataError" class="pdf-overlay-hint is-error" role="alert">
-          {{ metadataError }}
-          <button type="button" class="text-btn" @click="loadMetadata">{{ t("common.retry") }}</button>
-        </div>
-        <template v-else-if="pdfMetadata">
-          <p v-if="!metadataHasDocumentFields" class="pdf-metadata-empty">{{ t("pdfViewer.metadata.empty") }}</p>
-          <dl class="pdf-metadata-list">
-            <div v-for="row in metadataRows" :key="row.key" class="pdf-metadata-row" :data-metadata-key="row.key">
-              <dt>{{ row.label }}</dt>
-              <dd>{{ row.value }}</dd>
-            </div>
-          </dl>
-        </template>
-      </div>
-    </section>
+      :active="overlayVisible"
+      :loading="metadataLoading"
+      :error="metadataError"
+      :metadata="pdfMetadata"
+      @close="closeMetadata"
+      @retry="loadMetadata"
+    />
   </div>
 </template>

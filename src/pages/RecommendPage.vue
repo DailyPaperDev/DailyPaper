@@ -4,6 +4,9 @@ import { useRoute, useRouter } from "vue-router";
 import PaperCard from "../components/paper/PaperCard.vue";
 import PoolView from "../components/pool/PoolView.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
+import CollectionProgress from "../components/ui/CollectionProgress.vue";
+import PagerBar from "../components/ui/PagerBar.vue";
+import { usePageSizeOptions } from "../components/ui/pager";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseRecommendRouteState, parseRecommendView, type RecommendView } from "../domain/urlState";
 import { useCollectorStore } from "../stores/collector";
@@ -91,10 +94,7 @@ const dateOptions = computed(() => recommendation.records.map((item) => ({
   value: item.date,
   label: t("recommend.dateOption", { date: item.date, count: item.poolCount }),
 })));
-const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.map((size) => ({
-  value: size,
-  label: t("pager.pageSizeOption", { size }),
-})));
+const pageSizeOptions = usePageSizeOptions("long");
 
 function sectionTitle(section: { key: string }): string {
   return section.key === "others" ? t("recommend.groupOthers") : t("recommend.groupToday");
@@ -102,10 +102,6 @@ function sectionTitle(section: { key: string }): string {
 
 async function onDateChange(value: string): Promise<void> {
   await recommendation.setDailyDate(value);
-}
-
-function onPageSizeChange(value: string): void {
-  recommendation.setPageSize(Number(value));
 }
 </script>
 
@@ -157,27 +153,22 @@ function onPageSizeChange(value: string): void {
           :model-value="ui.pageSize"
           :options="pageSizeOptions"
           :aria-label="t('pager.perPageAria')"
-          @update:model-value="onPageSizeChange"
+          @update:model-value="recommendation.setPageSize(Number($event))"
         />
       </div>
 
-      <div v-if="recommendation.total > 0" class="pagination-bar" id="recommend-pagination" :aria-label="t('recommend.paginationAria')">
-        <span class="pagination-info">{{ t("pager.info", { page: recommendation.page, totalPages: recommendation.totalPages, total: recommendation.total }) }}</span>
-        <button
-          type="button"
-          class="text-btn"
-          data-action="prev-page"
-          :disabled="!recommendation.hasPrev"
-          @click="recommendation.setPage(recommendation.page - 1)"
-        >{{ t("pager.prev") }}</button>
-        <button
-          type="button"
-          class="text-btn"
-          data-action="next-page"
-          :disabled="!recommendation.hasNext"
-          @click="recommendation.setPage(recommendation.page + 1)"
-        >{{ t("pager.next") }}</button>
-      </div>
+      <PagerBar
+        v-if="recommendation.total > 0"
+        id="recommend-pagination"
+        :aria-label="t('recommend.paginationAria')"
+        :page="recommendation.page"
+        :total-pages="recommendation.totalPages"
+        :total="recommendation.total"
+        :has-prev="recommendation.hasPrev"
+        :has-next="recommendation.hasNext"
+        @prev="recommendation.setPage(recommendation.page - 1)"
+        @next="recommendation.setPage(recommendation.page + 1)"
+      />
 
       <div class="recommend-groups" id="recommend-list" aria-live="polite" :hidden="!recommendation.hasGroups">
         <template v-for="section in recommendation.sections" :key="section.key">
@@ -206,28 +197,13 @@ function onPageSizeChange(value: string): void {
             >{{ collector.running ? t("recommend.collecting") : t("recommend.startCollect") }}</button>
             <button type="button" class="text-btn" @click="router.push({ name: 'settings' })">{{ t("recommend.collectSettings") }}</button>
           </div>
-          <div v-if="collector.running" class="collection-progress" role="status" aria-live="polite">
-            <div class="progress-meta">
-              <span>{{ collector.progressMessage || t("recommend.collectingFallback") }}</span>
-              <strong>{{ collector.percent }}%</strong>
-            </div>
-            <div
-              class="progress-track"
-              role="progressbar"
-              :aria-label="t('recommend.collectProgress')"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="collector.percent"
-            >
-              <div class="progress-fill" :style="{ width: `${collector.percent}%` }"></div>
-            </div>
-            <ul v-if="collector.progress?.sources?.length" class="progress-sources">
-              <li v-for="source in collector.progress.sources" :key="source.source" :class="`is-${source.status}`">
-                <span>{{ source.source }}</span>
-                <span>{{ source.message }}</span>
-              </li>
-            </ul>
-          </div>
+          <CollectionProgress
+            v-if="collector.running"
+            :percent="collector.percent"
+            :message="collector.progressMessage || t('recommend.collectingFallback')"
+            :aria-label="t('recommend.collectProgress')"
+            :sources="collector.progress?.sources"
+          />
           <p v-if="collector.status?.lastError" class="settings-status settings-error" role="alert">
             {{ collector.status.lastError }}
           </p>

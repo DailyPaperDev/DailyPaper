@@ -34,7 +34,6 @@ export const settingsMessages = {
       },
       project: {
         title: "项目",
-        github: "GitHub",
         changelog: "更新日志",
       },
       appearance: {
@@ -153,7 +152,6 @@ export const settingsMessages = {
         keepOneSchedule: "至少保留一个采集时间",
         scheduleTimeIncomplete: "请填写完整时间",
         failedSource: "{source} 采集失败：{error}",
-        savedJournalCount: "已保存 {count} 个期刊",
       },
     },
   },
@@ -192,7 +190,6 @@ export const settingsMessages = {
       },
       project: {
         title: "Project",
-        github: "GitHub",
         changelog: "Changelog",
       },
       appearance: {
@@ -311,7 +308,6 @@ export const settingsMessages = {
         keepOneSchedule: "Keep at least one collection time",
         scheduleTimeIncomplete: "Enter complete times",
         failedSource: "{source} collection failed: {error}",
-        savedJournalCount: "Saved {count} journals",
       },
     },
   },

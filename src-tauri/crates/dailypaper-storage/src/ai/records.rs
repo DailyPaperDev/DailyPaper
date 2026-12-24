@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::Row;
 
-use crate::sql::sqlite_utc_now;
+use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{AiFeatures, Storage, StorageError, parse_ai_features};
 
 const AI_FEATURES_KEY: &str = "ai_features";
@@ -161,11 +161,7 @@ impl Storage {
             return Err(StorageError::InvalidValue("译文不能为空".to_owned()));
         }
         let mut transaction = pool.begin().await?;
-        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
-            .bind(paper_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        if exists.is_none() {
+        if !paper_exists(&mut transaction, paper_id).await? {
             return Err(StorageError::InvalidValue(format!(
                 "未知的论文 id：{paper_id}"
             )));
@@ -233,11 +229,7 @@ impl Storage {
             return Err(StorageError::InvalidValue("生成内容不能为空".to_owned()));
         }
         let mut transaction = pool.begin().await?;
-        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
-            .bind(paper_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        if exists.is_none() {
+        if !paper_exists(&mut transaction, paper_id).await? {
             return Err(StorageError::InvalidValue(format!(
                 "未知的论文 id：{paper_id}"
             )));

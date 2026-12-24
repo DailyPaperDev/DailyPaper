@@ -207,23 +207,10 @@ async fn stream_to_file(
         .sync_all()
         .await
         .map_err(|_| PdfError::new("本地写入失败", PdfErrorCategory::Io))?;
-    set_private_file_permissions(temp_path)?;
+    dailypaper_paths::set_private_file_permissions(temp_path)
+        .map_err(|_| PdfError::new("本地写入失败", PdfErrorCategory::Io))?;
     fs::rename(temp_path, destination)
         .await
         .map_err(|_| PdfError::new("本地写入失败", PdfErrorCategory::Io))?;
     Ok((total, content_type))
-}
-
-fn set_private_file_permissions(path: &Path) -> Result<(), PdfError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| PdfError::new("本地写入失败", PdfErrorCategory::Io))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-    }
-    Ok(())
 }

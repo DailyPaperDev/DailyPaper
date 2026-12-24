@@ -11,20 +11,14 @@ pub struct RecommendationAiStatus {
     pub applied: bool,
     pub fallback: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub keyword_count: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 impl RecommendationAiStatus {
-    fn applied(keyword_count: usize, summary: String) -> Self {
+    fn applied() -> Self {
         Self {
             applied: true,
             fallback: false,
-            keyword_count: Some(keyword_count),
-            summary: Some(summary),
             error: None,
         }
     }
@@ -33,29 +27,9 @@ impl RecommendationAiStatus {
         Self {
             applied: false,
             fallback: true,
-            keyword_count: None,
-            summary: None,
             error: Some(error),
         }
     }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RecommendationProfileResponse {
-    pub ok: bool,
-    pub profile: RecommendationProfile,
-}
-
-#[tauri::command]
-pub async fn get_recommendation_profile(
-    storage: State<'_, Storage>,
-) -> Result<RecommendationProfileResponse, String> {
-    let profile = storage
-        .recommendation_profile()
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(RecommendationProfileResponse { ok: true, profile })
 }
 
 #[tauri::command]
@@ -125,12 +99,7 @@ pub async fn save_recommendation_profile(
                         &provider.model,
                     )
                     .await
-                    .map(|_| {
-                        RecommendationAiStatus::applied(
-                            suggestion.keywords.len(),
-                            suggestion.summary,
-                        )
-                    })
+                    .map(|_| RecommendationAiStatus::applied())
                     .unwrap_or_else(|_| {
                         RecommendationAiStatus::fallback(
                             "AI 推荐服务暂时不可用，请稍后重试".to_owned(),

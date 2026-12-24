@@ -3,62 +3,26 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  margin: 10px 0 14px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.pagination-bar .control-select {
-  padding: 3px 8px;
-  font-size: 13px;
-}
-
-.pagination-size {
-  color: var(--muted);
 }
 
 .pagination-info {
   margin-right: auto;
 }
 
-.pagination-bar .text-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
 /* AI 功能开关 */
 .ai-feature-toggles {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--line-soft);
-  border-radius: 4px;
 }
 
 .ai-feature-toggle {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
 }
 
 .ai-feature-toggle input {
-  width: auto;
   padding: 0;
-  accent-color: var(--accent);
-}
-
-.ai-feature-toggle .settings-status {
-  margin: 0;
-  font-weight: 400;
-}
-
-.ai-feature-name {
-  color: var(--body);
-  font-size: 12.5px;
-  font-weight: 650;
 }
 
 /* 论文池标题与控件间距 */

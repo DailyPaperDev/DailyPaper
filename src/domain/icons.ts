@@ -57,7 +57,7 @@ import { translate } from "../i18n";
  * SOFTWARE.
  */
 
-export type LucideIconName =
+type LucideIconName =
   | "arrow-up"
   | "calendar"
   | "search"
@@ -80,7 +80,6 @@ export type LucideIconName =
   | "chevron-right"
   | "minus"
   | "plus"
-  | "move-horizontal"
   | "more-horizontal"
   | "send"
   | "moon"
@@ -104,7 +103,7 @@ export type LucideIconName =
   | "paperclip"
   | "upload"
 ;
-export type BrandIconName =
+type BrandIconName =
   | "github"
   | "gitlab"
   | "gitee"
@@ -119,7 +118,7 @@ export type BrandIconName =
   | "arxiv"
   | "pubmed"
 ;
-export type SolidIconName = "file-pdf";
+type SolidIconName = "file-pdf";
 export type IconName = LucideIconName | BrandIconName | SolidIconName;
 export type ResourceColorKey =
   | "github"
@@ -164,7 +163,6 @@ const LUCIDE_ICONS: Record<LucideIconName, string> = {
   "chevron-right": "<path d=\"m9 18 6-6-6-6\" />",
   "minus": "<path d=\"M5 12h14\" />",
   "plus": "<path d=\"M5 12h14\" /><path d=\"M12 5v14\" />",
-  "move-horizontal": "<path d=\"m18 8 4 4-4 4\" /><path d=\"m6 8-4 4 4 4\" /><path d=\"M2 12h20\" />",
   "more-horizontal": "<circle cx=\"12\" cy=\"12\" r=\"1\" /><circle cx=\"19\" cy=\"12\" r=\"1\" /><circle cx=\"5\" cy=\"12\" r=\"1\" />",
   "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\" /><path d=\"m21.854 2.147-10.94 10.939\" />",
   "moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\" />",
@@ -352,7 +350,7 @@ export function compactUrl(rawUrl: string): string {
     const url = new URL(rawUrl);
     const host = url.hostname.replace(/^www\./i, "").toLowerCase();
     const path = decodeURIComponent(url.pathname).replace(/\/$/, "");
-    const compact = host === "doi.org" ? `${host}${path}` : `${host}${path}`;
+    const compact = `${host}${path}`;
     return compact.length > 58 ? `${compact.slice(0, 55)}…` : compact;
   } catch {
     return rawUrl.length > 58 ? `${rawUrl.slice(0, 55)}…` : rawUrl;

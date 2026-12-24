@@ -3,7 +3,7 @@ use tempfile::tempdir;
 
 mod support;
 
-use dailypaper_storage::{PaperSourceRecord, Storage, StorageError};
+use dailypaper_storage::{PaperSourceRecord, Storage};
 
 async fn storage_with_paper() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) {
     let temp = tempdir().unwrap();
@@ -28,92 +28,61 @@ async fn storage_with_paper() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) 
     (temp, storage, pool)
 }
 
-fn record() -> PaperSourceRecord {
-    PaperSourceRecord {
-        paper_id: "paper-1".to_owned(),
-        source: "europepmc".to_owned(),
-        source_id: "PPR123".to_owned(),
-        source_url: "https://europepmc.org/article/PPR/PPR123".to_owned(),
-        published: "2026-12-19".to_owned(),
-        journal: "Nature".to_owned(),
-        issn: "0028-0836".to_owned(),
-        authors: vec!["Ada Lovelace".to_owned()],
-        keywords: vec!["genome".to_owned()],
-        extra: json!({"provider": "Europe PMC"}),
-        fetched_at: "2026-12-20T00:00:00Z".to_owned(),
-    }
+async fn insert_source(pool: &sqlx::SqlitePool, source: &str, source_id: &str, journal: &str) {
+    sqlx::query(
+        "INSERT INTO paper_sources \
+         (paper_id, source, source_id, source_url, published, journal, issn, \
+          authors_json, keywords_json, extra_json, fetched_at) \
+         VALUES ('paper-1', ?, ?, ?, '2026-12-19', ?, '0028-0836', ?, ?, ?, '2026-12-20T00:00:00Z')",
+    )
+    .bind(source)
+    .bind(source_id)
+    .bind(format!("https://example.org/{source_id}"))
+    .bind(journal)
+    .bind(r#"["Ada Lovelace"]"#)
+    .bind(r#"["genome"]"#)
+    .bind(json!({"provider": source}).to_string())
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
-async fn upserts_lists_and_updates_per_paper_source_metadata() {
-    let (_temp, storage, _pool) = storage_with_paper().await;
-    let mut source = record();
-    storage.upsert_paper_source(&source).await.unwrap();
-
-    let stored = storage.paper_sources("paper-1").await.unwrap();
-    assert_eq!(stored, vec![source.clone()]);
-    assert_eq!(
-        storage
-            .find_paper_by_source("europepmc", "PPR123")
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("paper-1")
-    );
-
-    source.authors.push("Grace Hopper".to_owned());
-    source.extra = json!({"provider": "Europe PMC", "fetched": 2});
-    storage.upsert_paper_source(&source).await.unwrap();
-    let stored = storage.paper_sources("paper-1").await.unwrap();
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0], source);
-
-    let mut second = record();
-    second.source = "pubmed".to_owned();
-    second.source_id = "12345678".to_owned();
-    storage.upsert_paper_source(&second).await.unwrap();
-    let mut third = record();
-    third.source = "pubmed".to_owned();
-    third.source_id = "87654321".to_owned();
-    storage.upsert_paper_source(&third).await.unwrap();
+async fn lists_per_paper_source_metadata_in_order() {
+    let (_temp, storage, pool) = storage_with_paper().await;
+    insert_source(&pool, "pubmed", "87654321", "Nature").await;
+    insert_source(&pool, "europepmc", "PPR123", "Nature").await;
+    insert_source(&pool, "pubmed", "12345678", "Nature").await;
 
     let stored = storage.paper_sources("paper-1").await.unwrap();
     assert_eq!(stored.len(), 3);
     assert_eq!(stored[0].source, "europepmc");
+    assert_eq!(stored[0].source_id, "PPR123");
+    assert_eq!(
+        stored[0],
+        PaperSourceRecord {
+            paper_id: "paper-1".to_owned(),
+            source: "europepmc".to_owned(),
+            source_id: "PPR123".to_owned(),
+            source_url: "https://example.org/PPR123".to_owned(),
+            published: "2026-12-19".to_owned(),
+            journal: "Nature".to_owned(),
+            issn: "0028-0836".to_owned(),
+            authors: vec!["Ada Lovelace".to_owned()],
+            keywords: vec!["genome".to_owned()],
+            extra: json!({"provider": "europepmc"}),
+            fetched_at: "2026-12-20T00:00:00Z".to_owned(),
+        }
+    );
     assert_eq!(stored[1].source_id, "12345678");
     assert_eq!(stored[2].source_id, "87654321");
     assert!(storage.paper_sources("missing").await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn validates_records_foreign_keys_and_cascade_deletion() {
+async fn source_records_cascade_with_paper_deletion() {
     let (_temp, storage, pool) = storage_with_paper().await;
-
-    let mut invalid = record();
-    invalid.source = "  ".to_owned();
-    assert!(matches!(
-        storage.upsert_paper_source(&invalid).await,
-        Err(StorageError::InvalidRecord)
-    ));
-    let mut invalid_paper = record();
-    invalid_paper.paper_id = String::new();
-    assert!(matches!(
-        storage.upsert_paper_source(&invalid_paper).await,
-        Err(StorageError::InvalidRecord)
-    ));
-    assert!(matches!(
-        storage.find_paper_by_source("europepmc", " ").await,
-        Err(StorageError::InvalidRecord)
-    ));
-
-    let mut missing_paper = record();
-    missing_paper.paper_id = "missing".to_owned();
-    assert!(matches!(
-        storage.upsert_paper_source(&missing_paper).await,
-        Err(StorageError::Database(_))
-    ));
-
-    storage.upsert_paper_source(&record()).await.unwrap();
+    insert_source(&pool, "europepmc", "PPR123", "Nature").await;
     sqlx::query("DELETE FROM papers WHERE id = 'paper-1'")
         .execute(&pool)
         .await

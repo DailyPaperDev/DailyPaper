@@ -1,7 +1,7 @@
 use std::{fs, path::Path, sync::Mutex};
 
 use dailypaper_core::{AppError, AppResult};
-use dailypaper_paths::ResolvedPaths;
+use dailypaper_paths::{ResolvedPaths, set_private_directory_permissions};
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
@@ -66,17 +66,4 @@ impl RuntimeService {
         tracing::info!(version = %context.info.version, "DailyPaper runtime initialized");
         Ok(context)
     }
-}
-
-#[cfg(unix)]
-fn set_private_directory_permissions(path: &Path) -> AppResult<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_private_directory_permissions(_path: &Path) -> AppResult<()> {
-    Ok(())
 }

@@ -78,11 +78,11 @@ async fn seeded_source() -> (tempfile::TempDir, Storage, std::path::PathBuf) {
         .await
         .unwrap();
     storage
-        .write_private_text("collector-journals.json", "{\"journals\":[\"Nature\"]}")
+        .write_private_json("collector-journals.json", &json!({"journals": ["Nature"]}))
         .await
         .unwrap();
     storage
-        .write_private_text("collector-state.json", "{\"runs\":[]}")
+        .write_private_json("collector-state.json", &json!({"runs": []}))
         .await
         .unwrap();
     (temp, storage, source_dir)

@@ -10,8 +10,10 @@ use sha1::{Digest, Sha1};
 use sqlx::{Row, SqliteConnection};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::collection::{PaperLinkRecord, sync_paper_keywords};
-use crate::sql::sqlite_utc_now;
+use crate::collection::sync_paper_keywords;
+use crate::paper_aliases::{find_existing_paper_id, record_non_primary_aliases};
+use crate::papers::PaperLink;
+use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{FavoriteRecord, PaperRecord, Storage, StorageError};
 
 pub const LIBRARY_MAX_COLLECTION_NAME_CHARS: usize = 80;
@@ -349,8 +351,8 @@ fn parse_string_list(raw: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
 }
 
-fn parse_links(raw: &str) -> Vec<PaperLinkRecord> {
-    serde_json::from_str::<Vec<PaperLinkRecord>>(raw).unwrap_or_default()
+fn parse_links(raw: &str) -> Vec<PaperLink> {
+    serde_json::from_str::<Vec<PaperLink>>(raw).unwrap_or_default()
 }
 
 fn attachment_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<LibraryAttachment, StorageError> {
@@ -400,17 +402,6 @@ async fn ensure_journal(
     .execute(&mut *connection)
     .await?;
     Ok(())
-}
-
-async fn paper_exists(
-    connection: &mut SqliteConnection,
-    paper_id: &str,
-) -> Result<bool, StorageError> {
-    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM papers WHERE id = ?")
-        .bind(paper_id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    Ok(exists.is_some())
 }
 
 async fn next_paper_id(
@@ -500,103 +491,6 @@ async fn upsert_source(
             .await?;
     }
     Ok(())
-}
-
-async fn record_paper_alias(
-    connection: &mut SqliteConnection,
-    paper_id: &str,
-    alias_type: &str,
-    raw_key: &str,
-    now: &str,
-) -> Result<(), StorageError> {
-    let key = match alias_type {
-        "doi" => normalize_dedup_doi(raw_key),
-        "title" => normalize_title_key(raw_key),
-        _ => String::new(),
-    };
-    if key.is_empty() {
-        return Ok(());
-    }
-    sqlx::query(
-        "INSERT OR IGNORE INTO paper_aliases (paper_id, alias_type, alias_key, created_at) \
-         VALUES (?, ?, ?, ?)",
-    )
-    .bind(paper_id)
-    .bind(alias_type)
-    .bind(key)
-    .bind(now)
-    .execute(&mut *connection)
-    .await?;
-    Ok(())
-}
-
-async fn record_non_primary_aliases(
-    connection: &mut SqliteConnection,
-    paper_id: &str,
-    primary_doi: &str,
-    primary_title: &str,
-    doi: &str,
-    title: &str,
-    now: &str,
-) -> Result<(), StorageError> {
-    let primary_doi_key = normalize_dedup_doi(primary_doi);
-    let primary_title_key = normalize_title_key(primary_title);
-    if normalize_dedup_doi(doi) != primary_doi_key {
-        record_paper_alias(connection, paper_id, "doi", doi, now).await?;
-    }
-    if normalize_title_key(title) != primary_title_key {
-        record_paper_alias(connection, paper_id, "title", title, now).await?;
-    }
-    Ok(())
-}
-
-async fn find_existing_paper_id(
-    connection: &mut SqliteConnection,
-    doi_key: &str,
-    title_key: &str,
-) -> Result<Option<String>, StorageError> {
-    if !doi_key.is_empty() {
-        let primary: Option<String> =
-            sqlx::query_scalar("SELECT id FROM papers WHERE doi = ? COLLATE NOCASE LIMIT 1")
-                .bind(doi_key)
-                .fetch_optional(&mut *connection)
-                .await?;
-        if primary.is_some() {
-            return Ok(primary);
-        }
-        let alias: Option<String> = sqlx::query_scalar(
-            "SELECT paper_id FROM paper_aliases \
-             WHERE alias_type = 'doi' AND alias_key = ? \
-             ORDER BY created_at ASC, paper_id ASC LIMIT 1",
-        )
-        .bind(doi_key)
-        .fetch_optional(&mut *connection)
-        .await?;
-        if alias.is_some() {
-            return Ok(alias);
-        }
-    }
-    if title_key.is_empty() {
-        return Ok(None);
-    }
-    let rows = sqlx::query("SELECT id, title FROM papers ORDER BY position ASC, id ASC")
-        .fetch_all(&mut *connection)
-        .await?;
-    for row in rows {
-        let title: String = row.try_get("title")?;
-        if normalize_title_key(&title) == title_key {
-            return Ok(Some(row.try_get("id")?));
-        }
-    }
-    let alias: Option<String> = sqlx::query_scalar(
-        "SELECT paper_id FROM paper_aliases \
-         WHERE alias_type = 'title' AND alias_key = ? \
-         ORDER BY created_at ASC, paper_id ASC LIMIT 1",
-    )
-    .bind(title_key)
-    .fetch_optional(&mut *connection)
-    .await?;
-    Ok(alias)
 }
 
 async fn ensure_library_member(
@@ -1258,7 +1152,7 @@ impl Storage {
             if let Some(url) = &url
                 && !links.iter().any(|link| link.url == *url)
             {
-                links.push(PaperLinkRecord {
+                links.push(PaperLink {
                     label: "原文".to_owned(),
                     url: url.clone(),
                 });
@@ -1335,7 +1229,7 @@ impl Storage {
             let links = url
                 .as_ref()
                 .map(|url| {
-                    vec![PaperLinkRecord {
+                    vec![PaperLink {
                         label: "原文".to_owned(),
                         url: url.clone(),
                     }]
@@ -1476,7 +1370,7 @@ impl Storage {
         if let Some(url) = &url
             && !links.iter().any(|link| link.url == *url)
         {
-            links.push(PaperLinkRecord {
+            links.push(PaperLink {
                 label: "原文".to_owned(),
                 url: url.clone(),
             });

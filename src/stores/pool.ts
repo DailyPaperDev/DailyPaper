@@ -36,7 +36,6 @@ export const usePoolStore = defineStore("pool", () => {
     const count = match ? Number.parseInt(match[1], 10) : 0;
     return { ...option, label: t("pool.journalOption", { journal: option.value, count }) };
   }));
-  const runLine = ref("");
   const pagePaperIds = ref<string[]>([]);
   const error = ref("");
   let queryTimer: number | undefined;
@@ -57,7 +56,6 @@ export const usePoolStore = defineStore("pool", () => {
     content.applyPage(response);
     dateOptions.value = response.dateOptions;
     journalOptions.value = response.journalOptions;
-    runLine.value = response.runLine;
     baseTotal.value = response.baseTotal;
     pagePaperIds.value = response.items.map((paper) => paper.id);
   }
@@ -176,11 +174,8 @@ export const usePoolStore = defineStore("pool", () => {
     total,
     totalPages,
     baseTotal,
-    dateOptions,
-    journalOptions,
     localizedDateOptions,
     localizedJournalOptions,
-    runLine,
     loaded,
     loading,
     error,

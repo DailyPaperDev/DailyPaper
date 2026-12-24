@@ -1,4 +1,3 @@
-export type JournalGroup = "core" | "extended";
 export type PoolSort = "published" | "published_asc" | "collected" | "interest" | "curated" | "journal";
 
 export interface PoolDateOption {
@@ -15,10 +14,8 @@ export interface LinkItem {
 export interface Paper {
   id: string;
   shortTitle?: string;
-  runDate: string;
   published: string;
   journal: string;
-  journalGroup: JournalGroup;
   title: string;
   doi: string;
   method: string;
@@ -63,36 +60,12 @@ export interface InsightResponse {
   source?: string;
 }
 
-export interface CheckedJournal {
-  name: string;
-  group: string;
-  records: number;
-  new: number;
-}
 
-export interface RunWindow {
-  start: string;
-  end: string;
-  label: string;
-}
 
-export interface Run {
-  date: string;
-  label: string;
-  runAt: string;
-  window: RunWindow;
-  summary: string;
-  conclusion: string;
-  sourcesNote: string;
-  checkedJournals: CheckedJournal[];
-}
 
 export interface DailyRecommendation {
   date: string;
-  poolCount: number;
-  poolIds: string[];
   recommendedIds: string[] | null;
-  createdAt: string | null;
   completed: boolean;
 }
 
@@ -110,14 +83,14 @@ export interface RatingArchive {
   ratings: Record<string, number>;
 }
 
-export interface RecommendationSource {
+interface RecommendationSource {
   paperId: string;
   rating: number;
   title?: string;
   shortTitle?: string;
 }
 
-export interface RecommendationDimension {
+interface RecommendationDimension {
   key: string;
   label: string;
   percent: number;
@@ -125,9 +98,8 @@ export interface RecommendationDimension {
   note?: string;
 }
 
-export interface RecommendationScore {
+interface RecommendationScore {
   id?: string;
-  score: number;
   match: number;
   tone: string;
   signal?: boolean;
@@ -138,7 +110,7 @@ export interface RecommendationScore {
   topNegative?: RecommendationSource | null;
 }
 
-export interface RecommendationStats {
+interface RecommendationStats {
   rated: number;
   positive: number;
   negative: number;
@@ -162,52 +134,28 @@ export interface RecommendationProfile {
   keywords: string[];
   description: string;
   aiEnabled: boolean;
-  aiKeywords: string[];
-  aiSummary: string;
-  aiModel: string | null;
-  aiUpdatedAt: string | null;
   aiError: string | null;
-  hasIntent: boolean;
-  mode: "ai" | "keyword" | "off" | string;
   updatedAt: string | null;
 }
 
-export interface RecommendationAiStatus {
+interface RecommendationAiStatus {
   applied: boolean;
   fallback?: boolean;
-  keywordCount?: number;
-  summary?: string;
-  error?: string;
 }
 
 export interface Favorite {
   paperId: string;
-  folder: string;
   note: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface LocalPdf {
   paperId: string;
   fileName: string;
-  sourceUrl: string;
-  downloadedAt: string;
   sizeBytes: number;
   status: string;
   error?: string;
 }
 
-export interface DbInfo {
-  path: string;
-  engine: string;
-  papers: number;
-  dailyPapers: number;
-  poolOnly: number;
-  runs: number;
-  feedback: number;
-  favorites: number;
-}
 
 export interface PdfSettingsResponse {
   ok: boolean;
@@ -219,8 +167,6 @@ export interface PdfMetadataResponse {
   ok: boolean;
   paperId: string;
   fileName: string;
-  sourceUrl: string;
-  downloadedAt: string;
   fileSize: number;
   pageCount: number;
   title: string | null;
@@ -236,34 +182,10 @@ export interface PdfMetadataResponse {
 export interface PathsResponse {
   ok: boolean;
   dataDir: string;
-  dbPath: string;
-  pdfDir: string;
-  dbSource: string;
-  pdfSource: string;
-  configPath: string;
-  configExists: boolean;
-  hint: string;
 }
 
-export interface DataMigrationReport {
-  ok?: boolean;
-  changed?: boolean;
-  fromDataDir: string;
-  dataDir: string;
-  dbPath: string;
-  pdfDir: string;
-  configPath: string;
-  copied: string[];
-  verified: boolean;
-  rollback: string;
-  db?: { from: string; to: string; tables: number; verified: boolean; backupKept: boolean };
-  pdfs?: { from: string; to: string; files: number; bytes: number; verified: boolean; backupKept: boolean };
-}
 
-export interface DataMigrationResponse extends PathsResponse {
-  changed: boolean;
-  report?: DataMigrationReport;
-}
+export type DataMigrationResponse = PathsResponse;
 
 export interface MigrationProgress {
   active: boolean;
@@ -297,8 +219,16 @@ export interface AiProvider {
   apiKeyHint: string;
   configured: boolean;
   isDefault: boolean;
-  createdAt: string;
-  updatedAt: string;
+}
+
+export interface AiProviderInput {
+  name?: string;
+  providerType?: string;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+  isDefault?: boolean;
+  clearApiKey?: boolean;
 }
 
 export interface AiSettingsResponse {
@@ -362,47 +292,27 @@ export interface CollectRangeRequest {
   days?: number;
 }
 
-export interface CollectorSourceStatus {
+interface CollectorSourceStatus {
   source: string;
   ok: boolean;
-  requests: number;
-  rawHits: number;
-  newCandidates: number;
   error: string | null;
 }
 
 export interface CollectorProgressSource {
   source: string;
   status: "pending" | "running" | "done" | "failed";
-  percent: number;
   message: string;
-  rawHits: number;
-  candidates: number;
-  error: string | null;
 }
 
 export interface CollectorProgress {
   active: boolean;
-  stage: "starting" | "collecting" | "deduplicating" | "saving" | "done" | "failed" | string;
   message: string;
   percent: number;
-  startedAt: string;
   sources: CollectorProgressSource[];
 }
 
-export interface CollectorReport {
-  dryRun: boolean;
-  since: string;
-  until: string;
-  collectedDate: string;
-  startedAt: string;
+interface CollectorReport {
   sources: CollectorSourceStatus[];
-  rawHits: number;
-  deduplicated: number;
-  skippedLate: number;
-  newCount: number;
-  applied: number;
-  stagingPath: string;
 }
 
 export interface CollectorSchedule {
@@ -420,11 +330,8 @@ export interface CollectorStatus {
   ok: boolean;
   enabled: boolean;
   running: boolean;
-  hasPapers: boolean;
-  paperCount: number;
   scheduledHour: number;
   schedule?: CollectorSchedule;
-  lastRunAt: string | null;
   nextRunAt: string | null;
   lastReport: CollectorReport | null;
   lastError: string | null;
@@ -441,38 +348,18 @@ export interface CollectorJournalsResponse {
   available: string[];
   groups?: CollectorJournalGroups;
   selected: string[];
-  modified: boolean;
 }
 
 export interface SetupStatusResponse {
   ok: boolean;
   firstRun: boolean;
-  onboardingCompleted: boolean;
-  onboardingSkipped: boolean;
-  hasPapers: boolean;
-  paperCount: number;
   dataDir: string;
-  defaultDataDir: string;
-  dbPath: string;
-  pdfDir: string;
-  journals: {
-    available: string[];
-    groups: CollectorJournalGroups;
-    selected: string[];
-    configured: boolean;
-  };
-  aiConfigured: boolean;
-  providerCount: number;
 }
 
 
-export interface BootstrapSummary {
+interface BootstrapSummary {
   paperCount: number;
-  dailyCount: number;
-  poolOnlyCount: number;
   favoriteCount: number;
-  ratingCount: number;
-  runCount: number;
   latestRun: string | null;
 }
 
@@ -490,13 +377,9 @@ export interface AiFeaturesResponse {
 }
 
 export interface BootstrapData {
-  meta: Record<string, string>;
-  journals: { core: string[]; extended: string[]; flagship: string[] };
-  runs: Run[];
   aiConfigured: boolean;
   aiFeatures: AiFeatures;
   summary: BootstrapSummary;
-  db: DbInfo;
   signature: string;
 }
 
@@ -510,9 +393,6 @@ export interface PageInfo {
 export interface RecommendationRecordSummary {
   date: string;
   poolCount: number;
-  recommendedIds: string[] | null;
-  createdAt: string | null;
-  completed: boolean;
 }
 
 export interface RecommendationSection {
@@ -531,32 +411,14 @@ export interface RecommendationPageResponse extends PageInfo {
   hasGroups: boolean;
   showEmpty: boolean;
   emptyKind: string;
-  meta: string;
   sections: RecommendationSection[];
-  todayVisible: number;
-  othersVisible: number;
-  recommendedVisible: number;
   hiddenRecommended: number;
   hiddenAll: number;
-  paperCount: number;
-  poolCount: number;
-  showHidden: boolean;
   ratings: Record<string, number>;
   ratingsLabels: Record<string, string>;
   recommendation: RecommendationInfo;
   favorites: Favorite[];
   localPdfs: Record<string, LocalPdf>;
-}
-
-export interface KeywordCount {
-  name: string;
-  normalized: string;
-  count: number;
-}
-
-export interface KeywordsResponse {
-  ok: boolean;
-  keywords: KeywordCount[];
 }
 
 export interface PoolPageResponse extends PageInfo {
@@ -569,10 +431,8 @@ export interface PoolPageResponse extends PageInfo {
   published: string;
   sort: PoolSort;
   baseTotal: number;
-  poolTotal: number;
   dateOptions: PoolDateOption[];
   journalOptions: Array<{ value: string; label: string }>;
-  runLine: string;
   items: Paper[];
   ratings: Record<string, number>;
   ratingsLabels: Record<string, string>;
@@ -599,26 +459,20 @@ export interface LibraryCollection {
   id: string;
   name: string;
   paperCount: number;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface LibraryTag {
   id: string;
   name: string;
   paperCount: number;
-  createdAt: string;
 }
 
 export interface LibraryAttachment {
   id: string;
-  paperId: string;
   kind: string;
   displayName: string;
-  sourceUrl: string;
   sizeBytes: number;
   pageCount: number | null;
-  addedAt: string;
 }
 
 export interface LibraryPaperItem extends Paper {
@@ -645,8 +499,6 @@ export interface LibraryPaperMetadata {
 export interface LibraryDuplicateCandidate {
   paper: LibraryPaperItem;
   matchReasons: Array<"doi" | "title" | "similarTitle" | string>;
-  matchedDoi: string | null;
-  matchedTitle: string | null;
 }
 
 export type LibraryPdfImportAction = "new" | "addToPaper" | "replaceAttachment";
@@ -655,14 +507,6 @@ export interface LibraryPdfImportDecision {
   action: LibraryPdfImportAction;
   paperId?: string | null;
   attachmentId?: string | null;
-}
-
-export interface MetadataLookup {
-  ok: boolean;
-  found: boolean;
-  metadata: LibraryPaperMetadata | null;
-  source?: string | null;
-  error?: string | null;
 }
 
 export interface LibraryPageResponse extends PageInfo {
@@ -693,19 +537,16 @@ export interface LibraryOkResponse {
 export interface LibraryPdfImportResponse {
   ok: boolean;
   paperId: string;
-  created: boolean;
   metadataMatched: boolean;
   attachment: LibraryAttachment | null;
   needsConfirmation: boolean;
   metadata: LibraryPaperMetadata | null;
   duplicateCandidates: LibraryDuplicateCandidate[];
-  replacedAttachmentId: string | null;
 }
 
 export interface LibraryDoiResponse {
   ok: boolean;
   paperId: string;
-  created: boolean;
   attachment: LibraryAttachment | null;
   downloadError: string | null;
 }
@@ -716,16 +557,6 @@ export interface LibrarySendResponse {
   collectionId: string | null;
   attachment: LibraryAttachment | null;
   attachmentError: string | null;
-}
-
-export interface LocalPdfsResponse {
-  ok: boolean;
-  localPdfs: Record<string, LocalPdf>;
-}
-
-export interface FavoritesListResponse {
-  ok: boolean;
-  favorites: Favorite[];
 }
 
 export interface FavoritesPageResponse extends PageInfo {
@@ -739,7 +570,6 @@ export interface FavoritesPageResponse extends PageInfo {
   pdfStates?: Record<string, FavoritePdfAttemptState>;
   totalFavorites: number;
   hiddenCount: number;
-  showHidden: boolean;
 }
 
 export interface FavoritePdfAttemptState {
@@ -768,13 +598,10 @@ export interface PreferencesResponse {
 
 export interface FeedbackMutationResponse {
   ok: boolean;
-  paperId?: string;
   rating?: number | null;
-  updated?: number;
   archive?: RatingArchive | null;
   restoredArchive?: RatingArchive;
   archivedCurrent?: RatingArchive | null;
-  deletedId?: string;
 }
 
 export interface FavoriteMutationResponse {
@@ -787,7 +614,6 @@ export interface FavoriteMutationResponse {
 
 export interface FavoritePdfResponse {
   ok: boolean;
-  found: boolean;
   cached: boolean;
   paperId: string;
   pdfUrl: string | null;
@@ -806,7 +632,6 @@ export interface FavoritePdfResponse {
 export interface FavoritePdfProgress {
   paperId: string;
   phase: "started" | "attempting" | "retrying" | "ready" | "failed" | "cancelled" | string;
-  attempt: number;
   maxAttempts: number;
   message: string;
   response: FavoritePdfResponse | null;
@@ -827,7 +652,6 @@ export interface PdfDownloadResponse {
 
 export interface DailyMutationResponse {
   ok: boolean;
-  created: boolean;
   rebuilt?: boolean;
   date: string;
   recommendedIds: string[];
@@ -856,11 +680,8 @@ export interface PdfAnnotation {
   quads: number[][];
   pages: PdfAnnotationPage[];
   quote: string;
-  prefix: string;
-  suffix: string;
   note: string;
   createdAt: string;
-  updatedAt: string;
 }
 
 export interface PdfAnnotationCreate {
@@ -870,8 +691,6 @@ export interface PdfAnnotationCreate {
   quads?: number[][];
   pages?: PdfAnnotationPage[];
   quote?: string;
-  prefix?: string;
-  suffix?: string;
   note?: string;
 }
 
@@ -908,9 +727,9 @@ export interface PdfWindowResponse {
 }
 
 export type AppLanguage = "zh-CN" | "en-US";
-export type AppFontFamily = "system" | "sans" | "serif" | "mono";
+type AppFontFamily = "system" | "sans" | "serif" | "mono";
 
-export interface GeneralConfig {
+interface GeneralConfig {
   language: AppLanguage;
   minimizeToTray: boolean;
   launchAtStartup: boolean;
@@ -923,7 +742,7 @@ export interface AppearanceConfig {
   sidebarCollapsedByDefault: boolean;
 }
 
-export interface CollectorPreferences {
+interface CollectorPreferences {
   concurrency: number;
   maxPerSource: number;
   sources: Record<string, boolean>;

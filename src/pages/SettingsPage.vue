@@ -1,38 +1,35 @@
 <script setup lang="ts">
 import { getVersion } from "@tauri-apps/api/app";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import AppIcon from "../components/ui/AppIcon.vue";
+import { computed, nextTick, onMounted, ref, watch, type Ref } from "vue";
 import { useRoute } from "vue-router";
-import { errorMessage, iconSvg, sourceLabel, type IconName } from "../domain";
+import { useI18n } from "vue-i18n";
+import { errorMessage, sourceLabel, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
+import { useProviderForm } from "../composables/useProviderForm";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseSettingsRouteState, type SettingsSection } from "../domain/urlState";
-import {
-  providerOption,
-  providerOptions,
-  switchProviderDefaults,
-  type ProviderType,
-} from "../domain/providers";
 import { openDesktopExternalUrl, openDesktopOnboardingWindow } from "../services/desktop";
 import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "../services/paths";
 import { pickDirectory } from "../services/system";
 import RecommendationSettings from "../components/preferences/RecommendationSettings.vue";
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
-import AppSelect from "../components/ui/AppSelect.vue";
+import ProviderForm from "../components/settings/ProviderForm.vue";
+import JournalPicker from "../components/settings/JournalPicker.vue";
+import ToggleRow from "../components/ui/ToggleRow.vue";
+import CollectionProgress from "../components/ui/CollectionProgress.vue";
+import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
 import {
   collectRangeError,
   collectRangeRequest,
   defaultCollectRangeValue,
   type CollectRangeValue,
 } from "../domain/collectRange";
-import { useI18n } from "vue-i18n";
-
-const { t } = useI18n();
 import { useAppStore } from "../stores/app";
 import { useConfirmStore } from "../stores/confirm";
 import { useCollectorStore } from "../stores/collector";
 import { useConfigStore } from "../stores/config";
 import { useContentStore } from "../stores/content";
-import { useOnboardingStore } from "../stores/onboarding";
 import { usePdfStore } from "../stores/pdf";
 import { useReadingStore } from "../stores/reading";
 import { useSettingsStore } from "../stores/settings";
@@ -47,12 +44,9 @@ import type {
   PathsResponse,
 } from "../types/api";
 
+const { t } = useI18n();
+
 const GITHUB_URL = "https://github.com/DailyPaperDev/DailyPaper";
-const SOURCE_OPTIONS = [
-  { id: "europepmc", label: "Europe PMC" },
-  { id: "pubmed", label: "PubMed" },
-  { id: "biorxiv", label: "bioRxiv" },
-];
 
 interface SettingsNavItem {
   id: SettingsSection;
@@ -74,7 +68,15 @@ const THEME_OPTIONS = computed(() => [
   { value: "light", label: t("settingsPage.appearance.themeLight") },
   { value: "dark", label: t("settingsPage.appearance.themeDark") },
 ]);
-const providerSelectOptions = computed(() => providerOptions());
+const LANGUAGE_OPTIONS = computed<Array<{ value: AppLanguage; label: string }>>(() => [
+  { value: "zh-CN", label: t("language.zh") },
+  { value: "en-US", label: t("language.en") },
+]);
+const AI_FEATURES: Array<{ key: AiFeatureKey; id: string; labelKey: string }> = [
+  { key: "translation", id: "ai-feature-translation", labelKey: "settingsPage.ai.featureTranslation" },
+  { key: "insights", id: "ai-feature-insights", labelKey: "settingsPage.ai.featureInsights" },
+  { key: "recommendation", id: "ai-feature-recommendation", labelKey: "settingsPage.ai.featureRecommendation" },
+];
 
 const route = useRoute();
 const writer = useRouteWriter();
@@ -84,7 +86,6 @@ const content = useContentStore();
 const settings = useSettingsStore();
 const collector = useCollectorStore();
 const pdf = usePdfStore();
-const onboarding = useOnboardingStore();
 const reading = useReadingStore();
 const ui = useUiStore();
 
@@ -93,10 +94,8 @@ const currentSection = computed(() => NAV_ITEMS.value.find((item) => item.id ===
 const showJournals = ref(true);
 const showSchedule = ref(false);
 const providerAdvancedOpen = ref(false);
-const changelogOpen = ref(false);
 const scheduleDraft = ref<string[]>([]);
 const scheduleEnabled = ref(true);
-const scheduleSaving = ref(false);
 const scheduleError = ref("");
 const showProviderForm = ref(false);
 const localPaths = ref<PathsResponse | null>(null);
@@ -105,32 +104,32 @@ const newDataDir = ref("");
 const migrating = ref(false);
 const migrationProgress = ref<MigrationProgress | null>(null);
 const pathError = ref("");
-const editing = ref<AiProvider | null>(null);
-const previousType = ref<ProviderType>("openai-compatible");
-const form = ref({
-  name: "",
-  providerType: "openai-compatible" as ProviderType,
-  baseUrl: "",
-  model: "",
-  apiKey: "",
-  isDefault: false,
-});
+const providerSaving = ref(false);
 
 const appVersion = ref("");
 const autostartBusy = ref(false);
 const trayBusy = ref(false);
-const appearanceSaving = ref(false);
-const collectorPrefsSaving = ref(false);
 const collectorConcurrency = ref(config.config.collector.concurrency);
 const collectorMaxPerSource = ref(config.config.collector.maxPerSource);
 const collectorSources = ref<Record<string, boolean>>({ ...config.config.collector.sources });
 const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 
+const {
+  form,
+  editing,
+  fieldsComplete,
+  reset: resetProvider,
+  changeType,
+  syncEditing,
+  clearApiKey,
+  buildInput,
+} = useProviderForm(() => t("settingsPage.ai.namePlaceholder"));
+
 const isNew = computed(() => editing.value === null);
-const modelHint = computed(() => providerOption(form.value.providerType).modelHint);
 const coreJournals = computed(() => collector.journalGroups.core);
 const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
+const canSaveProviderKey = computed(() => !providerSaving.value && Boolean(form.value.apiKey.trim()));
 const updateStatusText = computed(() => {
   switch (app.appUpdateStatus) {
     case "checking":
@@ -162,8 +161,6 @@ let collectorPrefsTimer: number | undefined;
 let scheduleSaveTimer: number | undefined;
 let journalsSaveTimer: number | undefined;
 let providerSaveTimer: number | undefined;
-const providerSaving = ref(false);
-const canSaveProviderKey = computed(() => !providerSaving.value && Boolean(form.value.apiKey.trim()));
 
 watch(
   () => config.config.collector,
@@ -175,11 +172,6 @@ watch(
   { deep: true },
 );
 
-async function checkUpdates(): Promise<void> {
-  await app.checkForUpdates(false);
-  await app.checkAppUpdate(true);
-}
-
 async function onUpdateAction(): Promise<void> {
   if (app.appUpdateStatus === "ready") {
     await app.installAppUpdate();
@@ -189,7 +181,8 @@ async function onUpdateAction(): Promise<void> {
     await app.retryAppUpdate();
     return;
   }
-  await checkUpdates();
+  await app.checkForUpdates(false);
+  await app.checkAppUpdate(true);
 }
 
 function writeUrlState(): void {
@@ -218,9 +211,7 @@ function applyUrlState(): void {
   if (route.name !== "settings") return;
   const state = parseSettingsRouteState(route.query);
   if (activeSection.value !== state.section) activeSection.value = state.section;
-  if (activeSection.value === "collector") {
-    if (state.journals) showJournals.value = true;
-  }
+  if (activeSection.value === "collector" && state.journals) showJournals.value = true;
 
   if (state.paths) {
     if (!showPathEditor.value) {
@@ -302,38 +293,39 @@ onMounted(async () => {
   }
 });
 
-async function onAutostartChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement;
-  const wanted = target.checked;
-  autostartBusy.value = true;
+async function applyToggle(
+  wanted: boolean,
+  busy: Ref<boolean>,
+  setter: (wanted: boolean) => Promise<boolean>,
+  keys: { on: string; off: string; fail: string },
+): Promise<void> {
+  busy.value = true;
   try {
-    const ok = await config.setLaunchAtStartup(wanted);
+    const ok = await setter(wanted);
     if (!ok) {
-      target.checked = !wanted;
-      ui.showToast(t("settingsPage.toasts.autostartFailed", { error: config.lastError || t("common.unknownError") }), true);
+      ui.showToast(t(keys.fail, { error: config.lastError || t("common.unknownError") }), true);
     } else {
-      ui.showToast(wanted ? t("settingsPage.toasts.autostartOn") : t("settingsPage.toasts.autostartOff"));
+      ui.showToast(t(wanted ? keys.on : keys.off));
     }
   } finally {
-    autostartBusy.value = false;
+    busy.value = false;
   }
 }
 
-async function onMinimizeToTrayChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement;
-  const wanted = target.checked;
-  trayBusy.value = true;
-  try {
-    const ok = await config.setMinimizeToTray(wanted);
-    if (!ok) {
-      target.checked = !wanted;
-      ui.showToast(t("settingsPage.toasts.trayFailed", { error: config.lastError || t("common.unknownError") }), true);
-    } else {
-      ui.showToast(wanted ? t("settingsPage.toasts.trayOn") : t("settingsPage.toasts.trayOff"));
-    }
-  } finally {
-    trayBusy.value = false;
-  }
+function onAutostartChange(wanted: boolean): void {
+  void applyToggle(wanted, autostartBusy, (value) => config.setLaunchAtStartup(value), {
+    on: "settingsPage.toasts.autostartOn",
+    off: "settingsPage.toasts.autostartOff",
+    fail: "settingsPage.toasts.autostartFailed",
+  });
+}
+
+function onMinimizeToTrayChange(wanted: boolean): void {
+  void applyToggle(wanted, trayBusy, (value) => config.setMinimizeToTray(value), {
+    on: "settingsPage.toasts.trayOn",
+    off: "settingsPage.toasts.trayOff",
+    fail: "settingsPage.toasts.trayFailed",
+  });
 }
 
 async function reopenOnboarding(): Promise<void> {
@@ -352,28 +344,14 @@ async function openGithub(): Promise<void> {
   }
 }
 
-function onChangelogToggle(event: Event): void {
-  const target = event.target;
-  if (target instanceof HTMLDetailsElement && target.open !== changelogOpen.value) {
-    changelogOpen.value = target.open;
+async function saveAppearance(patch: Partial<AppearanceConfig>): Promise<boolean> {
+  const ok = await config.update({
+    appearance: { ...config.config.appearance, ...patch },
+  });
+  if (!ok) {
+    ui.showToast(t("settingsPage.toasts.appearanceFailed", { error: config.lastError || t("common.unknownError") }), true);
   }
-}
-
-async function saveAppearance(patch: Partial<AppearanceConfig>, successText = ""): Promise<boolean> {
-  appearanceSaving.value = true;
-  try {
-    const ok = await config.update({
-      appearance: { ...config.config.appearance, ...patch },
-    });
-    if (!ok) {
-      ui.showToast(t("settingsPage.toasts.appearanceFailed", { error: config.lastError || t("common.unknownError") }), true);
-    } else if (successText) {
-      ui.showToast(successText);
-    }
-    return ok;
-  } finally {
-    appearanceSaving.value = false;
-  }
+  return ok;
 }
 
 async function chooseTheme(theme: AppearanceConfig["theme"]): Promise<void> {
@@ -391,10 +369,8 @@ async function chooseLanguage(value: AppLanguage): Promise<void> {
   if (!ok) ui.showToast(t("settingsPage.toasts.languageFailed", { error: config.lastError || t("common.unknownError") }), true);
 }
 
-async function onSidebarDefaultChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement;
-  const ok = await saveAppearance({ sidebarCollapsedByDefault: target.checked });
-  if (!ok) target.checked = !target.checked;
+async function onSidebarDefaultChange(wanted: boolean): Promise<void> {
+  await saveAppearance({ sidebarCollapsedByDefault: wanted });
 }
 
 function scheduleCollectorPrefsSave(): void {
@@ -424,19 +400,14 @@ async function saveCollectorPrefs(silent = false): Promise<void> {
     if (!silent) ui.showToast(t("settingsPage.toasts.atLeastOneSource"), true);
     return;
   }
-  collectorPrefsSaving.value = true;
-  try {
-    const ok = await config.update({
-      collector: {
-        concurrency,
-        maxPerSource,
-        sources: { ...collectorSources.value },
-      },
-    });
-    if (!ok) ui.showToast(t("settingsPage.toasts.saveCollectorFailed", { error: config.lastError || t("common.unknownError") }), true);
-  } finally {
-    collectorPrefsSaving.value = false;
-  }
+  const ok = await config.update({
+    collector: {
+      concurrency,
+      maxPerSource,
+      sources: { ...collectorSources.value },
+    },
+  });
+  if (!ok) ui.showToast(t("settingsPage.toasts.saveCollectorFailed", { error: config.lastError || t("common.unknownError") }), true);
 }
 
 async function collectNow(): Promise<void> {
@@ -451,11 +422,9 @@ async function collectNow(): Promise<void> {
   await collector.trigger(true, range);
 }
 
-function onCollectorSourceChange(sourceId: string, event: Event): void {
-  const target = event.target as HTMLInputElement;
-  const next = { ...collectorSources.value, [sourceId]: target.checked };
+function onCollectorSourceChange(sourceId: string, wanted: boolean): void {
+  const next = { ...collectorSources.value, [sourceId]: wanted };
   if (!Object.values(next).some(Boolean)) {
-    target.checked = true;
     ui.showToast(t("settingsPage.toasts.atLeastOneSource"), true);
     return;
   }
@@ -463,9 +432,8 @@ function onCollectorSourceChange(sourceId: string, event: Event): void {
   void saveCollectorPrefs();
 }
 
-async function onAutoDownloadChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement;
-  void pdf.setAutoDownload(target.checked);
+async function onAutoDownloadChange(wanted: boolean): Promise<void> {
+  void pdf.setAutoDownload(wanted);
 }
 
 async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
@@ -475,38 +443,18 @@ async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
   if (!ok) target.checked = !wanted;
 }
 
-function resetForm(provider: AiProvider | null): void {
+function clearProviderSaveTimer(): void {
   if (providerSaveTimer !== undefined) {
     window.clearTimeout(providerSaveTimer);
     providerSaveTimer = undefined;
   }
+}
+
+function resetForm(provider: AiProvider | null): void {
+  clearProviderSaveTimer();
   providerAdvancedOpen.value = false;
-  if (provider) {
-    editing.value = provider;
-    previousType.value = provider.providerType;
-    form.value = {
-      name: provider.name,
-      providerType: provider.providerType,
-      baseUrl: provider.baseUrl,
-      model: provider.model,
-      apiKey: "",
-      isDefault: provider.isDefault,
-    };
-  } else {
-    const active = settings.activeProvider;
-    const type = active?.providerType || "openai-compatible";
-    editing.value = null;
-    previousType.value = type;
-    form.value = {
-      name: active?.name || t("settingsPage.ai.namePlaceholder"),
-      providerType: type,
-      baseUrl: active?.baseUrl || providerOption(type).baseUrl,
-      model: "",
-      apiKey: "",
-      isDefault: !active || active.isDefault,
-    };
-  }
   showProviderForm.value = true;
+  resetProvider(provider, provider ? null : settings.activeProvider);
 }
 
 function startCreate(): void {
@@ -518,35 +466,15 @@ function startEdit(provider: AiProvider): void {
 }
 
 function cancelForm(): void {
-  if (providerSaveTimer !== undefined) {
-    window.clearTimeout(providerSaveTimer);
-    providerSaveTimer = undefined;
-  }
+  clearProviderSaveTimer();
   showProviderForm.value = false;
-  editing.value = null;
-  form.value.apiKey = "";
+  syncEditing(null);
+  clearApiKey();
   providerAdvancedOpen.value = false;
 }
 
-function onProviderDetailsToggle(event: Event): void {
-  const target = event.target;
-  if (target instanceof HTMLDetailsElement && target.open !== providerAdvancedOpen.value) {
-    providerAdvancedOpen.value = target.open;
-  }
-}
-
-function onProviderTypeChange(value: string): void {
-  const next = value as ProviderType;
-  form.value.providerType = next;
-  const defaults = switchProviderDefaults(previousType.value, next, form.value.baseUrl, form.value.model);
-  form.value.baseUrl = defaults.baseUrl;
-  form.value.model = defaults.model;
-  previousType.value = next;
-  scheduleProviderSave();
-}
-
 function scheduleProviderSave(): void {
-  if (providerSaveTimer !== undefined) window.clearTimeout(providerSaveTimer);
+  clearProviderSaveTimer();
   providerSaveTimer = window.setTimeout(() => {
     providerSaveTimer = undefined;
     void autoSaveProvider();
@@ -554,34 +482,20 @@ function scheduleProviderSave(): void {
 }
 
 async function autoSaveProvider(): Promise<void> {
-  if (providerSaveTimer !== undefined) {
-    window.clearTimeout(providerSaveTimer);
-    providerSaveTimer = undefined;
-  }
+  clearProviderSaveTimer();
   if (!showProviderForm.value || isNew.value) return;
   if (providerSaving.value) {
     scheduleProviderSave();
     return;
   }
-  const name = form.value.name.trim();
-  const model = form.value.model.trim();
-  const baseUrl = form.value.baseUrl.trim();
-  if (!name || !model || !baseUrl) return;
-  const providerType = form.value.providerType;
+  if (!fieldsComplete.value) return;
   providerSaving.value = true;
   try {
     if (editing.value) {
-      const ok = await settings.update(editing.value.id, {
-        name,
-        providerType,
-        baseUrl,
-        model,
-        apiKey: "",
-        isDefault: form.value.isDefault,
-      }, true);
+      const ok = await settings.update(editing.value.id, buildInput({ includeApiKey: false }), true);
       if (ok) {
         const updated = settings.providers.find((item) => item.id === editing.value?.id);
-        if (updated) editing.value = updated;
+        if (updated) syncEditing(updated);
       }
     }
   } finally {
@@ -590,60 +504,27 @@ async function autoSaveProvider(): Promise<void> {
 }
 
 async function saveProviderKey(): Promise<void> {
-  if (providerSaveTimer !== undefined) {
-    window.clearTimeout(providerSaveTimer);
-    providerSaveTimer = undefined;
-  }
+  clearProviderSaveTimer();
   if (!showProviderForm.value || providerSaving.value) return;
-  const name = form.value.name.trim();
-  const model = form.value.model.trim();
-  const baseUrl = form.value.baseUrl.trim();
-  const apiKey = form.value.apiKey.trim();
-  if (!apiKey) return;
-  if (!name || !model || !baseUrl) {
+  if (!form.value.apiKey.trim()) return;
+  if (!fieldsComplete.value) {
     ui.showToast(t("settingsPage.toasts.providerFieldsRequired"), true);
     return;
   }
-  const providerType = form.value.providerType;
   providerSaving.value = true;
   try {
     if (isNew.value) {
       const knownIds = new Set(settings.providers.map((item) => item.id));
-      const ok = await settings.create({
-        name,
-        providerType,
-        baseUrl,
-        model,
-        apiKey,
-        isDefault: form.value.isDefault,
-      }, true);
+      const ok = await settings.create(buildInput(), true);
       if (!ok) return;
       const created = settings.providers.find((item) => !knownIds.has(item.id));
-      if (created) {
-        editing.value = created;
-        previousType.value = created.providerType;
-        form.value = {
-          name: created.name,
-          providerType: created.providerType,
-          baseUrl: created.baseUrl,
-          model: created.model,
-          apiKey: "",
-          isDefault: created.isDefault,
-        };
-      }
+      if (created) resetProvider(created);
     } else if (editing.value) {
-      const ok = await settings.update(editing.value.id, {
-        name,
-        providerType,
-        baseUrl,
-        model,
-        apiKey,
-        isDefault: form.value.isDefault,
-      }, true);
+      const ok = await settings.update(editing.value.id, buildInput(), true);
       if (!ok) return;
-      form.value.apiKey = "";
+      clearApiKey();
       const updated = settings.providers.find((item) => item.id === editing.value?.id);
-      if (updated) editing.value = updated;
+      if (updated) syncEditing(updated);
     }
     ui.showToast(t("settingsPage.toasts.apiKeySaved"));
   } finally {
@@ -651,25 +532,14 @@ async function saveProviderKey(): Promise<void> {
   }
 }
 
-function failText(source: { source: string; error: string | null }): string {
-  return t("settingsPage.toasts.failedSource", { source: sourceLabel(source.source), error: source.error || t("common.unknownError") });
-}
-
-function openSchedule(): void {
-  if (!showSchedule.value) {
-    initScheduleDraft();
-    showSchedule.value = true;
-  }
-}
-
-function closeSchedule(): void {
-  scheduleError.value = "";
-  showSchedule.value = false;
-}
-
 function toggleSchedule(): void {
-  if (showSchedule.value) closeSchedule();
-  else openSchedule();
+  if (showSchedule.value) {
+    scheduleError.value = "";
+    showSchedule.value = false;
+    return;
+  }
+  initScheduleDraft();
+  showSchedule.value = true;
 }
 
 function addScheduleTime(): void {
@@ -729,14 +599,9 @@ async function saveSchedule(silent = false): Promise<void> {
     scheduleError.value = t("settingsPage.toasts.scheduleTimeIncomplete");
     return;
   }
-  scheduleSaving.value = true;
-  try {
-    const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value, true);
-    if (!ok) scheduleError.value = t("settingsPage.toasts.saveScheduleFailed");
-    else if (!silent) ui.showToast(t("settingsPage.toasts.scheduleSaved"));
-  } finally {
-    scheduleSaving.value = false;
-  }
+  const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value, true);
+  if (!ok) scheduleError.value = t("settingsPage.toasts.saveScheduleFailed");
+  else if (!silent) ui.showToast(t("settingsPage.toasts.scheduleSaved"));
 }
 
 function scheduleJournalsSave(): void {
@@ -756,24 +621,20 @@ async function saveJournalsAuto(): Promise<void> {
   await collector.saveJournals(true);
 }
 
-async function selectAllJournals(): Promise<void> {
-  collector.selectAll();
-  await saveJournalsAuto();
+function onJournalsChange(next: string[]): void {
+  collector.selectedJournals = next;
+  scheduleJournalsSave();
 }
 
-async function selectCoreJournals(): Promise<void> {
-  collector.selectCore();
+async function selectJournals(kind: "all" | "core"): Promise<void> {
+  if (kind === "all") collector.selectAll();
+  else collector.selectCore();
   await saveJournalsAuto();
 }
 
 function clearJournalsAuto(): void {
   collector.clearJournals();
   ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
-}
-
-function closePathEditor(): void {
-  pathError.value = "";
-  showPathEditor.value = false;
 }
 
 function togglePathEditor(): void {
@@ -868,7 +729,7 @@ async function migrateDataDir(): Promise<void> {
             :aria-current="activeSection === item.id ? 'page' : undefined"
             @click="selectSection(item.id)"
           >
-            <span class="icon-svg settings-nav-icon" aria-hidden="true" v-html="iconSvg(item.icon)"></span>
+            <AppIcon :name="item.icon" class="settings-nav-icon" />
             <span class="settings-nav-label">{{ item.label }}</span>
           </button>
         </nav>
@@ -905,31 +766,31 @@ async function migrateDataDir(): Promise<void> {
 
           <div class="settings-card">
             <h3 class="settings-card-title">{{ t("settingsPage.startup.title") }}</h3>
-            <label class="settings-row-toggle" for="settings-autostart">
-              <strong>{{ t("settingsPage.startup.launchAtStartup") }}</strong>
-              <span class="settings-switch">
-                <input id="settings-autostart" type="checkbox" :checked="config.config.general.launchAtStartup" :disabled="autostartBusy" @change="onAutostartChange">
-                <span class="settings-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-            <label class="settings-row-toggle" for="settings-minimize-to-tray">
-              <strong>{{ t("settingsPage.startup.minimizeToTray") }}</strong>
-              <span class="settings-switch">
-                <input id="settings-minimize-to-tray" type="checkbox" :checked="config.config.general.minimizeToTray" :disabled="trayBusy" @change="onMinimizeToTrayChange">
-                <span class="settings-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
+            <ToggleRow
+              id="settings-autostart"
+              :label="t('settingsPage.startup.launchAtStartup')"
+              :checked="config.config.general.launchAtStartup"
+              :disabled="autostartBusy"
+              @change="onAutostartChange"
+            />
+            <ToggleRow
+              id="settings-minimize-to-tray"
+              :label="t('settingsPage.startup.minimizeToTray')"
+              :checked="config.config.general.minimizeToTray"
+              :disabled="trayBusy"
+              @change="onMinimizeToTrayChange"
+            />
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head">
               <h3 class="settings-card-title">{{ t("settingsPage.project.title") }}</h3>
               <button type="button" class="settings-icon-action" id="settings-github-btn" aria-label="GitHub" data-tooltip="GitHub" @click="openGithub">
-                <span class="icon-svg" aria-hidden="true" v-html="iconSvg('github')"></span>
+                <AppIcon name="github" />
                 <span>GitHub</span>
               </button>
             </div>
-            <details class="advanced-details settings-changelog" id="settings-changelog" :open="changelogOpen" @toggle="onChangelogToggle">
+            <details class="advanced-details settings-changelog" id="settings-changelog">
               <summary>{{ t("settingsPage.project.changelog") }}</summary>
               <div class="changelog-list">
                 <article v-for="entry in APP_CHANGELOG" :key="entry.version" class="changelog-entry">
@@ -966,20 +827,26 @@ async function migrateDataDir(): Promise<void> {
           <div class="settings-card">
             <h3 class="settings-card-title">{{ t("settingsPage.appearance.languageTitle") }}</h3>
             <div class="settings-segmented" role="group" :aria-label="t('settingsPage.appearance.languageAria')">
-              <button type="button" class="settings-segment" :class="{ 'is-active': config.config.general.language === 'zh-CN' }" :aria-pressed="config.config.general.language === 'zh-CN'" @click="chooseLanguage('zh-CN')">{{ t("language.zh") }}</button>
-              <button type="button" class="settings-segment" :class="{ 'is-active': config.config.general.language === 'en-US' }" :aria-pressed="config.config.general.language === 'en-US'" @click="chooseLanguage('en-US')">{{ t("language.en") }}</button>
+              <button
+                v-for="option in LANGUAGE_OPTIONS"
+                :key="option.value"
+                type="button"
+                class="settings-segment"
+                :class="{ 'is-active': config.config.general.language === option.value }"
+                :aria-pressed="config.config.general.language === option.value"
+                @click="chooseLanguage(option.value)"
+              >{{ option.label }}</button>
             </div>
           </div>
 
           <div class="settings-card">
             <h3 class="settings-card-title">{{ t("settingsPage.appearance.sidebarTitle") }}</h3>
-            <label class="settings-row-toggle" for="settings-sidebar-default">
-              <strong>{{ t("settingsPage.appearance.sidebarDefault") }}</strong>
-              <span class="settings-switch">
-                <input id="settings-sidebar-default" type="checkbox" :checked="config.config.appearance.sidebarCollapsedByDefault" @change="onSidebarDefaultChange">
-                <span class="settings-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
+            <ToggleRow
+              id="settings-sidebar-default"
+              :label="t('settingsPage.appearance.sidebarDefault')"
+              :checked="config.config.appearance.sidebarCollapsedByDefault"
+              @change="onSidebarDefaultChange"
+            />
           </div>
         </div>
 
@@ -998,13 +865,15 @@ async function migrateDataDir(): Promise<void> {
               </label>
             </div>
             <div class="settings-source-list" role="group" :aria-label="t('settingsPage.collector.sourcesAria')">
-              <label v-for="source in SOURCE_OPTIONS" :key="source.id" class="settings-row-toggle settings-source-row">
-                <strong>{{ source.label }}</strong>
-                <span class="settings-switch">
-                  <input :checked="collectorSources[source.id]" type="checkbox" :aria-label="t('settingsPage.collector.sourceEnabledAria', { source: source.label })" @change="onCollectorSourceChange(source.id, $event)">
-                  <span class="settings-switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
+              <ToggleRow
+                v-for="source in COLLECT_SOURCE_OPTIONS"
+                :key="source.id"
+                class="settings-source-row"
+                :label="source.label"
+                :checked="collectorSources[source.id]"
+                :aria-label="t('settingsPage.collector.sourceEnabledAria', { source: source.label })"
+                @change="onCollectorSourceChange(source.id, $event)"
+              />
             </div>
           </div>
 
@@ -1048,32 +917,17 @@ async function migrateDataDir(): Promise<void> {
               <h3 class="settings-card-title">{{ t("settingsPage.collector.journalsTitle") }}</h3>
               <button type="button" class="text-btn" id="toggle-journals-btn" @click="showJournals = !showJournals">{{ showJournals ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.journalsCount", { selected: selectedCount, total: collector.availableJournals.length }) }}</button>
             </div>
-            <p v-for="source in collector.failedSources" :key="source.source" class="settings-status settings-error" role="status">{{ failText(source) }}</p>
-            <div v-if="showJournals" class="collector-journals" :aria-label="t('settingsPage.collector.journalsAria')">
-              <template v-if="coreJournals.length">
-                <p class="journal-group-title">{{ t("settingsPage.collector.coreJournals") }}</p>
-                <div class="collector-journal-list">
-                  <label v-for="name in coreJournals" :key="name" class="collector-journal-item">
-                    <input type="checkbox" :value="name" v-model="collector.selectedJournals" @change="scheduleJournalsSave">
-                    <span>{{ name }}</span>
-                  </label>
-                </div>
-              </template>
-              <template v-if="extendedJournals.length">
-                <p class="journal-group-title">{{ t("settingsPage.collector.extendedJournals") }}</p>
-                <div class="collector-journal-list">
-                  <label v-for="name in extendedJournals" :key="name" class="collector-journal-item">
-                    <input type="checkbox" :value="name" v-model="collector.selectedJournals" @change="scheduleJournalsSave">
-                    <span>{{ name }}</span>
-                  </label>
-                </div>
-              </template>
-              <div class="settings-actions">
-                <button type="button" class="text-btn" @click="selectAllJournals">{{ t("settingsPage.collector.selectAll") }}</button>
-                <button type="button" class="text-btn" @click="selectCoreJournals">{{ t("settingsPage.collector.selectCore") }}</button>
-                <button type="button" class="text-btn" @click="clearJournalsAuto">{{ t("settingsPage.collector.clear") }}</button>
-              </div>
-            </div>
+            <p v-for="source in collector.failedSources" :key="source.source" class="settings-status settings-error" role="status">{{ t("settingsPage.toasts.failedSource", { source: sourceLabel(source.source), error: source.error || t("common.unknownError") }) }}</p>
+            <JournalPicker
+              v-if="showJournals"
+              :core="coreJournals"
+              :extended="extendedJournals"
+              :selected="collector.selectedJournals"
+              @update:selected="onJournalsChange"
+              @select-all="selectJournals('all')"
+              @select-core="selectJournals('core')"
+              @clear="clearJournalsAuto"
+            />
           </div>
         </div>
 
@@ -1082,17 +936,9 @@ async function migrateDataDir(): Promise<void> {
           <div class="settings-card">
             <h3 class="settings-card-title">{{ t("settingsPage.ai.featuresTitle") }}</h3>
             <div class="ai-feature-toggles" id="ai-feature-toggles" role="group" :aria-label="t('settingsPage.ai.featuresAria')">
-              <label class="provider-check ai-feature-toggle" for="ai-feature-translation">
-                <input id="ai-feature-translation" type="checkbox" :checked="content.aiFeatures.translation" :disabled="settings.featureSaving" @change="onFeatureChange('translation', $event)">
-                <span class="ai-feature-name">{{ t("settingsPage.ai.featureTranslation") }}</span>
-              </label>
-              <label class="provider-check ai-feature-toggle" for="ai-feature-insights">
-                <input id="ai-feature-insights" type="checkbox" :checked="content.aiFeatures.insights" :disabled="settings.featureSaving" @change="onFeatureChange('insights', $event)">
-                <span class="ai-feature-name">{{ t("settingsPage.ai.featureInsights") }}</span>
-              </label>
-              <label class="provider-check ai-feature-toggle" for="ai-feature-recommendation">
-                <input id="ai-feature-recommendation" type="checkbox" :checked="content.aiFeatures.recommendation" :disabled="settings.featureSaving" @change="onFeatureChange('recommendation', $event)">
-                <span class="ai-feature-name">{{ t("settingsPage.ai.featureRecommendation") }}</span>
+              <label v-for="feature in AI_FEATURES" :key="feature.key" class="provider-check ai-feature-toggle" :for="feature.id">
+                <input :id="feature.id" type="checkbox" :checked="content.aiFeatures[feature.key]" :disabled="settings.featureSaving" @change="onFeatureChange(feature.key, $event)">
+                <span class="ai-feature-name">{{ t(feature.labelKey) }}</span>
               </label>
             </div>
           </div>
@@ -1103,7 +949,7 @@ async function migrateDataDir(): Promise<void> {
               <button v-if="!showProviderForm" type="button" class="text-btn" @click="startCreate">{{ t("settingsPage.ai.add") }}</button>
             </div>
             <div v-if="settings.providers.length && !showProviderForm" class="provider-list">
-              <div v-for="provider in settings.providers" :key="provider.id" class="provider-row provider-row-compact">
+              <div v-for="provider in settings.providers" :key="provider.id" class="provider-row">
                 <div class="provider-main">
                   <span class="provider-name">
                     {{ provider.name }}
@@ -1120,42 +966,18 @@ async function migrateDataDir(): Promise<void> {
               </div>
             </div>
             <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent>
-              <div class="provider-grid">
-                <label>
-                  {{ t("settingsPage.ai.providerType") }}
-                  <AppSelect
-                    :model-value="form.providerType"
-                    :options="providerSelectOptions"
-                    @update:model-value="onProviderTypeChange"
-                  />
-                </label>
-                <label>
-                  {{ t("settingsPage.ai.model") }}
-                  <input v-model="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="scheduleProviderSave">
-                </label>
-                <div class="provider-field">
-                  <label for="ai-api-key-input">{{ t("settingsPage.ai.apiKey") }}</label>
-                  <div class="provider-key-field">
-                    <input id="ai-api-key-input" v-model="form.apiKey" type="password" autocomplete="off" spellcheck="false" :placeholder="editing?.configured ? t('settingsPage.ai.apiKeyConfiguredPlaceholder') : 'API Key'" @keydown.enter.prevent="saveProviderKey">
-                    <button type="button" class="primary-btn" id="ai-save-key-btn" :disabled="!canSaveProviderKey" @click="saveProviderKey">{{ providerSaving ? t("settingsPage.ai.savingApiKey") : t("settingsPage.ai.saveApiKey") }}</button>
-                  </div>
-                </div>
-                <label>
-                  {{ t("settingsPage.ai.name") }}
-                  <input v-model="form.name" type="text" :placeholder="t('settingsPage.ai.namePlaceholder')" @input="scheduleProviderSave">
-                </label>
-              </div>
-              <details class="advanced-details" :open="providerAdvancedOpen" @toggle="onProviderDetailsToggle">
-                <summary>{{ t("settingsPage.ai.advanced") }}</summary>
-                <label>
-                  {{ t("settingsPage.ai.baseUrl") }}
-                  <input v-model="form.baseUrl" type="text" spellcheck="false" :placeholder="providerOption(form.providerType).baseUrl" @input="scheduleProviderSave">
-                </label>
-                <label class="provider-check">
-                  <input v-model="form.isDefault" type="checkbox" @change="scheduleProviderSave">
-                  {{ t("settingsPage.ai.setDefaultCheckbox") }}
-                </label>
-              </details>
+              <ProviderForm
+                :form="form"
+                api-key-input-id="ai-api-key-input"
+                :api-key-configured="Boolean(editing?.configured)"
+                :api-key-saving="providerSaving"
+                :can-save-api-key="canSaveProviderKey"
+                :advanced-open="providerAdvancedOpen"
+                @type-change="changeType($event); scheduleProviderSave()"
+                @changed="scheduleProviderSave"
+                @save-api-key="saveProviderKey"
+                @advanced-toggle="providerAdvancedOpen = $event"
+              />
               <div class="settings-actions">
                 <button type="button" class="text-btn" @click="cancelForm">{{ t("settingsPage.ai.collapse") }}</button>
               </div>
@@ -1170,13 +992,12 @@ async function migrateDataDir(): Promise<void> {
         <div v-else-if="activeSection === 'data'" class="settings-panel" id="pdf-settings">
           <div class="settings-card">
             <h3 class="settings-card-title">{{ t("settingsPage.data.pdfTitle") }}</h3>
-            <label class="settings-row-toggle" for="pdf-auto-download">
-              <strong>{{ t("settingsPage.data.autoDownload") }}</strong>
-              <span class="settings-switch">
-                <input id="pdf-auto-download" type="checkbox" :checked="pdf.autoDownload" @change="onAutoDownloadChange">
-                <span class="settings-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
+            <ToggleRow
+              id="pdf-auto-download"
+              :label="t('settingsPage.data.autoDownload')"
+              :checked="pdf.autoDownload"
+              @change="onAutoDownloadChange"
+            />
           </div>
 
           <div class="settings-card">
@@ -1195,18 +1016,17 @@ async function migrateDataDir(): Promise<void> {
                 <p v-if="newDataDir" class="settings-status settings-picked-path">{{ t("settingsPage.data.pickedPath") }}<code>{{ newDataDir }}</code></p>
               </div>
               <p v-if="pathError" class="settings-status settings-error" role="alert">{{ pathError }}</p>
-              <div v-if="migrating && migrationProgress" id="migration-progress" class="collection-progress migration-progress" role="status" aria-live="polite">
-                <div class="progress-meta">
-                  <span>{{ migrationProgress.message || t("settingsPage.data.migratingDefault") }}</span>
-                  <strong>{{ migrationProgress.percent }}%</strong>
-                </div>
-                <div class="progress-track" role="progressbar" :aria-label="t('settingsPage.data.migrationAria')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="migrationProgress.percent">
-                  <div class="progress-fill" :style="{ width: `${migrationProgress.percent}%` }"></div>
-                </div>
-              </div>
+              <CollectionProgress
+                v-if="migrating && migrationProgress"
+                id="migration-progress"
+                class="migration-progress"
+                :percent="migrationProgress.percent"
+                :message="migrationProgress.message || t('settingsPage.data.migratingDefault')"
+                :aria-label="t('settingsPage.data.migrationAria')"
+              />
               <div class="settings-actions">
                 <button type="button" class="primary-btn" id="migrate-data-dir-btn" :disabled="migrating || !newDataDir.trim()" @click="migrateDataDir">{{ migrating ? t("settingsPage.data.migrating") : t("settingsPage.data.migrateSwitch") }}</button>
-                <button type="button" class="text-btn" :disabled="migrating" @click="closePathEditor">{{ t("settingsPage.data.cancel") }}</button>
+                <button type="button" class="text-btn" :disabled="migrating" @click="pathError = ''; showPathEditor = false">{{ t("settingsPage.data.cancel") }}</button>
               </div>
             </div>
           </div>
@@ -1214,7 +1034,7 @@ async function migrateDataDir(): Promise<void> {
 
         <!-- 推荐 -->
         <div v-else class="settings-panel settings-recommend-panel" id="recommend-settings">
-          <RecommendationSettings embedded @configure-ai="selectSection('ai')" />
+          <RecommendationSettings @configure-ai="selectSection('ai')" />
         </div>
       </div>
     </div>

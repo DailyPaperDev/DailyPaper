@@ -1,6 +1,6 @@
 //! Deterministic PDF URLs for publishers with stable download patterns.
 
-use dailypaper_storage::{PaperPdfInfo, PaperSourceRecord};
+use dailypaper_storage::{PaperPdfInfo, PaperSourceRecord, normalize_dedup_doi};
 use url::Url;
 
 /// Build an ordered, deduplicated list of likely PDF URLs: bioRxiv's
@@ -8,7 +8,7 @@ use url::Url;
 /// cached PDF URL from an earlier lookup.
 pub fn deterministic_pdf_urls(info: &PaperPdfInfo, sources: &[PaperSourceRecord]) -> Vec<String> {
     let mut urls = Vec::new();
-    let doi = normalize_doi(&info.doi);
+    let doi = normalize_dedup_doi(&info.doi);
     if is_biorxiv_doi(&doi)
         || sources.iter().any(|source| {
             source.source.to_ascii_lowercase().contains("biorxiv")
@@ -67,23 +67,6 @@ pub fn deterministic_pdf_urls(info: &PaperPdfInfo, sources: &[PaperSourceRecord]
         push_unique(&mut urls, pdf_url.to_owned());
     }
     urls
-}
-
-fn normalize_doi(doi: &str) -> String {
-    let trimmed = doi.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    for prefix in [
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ] {
-        if lower.starts_with(prefix) {
-            return trimmed[prefix.len()..].trim().to_ascii_lowercase();
-        }
-    }
-    trimmed.to_ascii_lowercase()
 }
 
 fn is_biorxiv_doi(doi: &str) -> bool {

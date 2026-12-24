@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dailypaper_pdf::{
-    MetadataLookup, PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
+    PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
     extract_pdf_metadata, lookup_metadata_by_doi, lookup_metadata_by_query, lookup_open_access,
     resolve_pdf_path, safe_file_name, validate_pdf_header,
 };
@@ -83,13 +83,6 @@ pub struct LibraryPdfImportResponse {
     pub metadata: Option<LibraryPaperMetadata>,
     pub duplicate_candidates: Vec<LibraryDuplicateCandidate>,
     pub replaced_attachment_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryAttachmentResponse {
-    pub ok: bool,
-    pub attachment: LibraryAttachment,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -562,23 +555,6 @@ pub async fn library_get_page(
         page: library_page,
         local_pdfs,
     })
-}
-
-#[tauri::command]
-pub async fn library_lookup_metadata(
-    doi: Option<String>,
-    query: Option<String>,
-) -> Result<MetadataLookup, String> {
-    if let Some(raw_doi) = doi.filter(|value| !value.trim().is_empty()) {
-        return Ok(lookup_metadata_by_doi(&raw_doi).await);
-    }
-    let Some(text) = query.filter(|value| !value.trim().is_empty()) else {
-        return Err("请提供 DOI 或检索词".to_owned());
-    };
-    if text.chars().count() > 500 {
-        return Err("检索词过长".to_owned());
-    }
-    Ok(lookup_metadata_by_query(&text).await)
 }
 
 #[tauri::command]
@@ -1219,8 +1195,6 @@ pub async fn library_attachment_metadata(
         ok: true,
         paper_id: file.attachment.paper_id,
         file_name: file.attachment.display_name,
-        source_url: file.attachment.source_url,
-        downloaded_at: file.attachment.added_at,
         file_size,
         page_count: metadata.page_count,
         title: metadata.title,

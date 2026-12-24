@@ -1520,7 +1520,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "unicode-normalization",
  "url",
 ]
 
@@ -1557,6 +1556,7 @@ name = "dailypaper-pdf"
 version = "0.4.1"
 dependencies = [
  "dailypaper-net",
+ "dailypaper-paths",
  "dailypaper-storage",
  "pdf4rag",
  "pdfium-render",
@@ -1582,7 +1582,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -1608,14 +1607,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.11.0",
- "sha2 0.11.3",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "unicode-normalization",
  "url",
- "zip",
 ]
 
 [[package]]
@@ -10566,7 +10563,6 @@ checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
- "flate2",
  "getrandom 0.4.4",
  "indexmap 2.15.0",
  "libc",

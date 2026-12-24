@@ -8,11 +8,12 @@
  */
 
 import type { LibrarySort, PoolSort } from "../types/api";
+import { isValidIsoDate } from "./collectRange";
 
-export type UrlQueryValue = string | null | undefined;
-export type UrlQuery = Record<string, UrlQueryValue | UrlQueryValue[]>;
+type UrlQueryValue = string | null | undefined;
+type UrlQuery = Record<string, UrlQueryValue | UrlQueryValue[]>;
 
-export const POOL_SORTS: readonly PoolSort[] = [
+const POOL_SORTS: readonly PoolSort[] = [
   "published",
   "published_asc",
   "collected",
@@ -33,22 +34,11 @@ export const PDF_QUERY_KEYS = [
   "pdfAttachment",
 ] as const;
 
-export const PDF_DETAIL_QUERY_KEYS = [
-  "pdfPage",
-  "pdfZoom",
-  "pdfFit",
-  "pdfNotes",
-  "pdfAnnotation",
-  "pdfAnchorX",
-  "pdfAnchorY",
-] as const;
-
-export const OPEN_FIELDS = ["abstract", "method", "contribution"] as const;
-export type UrlCardField = (typeof OPEN_FIELDS)[number];
+const OPEN_FIELDS = ["abstract", "method", "contribution"] as const;
+type UrlCardField = (typeof OPEN_FIELDS)[number];
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
 const OPEN_ID_PATTERN = /^[A-Za-z0-9_.-]{1,120}$/;
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_OPEN_TOKENS = 100;
 const MAX_ZH_IDS = 100;
 const MAX_PDF_PAGE = 100000;
@@ -73,7 +63,7 @@ export function queryFlag(query: UrlQuery, key: string): boolean {
   return queryValue(query, key).trim() === "1";
 }
 
-export function parsePositiveInt(
+function parsePositiveInt(
   raw: string | null | undefined,
   fallback: number,
   max = MAX_PDF_PAGE,
@@ -85,7 +75,7 @@ export function parsePositiveInt(
   return Math.min(value, max);
 }
 
-export function parsePageSizeQuery(
+function parsePageSizeQuery(
   query: UrlQuery,
   options: readonly number[],
 ): number | null {
@@ -93,10 +83,6 @@ export function parsePageSizeQuery(
   if (!/^\d{1,4}$/.test(text)) return null;
   const value = Number(text);
   return options.includes(value) ? value : null;
-}
-
-export function isSafeId(value: string): boolean {
-  return ID_PATTERN.test(value);
 }
 
 export interface PoolRouteState {
@@ -108,16 +94,6 @@ export interface PoolRouteState {
   sort: PoolSort;
   page: number;
   pageSize: number | null;
-}
-
-function isValidIsoDate(value: string): boolean {
-  if (!ISO_DATE_PATTERN.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  if (year < 1000 || month < 1 || month > 12 || day < 1) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
 }
 
 export function parsePoolRouteState(
@@ -141,7 +117,7 @@ export function parsePoolRouteState(
   };
 }
 
-export interface ListRouteState {
+interface ListRouteState {
   page: number;
   pageSize: number | null;
 }
@@ -158,7 +134,7 @@ export function parseListRouteState(
 
 export type RecommendView = "recommend" | "pool";
 
-export interface RecommendRouteState extends ListRouteState {
+interface RecommendRouteState extends ListRouteState {
   date: string | null;
   view: RecommendView;
 }
@@ -180,7 +156,7 @@ export function parseRecommendRouteState(
   };
 }
 
-export const LIBRARY_SORTS: readonly LibrarySort[] = [
+const LIBRARY_SORTS: readonly LibrarySort[] = [
   "added",
   "published",
   "title",
@@ -223,7 +199,7 @@ export function parseLibraryRouteState(
   };
 }
 
-export interface OpenFieldToken {
+interface OpenFieldToken {
   paperId: string;
   field: UrlCardField;
 }
@@ -333,10 +309,10 @@ export function parseOnboardingCollectionStarted(query: UrlQuery): boolean {
   return queryFlag(query, "collect");
 }
 
-export const SETTINGS_SECTIONS = ["app", "appearance", "collector", "ai", "data", "recommend"] as const;
+const SETTINGS_SECTIONS = ["app", "appearance", "collector", "ai", "data", "recommend"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
-export interface SettingsRouteState {
+interface SettingsRouteState {
   section: SettingsSection;
   journals: boolean;
   schedule: boolean;

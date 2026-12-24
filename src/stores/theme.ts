@@ -2,10 +2,10 @@ import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { readStorage, removeStorage, writeStorage } from "../domain";
 
-export type ThemePreference = "system" | "light" | "dark";
-export type ResolvedTheme = "light" | "dark";
+type ThemePreference = "system" | "light" | "dark";
+type ResolvedTheme = "light" | "dark";
 
-export const THEME_KEY = "dailypaper.theme";
+const THEME_KEY = "dailypaper.theme";
 const LEGACY_PDF_THEME_KEY = "dailypaper.pdfTheme";
 const THEME_COLORS: Record<ResolvedTheme, string> = {
   light: "#f4f3ee",

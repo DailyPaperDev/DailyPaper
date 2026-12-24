@@ -2,7 +2,7 @@ import { translate as t } from "../i18n";
 
 export type ProviderType = "openai-compatible" | "anthropic" | "gemini";
 
-export interface ProviderOption {
+interface ProviderOption {
   value: ProviderType;
   label: string;
   baseUrl: string;

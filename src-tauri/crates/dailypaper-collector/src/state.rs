@@ -93,23 +93,6 @@ pub async fn save_journal_selection(
     storage.write_private_json(JOURNALS_PATH, &value).await
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CollectorHistory {
-    pub ok: bool,
-    pub runs: Vec<Value>,
-    pub last_run_at: Option<String>,
-}
-
-pub async fn history(storage: &Storage) -> CollectorHistory {
-    let saved = load_state(storage).await;
-    CollectorHistory {
-        ok: true,
-        runs: saved.runs,
-        last_run_at: saved.last_run_at,
-    }
-}
-
 pub fn merge_seen_keys(state: &mut CollectorState, keys: impl IntoIterator<Item = String>) {
     for key in keys {
         if !state.seen_keys.iter().any(|existing| existing == &key) {

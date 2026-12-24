@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
+use crate::sql::sqlite_utc_now;
 use crate::{Storage, StorageError};
 
 const ONBOARDING_COMPLETED_KEY: &str = "onboardingCompleted";
@@ -52,9 +53,7 @@ impl Storage {
     pub async fn complete_onboarding(&self, skipped: bool) -> Result<OnboardingMeta, StorageError> {
         let pool = self.pool();
         let mut transaction = pool.begin().await?;
-        let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
-            .fetch_one(&mut *transaction)
-            .await?;
+        let now = sqlite_utc_now(&mut transaction).await?;
         for (key, value) in [
             (ONBOARDING_COMPLETED_KEY, "1"),
             (ONBOARDING_COMPLETED_AT_KEY, now.as_str()),

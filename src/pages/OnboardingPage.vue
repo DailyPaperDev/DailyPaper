@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { errorMessage, iconSvg, sourceLabel } from "../domain";
+import { computed, onMounted, ref, watch } from "vue";
+import AppIcon from "../components/ui/AppIcon.vue";
+import { errorMessage, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  providerOption,
-  providerOptions,
-  switchProviderDefaults,
-  type ProviderType,
-} from "../domain/providers";
-import type { ProviderInput } from "../services/aiproviders";
+import { useProviderForm } from "../composables/useProviderForm";
 import { pickDirectory } from "../services/system";
 import { finishDesktopOnboardingWindow } from "../services/desktop";
 import { useCollectorStore } from "../stores/collector";
@@ -17,8 +12,10 @@ import { useConfigStore } from "../stores/config";
 import { useThemeStore } from "../stores/theme";
 import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
-import AppSelect from "../components/ui/AppSelect.vue";
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
+import ProviderForm from "../components/settings/ProviderForm.vue";
+import JournalPicker from "../components/settings/JournalPicker.vue";
+import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
 import {
   collectRangeError,
   collectRangeRequest,
@@ -37,16 +34,17 @@ const config = useConfigStore();
 const theme = useThemeStore();
 
 const dataDirInput = ref("");
-const previousType = ref<ProviderType>("openai-compatible");
-const providerForm = ref({
-  name: "",
-  providerType: "openai-compatible" as ProviderType,
-  baseUrl: "",
-  model: "",
-  apiKey: "",
-});
-const providerEditingId = ref<string | null>(null);
 const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
+
+const {
+  form: providerForm,
+  editing: providerEditing,
+  reset: resetProviderForm,
+  changeType: changeProviderType,
+  clearApiKey: clearProviderApiKey,
+  validationError: providerValidationError,
+  buildInput: buildProviderInput,
+} = useProviderForm(() => t("onboarding.defaultProviderName"));
 
 const steps = computed(() => [
   t("onboarding.steps.dataDir"),
@@ -54,23 +52,16 @@ const steps = computed(() => [
   t("onboarding.steps.ai"),
   t("onboarding.steps.collect"),
 ]);
-const providerSelectOptions = computed(() => providerOptions());
-const ONBOARDING_SOURCES = [
-  { id: "europepmc", label: "Europe PMC" },
-  { id: "pubmed", label: "PubMed" },
-  { id: "biorxiv", label: "bioRxiv" },
-] as const;
-const standaloneOnboardingWindow = getCurrentWindow().label === "onboarding";
+const currentWindow = getCurrentWindow();
+const standaloneOnboardingWindow = currentWindow.label === "onboarding";
 const step = computed(() => onboarding.step);
 const coreJournals = computed(() => collector.journalGroups.core);
 const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
-const activeProvider = computed(() => settings.activeProvider);
-const providerConfigured = computed(() => Boolean(activeProvider.value?.configured));
-const modelHint = computed(() => providerOption(providerForm.value.providerType).modelHint);
+const providerConfigured = computed(() => Boolean(settings.activeProvider?.configured));
 const collectionStarted = computed(() => onboarding.collectionStarted);
 const hasSelectedSources = computed(() => (
-  ONBOARDING_SOURCES.some((source) => Boolean(config.config.collector.sources[source.id]))
+  COLLECT_SOURCE_OPTIONS.some((source) => Boolean(config.config.collector.sources[source.id]))
 ));
 const collectionFailed = computed(() => (
   collectionStarted.value && !collector.running
@@ -83,42 +74,8 @@ const collectionDone = computed(() => (
   && Boolean(collector.status?.lastReport)
 ));
 
-function hydrateProvider(): void {
-  const active = activeProvider.value;
-  if (!active) {
-    providerEditingId.value = null;
-    providerForm.value = {
-      name: t("onboarding.defaultProviderName"),
-      providerType: "openai-compatible",
-      baseUrl: providerOption("openai-compatible").baseUrl,
-      model: "",
-      apiKey: "",
-    };
-    previousType.value = "openai-compatible";
-    return;
-  }
-  providerEditingId.value = active.id;
-  providerForm.value = {
-    name: active.name,
-    providerType: active.providerType,
-    baseUrl: active.baseUrl,
-    model: active.model,
-    apiKey: "",
-  };
-  previousType.value = active.providerType;
-}
-
-function onProviderTypeChange(value: string): void {
-  const next = value as ProviderType;
-  providerForm.value.providerType = next;
-  const defaults = switchProviderDefaults(previousType.value, next, providerForm.value.baseUrl, providerForm.value.model);
-  providerForm.value.baseUrl = defaults.baseUrl;
-  providerForm.value.model = defaults.model;
-  previousType.value = next;
-}
-
 function closeOnboardingWindow(): void {
-  void getCurrentWindow().close().catch(() => undefined);
+  void currentWindow.close().catch(() => undefined);
 }
 
 function toggleTheme(): void {
@@ -143,7 +100,7 @@ onMounted(async () => {
     collector.refreshJournals(),
     settings.refresh(),
   ]);
-  hydrateProvider();
+  resetProviderForm(settings.activeProvider);
 });
 
 async function pickDataDir(): Promise<void> {
@@ -167,7 +124,7 @@ async function submitDataDir(): Promise<void> {
     if (!ok) return;
     dataDirInput.value = "";
     await Promise.all([collector.refreshJournals(), settings.refresh()]);
-    hydrateProvider();
+    resetProviderForm(settings.activeProvider);
   }
   onboarding.go(2);
 }
@@ -185,34 +142,22 @@ async function submitJournals(): Promise<void> {
 
 async function submitProvider(): Promise<void> {
   onboarding.lastError = "";
-  const form = providerForm.value;
-  if (!form.apiKey.trim() && !providerConfigured.value) {
+  const error = providerValidationError(!providerConfigured.value);
+  if (error === "apiKey") {
     onboarding.lastError = t("onboarding.errors.needApiKey");
     return;
   }
-  if (!form.name.trim() || !form.model.trim() || !form.baseUrl.trim()) {
+  if (error === "fields") {
     onboarding.lastError = t("onboarding.errors.needFields");
     return;
   }
-  const input: ProviderInput = {
-    name: form.name.trim(),
-    providerType: form.providerType,
-    baseUrl: form.baseUrl.trim(),
-    model: form.model.trim(),
-    apiKey: form.apiKey.trim(),
-    isDefault: true,
-  };
-  const ok = providerEditingId.value
-    ? await settings.update(providerEditingId.value, input, true)
+  const input = buildProviderInput({ isDefault: true });
+  const ok = providerEditing.value
+    ? await settings.update(providerEditing.value.id, input, true)
     : await settings.create(input, true);
   if (!ok) return;
-  providerForm.value.apiKey = "";
-  hydrateProvider();
-  onboarding.go(4);
-}
-
-function skipProvider(): void {
-  onboarding.lastError = "";
+  clearProviderApiKey();
+  resetProviderForm(settings.activeProvider);
   onboarding.go(4);
 }
 
@@ -240,10 +185,13 @@ async function finishOnboardingFlow(): Promise<void> {
   await router.push({ name: "recommend" });
 }
 
+async function completeFlow(skipped: boolean): Promise<void> {
+  await onboarding.complete(skipped);
+  if (!onboarding.lastError) await finishOnboardingFlow();
+}
+
 async function skipOnboarding(): Promise<void> {
-  await onboarding.complete(true);
-  if (onboarding.lastError) return;
-  await finishOnboardingFlow();
+  await completeFlow(true);
 }
 
 async function startCollection(): Promise<void> {
@@ -276,9 +224,7 @@ async function startCollection(): Promise<void> {
 }
 
 async function enterApp(): Promise<void> {
-  await onboarding.complete(false);
-  if (onboarding.lastError) return;
-  await finishOnboardingFlow();
+  await completeFlow(false);
 }
 
 function failureText(): string {
@@ -295,9 +241,6 @@ let dragState: { x: number; y: number; pointerId: number } | null = null;
 
 function stopPageDrag(): void {
   dragState = null;
-  window.removeEventListener("pointermove", onPagePointerMove);
-  window.removeEventListener("pointerup", stopPageDrag);
-  window.removeEventListener("pointercancel", stopPageDrag);
 }
 
 function onPagePointerMove(event: PointerEvent): void {
@@ -308,23 +251,18 @@ function onPagePointerMove(event: PointerEvent): void {
   }
   if (Math.hypot(event.clientX - dragState.x, event.clientY - dragState.y) < 4) return;
   stopPageDrag();
-  void getCurrentWindow().startDragging().catch(() => undefined);
+  void currentWindow.startDragging().catch(() => undefined);
 }
 
 function onPagePointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !event.isPrimary) return;
   stopPageDrag();
   dragState = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
-  window.addEventListener("pointermove", onPagePointerMove);
-  window.addEventListener("pointerup", stopPageDrag);
-  window.addEventListener("pointercancel", stopPageDrag);
 }
-
-onBeforeUnmount(stopPageDrag);
 </script>
 
 <template>
-  <section class="onboarding-page" :aria-label="t('onboarding.aria')" @pointerdown="onPagePointerDown" @contextmenu.prevent>
+  <section class="onboarding-page" :aria-label="t('onboarding.aria')" @pointerdown="onPagePointerDown" @pointermove="onPagePointerMove" @pointerup="stopPageDrag" @pointercancel="stopPageDrag" @contextmenu.prevent>
     <div class="onboarding-panel">
       <header class="onboarding-header">
         <div class="onboarding-heading">
@@ -339,7 +277,7 @@ onBeforeUnmount(stopPageDrag);
             :aria-label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
             @click="toggleTheme"
           >
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg(theme.resolved === 'dark' ? 'sun' : 'moon')"></span>
+            <AppIcon :name="theme.resolved === 'dark' ? 'sun' : 'moon'" />
           </button>
           <div class="onboarding-lang-switch" role="group" :aria-label="t('onboarding.languageAria')">
             <button type="button" class="onboarding-lang-btn" :class="{ 'is-active': config.config.general.language === 'zh-CN' }" :aria-pressed="config.config.general.language === 'zh-CN'" @click="chooseLanguage('zh-CN')">{{ t("language.zh") }}</button>
@@ -351,7 +289,7 @@ onBeforeUnmount(stopPageDrag);
             :aria-label="t('titlebar.closeWindow')"
             @click="closeOnboardingWindow"
           >
-            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('x')"></span>
+            <AppIcon name="x" />
           </button>
         </div>
       </header>
@@ -362,7 +300,7 @@ onBeforeUnmount(stopPageDrag);
         <div v-if="step === 1" key="1" class="onboarding-step onboarding-step-path">
           <div class="onboarding-path-block">
             <span class="onboarding-kicker">
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('database')"></span>
+              <AppIcon name="database" />
               {{ t("onboarding.currentDataDir") }}
             </span>
             <p class="onboarding-current">{{ onboarding.status?.dataDir || t("onboarding.readingDataDir") }}</p>
@@ -372,77 +310,40 @@ onBeforeUnmount(stopPageDrag);
         </div>
 
         <div v-else-if="step === 2" key="2" class="onboarding-step onboarding-step-journals">
-          <div class="onboarding-journal-actions">
-            <button type="button" class="text-btn" @click="collector.selectAll()">{{ t("onboarding.selectAll") }}</button>
-            <button type="button" class="text-btn" @click="collector.selectCore()">{{ t("onboarding.selectCore") }}</button>
-            <button type="button" class="text-btn" @click="collector.clearJournals()">{{ t("onboarding.clear") }}</button>
-            <span class="onboarding-count">{{ selectedCount }} / {{ collector.availableJournals.length }}</span>
-          </div>
-          <div class="onboarding-journals">
-            <div v-if="coreJournals.length" class="journal-group">
-              <p class="journal-group-title">{{ t("onboarding.coreJournals") }}</p>
-              <div class="collector-journal-list">
-                <label v-for="name in coreJournals" :key="name" class="collector-journal-item">
-                  <input type="checkbox" :value="name" v-model="collector.selectedJournals">
-                  <span>{{ name }}</span>
-                </label>
-              </div>
-            </div>
-            <div v-if="extendedJournals.length" class="journal-group">
-              <p class="journal-group-title">{{ t("onboarding.extendedJournals") }}</p>
-              <div class="collector-journal-list">
-                <label v-for="name in extendedJournals" :key="name" class="collector-journal-item">
-                  <input type="checkbox" :value="name" v-model="collector.selectedJournals">
-                  <span>{{ name }}</span>
-                </label>
-              </div>
-            </div>
-          </div>
+          <JournalPicker
+            variant="onboarding"
+            :core="coreJournals"
+            :extended="extendedJournals"
+            :selected="collector.selectedJournals"
+            :available-count="collector.availableJournals.length"
+            @update:selected="collector.selectedJournals = $event"
+            @select-all="collector.selectAll()"
+            @select-core="collector.selectCore()"
+            @clear="collector.clearJournals()"
+          />
         </div>
 
         <form v-else-if="step === 3" key="3" id="onboarding-provider-form" class="onboarding-step onboarding-provider" @submit.prevent="submitProvider">
           <div class="onboarding-provider-inner">
-          <div class="provider-grid">
-            <label>
-              {{ t("onboarding.serviceType") }}
-              <AppSelect
-                :model-value="providerForm.providerType"
-                :options="providerSelectOptions"
-                @update:model-value="onProviderTypeChange"
-              />
-            </label>
-            <label>
-              {{ t("onboarding.model") }}
-              <input v-model="providerForm.model" type="text" spellcheck="false" :placeholder="modelHint">
-            </label>
-            <label class="onboarding-wide">
-              API Key{{ providerConfigured ? t("onboarding.apiKeyKeep") : "" }}
-              <input id="onboarding-api-key-input" v-model="providerForm.apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API Key">
-            </label>
-          </div>
-          <details class="advanced-details">
-            <summary>{{ t("onboarding.advanced") }}</summary>
-            <label>
-              {{ t("onboarding.displayName") }}
-              <input v-model="providerForm.name" type="text" :placeholder="t('onboarding.namePlaceholder')">
-            </label>
-            <label>
-              Base URL
-              <input v-model="providerForm.baseUrl" type="text" spellcheck="false" :placeholder="providerOption(providerForm.providerType).baseUrl">
-            </label>
-          </details>
+            <ProviderForm
+              variant="onboarding"
+              :form="providerForm"
+              api-key-input-id="onboarding-api-key-input"
+              :api-key-configured="providerConfigured"
+              @type-change="changeProviderType"
+            />
           </div>
         </form>
 
         <div v-else key="4" class="onboarding-step onboarding-step-collect">
           <div class="onboarding-source-block">
             <span class="onboarding-kicker">
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('library')"></span>
+              <AppIcon name="library" />
               {{ t("onboarding.collectSources") }}
             </span>
             <div class="onboarding-source-list" role="group" :aria-label="t('onboarding.collectSourcesAria')">
               <label
-                v-for="source in ONBOARDING_SOURCES"
+                v-for="source in COLLECT_SOURCE_OPTIONS"
                 :key="source.id"
                 class="onboarding-source-item"
                 :class="{ 'is-checked': Boolean(config.config.collector.sources[source.id]) }"
@@ -459,7 +360,7 @@ onBeforeUnmount(stopPageDrag);
           </div>
           <div class="onboarding-range-block">
             <span class="onboarding-kicker">
-              <span class="icon-svg" aria-hidden="true" v-html="iconSvg('calendar')"></span>
+              <AppIcon name="calendar" />
               {{ t("collectRange.title") }}
             </span>
             <CollectRangePicker v-model="collectRange" :disabled="collector.running" />
@@ -495,7 +396,7 @@ onBeforeUnmount(stopPageDrag);
           </template>
           <template v-else-if="step === 3">
             <button type="button" class="text-btn" @click="onboarding.go(2)">{{ t("onboarding.previous") }}</button>
-            <button type="button" class="text-btn" @click="skipProvider">{{ t("onboarding.later") }}</button>
+            <button type="button" class="text-btn" @click="onboarding.lastError = ''; onboarding.go(4)">{{ t("onboarding.later") }}</button>
             <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitProvider">{{ onboarding.saving ? t("onboarding.saving") : t("onboarding.continue") }}</button>
           </template>
           <template v-else>

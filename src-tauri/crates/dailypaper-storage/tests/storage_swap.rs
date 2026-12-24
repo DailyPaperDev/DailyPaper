@@ -14,7 +14,7 @@ async fn swaps_database_and_data_directory_for_existing_handles() {
     let clone = storage.clone();
     storage.set_pdf_auto_download(false).await.unwrap();
     storage
-        .write_private_text("state.json", "{\"first\":true}")
+        .write_private_json("state.json", &serde_json::json!({"first": true}))
         .await
         .unwrap();
 

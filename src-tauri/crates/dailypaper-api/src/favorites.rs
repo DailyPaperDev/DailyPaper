@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use dailypaper_pdf::PdfService;
 use dailypaper_storage::{
-    FavoriteNoteResult, FavoritePdfAttemptState, FavoriteRecord, FavoriteToggleResult,
-    FavoritesPage, LocalPdfRecord, Storage,
+    FavoriteNoteResult, FavoritePdfAttemptState, FavoriteToggleResult, FavoritesPage,
+    LocalPdfRecord, Storage,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -128,24 +128,5 @@ pub async fn get_favorites_page(
         page: data,
         local_pdfs,
         pdf_states,
-    })
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct FavoritesListResponse {
-    pub ok: bool,
-    pub favorites: Vec<FavoriteRecord>,
-}
-
-#[tauri::command]
-pub async fn list_favorites(storage: State<'_, Storage>) -> Result<FavoritesListResponse, String> {
-    let favorites = storage
-        .list_favorites()
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(FavoritesListResponse {
-        ok: true,
-        favorites,
     })
 }

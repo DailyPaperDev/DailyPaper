@@ -567,13 +567,6 @@ pub fn refresh_proxy() -> bool {
     changed
 }
 
-/// Force a proxy refresh and return the latest settings (useful before a
-/// user-triggered network action).
-pub fn refresh_proxy_now() -> ProxySettings {
-    refresh_proxy();
-    lock_proxy_state().settings.clone()
-}
-
 /// Spawn a background task that periodically refreshes proxy detection, so
 /// system proxy changes take effect even while no request is in flight.
 pub fn spawn_proxy_watcher(interval: Duration) -> tokio::task::JoinHandle<()> {

@@ -1,20 +1,17 @@
 use std::{
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use dailypaper_collector::{
     BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, ensure_user_config, load_config,
+    time::utc_now,
 };
-use dailypaper_paths::{DataDirectoryStore, PathsDescription, RuntimePaths};
+use dailypaper_paths::{DataDirectoryStore, RuntimePaths};
 use dailypaper_pdf::PdfService;
-use dailypaper_storage::{DataMigrationReport, Storage, migrate_data_dir_with_progress};
+use dailypaper_storage::{Storage, migrate_data_dir_with_progress};
 use serde::{Deserialize, Serialize};
 use tauri::State;
-
-pub const PATH_HINT: &str =
-    "数据目录、数据库、PDF 与本地配置可一起保存在数据目录；可在设置页迁移数据目录";
 
 #[derive(Clone)]
 pub struct DesktopPathState {
@@ -44,19 +41,7 @@ impl DesktopPathState {
 #[serde(rename_all = "camelCase")]
 pub struct PathsResponse {
     pub ok: bool,
-    #[serde(flatten)]
-    pub paths: PathsDescription,
-    pub hint: String,
-}
-
-impl PathsResponse {
-    pub fn new(paths: PathsDescription) -> Self {
-        Self {
-            ok: true,
-            paths,
-            hint: PATH_HINT.to_owned(),
-        }
-    }
+    pub data_dir: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -85,17 +70,6 @@ impl Default for MigrationProgress {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct PathMigrationResult {
-    pub ok: bool,
-    pub changed: bool,
-    #[serde(flatten)]
-    pub paths: PathsDescription,
-    pub hint: String,
-    pub report: DataMigrationReport,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 pub struct PathMigrationStartResponse {
     pub ok: bool,
     pub running: bool,
@@ -108,7 +82,7 @@ pub struct PathMigrationStatusResponse {
     pub ok: bool,
     pub running: bool,
     pub progress: MigrationProgress,
-    pub result: Option<PathMigrationResult>,
+    pub result: Option<PathsResponse>,
     pub error: Option<String>,
 }
 
@@ -116,7 +90,7 @@ pub struct PathMigrationStatusResponse {
 struct MigrationRuntime {
     running: bool,
     progress: MigrationProgress,
-    result: Option<PathMigrationResult>,
+    result: Option<PathsResponse>,
     error: Option<String>,
 }
 
@@ -188,7 +162,7 @@ impl DataMigrationState {
         };
     }
 
-    fn finish_success(&self, result: PathMigrationResult) {
+    fn finish_success(&self, result: PathsResponse) {
         let mut runtime = self.lock();
         let now = utc_now();
         let started_at = runtime
@@ -231,34 +205,6 @@ impl DataMigrationState {
     }
 }
 
-pub(crate) fn utc_now() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let days = seconds.div_euclid(86_400);
-    let seconds_of_day = seconds.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let mut year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-    if month <= 2 {
-        year += 1;
-    }
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        seconds_of_day / 3_600,
-        (seconds_of_day % 3_600) / 60,
-        seconds_of_day % 60
-    )
-}
-
 pub(crate) fn resolve_user_path(raw: &str) -> Result<PathBuf, String> {
     let path = Path::new(raw);
     if !path.is_absolute() {
@@ -294,7 +240,10 @@ pub async fn get_local_paths(paths: State<'_, DesktopPathState>) -> Result<Paths
         .runtime_paths
         .describe()
         .map_err(|error| error.to_string())?;
-    Ok(PathsResponse::new(description))
+    Ok(PathsResponse {
+        ok: true,
+        data_dir: description.data_dir,
+    })
 }
 
 #[tauri::command]
@@ -374,12 +323,9 @@ pub async fn migrate_data_dir(
         }
         reload_collector_config(&storage, &desktop_paths).await;
         match desktop_paths.runtime_paths.describe() {
-            Ok(paths) => migration_worker.finish_success(PathMigrationResult {
+            Ok(paths) => migration_worker.finish_success(PathsResponse {
                 ok: true,
-                changed: true,
-                paths,
-                hint: PATH_HINT.to_owned(),
-                report,
+                data_dir: paths.data_dir,
             }),
             Err(error) => migration_worker.finish_failure(format!("读取路径配置失败：{error}")),
         }

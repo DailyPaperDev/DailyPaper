@@ -61,22 +61,6 @@ export const useCollectorStore = defineStore("collector", () => {
     return running.value ? t("stores.collector.collecting") : "";
   });
   const failedSources = computed(() => (status.value?.lastReport?.sources ?? []).filter((item) => !item.ok));
-  const statusText = computed(() => {
-    if (!status.value) return t("stores.collector.reading");
-    if (status.value.running) return progressMessage.value || t("stores.collector.collecting");
-    if (status.value.lastError) return t("stores.collector.lastFailed", { error: status.value.lastError });
-    const report = status.value.lastReport;
-    if (!status.value.hasPapers && !report) return t("stores.collector.notCollected");
-    if (!status.value.hasPapers && report?.rawHits === 0) return t("stores.collector.noMatches");
-    if (!report) return status.value.lastRunAt
-      ? t("stores.collector.lastRun", { time: status.value.lastRunAt })
-      : t("stores.collector.neverRun");
-    const added = report.applied || report.newCount;
-    if (!added) return t("stores.collector.lastHitNoNew", { hits: report.rawHits });
-    return t("stores.collector.lastRunAdded", { added })
-      + (report.applied ? t("stores.collector.applied") : t("stores.collector.preview"));
-  });
-
   async function ensureProgressListener(): Promise<void> {
     if (listenerReady || listenerFailed) return;
     if (!listenerPromise) {
@@ -274,7 +258,7 @@ export const useCollectorStore = defineStore("collector", () => {
   void ensureProgressListener();
 
   return {
-    status, running, schedule, scheduleSummary, progress, percent, progressMessage, failedSources, statusText,
+    status, running, schedule, scheduleSummary, progress, percent, progressMessage, failedSources,
     availableJournals, selectedJournals, journalGroups,
     refresh, refreshJournals, saveJournals, saveSchedule, selectAll, selectCore, clearJournals, trigger,
   };

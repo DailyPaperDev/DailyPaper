@@ -13,7 +13,7 @@ import { useRecommendationStore } from "./recommendation";
 import { useUiStore } from "./ui";
 import { translate as t } from "../i18n";
 
-export type AppUpdateStatus = "idle" | "checking" | "downloading" | "ready" | "installing" | "error";
+type AppUpdateStatus = "idle" | "checking" | "downloading" | "ready" | "installing" | "error";
 
 const APP_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const APP_UPDATE_START_DELAY_MS = 8000;

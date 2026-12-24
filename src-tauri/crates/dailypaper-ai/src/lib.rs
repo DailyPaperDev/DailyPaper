@@ -13,8 +13,8 @@ mod tasks;
 pub use client::complete_with_http_client;
 pub use client::{AiProviderConfig, complete};
 pub use errors::{
-    AiError, AiErrorCategory, classify_provider_error, empty_output_error, missing_input_error,
-    missing_key_error, missing_provider_error,
+    AiError, AiErrorCategory, classify_provider_error, missing_input_error, missing_key_error,
+    missing_provider_error,
 };
 pub use provider::{
     AiProviderType, MAX_FIELD, MAX_URL, mask_key, validate_base_url, validate_field,

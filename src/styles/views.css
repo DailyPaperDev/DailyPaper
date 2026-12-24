@@ -1,30 +1,7 @@
 /* 提示条极简，仅作保存确认 */
-
 .back-to-top {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
   z-index: 25;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid var(--line-control);
-  border-radius: 50%;
-  background: var(--paper);
-  color: var(--accent-dark);
-  transition: background-color 0.14s ease, color 0.14s ease,
-    border-color 0.14s ease, transform 0.14s ease;
-}
-
-.back-to-top:hover,
-.back-to-top:focus-visible {
-  border-color: var(--accent-border-soft);
-  background: var(--accent-soft);
-  color: var(--accent);
-  transform: translateY(-1px);
 }
 
 .back-to-top .icon-svg {
@@ -38,12 +15,6 @@
   bottom: 20px;
   z-index: 20;
   max-width: calc(100vw - 32px);
-  padding: 7px 13px;
-  border: 1px solid var(--toast-border);
-  border-radius: 4px;
-  background: var(--toast-bg);
-  color: var(--accent-dark);
-  font-size: 12px;
   line-height: 1.6;
   opacity: 0;
   pointer-events: none;
@@ -56,79 +27,11 @@
   transform: translate(-50%, 0);
 }
 
-.toast.is-error {
-  border-color: var(--toast-error-border);
-  background: var(--toast-error-bg);
-  color: var(--red);
-}
-
 mark {
   padding: 0 1px;
   border-radius: 1px;
   background: var(--mark);
   color: inherit;
-}
-
-@media (max-width: 720px) {
-  .page-width {
-    width: calc(100% - 28px);
-  }
-
-  .entry-head {
-    align-items: flex-start;
-  }
-
-  .entry-tags {
-    flex-basis: 100%;
-  }
-
-  .control-row {
-    align-items: stretch;
-  }
-
-  .search-wrap {
-    flex-basis: 100%;
-  }
-
-  .control-select {
-    flex: 1 1 140px;
-    max-width: none;
-  }
-
-  #run-select {
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
-  .paper-entry {
-    padding: 17px 16px 13px;
-  }
-
-  .entry-title {
-    font-size: 17px;
-    line-height: 1.56;
-  }
-
-  .entry-line {
-    grid-template-columns: 2.85em minmax(0, 1fr);
-    gap: 6px;
-    font-size: 13.3px;
-  }
-
-  .entry-actions {
-    align-items: flex-start;
-  }
-}
-
-@media (max-width: 390px) {
-  .paper-entry {
-    padding-left: 13px;
-    padding-right: 13px;
-  }
-
-  .entry-title {
-    font-size: 16.5px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -143,123 +46,19 @@ mark {
   }
 }
 
-@media (max-width: 720px) {
-  .back-to-top {
-    right: 16px;
-    bottom: 18px;
-    width: 38px;
-    height: 38px;
-  }
-}
-
-@media print {
-  .controls, .summary-row, .entry-actions, .toast, .back-to-top {
-    display: none !important;
-  }
-
-  body {
-    background: #fff;
-  }
-
-  main {
-    padding: 0;
-  }
-
-  .paper-list {
-    border: 0;
-  }
-
-  .paper-entry {
-    break-inside: avoid;
-    padding-left: 0;
-    padding-right: 0;
-  }
-}
-
 /* 推荐流、收藏夹与持续更新视图 */
-
 [hidden] {
   display: none !important;
 }
 
-.view-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 3px;
-  margin-top: 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.tab-icon {
-  display: none;
-}
-
 .view-tab {
-  padding: 9px 15px 8px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
   background: transparent;
-  color: var(--muted);
-  font-size: 14px;
   line-height: 1.6;
   white-space: nowrap;
-}
-
-.view-tab:hover {
-  color: var(--accent-dark);
-}
-
-.view-tab.is-active {
-  border-bottom-color: var(--accent);
-  color: var(--accent-dark);
-  font-weight: 700;
 }
 
 .tab-count {
-  color: var(--text-tab-count);
-  font-size: 11.5px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.view-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 17px;
-}
-
-.section-title {
-  margin: 0;
-  color: var(--ink);
-  font-size: 18px;
-  font-weight: 680;
-  line-height: 1.5;
-}
-
-.primary-btn {
-  flex: none;
-  padding: 7px 15px;
-  border: 1px solid var(--accent-border-strong);
-  border-radius: 4px;
-  background: var(--input-bg);
-  color: var(--accent-dark);
-  font-size: 13px;
-  font-weight: 680;
-  line-height: 1.6;
-  white-space: nowrap;
-}
-
-.primary-btn:hover {
-  background: var(--accent-soft);
-}
-
-.primary-btn:disabled {
-  cursor: wait;
-  opacity: 0.6;
 }
 
 #recommend-view .paper-list, #favorites-view .paper-list {
@@ -287,33 +86,9 @@ mark {
   margin-top: 8px;
 }
 
-#recommend-empty, #favorites-empty {
-  margin-top: 14px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--paper);
-}
-
 .fav-btn {
-  color: var(--fav-ink);
   --icon-hover-color: var(--fav-hover);
   --icon-hover-bg: var(--amber-soft);
-}
-
-.fav-btn:hover,
-.fav-btn:focus-visible {
-  background: var(--amber-soft);
-  color: var(--fav-hover);
-}
-
-.fav-btn.is-favorite {
-  background: var(--amber-soft);
-  color: var(--fav-active);
-}
-
-.fav-btn.is-favorite:hover,
-.fav-btn.is-favorite:focus-visible {
-  color: var(--fav-active-hover);
 }
 
 .fav-btn.is-favorite .icon-svg svg {
@@ -324,23 +99,7 @@ mark {
   margin-left: 3px;
   padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--accent-dark);
   font-size: 12px;
-  text-decoration: underline;
-  text-decoration-color: var(--text-underline-toggle);
-  text-underline-offset: 2px;
-}
-
-#toggle-hidden:hover {
-  color: var(--accent);
-  text-decoration-color: currentColor;
-}
-
-.favorite-tools {
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px dotted var(--divider);
 }
 
 .favorite-tool-row {
@@ -350,38 +109,9 @@ mark {
   gap: 2px 4px;
 }
 
-.fav-note-label {
-  display: block;
-  margin-top: 10px;
-  color: var(--text-label);
-  font-size: 12px;
-  font-weight: 650;
-}
-
 .favorite-note {
   display: block;
   width: 100%;
-  min-height: 68px;
-  margin-top: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 4px;
-  background: var(--input-bg);
-  color: var(--body);
-  font-family: var(--app-font-family, var(--sans));
-  font-size: 12.8px;
-  line-height: 1.75;
-  resize: vertical;
-}
-
-.favorite-note:focus {
-  border-color: var(--accent);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-
-.favorite-note::placeholder {
-  color: var(--placeholder);
 }
 
 .favorite-note-actions {
@@ -389,60 +119,6 @@ mark {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
-  margin-top: 5px;
-}
-
-@media (max-width: 720px) {
-  .view-tab {
-    flex: 1 1 auto;
-    padding: 9px 10px 8px;
-    font-size: 13px;
-  }
-
-  .view-head {
-    margin-top: 14px;
-  }
-
-  .section-title {
-    font-size: 17px;
-  }
-
-}
-
-/* 固定在顶部的页签栏：不再使用占空间的站点页眉 */
-.sticky-bar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  background: var(--sticky-bg);
-  border-bottom: 1px solid var(--line);
-  backdrop-filter: blur(6px);
-}
-
-.sticky-bar-inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.sticky-bar .view-tabs {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin-top: 0;
-  border-bottom: 0;
-}
-
-.sticky-bar .view-tab {
-  padding: 9px 12px 8px;
-}
-
-.sticky-bar .theme-toggle {
-  flex: none;
-}
-
-.sticky-bar + main {
-  padding-top: 12px;
 }
 
 /* 候选池摘要：默认折叠，按钮显示全文与按需中文译文 */
@@ -467,39 +143,6 @@ mark {
   margin-top: 1px;
 }
 
-.abstract-actions .icon-btn {
-  width: 28px;
-  height: 28px;
-}
-
-@media (max-width: 720px) {
-  .sticky-bar-inner {
-    gap: 4px;
-  }
-
-  .sticky-bar .view-tab {
-    padding: 9px 7px 8px;
-  }
-}
-
-.desktop-app-brand {
-  display: none;
-}
-
-.desktop-titlebar {
-  display: none;
-}
-
-.app-bootstrap-error {
-  margin: 40px auto;
-  max-width: 680px;
-  padding: 20px;
-  border: 1px solid var(--app-state-border);
-  border-radius: 8px;
-  background: var(--app-state-bg);
-  color: var(--app-state-ink);
-}
-
 html {
   --desktop-titlebar-height: 40px;
   --desktop-sidebar-width: 200px;
@@ -520,7 +163,6 @@ html .desktop-titlebar {
   padding-left: 14px;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
-  color: var(--muted);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -536,8 +178,6 @@ html .desktop-titlebar-brand {
 html .desktop-titlebar-logo {
   display: block;
   flex: none;
-  width: 18px;
-  height: 18px;
   border-radius: 4px;
 }
 
@@ -546,4 +186,3 @@ html .desktop-titlebar-drag {
   align-self: stretch;
   min-width: 16px;
 }
-

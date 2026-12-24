@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use dailypaper_paths::{set_private_directory_permissions, set_private_file_permissions};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sqlx::{
@@ -15,17 +16,16 @@ use sqlx::{
 
 mod ai;
 mod annotations;
-mod backup;
 mod collection;
 mod daily;
 mod favorites;
 mod favorites_page;
 mod feedback;
 mod fs_util;
-mod legacy_import;
 mod library;
 mod migration;
 mod onboarding;
+mod paper_aliases;
 mod paper_sources;
 mod papers;
 mod pdf_records;
@@ -39,26 +39,18 @@ pub use ai::{
     LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTranslationRecord,
 };
 pub use annotations::{AnnotationError, AnnotationPage, PdfAnnotation};
-pub use backup::{
-    BackupError, BackupFileEntry, BackupInspectResult, BackupManifest, BackupRestoreResult,
-    BackupResult, create_backup, inspect_backup, restore_backup,
-};
 pub use collection::normalize_keyword;
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,
-    CollectionSourceStatus, PaperKeyRecord, PaperLinkRecord,
+    CollectionSourceStatus, PaperKeyRecord,
 };
 pub use daily::DailyRecommendationRecord;
 pub use favorites::{FavoriteNoteResult, FavoriteRecord, FavoriteToggleResult};
 pub use favorites_page::FAVORITES_MAX_PAGE_SIZE;
 pub use favorites_page::FavoritesPage;
 pub use feedback::{
-    FeedbackArchiveDeleteResult, FeedbackArchiveResult, FeedbackBulkResult, FeedbackClearResult,
-    FeedbackRestoreResult, FeedbackSaveResult, RatingArchive, RatingArchiveStats,
-};
-pub use legacy_import::{
-    ImportError, LegacyDataSummary, LegacyImportProgress, LegacyImportReport, LegacyImportRequest,
-    LegacyImportStage, import_legacy_data, import_legacy_data_with_progress, inspect_legacy_data,
+    FeedbackArchiveDeleteResult, FeedbackArchiveResult, FeedbackRestoreResult, FeedbackSaveResult,
+    RatingArchive, RatingArchiveStats,
 };
 pub use library::{
     LIBRARY_DATA_CODE, LIBRARY_MAX_COLLECTION_NAME_CHARS, LIBRARY_MAX_PAGE_SIZE,
@@ -74,7 +66,7 @@ pub use migration::{
 };
 pub use onboarding::OnboardingMeta;
 pub use paper_sources::PaperSourceRecord;
-pub use papers::{KeywordCount, KeywordLookup, PaperLink, PaperRecord};
+pub use papers::{KeywordLookup, PaperLink, PaperRecord};
 
 #[doc(hidden)]
 pub fn favorites_markdown_for_test(
@@ -89,7 +81,10 @@ pub use pdf_records::{
     FAVORITE_PDF_MAX_AUTO_ATTEMPTS, FavoritePdfAttemptState, LocalPdfRecord, LocalPdfUpdate,
     PaperPdfCache, PaperPdfInfo,
 };
-pub use recommendation_profile::RecommendationProfile;
+pub use recommendation_profile::{
+    MAX_DESCRIPTION_LENGTH, MAX_KEYWORD_LENGTH, MAX_PROFILE_KEYWORDS, RecommendationProfile,
+    clean_profile_keywords, normalize_profile_text,
+};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -601,30 +596,4 @@ pub fn parse_ai_features(raw: Option<&str>) -> AiFeatures {
         }
     }
     features
-}
-
-#[cfg(unix)]
-pub(crate) fn set_private_file_permissions(path: &Path) -> Result<(), StorageError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn set_private_file_permissions(_path: &Path) -> Result<(), StorageError> {
-    Ok(())
-}
-
-#[cfg(unix)]
-pub(crate) fn set_private_directory_permissions(path: &Path) -> Result<(), StorageError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn set_private_directory_permissions(_path: &Path) -> Result<(), StorageError> {
-    Ok(())
 }

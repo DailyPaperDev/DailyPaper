@@ -28,7 +28,7 @@ export function triggerCollectApi(
   apply: boolean,
   source: string | null = null,
   range: CollectRangeRequest | null = null,
-): Promise<{ ok: boolean; running: boolean }> {
+): Promise<{ running: boolean }> {
   return triggerDesktopCollect(apply, source, range);
 }
 

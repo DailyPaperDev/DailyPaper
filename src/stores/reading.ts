@@ -1,6 +1,6 @@
-import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { nextTick, reactive, ref } from "vue";
+import { errorMessage } from "../domain";
 import { router } from "../router";
 import { generateInsightApi } from "../services/insights";
 import { translatePaperApi } from "../services/translation";
@@ -10,13 +10,19 @@ import { useUiStore } from "./ui";
 import { translate as t } from "../i18n";
 
 /** Stable field names shared by card layout, expansion state and translation cache. */
-export type CardField = "abstract" | "method" | "contribution";
-export const LONG_TEXT_LIMIT = 360;
+type CardField = "abstract" | "method" | "contribution";
+const LONG_TEXT_LIMIT = 360;
+
+function replaceSet(target: Set<string>, keys: string[]): void {
+  const next = new Set(keys);
+  if (next.size === target.size && [...next].every((key) => target.has(key))) return;
+  target.clear();
+  for (const key of next) target.add(key);
+}
 
 export const useReadingStore = defineStore("reading", () => {
   const content = useContentStore();
   const ui = useUiStore();
-
   const expandedFields = reactive(new Set<string>());
   const chineseFields = reactive(new Set<string>());
   const translatingIds = reactive(new Set<string>());
@@ -51,17 +57,18 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   function setExpandedKeys(keys: string[]): void {
-    const next = new Set(keys);
-    if (next.size === expandedFields.size && [...next].every((key) => expandedFields.has(key))) return;
-    expandedFields.clear();
-    for (const key of next) expandedFields.add(key);
+    replaceSet(expandedFields, keys);
   }
 
   function setChineseKeys(keys: string[]): void {
-    const next = new Set(keys);
-    if (next.size === chineseFields.size && [...next].every((key) => chineseFields.has(key))) return;
-    chineseFields.clear();
-    for (const key of next) chineseFields.add(key);
+    replaceSet(chineseFields, keys);
+  }
+
+  async function redirectToAiSetup(onReady: () => void): Promise<void> {
+    ui.showToast(t("stores.reading.needKey"));
+    await router.push({ name: "settings", query: { section: "ai" } });
+    await nextTick();
+    onReady();
   }
 
   async function translateAbstract(paperId: string): Promise<void> {
@@ -83,10 +90,7 @@ export const useReadingStore = defineStore("reading", () => {
     }
     if (!content.aiConfigured) {
       pendingTranslationPaperId.value = paperId;
-      ui.showToast(t("stores.reading.needKey"));
-      await router.push({ name: "settings", query: { section: "ai" } });
-      await nextTick();
-      document.getElementById("ai-api-key-input")?.focus();
+      await redirectToAiSetup(() => document.getElementById("ai-api-key-input")?.focus());
       return;
     }
     if (translatingIds.has(paperId)) return;
@@ -116,16 +120,12 @@ export const useReadingStore = defineStore("reading", () => {
   async function generateInsight(paperId: string, field: InsightField): Promise<void> {
     if (!content.aiFeatures.insights) return;
     const paper = content.paperById(paperId);
-    if (!paper) return;
-    if ((paper[field] || "").trim()) return;
+    if (!paper || (paper[field] || "").trim()) return;
     const key = fieldKey(paperId, field);
     if (generatingInsights.has(key)) return;
     if (!content.aiConfigured) {
       pendingInsight.value = { paperId, field };
-      ui.showToast(t("stores.reading.needKey"));
-      await router.push({ name: "settings", query: { section: "ai" } });
-      await nextTick();
-      document.getElementById("ai-settings-form")?.scrollIntoView({ block: "center" });
+      await redirectToAiSetup(() => document.getElementById("ai-settings-form")?.scrollIntoView({ block: "center" }));
       return;
     }
     generatingInsights.add(key);
@@ -135,12 +135,13 @@ export const useReadingStore = defineStore("reading", () => {
       if (result.localPdf) content.setLocalPdf(paperId, result.localPdf);
       const fresh = content.paperById(paperId);
       if (fresh) {
+        const generatedAt = result.generatedAt || new Date().toISOString();
         if (field === "method") {
           fresh.method = result.text;
-          fresh.methodGeneratedAt = result.generatedAt || new Date().toISOString();
+          fresh.methodGeneratedAt = generatedAt;
         } else {
           fresh.contribution = result.text;
-          fresh.contributionGeneratedAt = result.generatedAt || new Date().toISOString();
+          fresh.contributionGeneratedAt = generatedAt;
         }
         if (result.model) fresh.insightModel = result.model;
       }
@@ -153,20 +154,8 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   return {
-    expandedFields,
-    chineseFields,
-    translatingIds,
-    pendingTranslationPaperId,
-    pendingInsight,
-    isExpanded,
-    toggleField,
-    toggleAbstract,
-    isLong,
-    showChinese,
-    setExpandedKeys,
-    setChineseKeys,
-    translateAbstract,
-    isGeneratingInsight,
-    generateInsight,
+    expandedFields, chineseFields, translatingIds, pendingTranslationPaperId, pendingInsight,
+    isExpanded, toggleField, toggleAbstract, isLong, showChinese, setExpandedKeys, setChineseKeys,
+    translateAbstract, isGeneratingInsight, generateInsight,
   };
 });

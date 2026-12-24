@@ -39,9 +39,6 @@ export function useDocumentTitle(): void {
       case "library":
         document.title = `${t("titles.library")} · ${t("titles.app")}`;
         break;
-      case "preferences":
-        document.title = `${t("titles.preferences")} · ${t("titles.app")}`;
-        break;
       case "settings":
         document.title = `${t("titles.settings")} · ${t("titles.app")}`;
         break;

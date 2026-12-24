@@ -1,14 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use dailypaper_storage::PaperSourceRecord;
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct PaperLink {
-    pub label: String,
-    pub url: String,
-}
+use dailypaper_storage::{PaperLink, PaperSourceRecord};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

@@ -10,12 +10,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use dailypaper_paths::{set_private_directory_permissions, set_private_file_permissions};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-use crate::{
-    Storage, StorageError, set_private_directory_permissions, set_private_file_permissions,
-};
+use crate::{Storage, StorageError};
 
 const MAX_PRIVATE_PATH_LEN: usize = 256;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -61,15 +60,6 @@ impl Storage {
             return Ok(None);
         };
         Ok(Some(serde_json::from_str(&contents)?))
-    }
-
-    pub async fn write_private_text(
-        &self,
-        relative_path: &str,
-        contents: &str,
-    ) -> Result<(), StorageError> {
-        let path = self.private_file_path(relative_path)?;
-        atomic_write(&path, contents.as_bytes()).await
     }
 
     pub async fn write_private_json(

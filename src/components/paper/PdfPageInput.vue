@@ -41,16 +41,12 @@ function commit(): void {
     return;
   }
   const raw = draft.value.trim();
-  if (!/^\d+$/.test(raw)) {
-    draft.value = currentText();
-    return;
-  }
-  const parsed = Number.parseInt(raw, 10);
+  const parsed = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : NaN;
   if (!Number.isFinite(parsed) || parsed < 1) {
     draft.value = currentText();
     return;
   }
-  const target = Math.min(props.pageCount, Math.max(1, parsed));
+  const target = Math.min(props.pageCount, parsed);
   draft.value = String(target);
   if (target !== props.page) emit("go", target);
 }

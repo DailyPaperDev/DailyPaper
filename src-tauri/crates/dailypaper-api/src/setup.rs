@@ -1,41 +1,21 @@
 use std::{fs, path::Path};
 
-use dailypaper_collector::{
-    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorJournalGroups, load_config,
-    load_journal_selection,
+use dailypaper_collector::{BUNDLED_COLLECTOR_CONFIG, load_journal_selection, time::utc_now};
+use dailypaper_paths::{
+    PathConfig, set_private_directory_permissions, set_private_file_permissions,
 };
-use dailypaper_paths::PathConfig;
 use dailypaper_storage::Storage;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::paths::{DesktopPathState, reload_collector_config, resolve_user_path, utc_now};
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SetupJournals {
-    pub available: Vec<String>,
-    pub groups: CollectorJournalGroups,
-    pub selected: Vec<String>,
-    pub configured: bool,
-}
+use crate::paths::{DesktopPathState, reload_collector_config, resolve_user_path};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupStatusResponse {
     pub ok: bool,
     pub first_run: bool,
-    pub onboarding_completed: bool,
-    pub onboarding_skipped: bool,
-    pub has_papers: bool,
-    pub paper_count: i64,
     pub data_dir: String,
-    pub default_data_dir: String,
-    pub db_path: String,
-    pub pdf_dir: String,
-    pub journals: SetupJournals,
-    pub ai_configured: bool,
-    pub provider_count: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,13 +36,6 @@ fn has_resource_env_override() -> bool {
         })
 }
 
-async fn current_config(storage: &Storage) -> CollectorConfig {
-    load_config(storage).await.unwrap_or_else(|_| {
-        CollectorConfig::from_json_str(BUNDLED_COLLECTOR_CONFIG)
-            .expect("bundled collector configuration should be valid")
-    })
-}
-
 async fn setup_status(
     storage: &Storage,
     paths: &DesktopPathState,
@@ -75,54 +48,22 @@ async fn setup_status(
         .onboarding_meta()
         .await
         .map_err(|error| error.to_string())?;
-    let health = storage.health().await.map_err(|error| error.to_string())?;
-    let providers = storage
-        .list_ai_providers()
+    let has_papers = storage
+        .health()
         .await
-        .map_err(|error| error.to_string())?;
-    let config = current_config(storage).await;
-    let selected = load_journal_selection(storage).await;
-    let available = config.all_journals();
-    let selected_journals = selected.clone().unwrap_or_else(|| available.clone());
-    let has_papers = health.paper_count > 0;
+        .map_err(|error| error.to_string())?
+        .paper_count
+        > 0;
     Ok(SetupStatusResponse {
         ok: true,
         first_run: !meta.completed && !has_papers,
-        onboarding_completed: meta.completed,
-        onboarding_skipped: meta.skipped,
-        has_papers,
-        paper_count: health.paper_count,
         data_dir: description.data_dir,
-        default_data_dir: paths
-            .runtime_paths
-            .default_data_dir()
-            .to_string_lossy()
-            .into_owned(),
-        db_path: description.db_path,
-        pdf_dir: description.pdf_dir,
-        journals: SetupJournals {
-            available,
-            groups: CollectorJournalGroups {
-                core: config.journals.core,
-                extended: config.journals.extended,
-            },
-            selected: selected_journals,
-            configured: selected.is_some(),
-        },
-        ai_configured: providers.configured,
-        provider_count: providers.providers.len(),
     })
 }
 
 fn ensure_private_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|error| format!("无法使用该数据目录：{error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|error| format!("无法使用该数据目录：{error}"))?;
-    }
-    Ok(())
+    set_private_directory_permissions(path).map_err(|error| format!("无法使用该数据目录：{error}"))
 }
 
 fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), String> {
@@ -130,13 +71,7 @@ fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), String> {
         ensure_private_directory(parent)?;
     }
     fs::write(path, contents).map_err(|error| format!("无法使用该数据目录：{error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|error| format!("无法使用该数据目录：{error}"))?;
-    }
-    Ok(())
+    set_private_file_permissions(path).map_err(|error| format!("无法使用该数据目录：{error}"))
 }
 
 #[tauri::command]

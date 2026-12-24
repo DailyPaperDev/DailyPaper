@@ -142,7 +142,6 @@ export const useUiStore = defineStore("ui", () => {
     pdfViewerId,
     pdfViewerVisible,
     pdfTabIds,
-    pdfAttachmentByPaper,
     pendingPdfRestore,
     pageSize,
     showToast,

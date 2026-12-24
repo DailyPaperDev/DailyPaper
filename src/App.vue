@@ -6,8 +6,9 @@ import AppTabs from "./components/layout/AppTabs.vue";
 import DesktopTitleBar from "./components/layout/DesktopTitleBar.vue";
 import ToastHost from "./components/layout/ToastHost.vue";
 import ConfirmDialog from "./components/ui/ConfirmDialog.vue";
+import IconButton from "./components/ui/IconButton.vue";
+import CollectionProgress from "./components/ui/CollectionProgress.vue";
 const PdfViewer = defineAsyncComponent(() => import("./components/paper/PdfViewer.vue"));
-import { iconSvg } from "./domain";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useDocumentTitle } from "./composables/useDocumentTitle";
@@ -199,22 +200,13 @@ function reload(): void {
       <OnboardingPage v-if="onboarding.active" />
       <template v-else>
         <AppTabs />
-        <div v-if="collector.running" class="page-width collection-banner" role="status" aria-live="polite">
-          <div class="progress-meta">
-            <span>{{ collector.progressMessage || t("app.collectingPapers") }}</span>
-            <strong>{{ collector.percent }}%</strong>
-          </div>
-          <div
-            class="progress-track"
-            role="progressbar"
-            :aria-label="t('app.collectionProgress')"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-valuenow="collector.percent"
-          >
-            <div class="progress-fill" :style="{ width: `${collector.percent}%` }"></div>
-          </div>
-        </div>
+        <CollectionProgress
+          v-if="collector.running"
+          variant="banner"
+          :percent="collector.percent"
+          :message="collector.progressMessage || t('app.collectingPapers')"
+          :aria-label="t('app.collectionProgress')"
+        />
         <main class="page-width">
           <router-view v-slot="{ Component }">
             <keep-alive>
@@ -223,17 +215,15 @@ function reload(): void {
           </router-view>
         </main>
       </template>
-      <button
+      <IconButton
         v-if="showBackToTop && !pdfOpen"
-        type="button"
+        icon="arrow-up"
         class="back-to-top"
         data-action="back-to-top"
-        :data-tooltip="t('app.backToTop')"
-        :aria-label="t('app.backToTop')"
+        :tooltip="t('app.backToTop')"
+        :label="t('app.backToTop')"
         @click="scrollToTop"
-      >
-        <span class="icon-svg" aria-hidden="true" v-html="iconSvg('arrow-up')"></span>
-      </button>
+      />
       <ToastHost v-if="!onboarding.active" />
       <ConfirmDialog v-if="!onboarding.active" />
       <Suspense>

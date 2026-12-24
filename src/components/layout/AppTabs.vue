@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { iconSvg, readStorage, writeStorage, type IconName } from "../../domain";
+import { readStorage, writeStorage, type IconName } from "../../domain";
+import AppIcon from "../ui/AppIcon.vue";
+import IconButton from "../ui/IconButton.vue";
 import { useAppStore } from "../../stores/app";
 import { useConfigStore } from "../../stores/config";
 import { useContentStore } from "../../stores/content";
@@ -114,7 +116,7 @@ function activateSidebarUpdate(): void {
           :aria-current="route.name === tab.id ? 'page' : 'false'"
           @click="go(tab.id)"
         >
-          <span class="tab-icon icon-svg" aria-hidden="true" v-html="iconSvg(tab.icon)"></span>
+          <AppIcon :name="tab.icon" class="tab-icon" />
           <span class="tab-label">{{ tab.label }}</span><span v-if="tab.id === 'favorites'" class="tab-count" id="favorites-count">{{ favoriteCount ? ` ${favoriteCount}` : "" }}</span>
         </button>
       </nav>
@@ -126,12 +128,11 @@ function activateSidebarUpdate(): void {
           :data-status="app.appUpdateStatus"
         >
           <div class="sidebar-update-head">
-            <span
-              class="sidebar-update-icon icon-svg"
+            <AppIcon
+              :name="updateIcon"
+              class="sidebar-update-icon"
               :class="{ 'is-spinning': app.appUpdateStatus === 'installing' }"
-              aria-hidden="true"
-              v-html="iconSvg(updateIcon)"
-            ></span>
+            />
             <div class="sidebar-update-copy">
               <strong class="sidebar-update-title">{{ updateTitle }}</strong>
               <span class="sidebar-update-text">{{ updateStatusText }}</span>
@@ -163,23 +164,20 @@ function activateSidebarUpdate(): void {
             <span :style="{ width: `${app.appUpdateProgress ?? 0}%` }"></span>
           </div>
         </div>
-        <button
+        <IconButton
           v-else-if="showSidebarUpdate && sidebarCollapsed"
           id="sidebar-app-update"
-          type="button"
           class="sidebar-update-rail"
           :data-status="app.appUpdateStatus"
-          :data-tooltip="updateTooltip"
-          :aria-label="updateTooltip"
+          :tooltip="updateTooltip"
+          :label="updateTooltip"
           :aria-disabled="app.appUpdateStatus === 'downloading' || app.appUpdateStatus === 'installing'"
           @click="activateSidebarUpdate"
         >
-          <span
-            class="icon-svg"
+          <AppIcon
+            :name="updateIcon"
             :class="{ 'is-spinning': app.appUpdateStatus === 'installing' }"
-            aria-hidden="true"
-            v-html="iconSvg(updateIcon)"
-          ></span>
+          />
           <span
             v-if="app.appUpdateStatus === 'downloading'"
             class="sidebar-update-rail-progress"
@@ -192,7 +190,7 @@ function activateSidebarUpdate(): void {
             class="sidebar-update-dot"
             aria-hidden="true"
           ></span>
-        </button>
+        </IconButton>
         <button
           type="button"
           class="sidebar-collapse-btn"
@@ -202,7 +200,7 @@ function activateSidebarUpdate(): void {
           :aria-expanded="!sidebarCollapsed"
           @click="toggleSidebar"
         >
-          <span class="icon-svg" aria-hidden="true" v-html="iconSvg(sidebarCollapsed ? 'chevron-right' : 'chevron-left')"></span>
+          <AppIcon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" />
           <span class="sidebar-collapse-label">{{ t("tabs.collapseSidebar") }}</span>
         </button>
         <button
@@ -216,7 +214,7 @@ function activateSidebarUpdate(): void {
           :aria-current="route.name === settingsTab.id ? 'page' : 'false'"
           @click="go(settingsTab.id)"
         >
-          <span class="tab-icon icon-svg" aria-hidden="true" v-html="iconSvg(settingsTab.icon)"></span>
+          <AppIcon :name="settingsTab.icon" class="tab-icon" />
           <span class="tab-label">{{ settingsTab.label }}</span>
         </button>
       </div>
