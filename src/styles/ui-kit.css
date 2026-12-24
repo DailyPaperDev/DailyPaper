@@ -527,6 +527,7 @@ html:not(.onboarding-window-mode) .sidebar-collapse-btn:focus-visible {
 }
 
 html:not(.onboarding-window-mode) .sidebar-update-rail {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;

@@ -148,6 +148,10 @@ html {
   --desktop-sidebar-width: 200px;
 }
 
+html[data-sidebar="collapsed"] {
+  --desktop-sidebar-width: 52px;
+}
+
 html body {
   min-width: 960px;
   padding-top: var(--desktop-titlebar-height);
