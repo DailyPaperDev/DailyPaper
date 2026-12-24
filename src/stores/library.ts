@@ -12,6 +12,7 @@ import {
   fetchLibraryPageApi,
   importLibraryPdfApi,
   renameLibraryCollectionApi,
+  sendLibraryPaperApi,
   setLibraryPaperCollectionsApi,
   setLibraryPaperTagsApi,
 } from "../services/library";
@@ -21,6 +22,7 @@ import type {
   LibraryPageResponse,
   LibraryPaperItem,
   LibraryPdfImportResponse,
+  LibrarySendResponse,
   LibrarySort,
   LibraryTag,
 } from "../types/api";
@@ -140,6 +142,11 @@ export const useLibraryStore = defineStore("library", () => {
     void load();
   }
 
+  async function ensureCollections(): Promise<LibraryCollection[]> {
+    if (!loaded.value) await load();
+    return collections.value;
+  }
+
   async function reload(): Promise<void> {
     if (loaded.value) await load();
   }
@@ -185,15 +192,25 @@ export const useLibraryStore = defineStore("library", () => {
   async function importPdf(
     filePath: string,
     paperId: string | null = null,
+    collectionId: string | null = null,
   ): Promise<LibraryPdfImportResponse> {
     importingFor.value = paperId ?? "new";
     try {
-      const result = await importLibraryPdfApi(filePath, paperId);
+      const result = await importLibraryPdfApi(filePath, paperId, collectionId);
       await load();
       return result;
     } finally {
       importingFor.value = null;
     }
+  }
+
+  async function sendPaper(
+    paperId: string,
+    collectionId: string | null = null,
+  ): Promise<LibrarySendResponse> {
+    const result = await sendLibraryPaperApi(paperId, collectionId);
+    if (loaded.value) await load();
+    return result;
   }
 
   async function addByDoi(doi: string): Promise<LibraryDoiResponse> {
@@ -235,6 +252,7 @@ export const useLibraryStore = defineStore("library", () => {
     hasPrev,
     hasNext,
     load,
+    ensureCollections,
     reload,
     refresh,
     applyRouteState,
@@ -252,6 +270,7 @@ export const useLibraryStore = defineStore("library", () => {
     setPaperTags,
     deleteTag,
     importPdf,
+    sendPaper,
     addByDoi,
     deleteAttachment,
   };

@@ -69,6 +69,9 @@ pub struct LibraryPaperItem {
     pub attachments: Vec<LibraryAttachment>,
     pub user_tags: Vec<LibraryTag>,
     pub collection_ids: Vec<String>,
+    pub volume: String,
+    pub issue: String,
+    pub pages: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -90,6 +93,23 @@ pub struct LibraryPaperMetadata {
     pub url: Option<String>,
     #[serde(default)]
     pub keywords: Vec<String>,
+    #[serde(default)]
+    pub volume: String,
+    #[serde(default)]
+    pub issue: String,
+    #[serde(default)]
+    pub pages: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct LibrarySourceExtra {
+    #[serde(default)]
+    volume: String,
+    #[serde(default)]
+    issue: String,
+    #[serde(default)]
+    pages: String,
 }
 
 #[derive(Clone, Debug)]
@@ -352,15 +372,21 @@ async fn upsert_source(
     };
     let authors = serde_json::to_string(&metadata.authors)?;
     let keywords = serde_json::to_string(&metadata.keywords)?;
+    let extra = serde_json::to_string(&LibrarySourceExtra {
+        volume: metadata.volume.trim().chars().take(80).collect(),
+        issue: metadata.issue.trim().chars().take(80).collect(),
+        pages: metadata.pages.trim().chars().take(80).collect(),
+    })?;
     sqlx::query(
         "INSERT INTO paper_sources \
          (paper_id, source, source_id, source_url, published, journal, issn, \
           authors_json, keywords_json, extra_json, fetched_at) \
-         VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, '{}', ?) \
+         VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?) \
          ON CONFLICT(paper_id, source, source_id) DO UPDATE SET \
          source_url = excluded.source_url, published = excluded.published, \
          journal = excluded.journal, authors_json = excluded.authors_json, \
-         keywords_json = excluded.keywords_json, fetched_at = excluded.fetched_at",
+         keywords_json = excluded.keywords_json, extra_json = excluded.extra_json, \
+         fetched_at = excluded.fetched_at",
     )
     .bind(paper_id)
     .bind(source)
@@ -370,9 +396,23 @@ async fn upsert_source(
     .bind(&metadata.journal)
     .bind(authors)
     .bind(keywords)
+    .bind(extra)
     .bind(now)
     .execute(&mut *connection)
     .await?;
+    Ok(())
+}
+
+async fn ensure_library_member(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+    now: &str,
+) -> Result<(), StorageError> {
+    sqlx::query("INSERT OR IGNORE INTO library_papers (paper_id, added_at) VALUES (?, ?)")
+        .bind(paper_id)
+        .bind(now)
+        .execute(&mut *connection)
+        .await?;
     Ok(())
 }
 
@@ -513,6 +553,72 @@ impl Storage {
         Ok(())
     }
 
+    pub async fn add_library_paper(&self, paper_id: &str) -> Result<(), StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        if !paper_exists(&mut transaction, paper_id).await? {
+            return Err(invalid(format!("未知的论文 id：'{paper_id}'")));
+        }
+        let now = sqlite_utc_now(&mut transaction).await?;
+        ensure_library_member(&mut transaction, paper_id, &now).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn add_library_paper_to_collection(
+        &self,
+        paper_id: &str,
+        collection_id: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        if !paper_exists(&mut transaction, paper_id).await? {
+            return Err(invalid(format!("未知的论文 id：'{paper_id}'")));
+        }
+        let exists: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM library_collections WHERE id = ? LIMIT 1")
+                .bind(collection_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if exists.is_none() {
+            return Err(invalid("分组不存在"));
+        }
+        let now = sqlite_utc_now(&mut transaction).await?;
+        ensure_library_member(&mut transaction, paper_id, &now).await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO library_collection_papers (collection_id, paper_id, added_at) \
+             VALUES (?, ?, ?)",
+        )
+        .bind(collection_id)
+        .bind(paper_id)
+        .bind(&now)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        self.library_collection_ids_for_paper(paper_id).await
+    }
+
+    pub async fn library_collection_ids_for_paper(
+        &self,
+        paper_id: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let pool = self.pool();
+        let rows = sqlx::query(
+            "SELECT cp.collection_id FROM library_collection_papers cp \
+             JOIN library_collections c ON c.id = cp.collection_id \
+             WHERE cp.paper_id = ? ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
+        )
+        .bind(paper_id)
+        .fetch_all(&pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                row.try_get::<String, _>("collection_id")
+                    .map_err(StorageError::from)
+            })
+            .collect()
+    }
+
     pub async fn set_library_paper_collections(
         &self,
         paper_id: &str,
@@ -545,6 +651,9 @@ impl Storage {
             .execute(&mut *transaction)
             .await?;
         let now = sqlite_utc_now(&mut transaction).await?;
+        if !unique_ids.is_empty() {
+            ensure_library_member(&mut transaction, paper_id, &now).await?;
+        }
         for id in &unique_ids {
             sqlx::query(
                 "INSERT INTO library_collection_papers (collection_id, paper_id, added_at) \
@@ -595,6 +704,9 @@ impl Storage {
             return Err(invalid(format!("未知的论文 id：'{paper_id}'")));
         }
         let now = sqlite_utc_now(&mut transaction).await?;
+        if !cleaned.is_empty() {
+            ensure_library_member(&mut transaction, paper_id, &now).await?;
+        }
         sqlx::query("DELETE FROM library_paper_tags WHERE paper_id = ?")
             .bind(paper_id)
             .execute(&mut *transaction)
@@ -715,6 +827,7 @@ impl Storage {
             return Err(invalid(format!("未知的论文 id：'{paper_id}'")));
         }
         let now = sqlite_utc_now(&mut transaction).await?;
+        ensure_library_member(&mut transaction, paper_id, &now).await?;
         let source_url = input.source_url.trim();
         sqlx::query(
             "INSERT INTO library_attachments \
@@ -990,6 +1103,7 @@ impl Storage {
             sync_paper_keywords(&mut transaction, &paper_id, &keywords).await?;
             (paper_id, true)
         };
+        ensure_library_member(&mut transaction, &paper_id, &now).await?;
         upsert_source(&mut transaction, &paper_id, &input, &metadata, &now).await?;
         transaction.commit().await?;
 
@@ -1020,7 +1134,17 @@ impl Storage {
             )));
         }
         let pool = self.pool();
-        let papers = self.list_papers().await?;
+        let library_membership_rows = sqlx::query("SELECT paper_id, added_at FROM library_papers")
+            .fetch_all(&pool)
+            .await?;
+        let mut library_added_by_paper: HashMap<String, String> = HashMap::new();
+        for row in library_membership_rows {
+            let paper_id: String = row.try_get("paper_id")?;
+            let added_at: String = row.try_get("added_at")?;
+            library_added_by_paper.insert(paper_id, added_at);
+        }
+        let mut papers = self.list_papers().await?;
+        papers.retain(|paper| library_added_by_paper.contains_key(&paper.id));
         let ratings_all = self.load_ratings().await?;
         let favorites = self.list_favorites().await?;
         let collections = self.library_collections().await?;
@@ -1032,8 +1156,9 @@ impl Storage {
             .collect();
 
         let mut authors_by_paper: HashMap<String, Vec<String>> = HashMap::new();
+        let mut extra_by_paper: HashMap<String, LibrarySourceExtra> = HashMap::new();
         let author_rows =
-            sqlx::query("SELECT paper_id, authors_json FROM paper_sources ORDER BY paper_id ASC, source ASC, source_id ASC")
+            sqlx::query("SELECT paper_id, authors_json, extra_json FROM paper_sources ORDER BY paper_id ASC, source ASC, source_id ASC")
                 .fetch_all(&pool)
                 .await?;
         for row in author_rows {
@@ -1041,7 +1166,20 @@ impl Storage {
             let raw: String = row.try_get("authors_json")?;
             let authors = parse_string_list(&raw);
             if !authors.is_empty() {
-                authors_by_paper.entry(paper_id).or_insert(authors);
+                authors_by_paper.entry(paper_id.clone()).or_insert(authors);
+            }
+            let extra_raw: String = row.try_get("extra_json").unwrap_or_default();
+            if let Ok(extra) = serde_json::from_str::<LibrarySourceExtra>(&extra_raw) {
+                let entry = extra_by_paper.entry(paper_id).or_default();
+                if entry.volume.is_empty() {
+                    entry.volume = extra.volume;
+                }
+                if entry.issue.is_empty() {
+                    entry.issue = extra.issue;
+                }
+                if entry.pages.is_empty() {
+                    entry.pages = extra.pages;
+                }
             }
         }
 
@@ -1191,9 +1329,11 @@ impl Storage {
         };
         let sort_field = sort_value.split('_').next().unwrap_or(sort_value);
         let added_key = |paper: &PaperRecord| {
-            paper
-                .pool_added_at
-                .clone()
+            library_added_by_paper
+                .get(&paper.id)
+                .cloned()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| paper.pool_added_at.clone())
                 .unwrap_or_else(|| paper.collected_date.clone())
         };
         let authors_key = |paper: &PaperRecord| {
@@ -1224,7 +1364,11 @@ impl Storage {
                 "journal" => journal_key(left).cmp(&journal_key(right)),
                 _ => added_key(left).cmp(&added_key(right)),
             };
-            let ordering = if sort_desc { ordering.reverse() } else { ordering };
+            let ordering = if sort_desc {
+                ordering.reverse()
+            } else {
+                ordering
+            };
             ordering
                 .then_with(|| added_key(right).cmp(&added_key(left)))
                 .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
@@ -1256,6 +1400,18 @@ impl Storage {
                 collection_ids: collections_by_paper
                     .get(&paper.id)
                     .cloned()
+                    .unwrap_or_default(),
+                volume: extra_by_paper
+                    .get(&paper.id)
+                    .map(|extra| extra.volume.clone())
+                    .unwrap_or_default(),
+                issue: extra_by_paper
+                    .get(&paper.id)
+                    .map(|extra| extra.issue.clone())
+                    .unwrap_or_default(),
+                pages: extra_by_paper
+                    .get(&paper.id)
+                    .map(|extra| extra.pages.clone())
                     .unwrap_or_default(),
             })
             .collect();

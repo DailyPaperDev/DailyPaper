@@ -2,6 +2,7 @@ export default {
   common: {
     retry: "Retry",
     confirm: "Confirm",
+    confirmTitle: "Confirm action",
     cancel: "Cancel",
     close: "Close",
     back: "Back",

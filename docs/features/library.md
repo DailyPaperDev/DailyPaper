@@ -1,6 +1,6 @@
 # Library 文献库
 
-Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的本地文献管理：在现有论文池论文之上管理分组、标签与 PDF 附件，并支持导入本地 PDF、根据 DOI 自动添加论文与自动下载开放获取 PDF。页面采用左侧筛选栏 + 右侧双列自适应卡片布局，在宽屏充分利用页面宽度；组件、浅/深主题、中英文文案与 `AppSelect` 下拉保持一致风格。
+Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的本地文献管理：以“库成员”为范围管理分组、标签、元信息与 PDF 附件，并支持导入本地 PDF、根据 DOI 自动添加论文与自动下载开放获取 PDF。页面采用左侧筛选栏 + 中间三栏列表 + 右侧可展开详情面板的三栏布局，表格占满除侧栏外的全部宽度；组件、浅/深主题、中英文文案与 `AppSelect` 下拉保持一致风格。
 
 ## 数据模型与存储
 
@@ -10,38 +10,49 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - `library_tags(id PK, name UNIQUE COLLATE NOCASE, created_at)`；
   - `library_paper_tags(paper_id, tag_id, added_at, PRIMARY KEY(paper_id, tag_id))`；
   - `library_attachments(id PK, paper_id, file_name UNIQUE, display_name, source_url, kind uploaded|downloaded, size_bytes, page_count, added_at)`。
-- Library 展示数据库中的全部论文（包含每日采集论文与手动导入论文）。手动通过 PDF 导入的新论文写入 `papers`：确保存在“文献库导入” run 与 `Library` 期刊，使用 `pool_only=1`、`availability='unverified'` 与 `data_code` 标记；没有可识别 DOI 时写入 `local:<paper_id>` 合成 DOI，避免与真实 DOI 唯一索引冲突。已存在的论文按规范化 DOI 复用并补全缺失元信息，不重复插入。
+- 增量迁移 `0005_library_membership.sql` 新增 `library_papers(paper_id PRIMARY KEY, added_at)`：Library 仅展示库成员论文，与每日采集的论文池/推荐数据分离。迁移按“文献库导入”标记论文、已有附件/分组关联/标签关联回填成员，并按 `added_at` 建索引。
+- 手动通过 PDF 导入的新论文写入 `papers`：确保存在“文献库导入” run 与 `Library` 期刊，使用 `pool_only=1`、`availability='unverified'` 与 `data_code` 标记；没有可识别 DOI 时写入 `local:<paper_id>` 合成 DOI，避免与真实 DOI 唯一索引冲突。已存在的论文按规范化 DOI 复用并补全缺失元信息，不重复插入。
+- 论文元信息（volume/issue/pages）写入 `paper_sources.extra_json`；`Paper` 序列化返回可选 `volume/issue/pages`，Library 分页条目同样携带。
 - 附件文件保存在 `<dataDir>/pdfs/library/<safe_file_name(attachment_id)>`（只存安全文件名，不存绝对路径或用户原始文件名）；删除附件时先删除数据库记录再清理磁盘文件。
-- 存储方法位于 `dailypaper-storage/src/library.rs`：分组 CRUD、标签 CRUD 与大小写不敏感去重、论文分组成员/标签设置（清理无引用标签）、附件新增/查询/删除、`upsert_library_paper` 与 `library_page` 分页读模型（标题、DOI、期刊、摘要、作者、用户标签与元数据关键词匹配；支持分组/标签过滤、`added`/`published`/`title`/`rating` 排序与分页）。
+- 存储方法位于 `dailypaper-storage/src/library.rs`：分组 CRUD、标签 CRUD 与大小写不敏感去重、论文分组成员/标签设置（清理无引用标签）、附件新增/查询/删除、`add_library_paper`/`add_library_paper_to_collection`/`library_collection_ids_for_paper` 库成员维护、`upsert_library_paper` 与 `library_page` 分页读模型（标题、DOI、期刊、摘要、作者、用户标签与元数据关键词匹配；支持分组/标签过滤、`added`/`published`/`title`/`rating`/`authors`/`journal` 及其 `_asc`/`_desc` 方向排序与分页）。`add_library_attachment`、非空分组/标签设置也会自动确保库成员。
 
 ## 元信息与 PDF 下载
 
-- `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、摘要（去除 JATS 标记）、URL 与主题关键词；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
-- 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，尝试从 PDF 内嵌元信息/文件名提取 DOI 并查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录。
-- 卡片内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，不改变该论文的既有元信息。
+- `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、卷/期/页码、摘要（去除 JATS 标记）、URL 与主题关键词；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
+- 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，尝试从 PDF 内嵌元信息/文件名提取 DOI 并查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录。若当前停留在某个分组，导入的新论文会自动加入该分组。
+- 详情面板内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，不改变该论文的既有元信息；同样自动加入当前分组。
 - 页面拖拽添加：在 Library 页面通过 Tauri 原生 `onDragDropEvent` 捕获文件拖入/放下事件；拖入 `.pdf` 文件时显示覆盖全页的“松开即可添加 PDF”提示层（不阻挡底层交互），松开后忽略非 PDF 文件并依次调用与顶部“添加 PDF”相同的导入流程（元信息匹配/回退、入库、写附件、重载当前页），支持一次拖入多个 PDF 并显示进度与成功/部分失败摘要；拖离或离开 Library 页面时清除提示；PDF 覆盖层打开时不接收拖放。
 - 顶部 DOI 输入：规范化 DOI 后查询 Crossref；未找到或网络不可用显示错误且不写入半成品。添加/复用论文后默认自动尝试下载 PDF：
   1. 查询 OpenAlex/Unpaywall 开放获取链接，结合 bioRxiv/Nature 固定 URL 候选链与论文已有缓存链接；
   2. 校验 URL 安全策略后经动态代理下载到 `pdfs/library/`；
   3. 下载成功创建 `downloaded` 附件并写入论文 PDF 缓存；所有候选失败时保留已入库论文并在响应中返回 `downloadError`，前端提示“已添加论文但自动下载 PDF 失败”。
-- 同一论文支持多个 PDF 附件；附件行显示显示名、来源（本地上传/自动下载）、页数与大小，可分别打开或删除（删除前显示原生确认弹窗）。附件列表随分页返回在 `LibraryPaperItem.attachments`。
+- 同一论文支持多个 PDF 附件；附件显示显示名、来源（本地上传/自动下载）、页数与大小，可分别打开或删除（删除前弹出应用内确认弹窗）。附件列表随分页返回在 `LibraryPaperItem.attachments`。
 
 ## 页面交互
 
-- 左侧边栏：全部文献（计数）、分组列表（新建、悬停重命名/删除、论文计数）、标签列表（点击筛选、悬停删除）；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`、`pageSize`），刷新/前进后退/旧链接保持状态。当前筛选在顶部显示 chip 并可单独清除。
-- 右侧主区：
-  - 标题显示当前分组/标签或 Library 与文献/匹配计数；顶部提供“添加 PDF”、DOI 输入与刷新按钮；
-  - 工具栏提供全文搜索与排序下拉（添加时间、发表时间、标题、评分）；
-  - 卡片显示标题、作者、期刊、发表日期与可点击 DOI、可展开/收起摘要（默认两行截断）、已加入分组 chip（可移除，并可通过 `AppSelect` 加入其他分组）、用户标签 chip（可移除，输入框回车/分隔符添加多个）、PDF 附件列表与“添加 PDF”；
-  - 空库、筛选无结果、加载中与错误状态分别展示；分页栏复用 `usePagedRequest` 与全局每页数量设置。
+- 左侧边栏：全部文献（计数）、分组列表（新建、三点菜单展开重命名/删除、论文计数）、标签列表（点击筛选、悬停删除）；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`、`pageSize`），刷新/前进后退/旧链接保持状态。
+- 中间列表（Zotero 风格表格）：
+  - 顶部工具栏提供“添加 PDF”、DOI 输入、刷新、列选择与排序；
+  - 列默认 `Title / Authors / Published / Added / Attachments`，可勾选显示作者、发表日期、添加日期、附件、评分、期刊、DOI、卷期、页码等列，可随时恢复默认；选中列始终按比例撑满可用宽度，同时保留 1px 防伪滚动条余量，避免右侧空白或多余滚动条；
+  - 支持点击列头切换排序方向（URL `sort` 同步）；鼠标拖动列边界调整相邻列宽并持久化到 `localStorage`（`dailypaper.library.columnWidths.v1`），超过可用宽度时出现横向滚动条；双击列边界基于克隆表头与单元格测量自然宽度自动适配最佳宽度，再次双击恢复原始宽度；
+  - 单击行选中并在右侧打开详情面板；双击行直接打开详情中第一个 PDF 附件进入 PDF 阅读器；行不显示 hover 完整字段 tooltip；附件列/行内 PDF 按钮可直接打开首个附件；
+  - 右键行弹出可复用 `ContextMenu`：打开 PDF、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签）、添加 PDF。
+  - 右键菜单、列选择菜单等浮层经 `Teleport` 挂载到 `body`，支持视口夹取、点击外部/Escape 关闭。
+- 右侧详情面板：
+  - 右上角提供详细信息开关（展开卷期、页码、添加日期）与关闭按钮；
+  - 标题、作者、摘要、链接均最多显示 5 行，超出时在内容后显示展开/折叠 chevron 图标；摘要后提供与论文卡片一致风格的彩色翻译图标（切换中文/原文，复用 `reading`/`content` store）；
+  - 链接区复用论文卡片资源图标风格（GitHub/Zenodo/arXiv/PubMed 等）与多链接分组浮层，但不包含收藏与 PDF 图标；
+  - 元信息默认显示期刊、发表日期、DOI 等简洁字段，作者可折叠；详情开关开启后增加卷期、页码与添加日期；
+  - 附件区列出全部 PDF（打开/删除/添加）；分组区支持直接新建分组并归入当前论文，也可通过 `AppSelect` 加入/移出；标签区支持一次输入多个标签（逗号/分号/顿号/换行分隔）。
+- 所有写操作调用 storage 后重新读取当前页，保证分组/标签计数、筛选结果与附件列表一致；失败通过 toast 提示。删除分组/标签/附件、带采集任务的关闭窗口等二次确认统一使用全局 `ConfirmDialog`（`stores/confirm.ts` 的 `useConfirmStore().ask(...)`），不再使用原生 `window.confirm`。
 - 点击附件打开现有 PDF 阅读器：`ui.pdfAttachmentByPaper` 记录每篇论文当前选择的附件，`PdfViewer` 据此通过 `library_read_attachment` 读取字节、通过 `library_attachment_metadata` 获取元信息；同一论文切换附件会重新加载查看器。PDF 多标签仍以论文为标签键；分离到独立窗口与还原时 `pdfAttachment`/视图状态携带附件 ID（旧 `pdfWindow` 路由仍兼容无附件论文）。批注仍存储在 `pdf_annotations.paper_id` 维度，按论文共享。
-- 所有写操作调用 storage 后重新读取当前页，保证分组/标签计数、筛选结果与附件列表一致；失败通过 toast 提示。
+- 论文卡片（`PaperCard`）底部左侧提供“发送到 Library”按钮：无分组直接加入库；仅一个分组直接发送到该分组；多个分组弹出分组选择菜单；发送时若论文已有本地 PDF（且 Library 中尚无附件）会自动复制为 Library 附件，并 toast 提示发送结果。
 
 ## IPC 与前端边界
 
-- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_lookup_metadata`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_delete_tag`、`library_import_pdf`、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
-- 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 增加 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态与变更后重载；`pages/LibraryPage.vue` + `components/library/LibraryCard.vue` + `styles/library.css` 实现布局、卡片与交互；`i18n/modules/library.ts` 提供中英文文案。
-- `capabilities/default.json` 增加 `dialog:allow-confirm` 与 `dialog:allow-message`，使原生 `window.confirm` 确认框（删除分组/标签/附件等）正常显示与返回。
+- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_lookup_metadata`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_delete_tag`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
+- 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载与变更后重载；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局与交互；`i18n/modules/library.ts` 提供中英文文案。
+- 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“最小化到托盘”且非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`，确保右上角关闭不会退出进程。
 
 ## 与推荐/论文池合并的关系
 

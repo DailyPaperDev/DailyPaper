@@ -2,6 +2,7 @@ export default {
   common: {
     retry: "重试",
     confirm: "确定",
+    confirmTitle: "确认操作",
     cancel: "取消",
     close: "关闭",
     back: "返回",

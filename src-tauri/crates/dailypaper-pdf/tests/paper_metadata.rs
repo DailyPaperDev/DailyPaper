@@ -27,6 +27,9 @@ async fn parses_crossref_doi_metadata_and_markup_abstract() {
                     {"name": "Consortium"}
                 ],
                 "container-title": ["Journal of Flowers"],
+                "volume": "42",
+                "issue": "2",
+                "page": "101-120",
                 "published-print": {"date-parts": [[2025, 3, 4]]},
                 "abstract": "<jats:p>Hello <jats:italic>world</jats:italic> &amp; friends.</jats:p>",
                 "URL": "https://example.org/paper",
@@ -53,6 +56,9 @@ async fn parses_crossref_doi_metadata_and_markup_abstract() {
     );
     assert_eq!(metadata.url.as_deref(), Some("https://example.org/paper"));
     assert_eq!(metadata.keywords, vec!["Botany", "Genomics"]);
+    assert_eq!(metadata.volume, "42");
+    assert_eq!(metadata.issue, "2");
+    assert_eq!(metadata.pages, "101-120");
 }
 
 #[tokio::test]

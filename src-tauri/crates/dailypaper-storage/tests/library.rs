@@ -25,6 +25,9 @@ fn metadata(doi: &str, title: &str) -> LibraryPaperMetadata {
         abstract_text: Some("An abstract about testing.".to_owned()),
         url: Some("https://example.org/paper".to_owned()),
         keywords: vec!["Testing".to_owned(), "Library".to_owned()],
+        volume: "12".to_owned(),
+        issue: "3".to_owned(),
+        pages: "45-67".to_owned(),
     }
 }
 
@@ -395,4 +398,52 @@ async fn library_page_sorts_and_searches_across_fields() {
         .await
         .unwrap();
     assert_eq!(journal_desc.items[0].paper.id, first.paper.id);
+}
+
+#[tokio::test]
+async fn library_membership_and_add_to_collection_preserves_existing() {
+    let (_temp, storage, pool) = temp_storage().await;
+    let paper = storage
+        .upsert_library_paper(paper_input("10.1000/member", "Member paper"))
+        .await
+        .unwrap();
+    let first = storage.create_library_collection("First").await.unwrap();
+    let second = storage.create_library_collection("Second").await.unwrap();
+    let assigned = storage
+        .add_library_paper_to_collection(&paper.paper.id, &first.id)
+        .await
+        .unwrap();
+    assert_eq!(assigned, vec![first.id.clone()]);
+    let assigned = storage
+        .add_library_paper_to_collection(&paper.paper.id, &second.id)
+        .await
+        .unwrap();
+    assert_eq!(assigned.len(), 2);
+    let page = storage
+        .library_page("", Some(&first.id), None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.all_count, 1);
+    assert_eq!(page.items[0].volume, "12");
+    assert_eq!(page.items[0].issue, "3");
+    assert_eq!(page.items[0].pages, "45-67");
+
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, title, doi, \
+         method, contribution, data_code, availability, links_json, tags_json, abstract, pool_only) \
+         SELECT 'pool-nonmember', run_date, position + 100, published, journal, journal_group, 'Pool only paper', \
+         '10.1000/pool-only', method, contribution, data_code, availability, links_json, tags_json, abstract, pool_only \
+         FROM papers WHERE id = ?",
+    )
+    .bind(&paper.paper.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let searched = storage
+        .library_page("pool only", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(searched.total, 0);
+    assert_eq!(searched.all_count, 1);
 }

@@ -19,7 +19,9 @@ import type {
 } from "../types/api";
 import LibraryDetailsPanel from "../components/library/LibraryDetailsPanel.vue";
 import AppSelect from "../components/ui/AppSelect.vue";
+import ContextMenu from "../components/ui/ContextMenu.vue";
 import FlowerIcon from "../components/ui/FlowerIcon.vue";
+import { useConfirmStore } from "../stores/confirm";
 
 type LibraryColumnKey = "authors" | "journal" | "published" | "added" | "doi" | "tags" | "attachments" | "rating";
 type LibraryWidthKey = "title" | LibraryColumnKey;
@@ -159,6 +161,7 @@ const writer = useRouteWriter();
 const ui = useUiStore();
 const library = useLibraryStore();
 const content = useContentStore();
+const confirmDialog = useConfirmStore();
 
 let hydrated = false;
 const sidebarRef = ref<HTMLElement | null>(null);
@@ -191,6 +194,11 @@ const dropQueue = ref<{ current: number; total: number } | null>(null);
 const columnsMenuOpen = ref(false);
 const visibleColumns = ref<LibraryColumnKey[]>(loadVisibleColumns());
 const selectedPaperId = ref<string | null>(null);
+const openCollectionMenuId = ref<string | null>(null);
+const rowMenu = ref<{ paperId: string; x: number; y: number; mode: "menu" | "tags" } | null>(null);
+const rowMenuTagInputRef = ref<HTMLInputElement | null>(null);
+const rowMenuTagDraft = ref("");
+let lastRowClick: { paperId: string; at: number } | null = null;
 let unlistenDragDrop: (() => void) | undefined;
 
 const visibleColumnSet = computed(() => new Set(visibleColumns.value));
@@ -204,6 +212,7 @@ const effectiveWidths = computed<Record<LibraryWidthKey, number>>(() => {
   const desired = desiredColumnWidths.value;
   const keys = visibleWidthKeys.value;
   const available = tableViewportWidth.value;
+  const fillAvailable = Math.max(0, available - 1);
   const baseWidth = (key: LibraryWidthKey): number => desired[key] ?? DEFAULT_COLUMN_WIDTHS[key];
   const totalDesired = keys.reduce((sum, key) => sum + baseWidth(key), 0);
   const result = {} as Record<LibraryWidthKey, number>;
@@ -214,7 +223,7 @@ const effectiveWidths = computed<Record<LibraryWidthKey, number>>(() => {
         .filter((key) => !flexKeys.includes(key))
         .reduce((sum, key) => sum + baseWidth(key), 0);
       const flexDesiredTotal = flexKeys.reduce((sum, key) => sum + baseWidth(key), 0);
-      const flexAvailable = Math.max(0, available - fixedTotal);
+      const flexAvailable = Math.max(0, fillAvailable - fixedTotal);
       const fixedResult = {} as Record<LibraryWidthKey, number>;
       for (const key of keys) {
         if (flexKeys.includes(key)) {
@@ -227,15 +236,15 @@ const effectiveWidths = computed<Record<LibraryWidthKey, number>>(() => {
       }
       Object.assign(result, fixedResult);
       const used = keys.reduce((sum, key) => sum + result[key], 0);
-      if (flexKeys.length > 0) result[flexKeys[0]] += Math.max(0, available - used);
+      if (flexKeys.length > 0) result[flexKeys[0]] += Math.max(0, fillAvailable - used);
       return result;
     }
-    const scale = available / totalDesired;
+    const scale = fillAvailable / totalDesired;
     for (const key of keys) {
       result[key] = Math.floor(baseWidth(key) * scale);
     }
     const used = keys.reduce((sum, key) => sum + result[key], 0);
-    result.title += Math.max(0, available - used);
+    result.title += Math.max(0, fillAvailable - used);
     return result;
   }
   for (const key of keys) {
@@ -249,6 +258,9 @@ const effectiveTableWidth = computed<number>(() => (
 const sortState = computed(() => parseSort(library.sort));
 const selectedPaper = computed<LibraryPaperItem | null>(() => (
   library.visibleItems.find((paper) => paper.id === selectedPaperId.value) || null
+));
+const rowMenuPaper = computed<LibraryPaperItem | null>(() => (
+  library.visibleItems.find((paper) => paper.id === rowMenu.value?.paperId) || null
 ));
 
 function sameAsRoute(state: LibraryRouteState): boolean {
@@ -301,6 +313,9 @@ watch(() => library.visibleItems, (items) => {
   if (selectedPaperId.value && !items.some((item) => item.id === selectedPaperId.value)) {
     selectedPaperId.value = null;
   }
+  if (rowMenu.value && !items.some((item) => item.id === rowMenu.value?.paperId)) {
+    closeRowMenu();
+  }
 });
 
 function isPdfPath(path: string): boolean {
@@ -339,7 +354,7 @@ async function importDroppedPdfs(paths: string[]): Promise<void> {
     for (let index = 0; index < total; index += 1) {
       dropQueue.value = { current: index + 1, total };
       try {
-        const result = await library.importPdf(paths[index]);
+        const result = await library.importPdf(paths[index], null, library.collectionId);
         added += 1;
         if (result.metadataMatched) matched += 1;
       } catch (error) {
@@ -390,16 +405,26 @@ async function attachDragDropListener(): Promise<void> {
 }
 
 function onDocumentPointerDown(event: PointerEvent): void {
-  if (!columnsMenuOpen.value) return;
   const target = event.target as Node | null;
-  if (columnsWrapRef.value?.contains(target)) return;
-  columnsMenuOpen.value = false;
+  if (columnsMenuOpen.value && !columnsWrapRef.value?.contains(target)) {
+    columnsMenuOpen.value = false;
+  }
+  if (openCollectionMenuId.value) {
+    const element = target instanceof Element ? target : null;
+    if (!element?.closest(".library-sidebar-more-btn, .library-collection-menu")) {
+      openCollectionMenuId.value = null;
+    }
+  }
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !columnsMenuOpen.value) return;
-  columnsMenuOpen.value = false;
-  columnsButtonRef.value?.focus();
+  if (event.key !== "Escape") return;
+  if (columnsMenuOpen.value) {
+    columnsMenuOpen.value = false;
+    columnsButtonRef.value?.focus();
+  }
+  if (openCollectionMenuId.value) openCollectionMenuId.value = null;
+  if (rowMenu.value) closeRowMenu();
 }
 
 function observeTableViewport(element: HTMLDivElement | null): void {
@@ -431,6 +456,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unlistenDragDrop?.();
   unlistenDragDrop = undefined;
+  closeRowMenu();
   endColumnResize();
   tableResizeObserver?.disconnect();
   tableResizeObserver = undefined;
@@ -663,8 +689,75 @@ function selectPaper(paper: LibraryPaperItem): void {
   selectedPaperId.value = paper.id;
 }
 
+function onRowClick(paper: LibraryPaperItem): void {
+  const now = performance.now();
+  if (lastRowClick && lastRowClick.paperId === paper.id && now - lastRowClick.at < 380) {
+    lastRowClick = null;
+    openFirstAttachment(paper);
+    return;
+  }
+  lastRowClick = { paperId: paper.id, at: now };
+  selectPaper(paper);
+}
+
 function closeDetails(): void {
   selectedPaperId.value = null;
+}
+
+function toggleCollectionMenu(collectionId: string): void {
+  openCollectionMenuId.value = openCollectionMenuId.value === collectionId ? null : collectionId;
+}
+
+function closeRowMenu(): void {
+  if (!rowMenu.value) return;
+  rowMenu.value = null;
+  rowMenuTagDraft.value = "";
+}
+
+function openRowMenu(paper: LibraryPaperItem, event: MouseEvent): void {
+  selectPaper(paper);
+  openCollectionMenuId.value = null;
+  rowMenu.value = { paperId: paper.id, x: event.clientX, y: event.clientY, mode: "menu" };
+  rowMenuTagDraft.value = "";
+}
+
+function switchRowMenuToTags(): void {
+  if (!rowMenu.value) return;
+  rowMenu.value = { ...rowMenu.value, mode: "tags" };
+  rowMenuTagDraft.value = "";
+  void nextTick(() => {
+    rowMenuTagInputRef.value?.focus();
+  });
+}
+
+function submitRowMenuTags(): void {
+  const paper = rowMenuPaper.value;
+  if (!paper) {
+    closeRowMenu();
+    return;
+  }
+  const names = rowMenuTagDraft.value
+    .split(/[,，;；、\n]+/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  closeRowMenu();
+  if (names.length) void addTags(paper, names);
+}
+
+function openRowMenuPdf(): void {
+  const paper = rowMenuPaper.value;
+  closeRowMenu();
+  if (paper) openFirstAttachment(paper);
+}
+
+function addRowMenuCollection(paper: LibraryPaperItem, collectionId: string): void {
+  closeRowMenu();
+  void addCollection(paper, collectionId);
+}
+
+function addRowMenuPdf(paper: LibraryPaperItem): void {
+  closeRowMenu();
+  void addPdfToPaper(paper);
 }
 
 function selectAll(): void {
@@ -711,6 +804,7 @@ async function submitNewCollection(): Promise<void> {
 }
 
 function startRename(collection: LibraryCollection): void {
+  openCollectionMenuId.value = null;
   editingCollectionId.value = collection.id;
   editingCollectionName.value = collection.name;
   void nextTick(() => sidebarRef.value?.querySelector<HTMLInputElement>(".library-edit-collection-input")?.focus());
@@ -738,7 +832,12 @@ async function submitRename(): Promise<void> {
 }
 
 async function removeCollection(collection: LibraryCollection): Promise<void> {
-  if (!window.confirm(t("library.confirmDeleteCollection", { name: collection.name }))) return;
+  openCollectionMenuId.value = null;
+  const confirmed = await confirmDialog.ask({
+    message: t("library.confirmDeleteCollection", { name: collection.name }),
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await library.deleteCollection(collection.id);
     ui.showToast(t("library.collectionDeleted"));
@@ -748,7 +847,11 @@ async function removeCollection(collection: LibraryCollection): Promise<void> {
 }
 
 async function removeTag(tag: LibraryTag): Promise<void> {
-  if (!window.confirm(t("library.confirmDeleteTag", { name: tag.name }))) return;
+  const confirmed = await confirmDialog.ask({
+    message: t("library.confirmDeleteTag", { name: tag.name }),
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     await library.deleteTag(tag.id);
     ui.showToast(t("library.tagDeleted"));
@@ -762,7 +865,7 @@ async function addPdfToLibrary(): Promise<void> {
   try {
     const path = await pickPdfFile(t("library.addPdfTitle"));
     if (!path) return;
-    const result = await library.importPdf(path);
+    const result = await library.importPdf(path, null, library.collectionId);
     ui.showToast(t(result.metadataMatched
       ? "library.pdfImportedMatched"
       : "library.pdfImportedExtracted"));
@@ -776,7 +879,7 @@ async function addPdfToPaper(paper: LibraryPaperItem): Promise<void> {
   try {
     const path = await pickPdfFile(t("library.addPdfToPaperTitle", { title: paper.title }));
     if (!path) return;
-    await library.importPdf(path, paper.id);
+    await library.importPdf(path, paper.id, library.collectionId);
     ui.showToast(t("library.pdfAddedToPaper", { title: paper.title }));
   } catch (error) {
     ui.showToast(t("library.pdfImportFailed", { error: errorMessage(error) }), true);
@@ -818,7 +921,11 @@ function openFirstAttachment(paper: LibraryPaperItem): void {
 
 async function deleteAttachment(paper: LibraryPaperItem, attachment: LibraryAttachment): Promise<void> {
   if (deletingIds.has(attachment.id)) return;
-  if (!window.confirm(t("library.attachmentDeleteConfirm", { name: attachment.displayName }))) return;
+  const confirmed = await confirmDialog.ask({
+    message: t("library.attachmentDeleteConfirm", { name: attachment.displayName }),
+    danger: true,
+  });
+  if (!confirmed) return;
   deletingIds.add(attachment.id);
   try {
     if (ui.pdfViewerId === paper.id && ui.pdfAttachmentFor(paper.id) === attachment.id) {
@@ -1000,8 +1107,11 @@ function paperRating(paper: LibraryPaperItem): number | null {
             <div
               v-for="collection in library.collections"
               :key="collection.id"
-              class="library-sidebar-row"
-              :class="{ 'is-active': library.collectionId === collection.id }"
+              class="library-sidebar-row has-menu"
+              :class="{
+                'is-active': library.collectionId === collection.id,
+                'is-menu-open': openCollectionMenuId === collection.id,
+              }"
             >
               <form
                 v-if="editingCollectionId === collection.id"
@@ -1046,24 +1156,41 @@ function paperRating(paper: LibraryPaperItem): number | null {
                   <span class="library-sidebar-item-label">{{ collection.name }}</span>
                   <span class="library-sidebar-item-count">{{ collection.paperCount }}</span>
                 </button>
-                <div class="library-sidebar-row-actions">
+                <button
+                  type="button"
+                  class="icon-btn library-sidebar-more-btn"
+                  :data-tooltip="t('library.collectionActions')"
+                  :aria-label="t('library.collectionActions')"
+                  aria-haspopup="menu"
+                  :aria-expanded="openCollectionMenuId === collection.id ? 'true' : 'false'"
+                  @click.stop="toggleCollectionMenu(collection.id)"
+                >
+                  <span class="icon-svg" aria-hidden="true" v-html="iconSvg('more-horizontal')"></span>
+                </button>
+                <div
+                  v-if="openCollectionMenuId === collection.id"
+                  class="library-collection-menu"
+                  role="menu"
+                  :aria-label="t('library.collectionActions')"
+                  @click.stop
+                >
                   <button
                     type="button"
-                    class="icon-btn"
-                    :data-tooltip="t('library.renameCollection')"
-                    :aria-label="t('library.renameCollection')"
+                    class="library-collection-menu-item"
+                    role="menuitem"
                     @click="startRename(collection)"
                   >
                     <span class="icon-svg" aria-hidden="true" v-html="iconSvg('pencil')"></span>
+                    <span>{{ t("library.renameCollection") }}</span>
                   </button>
                   <button
                     type="button"
-                    class="icon-btn"
-                    :data-tooltip="t('library.deleteCollection')"
-                    :aria-label="t('library.deleteCollection')"
+                    class="library-collection-menu-item is-danger"
+                    role="menuitem"
                     @click="removeCollection(collection)"
                   >
                     <span class="icon-svg" aria-hidden="true" v-html="iconSvg('trash-2')"></span>
+                    <span>{{ t("library.deleteCollection") }}</span>
                   </button>
                 </div>
               </template>
@@ -1369,20 +1496,20 @@ function paperRating(paper: LibraryPaperItem): number | null {
                   :class="{ 'is-selected': selectedPaperId === paper.id }"
                   :data-paper-id="paper.id"
                   tabindex="0"
-                  @click="selectPaper(paper)"
-                  @dblclick="openFirstAttachment(paper)"
+                  @click="onRowClick(paper)"
+                  @contextmenu.prevent="openRowMenu(paper, $event)"
                   @keydown.enter.prevent="selectPaper(paper)"
                   @keydown.space.prevent="selectPaper(paper)"
                 >
                   <td class="library-td library-td-title" data-column="title">
-                    <span class="library-row-title" :title="paper.title">{{ paper.title }}</span>
+                    <span class="library-row-title">{{ paper.title }}</span>
                   </td>
                   <template v-for="column in visibleColumnDefs" :key="column.key">
                     <td v-if="column.key === 'authors'" class="library-td library-td-authors" data-column="authors">
-                      <span :title="authorsText(paper)">{{ authorsText(paper) || "—" }}</span>
+                      <span>{{ authorsText(paper) || "—" }}</span>
                     </td>
                     <td v-else-if="column.key === 'journal'" class="library-td library-td-journal" data-column="journal">
-                      <span :title="journalText(paper)">{{ journalText(paper) || "—" }}</span>
+                      <span>{{ journalText(paper) || "—" }}</span>
                     </td>
                     <td v-else-if="column.key === 'published'" class="library-td library-td-published" data-column="published">
                       <span>{{ paper.published || "—" }}</span>
@@ -1397,8 +1524,6 @@ function paperRating(paper: LibraryPaperItem): number | null {
                         :href="doiUrl(paper)"
                         target="_blank"
                         rel="noopener"
-                        :title="displayDoi(paper)"
-                        :data-tooltip="t('library.openDoi')"
                         @click.stop
                       >{{ displayDoi(paper) }}</a>
                       <span v-else class="library-cell-empty">—</span>
@@ -1419,10 +1544,9 @@ function paperRating(paper: LibraryPaperItem): number | null {
                         v-if="paper.attachments?.length"
                         type="button"
                         class="library-row-pdf-btn"
-                        :title="paper.attachments.length > 1
+                        :aria-label="paper.attachments.length > 1
                           ? t('library.openPdfCount', { count: paper.attachments.length })
-                          : t('library.openPdf')"
-                        :aria-label="t('library.rowPdfAria', { title: paper.title })"
+                          : t('library.rowPdfAria', { title: paper.title })"
                         @click.stop="openFirstAttachment(paper)"
                         @dblclick.stop
                       >
@@ -1505,6 +1629,92 @@ function paperRating(paper: LibraryPaperItem): number | null {
         @remove-tag="removeTagFromPaper"
       />
     </div>
+
+    <ContextMenu
+      :open="rowMenu !== null && rowMenuPaper !== null"
+      :x="rowMenu?.x ?? 0"
+      :y="rowMenu?.y ?? 0"
+      :width="216"
+      :aria-label="t('library.contextMenuAria')"
+      @close="closeRowMenu"
+    >
+      <template v-if="rowMenu && rowMenuPaper">
+      <template v-if="rowMenu.mode === 'menu'">
+        <button
+          v-if="rowMenuPaper.attachments?.length"
+          type="button"
+          class="library-row-menu-item"
+          role="menuitem"
+          @click="openRowMenuPdf"
+        >
+          <span class="icon-svg library-pdf-icon" aria-hidden="true" v-html="iconSvg('file-pdf')"></span>
+          <span>{{ t("library.contextOpenPdf") }}</span>
+        </button>
+        <div v-if="rowMenuPaper.attachments?.length" class="library-row-menu-separator"></div>
+        <p class="library-row-menu-label">{{ t("library.contextAddToCollection") }}</p>
+        <div v-if="library.collections.length" class="library-row-menu-list">
+          <button
+            v-for="collection in library.collections"
+            :key="collection.id"
+            type="button"
+            class="library-row-menu-item"
+            role="menuitem"
+            :class="{ 'is-checked': rowMenuPaper.collectionIds?.includes(collection.id) }"
+            @click="addRowMenuCollection(rowMenuPaper, collection.id)"
+          >
+            <span class="icon-svg" aria-hidden="true" v-html="iconSvg('folder')"></span>
+            <span class="library-row-menu-text">{{ collection.name }}</span>
+            <span
+              v-if="rowMenuPaper.collectionIds?.includes(collection.id)"
+              class="icon-svg library-row-menu-check"
+              aria-hidden="true"
+              v-html="iconSvg('check')"
+            ></span>
+          </button>
+        </div>
+        <p v-else class="library-row-menu-empty">{{ t("library.noCollections") }}</p>
+        <div class="library-row-menu-separator"></div>
+        <button
+          type="button"
+          class="library-row-menu-item"
+          role="menuitem"
+          @click="switchRowMenuToTags"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('tag')"></span>
+          <span>{{ t("library.contextAddTags") }}</span>
+        </button>
+        <button
+          type="button"
+          class="library-row-menu-item"
+          role="menuitem"
+          @click="addRowMenuPdf(rowMenuPaper)"
+        >
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('paperclip')"></span>
+          <span>{{ t("library.contextAddPdf") }}</span>
+        </button>
+      </template>
+      <form v-else class="library-row-menu-tag-form" @submit.prevent="submitRowMenuTags">
+        <label class="library-row-menu-label" for="library-row-menu-tag-input">
+          {{ t("library.contextAddTags") }}
+        </label>
+        <div class="library-row-menu-tag-row">
+          <span class="icon-svg" aria-hidden="true" v-html="iconSvg('tag')"></span>
+          <input
+            id="library-row-menu-tag-input"
+            ref="rowMenuTagInputRef"
+            v-model="rowMenuTagDraft"
+            type="text"
+            maxlength="256"
+            autocomplete="off"
+            spellcheck="false"
+            :placeholder="t('library.contextTagPlaceholder')"
+            :aria-label="t('library.contextTagPlaceholder')"
+            @keydown.escape.prevent="closeRowMenu"
+          >
+        </div>
+      </form>
+      </template>
+    </ContextMenu>
 
     <div v-if="dragActive" class="library-drop-overlay" aria-hidden="true">
       <div class="library-drop-card">

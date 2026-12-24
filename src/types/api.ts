@@ -44,6 +44,9 @@ export interface Paper {
   attachments?: LibraryAttachment[];
   userTags?: LibraryTag[];
   collectionIds?: string[];
+  volume?: string;
+  issue?: string;
+  pages?: string;
 }
 
 export type InsightField = "method" | "contribution";
@@ -683,6 +686,14 @@ export interface LibraryDoiResponse {
   created: boolean;
   attachment: LibraryAttachment | null;
   downloadError: string | null;
+}
+
+export interface LibrarySendResponse {
+  ok: boolean;
+  paperId: string;
+  collectionId: string | null;
+  attachment: LibraryAttachment | null;
+  attachmentError: string | null;
 }
 
 export interface LocalPdfsResponse {

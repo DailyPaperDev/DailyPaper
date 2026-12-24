@@ -93,7 +93,7 @@ fn encode_query(value: &str, mailto: &str) -> String {
         .append_pair("rows", "1")
         .append_pair(
             "select",
-            "DOI,title,author,container-title,short-container-title,issued,published-print,published-online,abstract,URL,subject",
+            "DOI,title,author,container-title,short-container-title,issued,published-print,published-online,volume,issue,page,abstract,URL,subject",
         )
         .append_pair("mailto", mailto)
         .finish()
@@ -186,6 +186,14 @@ fn parse_author(author: &Value) -> Option<String> {
     Some(name)
 }
 
+fn scalar_string(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.trim().to_owned(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
 fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
     let object = work.as_object()?;
     let title = string_array(object.get("title")).into_iter().next()?;
@@ -227,6 +235,15 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
         .map(ToOwned::to_owned);
     let mut keywords = string_array(object.get("subject"));
     keywords.truncate(80);
+    let volume = scalar_string(object.get("volume"))
+        .chars()
+        .take(80)
+        .collect();
+    let issue = scalar_string(object.get("issue"))
+        .chars()
+        .take(80)
+        .collect();
+    let pages = scalar_string(object.get("page")).chars().take(80).collect();
     Some(LibraryPaperMetadata {
         doi,
         title,
@@ -236,6 +253,9 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
         abstract_text,
         url,
         keywords,
+        volume,
+        issue,
+        pages,
     })
 }
 

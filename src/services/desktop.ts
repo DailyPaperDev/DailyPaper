@@ -24,6 +24,7 @@ import type {
   LibraryOkResponse,
   LibraryPageResponse,
   LibraryPdfImportResponse,
+  LibrarySendResponse,
   LibrarySort,
   LocalPdfsResponse,
   MetadataLookup,
@@ -457,8 +458,16 @@ export function deleteDesktopLibraryTag(tagId: string): Promise<LibraryOkRespons
 export function importDesktopLibraryPdf(
   filePath: string,
   paperId: string | null = null,
+  collectionId: string | null = null,
 ): Promise<LibraryPdfImportResponse> {
-  return invoke<LibraryPdfImportResponse>("library_import_pdf", { filePath, paperId });
+  return invoke<LibraryPdfImportResponse>("library_import_pdf", { filePath, paperId, collectionId });
+}
+
+export function sendDesktopLibraryPaper(
+  paperId: string,
+  collectionId: string | null = null,
+): Promise<LibrarySendResponse> {
+  return invoke<LibrarySendResponse>("library_send_paper", { paperId, collectionId });
 }
 
 export function addDesktopLibraryByDoi(

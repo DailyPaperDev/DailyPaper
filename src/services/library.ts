@@ -4,6 +4,7 @@ import type {
   LibraryOkResponse,
   LibraryPageResponse,
   LibraryPdfImportResponse,
+  LibrarySendResponse,
   LibrarySort,
 } from "../types/api";
 import {
@@ -17,6 +18,7 @@ import {
   importDesktopLibraryPdf,
   readDesktopLibraryAttachment,
   renameDesktopLibraryCollection,
+  sendDesktopLibraryPaper,
   setDesktopLibraryPaperCollections,
   setDesktopLibraryPaperTags,
 } from "./desktop";
@@ -67,8 +69,16 @@ export function deleteLibraryTagApi(tagId: string): Promise<LibraryOkResponse> {
 export function importLibraryPdfApi(
   filePath: string,
   paperId: string | null = null,
+  collectionId: string | null = null,
 ): Promise<LibraryPdfImportResponse> {
-  return importDesktopLibraryPdf(filePath, paperId);
+  return importDesktopLibraryPdf(filePath, paperId, collectionId);
+}
+
+export function sendLibraryPaperApi(
+  paperId: string,
+  collectionId: string | null = null,
+): Promise<LibrarySendResponse> {
+  return sendDesktopLibraryPaper(paperId, collectionId);
 }
 
 export function addLibraryByDoiApi(

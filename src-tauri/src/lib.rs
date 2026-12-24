@@ -364,6 +364,7 @@ pub fn run() {
             dailypaper_api::library_delete_tag,
             dailypaper_api::library_import_pdf,
             dailypaper_api::library_add_by_doi,
+            dailypaper_api::library_send_paper,
             dailypaper_api::library_read_attachment,
             dailypaper_api::library_attachment_metadata,
             dailypaper_api::library_delete_attachment,
@@ -392,6 +393,16 @@ pub fn run() {
             finish_onboarding_window
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                let controller = window.state::<TrayController>();
+                if controller.enabled.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
+            }
             if !matches!(event, tauri::WindowEvent::Destroyed) {
                 return;
             }

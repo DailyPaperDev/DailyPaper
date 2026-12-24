@@ -87,6 +87,16 @@ pub struct LibraryDoiResponse {
     pub download_error: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySendResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub collection_id: Option<String>,
+    pub attachment: Option<LibraryAttachment>,
+    pub attachment_error: Option<String>,
+}
+
 fn clean_library_id(value: &str, label: &str) -> Result<String, String> {
     let cleaned = value.trim();
     if cleaned.is_empty() || cleaned.len() > 120 {
@@ -302,6 +312,64 @@ async fn resolve_pdf_metadata(
     (embedded, false)
 }
 
+fn pdf_display_name(title: &str) -> String {
+    let clean_title = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect::<String>();
+    if clean_title.is_empty() {
+        "Open Access PDF.pdf".to_owned()
+    } else {
+        format!("{clean_title}.pdf")
+    }
+}
+
+async fn store_existing_local_pdf(
+    service: &PdfService,
+    paper_id: &str,
+    source: &Path,
+    title: &str,
+    source_url: &str,
+    page_count: Option<i64>,
+) -> Result<LibraryAttachment, String> {
+    let dir = ensure_library_pdf_dir(service).await?;
+    let attachment_id = new_attachment_id();
+    let file_name = safe_file_name(&attachment_id);
+    let destination = dir.join(&file_name);
+    fs::copy(source, &destination)
+        .await
+        .map_err(|_| "无法将 PDF 复制到文献库目录".to_owned())?;
+    let size = fs::metadata(&destination)
+        .await
+        .map(|meta| meta.len() as i64)
+        .unwrap_or(0);
+    let kind = if source_url.trim().is_empty() {
+        "uploaded"
+    } else {
+        "downloaded"
+    };
+    let input = LibraryAttachmentInput {
+        id: attachment_id,
+        paper_id: paper_id.to_owned(),
+        file_name,
+        display_name: pdf_display_name(title),
+        source_url: source_url.trim().to_owned(),
+        kind: kind.to_owned(),
+        size_bytes: size.max(0),
+        page_count,
+    };
+    match service.storage().add_library_attachment(&input).await {
+        Ok(attachment) => Ok(attachment),
+        Err(error) => {
+            let _ = fs::remove_file(&destination).await;
+            Err(error.to_string())
+        }
+    }
+}
+
 async fn store_uploaded_pdf(
     service: &PdfService,
     paper_id: &str,
@@ -355,18 +423,7 @@ async fn download_attachment(
     let page_count = extract_pdf_file_metadata(&destination)
         .await
         .map(|meta| meta.page_count as i64);
-    let clean_title = title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(80)
-        .collect::<String>();
-    let display_name = if clean_title.is_empty() {
-        "Open Access PDF.pdf".to_owned()
-    } else {
-        format!("{clean_title}.pdf")
-    };
+    let display_name = pdf_display_name(title);
     let input = LibraryAttachmentInput {
         id: attachment_id,
         paper_id: paper_id.to_owned(),
@@ -617,7 +674,9 @@ pub async fn library_import_pdf(
     service: State<'_, Arc<PdfService>>,
     file_path: String,
     paper_id: Option<String>,
+    collection_id: Option<String>,
 ) -> Result<LibraryPdfImportResponse, String> {
+    let collection_id = clean_optional_id(collection_id, "分组 ID")?;
     let path = validate_pdf_file(&file_path).await?;
     let original_name = original_file_name(&path);
     let pdf_meta = extract_pdf_file_metadata(&path).await;
@@ -647,6 +706,13 @@ pub async fn library_import_pdf(
     };
     let attachment =
         store_uploaded_pdf(&service, &paper_id, &path, &original_name, page_count).await?;
+    if let Some(collection_id) = collection_id.as_deref() {
+        service
+            .storage()
+            .add_library_paper_to_collection(&paper_id, collection_id)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     Ok(LibraryPdfImportResponse {
         ok: true,
         paper_id,
@@ -707,6 +773,75 @@ pub async fn library_add_by_doi(
         created: upsert.created,
         attachment,
         download_error,
+    })
+}
+
+#[tauri::command]
+pub async fn library_send_paper(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+    collection_id: Option<String>,
+) -> Result<LibrarySendResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    let collection_id = clean_optional_id(collection_id, "分组 ID")?;
+    let info = service
+        .storage()
+        .paper_pdf_info(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Some(collection_id) = collection_id.as_deref() {
+        service
+            .storage()
+            .add_library_paper_to_collection(&paper_id, collection_id)
+            .await
+            .map_err(|error| error.to_string())?;
+    } else {
+        service
+            .storage()
+            .add_library_paper(&paper_id)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let existing_attachments = service
+        .storage()
+        .library_attachments_for_paper(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut attachment = None;
+    let mut attachment_error = None;
+    if existing_attachments.is_empty() {
+        match service.local_pdf_for(&paper_id).await {
+            Ok(Some(record)) => match service.verified_local_pdf_path(&paper_id).await {
+                Ok(path) => {
+                    let page_count = extract_pdf_file_metadata(&path)
+                        .await
+                        .map(|meta| meta.page_count as i64);
+                    match store_existing_local_pdf(
+                        &service,
+                        &paper_id,
+                        &path,
+                        &info.title,
+                        &record.source_url,
+                        page_count,
+                    )
+                    .await
+                    {
+                        Ok(stored) => attachment = Some(stored),
+                        Err(error) => attachment_error = Some(error),
+                    }
+                }
+                Err(error) => attachment_error = Some(error.to_string()),
+            },
+            Ok(None) => {}
+            Err(error) => attachment_error = Some(error.to_string()),
+        }
+    }
+    Ok(LibrarySendResponse {
+        ok: true,
+        paper_id,
+        collection_id,
+        attachment,
+        attachment_error,
     })
 }
 
