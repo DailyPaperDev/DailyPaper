@@ -100,3 +100,8 @@
 - **论文卡片与收藏页**：`PaperCard` 发送到 Library 改为 28×28 纯图标按钮（保留现有菜单/tooltip）；小红花评分保持原方案（折叠态 N 朵填充花、展开 5 朵选择按钮）；`FavoriteTools` 移除复制提示词与笔记保存，收藏页卡片仅保留 PDF 工具。
 - **Library 交互**：行仅左键打开详情、空白点击自动收起、右键不打开详情；标签侧栏改为与分组一致的悬停三点菜单（内联重命名/删除）；详情资源链接静止态彩色、hover/focus 资源色背景；行右键新增 CrossRef 更新元信息与删除记录（移入回收站）；侧栏回收站视图显示删除记录并支持快速恢复与确认后的彻底删除（清理附件/分组/标签并移除记录）。
 - **前端服务与类型**：`types/api.ts` 新增 `LibraryTrashItem`/`LibraryTrashResponse`/`LibraryTagResponse`/`LibraryRefreshMetadataResponse`；`services/desktop.ts`/`services/library.ts` 新增删除/恢复/彻底删除/回收站/标签重命名/刷新元信息封装；i18n 补充中英文回收站、标签菜单与 CrossRef 更新文案。
+
+## DP-039：托盘不可用降级与配置状态
+
+- `stores/config.ts` 新增 `trayAvailable`：初始化/保存同步后端托盘状态；`set_minimize_to_tray` 失败时标记不可用，初始化加载到失效的 `minimizeToTray: true` 时在内存中规范化为关闭（不写盘），`setMinimizeToTray(true)` 先校验后端创建成功，失败则回滚乐观状态、记录 `lastError` 且不保存配置。
+- `DesktopTitleBar.vue` 仅在 `minimizeToTray && trayAvailable` 且非独立 PDF 窗口时 `hide()`；托盘不可用时最小化/关闭降级为 `minimize()`，关闭通过 `titlebar.trayUnavailable` toast 提示；设置页开关启用失败沿用 `trayFailed` 提示并保持关闭。

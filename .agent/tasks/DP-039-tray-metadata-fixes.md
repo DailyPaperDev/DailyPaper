@@ -1,7 +1,7 @@
 ---
 id: DP-039
 title: 最小化到托盘可靠性修复与 CrossRef 元信息查询回退
-status: in_progress
+status: done
 priority: P1
 area: desktop
 created: 2026-12-24
@@ -33,6 +33,15 @@ claimed_at: 2026-12-24
 - CrossRef 返回 429/超时/错误/404 时仍可通过 OpenAlex 获取元信息并标记来源；离线 mock 集成测试覆盖回退路径。
 - 前端与 Rust 相关测试、类型检查通过；文档同步更新。
 
+## 实现补充
+
+- **CrossRef 429 根因**：应用原请求附带占位 `mailto=research@example.org`（并在 `User-Agent` 中携带示例邮箱），CrossRef 对保留示例邮箱返回 429；移除占位 mailto 后 DOI 查询与 `query.bibliographic` 检索均恢复 200。参考 Zotero `Crossref REST` 翻译器使用 Crossref `/works`（DOI 与 `query.bibliographic`），默认不发送 `mailto`。
+- **OpenAlex 回退**：CrossRef 返回 429/5xx/超时或未收录时自动回退 OpenAlex DOI/搜索接口，解析完整元信息字段，两路都失败保留主查询的安全错误。
+- **托盘可靠性**：Linux 通过 D-Bus `NameHasOwner` 检测 StatusNotifierWatcher；`TrayController` 仅在 `TrayIconBuilder::build` 成功后置 enabled，失败回滚并返回错误；前端 `trayAvailable` 不可用时禁用隐藏、初始化规范化失效配置、开关启用失败回滚并提示，标题栏降级普通最小化。
+
 ## 验证
 
-（实现完成后补充）
+- 前端：`npm run typecheck`、`npx vitest run`（61 文件 / 839 项）、`npm run build`、`git diff --check` 通过。
+- 后端：清除代理后 `cargo fmt --all -- --check`、`cargo check --offline`、`cargo test --offline -p dailypaper-pdf -p dailypaper-api` 通过（`paper_metadata` 8 项）。
+- 网络：实测 CrossRef 在携带占位示例邮箱 mailto 时返回 429，移除后 DOI/检索均返回 200；OpenAlex DOI 与搜索结果可用。当前 WSLg 无 StatusNotifierWatcher，应用启动不再创建不可见托盘；开发应用已重启供人工验证。
+- 文档：已同步 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/architecture/{backend,frontend}.md`、`docs/features/{library,onboarding-settings}.md`、`docs/workflows/verification.md` 与本任务索引。

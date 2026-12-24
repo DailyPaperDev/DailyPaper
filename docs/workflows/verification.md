@@ -161,3 +161,10 @@ git diff --check
 - 前端：`npm run typecheck`、`npm test`（61 个文件 / 837 项）、`npm run build`、`git diff --check` 通过。新增/更新测试覆盖：侧栏折叠按钮透明背景与折叠态图标选中/悬停无圆形背景、AI 开关乐观更新/失败回滚与 checkbox hover 无块级白条、PaperCard 纯图标发送按钮/原小红花评分、收藏页无笔记与 AI 提示词、Library 左键详情/空白收起/右键删除与 CrossRef 更新/标签三点菜单与重命名/回收站删除恢复与彻底删除及 CSS 契约。
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo test --offline -p dailypaper-storage -p dailypaper-api -p dailypaper-pdf` 全部通过（storage `library` 17 项、api `library` 7 项）。
 - 真实桌面：已启动开发应用由用户人工检查 Library 左键/右键/空白点击、标签悬停三点菜单、右键 CrossRef 更新、删除入回收站、恢复与彻底删除、侧栏折叠图标高亮、设置页 AI 复选框 hover 与开关乐观更新；小红花维持原整朵计数显示。
+
+## DP-039 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（61 个文件 / 839 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 config store 托盘不可用标记/初始化规范化/启用失败回滚，以及标题栏无托盘时最小化/关闭降级。
+- 后端：清除代理后 `cargo fmt --all -- --check`、`cargo check --offline`、`cargo test --offline -p dailypaper-pdf -p dailypaper-api` 通过（`paper_metadata` 8 项含 OpenAlex DOI/检索回退、双失败与默认端点无占位 mailto）。
+- 网络检查：原先应用请求因 `mailto=research@example.org`（保留示例域名）被 CrossRef 返回 429；移除占位 mailto 后 `https://api.crossref.org/works/<doi>` 与 `works?query.bibliographic=...` 返回 200，OpenAlex 回退接口可用。当前 WSLg 环境无 DBus 会话总线/StatusNotifierWatcher，托盘宿主检测返回不可用，应用启动不创建不可见托盘、不会将窗口隐藏到无法恢复。
+- 真实桌面（Linux 托盘）：需在有 StatusNotifierWatcher（如 KDE 或 GNOME AppIndicator 扩展）的桌面会话验证托盘图标显示、左键/菜单“显示主窗口”恢复与持久化；无托盘宿主时设置页开启开关应失败提示并保持关闭，关闭窗口降级最小化并提示托盘不可用。
