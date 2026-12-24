@@ -603,21 +603,14 @@ async fn lookup_by_doi_with_endpoints(doi: &str, endpoints: &CrossrefEndpoints) 
     };
     let client = lookup_client().client();
     match fetch_crossref_by_doi(&client, &normalized, endpoints).await {
-        Ok(Some(metadata)) => return found_by_doi(metadata, &normalized, "Crossref"),
-        Ok(None) => {
-            if let Ok(Some(metadata)) = fetch_openalex_by_doi(&client, &normalized, endpoints).await
-            {
-                return found_by_doi(metadata, &normalized, "OpenAlex");
-            }
-            return not_found();
-        }
-        Err(primary_error) => {
-            if let Ok(Some(metadata)) = fetch_openalex_by_doi(&client, &normalized, endpoints).await
-            {
-                return found_by_doi(metadata, &normalized, "OpenAlex");
-            }
-            return failed(primary_error);
-        }
+        Ok(Some(metadata)) => found_by_doi(metadata, &normalized, "Crossref"),
+        primary => match fetch_openalex_by_doi(&client, &normalized, endpoints).await {
+            Ok(Some(metadata)) => found_by_doi(metadata, &normalized, "OpenAlex"),
+            _ => match primary {
+                Err(error) => failed(error),
+                _ => not_found(),
+            },
+        },
     }
 }
 
@@ -643,18 +636,13 @@ async fn lookup_by_query_with_endpoints(
     let client = lookup_client().client();
     match fetch_crossref_by_query(&client, text, endpoints).await {
         Ok(Some(metadata)) => found(metadata, "Crossref"),
-        Ok(None) => {
-            if let Ok(Some(metadata)) = fetch_openalex_by_query(&client, text, endpoints).await {
-                return found(metadata, "OpenAlex");
-            }
-            not_found()
-        }
-        Err(primary_error) => {
-            if let Ok(Some(metadata)) = fetch_openalex_by_query(&client, text, endpoints).await {
-                return found(metadata, "OpenAlex");
-            }
-            failed(primary_error)
-        }
+        primary => match fetch_openalex_by_query(&client, text, endpoints).await {
+            Ok(Some(metadata)) => found(metadata, "OpenAlex"),
+            _ => match primary {
+                Err(error) => failed(error),
+                _ => not_found(),
+            },
+        },
     }
 }
 
