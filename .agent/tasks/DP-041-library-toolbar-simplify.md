@@ -1,7 +1,7 @@
 ---
 id: DP-041
 title: 简化 Library 顶部工具栏并改为表头右键选择列
-status: in_progress
+status: done
 priority: P1
 area: ui
 created: 2026-12-24
@@ -21,7 +21,7 @@ claimed_at: 2026-12-24
 
 ## 范围
 
-- `+` 图标点击展开菜单：添加 PDF / 通过 DOI 添加；选择 DOI 后展开输入浮层，Enter 或提交图标触发并显示 loading 直到完成。
+- `+` 图标点击展开菜单：添加 PDF / 导入 DOI；选择 DOI 后展开输入浮层，Enter 或提交图标触发并显示 loading 直到完成。
 - 移除列表与回收站顶部刷新按钮、`列` 按钮及第二行 `.library-toolbar`，搜索框与标题/统计整合为紧凑单行。
 - 表头 `contextmenu` 使用 `ContextMenu` 展示可切换列与“恢复默认”，保留列显隐持久化。
 - 更新样式、i18n、页面/组件/CSS/单元测试与功能文档。
@@ -33,6 +33,14 @@ claimed_at: 2026-12-24
 - 表头右键可勾选/取消列与恢复默认列，点击菜单项不会关闭菜单，点击外部/Escape 关闭；不再有顶部列按钮。
 - 前端测试、类型检查、构建及文档同步通过。
 
+## 实现
+
+- 顶部合并为单行：标题/统计内联，搜索框 + `+` 图标按钮；移除刷新按钮、列按钮与第二行工具栏。
+- `+` 菜单展开“添加 PDF / 导入 DOI”；DOI 模式为输入浮层，Enter/点击 `+` 图标提交，`addingDoi` 期间显示 spinner、状态文案并禁用输入与重复提交，完成后关闭并 toast。
+- 表头 `<thead @contextmenu.prevent>` 使用 `ContextMenu` 展示 8 列复选菜单与恢复默认，点击项保持打开，外部点击/Escape 关闭；`useLibraryColumns` 清理旧列菜单状态与监听。
+- `domain/icons.ts` 增加 `link` 图标；更新 i18n 文案与清理旧 refresh/columns 文案。
+
 ## 验证
 
-（实现完成后补充）
+- 前端：`npm run typecheck`、`npx vitest run`（61 文件 / 833 项）、`npm run build`、`git diff --check` 通过。
+- 文档：已同步 `AGENTS.md`、`docs/README.md`、`docs/features/library.md`、`docs/architecture/frontend.md`、`docs/workflows/verification.md` 与本任务索引。

@@ -53,4 +53,4 @@
 | [DP-036](DP-036-library.md) | Zotero 风格文献库 Library 与推荐/论文池合并 | P0 | done |
 | [DP-037](DP-037-code-slimming.md) | 前端组件库化与前后端死代码清理 | P0 | done |
 | [DP-038](DP-038-ui-fixes.md) | UI 交互修复、Library 回收站与 Crossref 元信息更新 | P1 | done |
-| [DP-041](DP-041-library-toolbar-simplify.md) | 简化 Library 顶部工具栏并改为表头右键选择列 | P1 | in_progress |
+| [DP-041](DP-041-library-toolbar-simplify.md) | 简化 Library 顶部工具栏并改为表头右键选择列 | P1 | done |
