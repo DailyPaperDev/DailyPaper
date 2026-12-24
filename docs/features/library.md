@@ -12,10 +12,11 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - `library_attachments(id PK, paper_id, file_name UNIQUE, display_name, source_url, kind uploaded|downloaded, size_bytes, page_count, added_at)`。
 - 增量迁移 `0005_library_membership.sql` 新增 `library_papers(paper_id PRIMARY KEY, added_at)`：Library 仅展示库成员论文，与每日采集的论文池/推荐数据分离。迁移按“文献库导入”标记论文、已有附件/分组关联/标签关联回填成员，并按 `added_at` 建索引。
 - 增量迁移 `0006_paper_aliases.sql` 新增 `paper_aliases(paper_id, alias_type=doi|title, alias_key, created_at)`（按类型/键建索引）：在预印本与期刊版本合并、或替换 PDF 更新元信息后保留旧 DOI/旧标题作为别名，继续参与去重和重复检测。
+- 增量迁移 `0007_library_trash.sql` 新增 `library_trash(paper_id PK, added_at, deleted_at)`（按 `deleted_at` 建索引）：Library 删除记录为软删除（从 `library_papers` 移入回收站），保留其分组/标签关联、附件记录与 PDF 文件；恢复时按原 `added_at` 写回 `library_papers` 并删除回收站行；彻底删除时清理回收站行、PDF 附件记录与磁盘文件、分组关联、标签关联及无引用标签，保留底层 `papers` 记录与评分/收藏；论文重新加入 Library 时（`ensure_library_member`）自动清理同 ID 回收站记录。
 - 手动通过 PDF 导入的新论文写入 `papers`：确保存在“文献库导入” run 与 `Library` 期刊，使用 `pool_only=1`、`availability='unverified'` 与 `data_code` 标记；没有可识别 DOI 时写入 `local:<paper_id>` 合成 DOI，避免与真实 DOI 唯一索引冲突。已存在的论文按规范化 DOI 复用并补全缺失元信息，不重复插入。
 - 论文元信息（volume/issue/pages）写入 `paper_sources.extra_json`；`Paper` 序列化返回可选 `volume/issue/pages`，Library 分页条目同样携带。
 - 附件文件保存在 `<dataDir>/pdfs/library/<safe_file_name(attachment_id)>`（只存安全文件名，不存绝对路径或用户原始文件名）；删除附件时先删除数据库记录再清理磁盘文件。
-- 存储方法位于 `dailypaper-storage/src/library.rs`：分组 CRUD、标签 CRUD 与大小写不敏感去重、论文分组成员/标签设置（清理无引用标签）、附件新增/查询/删除、`add_library_paper`/`add_library_paper_to_collection`/`library_collection_ids_for_paper` 库成员维护、`upsert_library_paper` 与 `library_page` 分页读模型（标题、DOI、期刊、摘要、作者、用户标签与元数据关键词匹配；支持分组/标签过滤、`added`/`published`/`title`/`rating`/`authors`/`journal` 及其 `_asc`/`_desc` 方向排序与分页）。`add_library_attachment`、非空分组/标签设置也会自动确保库成员。
+- 存储方法位于 `dailypaper-storage/src/library.rs`：分组 CRUD、标签 CRUD（含 `rename_library_tag` 与大小写不敏感去重）、论文分组成员/标签设置（清理无引用标签）、附件新增/查询/删除、`add_library_paper`/`add_library_paper_to_collection`/`library_collection_ids_for_paper` 库成员维护、`delete_library_paper`/`restore_library_paper`/`purge_library_paper`/`library_trash` 回收站读写与彻底删除、`library_refresh_target`/`refresh_library_paper_metadata` 从外部元信息刷新文献库论文、`upsert_library_paper` 与 `library_page` 分页读模型（标题、DOI、期刊、摘要、作者、用户标签与元数据关键词匹配；支持分组/标签过滤、`added`/`published`/`title`/`rating`/`authors`/`journal` 及其 `_asc`/`_desc` 方向排序与分页）。`add_library_attachment`、非空分组/标签设置也会自动确保库成员。
 
 ## 元信息与 PDF 下载
 
@@ -44,30 +45,41 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## 页面交互
 
-- 左侧边栏：全部文献（计数）、分组列表（新建、三点菜单展开重命名/删除、论文计数）、标签列表（点击筛选、悬停删除）；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`、`pageSize`），刷新/前进后退/旧链接保持状态。
+- 左侧边栏：全部文献（计数）、分组列表（新建、悬停三点菜单重命名/删除、论文计数）、标签列表（点击筛选、与分组一致的悬停三点菜单重命名/删除）、底部回收站入口（删除记录计数）；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`、`pageSize`），刷新/前进后退/旧链接保持状态。
 - 中间列表（Zotero 风格表格）：
   - 顶部工具栏提供“添加 PDF”、DOI 输入、刷新、列选择与排序；
   - 列默认 `Title / Authors / Published / Added / Attachments`，可勾选显示作者、发表日期、添加日期、附件、评分、期刊、DOI、卷期、页码等列，可随时恢复默认；选中列始终按比例撑满可用宽度，同时保留 1px 防伪滚动条余量，避免右侧空白或多余滚动条；
   - 支持点击列头切换排序方向（URL `sort` 同步）；鼠标拖动列边界调整相邻列宽并持久化到 `localStorage`（`dailypaper.library.columnWidths.v1`），超过可用宽度时出现横向滚动条；双击列边界基于克隆表头与单元格测量自然宽度自动适配最佳宽度，再次双击恢复原始宽度；
-  - 单击行选中并在右侧打开详情面板；双击行直接打开详情中第一个 PDF 附件进入 PDF 阅读器；行不显示 hover 完整字段 tooltip；附件列/行内 PDF 按钮可直接打开首个附件；
-  - 右键行弹出可复用 `ContextMenu`：打开 PDF、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签）、添加 PDF。
+  - 仅鼠标左键单击行选中并在右侧打开详情面板（右键/中键不打开详情）；双击行直接打开详情中第一个 PDF 附件进入 PDF 阅读器；点击 Library 详情与交互控件之外的空白区域自动收起详情面板；行不显示 hover 完整字段 tooltip；附件列/行内 PDF 按钮可直接打开首个附件；
+  - 右键行弹出可复用 `ContextMenu`：打开 PDF、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签）、添加 PDF、从 CrossRef 更新元信息（按 DOI 优先、标题回退查询 Crossref 并刷新标题/作者/期刊/发表日期/摘要/关键词/卷期页码/DOI 与来源元信息，失败 toast 提示）、删除记录（经 `ConfirmDialog` 确认后移入回收站）。
   - 右键菜单、列选择菜单等浮层经 `Teleport` 挂载到 `body`，支持视口夹取、点击外部/Escape 关闭。
 - 右侧详情面板：
   - 右上角提供详细信息开关（展开卷期、页码、添加日期）与关闭按钮；
   - 标题、作者、摘要、链接均最多显示 5 行，超出时在内容后显示展开/折叠 chevron 图标；摘要后提供与论文卡片一致风格的彩色翻译图标（切换中文/原文，复用 `reading`/`content` store）；
-  - 链接区复用论文卡片资源图标风格（GitHub/Zenodo/arXiv/PubMed 等）与多链接分组浮层，但不包含收藏与 PDF 图标；
+  - 链接区复用论文卡片资源图标风格（GitHub/Zenodo/arXiv/PubMed 等）与多链接分组浮层，静止态即使用对应资源彩色、hover/focus 显示对应浅色背景与高亮色，但不包含收藏与 PDF 图标；
   - 元信息默认显示期刊、发表日期、DOI 等简洁字段，作者可折叠；详情开关开启后增加卷期、页码与添加日期；
   - 附件区列出全部 PDF（打开/删除/添加）；分组区支持直接新建分组并归入当前论文，也可通过 `AppSelect` 加入/移出；标签区支持一次输入多个标签（逗号/分号/顿号/换行分隔）。
 - 所有写操作调用 storage 后重新读取当前页，保证分组/标签计数、筛选结果与附件列表一致；失败通过 toast 提示。删除分组/标签/附件、带采集任务的关闭窗口等二次确认统一使用全局 `ConfirmDialog`（`stores/confirm.ts` 的 `useConfirmStore().ask(...)`），不再使用原生 `window.confirm`。
 - 点击附件打开现有 PDF 阅读器：`ui.pdfAttachmentByPaper` 记录每篇论文当前选择的附件，`PdfViewer` 据此通过 `library_read_attachment` 读取字节、通过 `library_attachment_metadata` 获取元信息；同一论文切换附件会重新加载查看器。PDF 多标签仍以论文为标签键；分离到独立窗口与还原时 `pdfAttachment`/视图状态携带附件 ID（旧 `pdfWindow` 路由仍兼容无附件论文）。批注仍存储在 `pdf_annotations.paper_id` 维度，按论文共享。
-- 论文卡片（`PaperCard`）底部左侧提供“发送到 Library”按钮：无分组直接加入库；仅一个分组直接发送到该分组；多个分组弹出分组选择菜单；发送时若论文已有本地 PDF（且 Library 中尚无附件）会自动复制为 Library 附件，并 toast 提示发送结果。
+- 回收站视图：点击侧栏回收站进入 `library-trash` 列表（标题/作者/期刊/DOI/删除日期），每条提供“恢复”按钮快速还原误删记录与危险色“彻底删除”按钮（经 `ConfirmDialog` 确认后永久删除附件记录/PDF 文件/分组与标签关联，无法恢复；底层论文记录/评分/收藏保留）；恢复或彻底删除后重新加载当前页与回收站计数；点击“全部文献”或任意分组/标签退出回收站视图。
+- 论文卡片（`PaperCard`）底部左侧提供纯图标“发送到 Library”按钮（保留 aria-label/tooltip）：无分组直接加入库；仅一个分组直接发送到该分组；多个分组弹出分组选择菜单；发送时若论文已有本地 PDF（且 Library 中尚无附件）会自动复制为 Library 附件，并 toast 提示发送结果。
 
 ## IPC 与前端边界
 
-- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_delete_tag`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
+- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_rename_tag`、`library_delete_tag`、`library_delete_paper`、`library_restore_paper`、`library_purge_paper`、`library_get_trash`、`library_refresh_metadata`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
 - 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载、变更后重载与 `locatePaper`（按标题定位并打开详情）；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `LibraryDuplicateDialog.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局、重复检测决策与交互；`i18n/modules/library.ts` 提供中英文文案。
+- 回收站与 Crossref 更新后端：`library_delete_paper` 移入 `library_trash`；`library_restore_paper` 按原 `added_at` 恢复；`library_get_trash` 返回带 `deletedAt` 的 `LibraryTrashItem`（复用 `LibraryPaperItem` 关系装配与附件/标签/分组信息）；`library_purge_paper` 经 `purge_library_paper_with_service` 删除回收站记录关联数据与合法 PDF 文件；`library_refresh_metadata` 通过可测试的 `refresh_library_paper_metadata_with_lookup` 注入 Crossref DOI/标题查询，找到后用 `refresh_library_paper_metadata`（`source=crossref`）更新主表与来源元数据（作者/卷期页码等），仅允许活跃 Library 论文。
 - 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“最小化到托盘”且非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`，确保右上角关闭不会退出进程。
 
 ## 与推荐/论文池合并的关系
 
 推荐页（`/recommend`）顶部提供“推荐 / 论文池”分段开关：推荐视图保持原每日推荐功能，论文池视图复用 `PoolView`/`PoolControls`/`pool` store。论文池日期使用 `poolDate` query 与推荐视图 `date` 隔离，共享 `page` 与 `pageSize`；旧 `/daily/:date?`、`/pool/:date?` 与 `/:date` 链接重定向到 `/recommend?view=pool&poolDate=...`。论文卡片的期刊/关键词/发表日期聚合跳转到推荐页论文池视图。导航不再保留独立论文池页签。
+
+## DP-038：Library 回收站、右键操作与交互细化
+
+- **删除与回收站**：新增 `0007_library_trash.sql` 与 `library_delete_paper`/`library_restore_paper`/`library_purge_paper`/`library_get_trash`；删除记录保留附件/分组/标签并由 `ConfirmDialog` 确认，回收站列表显示已删除文献元信息与“恢复”/“彻底删除”按钮，支持一键恢复或确认后永久清理 Library 关联数据与 PDF 文件并刷新页面与计数。
+- **右键菜单**：行右键菜单新增“从 CrossRef 更新元信息”（`library_refresh_metadata`，DOI 优先、标题回退，刷新作者/卷期页码/摘要/关键词等来源元数据）与危险色“删除记录”；右键不再打开右侧详情。
+- **标签菜单**：左侧标签行改为与分组一致的悬停三点菜单，支持重命名（`library_rename_tag`）与删除标签，并复用内联重命名表单。
+- **详情与选择交互**：仅左键单击行打开详情，右键/中键不打开；点击 Library 详情与交互控件之外的空白区域自动折叠详情；详情链接图标静止态为对应资源彩色，hover/focus 显示资源色背景与高亮色（与 PaperCard 一致）。
+- **论文卡片与收藏页**：“发送到 Library”按钮改为 28×28 纯图标按钮；收藏页 PaperCard 与推荐页保持一致，移除笔记输入、保存笔记与复制 AI 解读提示词，仅保留收藏 PDF 工具行；小红花评分维持原方案（按评分显示对应数量整朵填充小红花，不改为单花花瓣填充）。
+- **侧栏与设置交互**：侧栏折叠按钮重置原生按钮背景为透明；折叠侧栏导航/收起/更新图标选中与悬停仅高亮图标、不再显示圆形背景；设置页 AI 功能开关乐观更新并在失败时回滚，避免保存期间 checkbox 回跳。

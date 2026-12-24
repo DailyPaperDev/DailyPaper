@@ -46,7 +46,7 @@ git diff --check
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员通过 `workspace = true` 引用；依赖变化提交根 `Cargo.toml` 与 `Cargo.lock`。
 - crate 级集成测试位于各 `src-tauri/crates/<crate>/tests/`，按模块拆分文件；共享 mock HTTP/临时数据库支持放 `tests/support/mod.rs`。可单独运行 `cargo test -p <crate>` 快速迭代，合并前运行 `cargo test --workspace`。
 - 核心测试覆盖：
-  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
+  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
@@ -57,7 +57,7 @@ git diff --check
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
   - `tests/css/**`：PostCSS 解析、`var(--*)` 定义检查、selector specificity/级联 winner 断言、全局主题/标题栏侧栏/引导窗口/共享 UI/设置推荐/论文卡片/Library/PDF 布局与状态契约，并经 Vite `transformRequest("/src/styles.css")` 实际编译全部分片；`npm run test:css` 可单独运行。
-  - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
+  - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、PaperCard、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
   - `tests/pages/**`：真实 router/Pinia/i18n + 内存 mock Tauri IPC 覆盖 App 壳层、AppTabs/DesktopTitleBar、Recommend/Favorites/Library/Settings/Onboarding/PdfWindow 页面主流程、URL 同步与布局结构。
   - `tests/unit/**`：domain、composables、stores 的纯逻辑/异步状态/防抖/竞态/失败回滚测试（mock services/IPC）。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
@@ -155,3 +155,9 @@ git diff --check
 - 统计：`src/**` 31,810 → 27,917 行（-12.24%，其中 CSS -26.99%）；Rust 源码 27,316 → 24,968（-8.60%）、测试 13,550 → 12,778（-5.70%）；合计 72,676 → 65,663（-9.65%）。
 - 说明：本轮完成组件库化与可安全删除的死代码/重复实现清理，未做纯格式压缩；随后修复侧栏折叠宽度、引导窗口根尺寸与更新胶囊定位，并恢复误删的推荐错误/删除确认、Library 详情操作按钮、PDF 错误/删除提示、偏好输入宽度等 CSS 规则。
 - 前端测试：`npm test` 通过（60 个文件 / 815 项：CSS 128、组件 151、页面 75、逻辑/stores 461），`npm run test:css` 通过；`npm run typecheck`（含 tests）与 `npm run build` 通过。测试驱动修复：`PdfPageInput` Enter 后 blur 重复提交、`insights` bullet 正则误吞 `**`、`config` 初始化回滚基准、Library 附件悬停/详情激活/分页/空态级联覆盖与 archive first-child 边线。
+
+## DP-038 验证补充
+
+- 前端：`npm run typecheck`、`npm test`（61 个文件 / 837 项）、`npm run build`、`git diff --check` 通过。新增/更新测试覆盖：侧栏折叠按钮透明背景与折叠态图标选中/悬停无圆形背景、AI 开关乐观更新/失败回滚与 checkbox hover 无块级白条、PaperCard 纯图标发送按钮/原小红花评分、收藏页无笔记与 AI 提示词、Library 左键详情/空白收起/右键删除与 CrossRef 更新/标签三点菜单与重命名/回收站删除恢复与彻底删除及 CSS 契约。
+- 后端：清除代理后 `cargo fmt --all -- --check`、`cargo test --offline -p dailypaper-storage -p dailypaper-api -p dailypaper-pdf` 全部通过（storage `library` 17 项、api `library` 7 项）。
+- 真实桌面：已启动开发应用由用户人工检查 Library 左键/右键/空白点击、标签悬停三点菜单、右键 CrossRef 更新、删除入回收站、恢复与彻底删除、侧栏折叠图标高亮、设置页 AI 复选框 hover 与开关乐观更新；小红花维持原整朵计数显示。
