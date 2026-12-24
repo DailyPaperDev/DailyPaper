@@ -1516,4 +1516,89 @@ describe("Library 重复 PDF 导入弹窗", () => {
       "var(--accent-soft)",
     );
   });
+
+  it("回收站视图、恢复按钮与危险右键菜单项样式", () => {
+    expectDecls(main(".library-sidebar-trash-section"), { "margin-top": "auto" });
+    expectDecls(main(".library-trash-view"), {
+      display: "flex",
+      flex: "1 1 auto",
+      "flex-direction": "column",
+      "min-height": "0",
+      "overflow-y": "auto",
+      "border-top": "1px solid var(--line)",
+      background: "var(--paper)",
+    });
+    expectDecls(main(".library-trash-list"), {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "8px",
+      padding: "14px 16px 20px",
+    });
+    expectDecls(main(".library-trash-row"), {
+      display: "flex",
+      "align-items": "center",
+      gap: "12px",
+      padding: "10px 12px",
+      border: "1px solid var(--line-soft)",
+      "border-radius": "9px",
+      background: "var(--surface-subtle)",
+    });
+    expectDecls(main(".library-trash-row:hover"), {
+      "border-color": "var(--line)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(main(".library-trash-main"), {
+      display: "flex",
+      flex: "1 1 auto",
+      "flex-direction": "column",
+      gap: "3px",
+      "min-width": "0",
+    });
+    expectDecls(main(".library-trash-title"), {
+      margin: "0",
+      color: "var(--ink)",
+      "font-size": "13px",
+      "font-weight": "500",
+      "line-height": "1.45",
+      "overflow-wrap": "anywhere",
+    });
+    expectDecls(main(".library-trash-meta"), {
+      margin: "0",
+      color: "var(--muted)",
+      "font-size": "11.5px",
+      "line-height": "1.5",
+      "overflow-wrap": "anywhere",
+    });
+    expectDecls(main(".library-trash-actions"), {
+      display: "inline-flex",
+      flex: "none",
+      "align-items": "center",
+      gap: "4px",
+    });
+    for (const selector of [".library-trash-restore", ".library-trash-purge"]) {
+      expectDecls(main(selector), {
+        display: "inline-flex",
+        flex: "none",
+        "align-items": "center",
+        gap: "5px",
+        "min-height": "28px",
+        padding: "3px 8px",
+        "font-size": "12px",
+      });
+      expectDecls(main(`${selector} .icon-svg`), { width: "13px", height: "13px" });
+    }
+    expectDecls(main(".library-trash-restore"), { color: "var(--blue)" });
+    expectDecls(main(".library-trash-purge"), { color: "var(--red)" });
+    expectDecls(main(".library-trash-purge:hover"), {
+      background: "var(--red-soft)",
+      color: "var(--red)",
+    });
+    expectDecls(main(".library-trash-view .library-empty"), { flex: "1 1 auto" });
+    expectDecls(main(".library-row-menu-item.is-danger"), { color: "var(--red)" });
+    expectDecls(main(".library-row-menu-item.is-danger .icon-svg"), { color: "currentColor" });
+    expectDecls(main(".library-row-menu-item.is-danger:hover"), {
+      background: "var(--red-soft)",
+      color: "var(--red)",
+    });
+  });
 });

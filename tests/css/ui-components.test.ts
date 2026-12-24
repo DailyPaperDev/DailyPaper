@@ -32,6 +32,19 @@ describe("共享图标按钮与弹窗", () => {
     });
   });
 
+  it("Library 详情链接静止态使用彩色图标 token 并保留 hover 规则", () => {
+    const link = mainSelector(
+      '.library-details-links .icon-btn[class*="icon-color-"]:not(.icon-color-action)',
+    );
+    expectDecls(link, { color: "var(--icon-hover-color, var(--muted))" });
+    expectCascadeWinner(
+      [mainSelector(".icon-btn"), link],
+      "color",
+      link,
+      "var(--icon-hover-color, var(--muted))",
+    );
+  });
+
   it("AppModal 遮罩固定居中、对话框宽度与内边距契约", () => {
     const overlay = mainSelector(".app-modal-overlay");
     expectDecls(overlay, {

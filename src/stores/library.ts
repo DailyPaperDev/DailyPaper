@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { errorMessage } from "../domain";
 import type { LibraryRouteState } from "../domain/urlState";
 import { usePagedRequest } from "../composables/usePagedRequest";
@@ -8,10 +8,16 @@ import {
   createLibraryCollectionApi,
   deleteLibraryAttachmentApi,
   deleteLibraryCollectionApi,
+  deleteLibraryPaperApi,
   deleteLibraryTagApi,
   fetchLibraryPageApi,
+  getLibraryTrashApi,
   importLibraryPdfApi,
+  purgeLibraryPaperApi,
+  refreshLibraryMetadataApi,
   renameLibraryCollectionApi,
+  renameLibraryTagApi,
+  restoreLibraryPaperApi,
   sendLibraryPaperApi,
   setLibraryPaperCollectionsApi,
   setLibraryPaperTagsApi,
@@ -26,6 +32,7 @@ import type {
   LibrarySendResponse,
   LibrarySort,
   LibraryTag,
+  LibraryTrashItem,
 } from "../types/api";
 import { useContentStore } from "./content";
 
@@ -40,9 +47,13 @@ export const useLibraryStore = defineStore("library", () => {
   const tags = ref<LibraryTag[]>([]);
   const allCount = ref(0);
   const pagePaperIds = ref<string[]>([]);
+  const trashItems = ref<LibraryTrashItem[]>([]);
+  const trashLoaded = ref(false);
+  const trashLoading = ref(false);
   const error = ref("");
   const importingFor = ref<string | "new" | null>(null);
   const addingDoi = ref(false);
+  const metadataRefreshingIds = reactive(new Set<string>());
   let queryTimer: number | undefined;
 
   const importing = computed(() => importingFor.value !== null);
@@ -152,6 +163,18 @@ export const useLibraryStore = defineStore("library", () => {
     await load();
   }
 
+  async function loadTrash(): Promise<void> {
+    if (trashLoading.value) return;
+    trashLoading.value = true;
+    try {
+      const response = await getLibraryTrashApi();
+      trashItems.value = response.items || [];
+      trashLoaded.value = true;
+    } finally {
+      trashLoading.value = false;
+    }
+  }
+
   async function createCollection(name: string): Promise<LibraryCollection> {
     const result = await createLibraryCollectionApi(name);
     await load();
@@ -180,10 +203,45 @@ export const useLibraryStore = defineStore("library", () => {
     await load();
   }
 
+  async function renameTag(id: string, name: string): Promise<LibraryTag> {
+    const result = await renameLibraryTagApi(id, name);
+    await load();
+    return result.tag;
+  }
+
   async function deleteTag(id: string): Promise<void> {
     await deleteLibraryTagApi(id);
     if (tagId.value === id) tagId.value = null;
     await load();
+  }
+
+  async function deletePaper(paperId: string): Promise<void> {
+    await deleteLibraryPaperApi(paperId);
+    await load();
+    await loadTrash();
+  }
+
+  async function restorePaper(paperId: string): Promise<void> {
+    await restoreLibraryPaperApi(paperId);
+    await loadTrash();
+    await load();
+  }
+
+  async function purgePaper(paperId: string): Promise<void> {
+    await purgeLibraryPaperApi(paperId);
+    await loadTrash();
+  }
+
+  async function refreshMetadata(paperId: string): Promise<boolean> {
+    if (metadataRefreshingIds.has(paperId)) return false;
+    metadataRefreshingIds.add(paperId);
+    try {
+      const result = await refreshLibraryMetadataApi(paperId);
+      await load();
+      return result.updated;
+    } finally {
+      metadataRefreshingIds.delete(paperId);
+    }
   }
 
   async function importPdf(
@@ -245,6 +303,10 @@ export const useLibraryStore = defineStore("library", () => {
     collections,
     tags,
     allCount,
+    trashItems,
+    trashLoaded,
+    trashLoading,
+    metadataRefreshingIds,
     page,
     total,
     totalPages,
@@ -261,6 +323,7 @@ export const useLibraryStore = defineStore("library", () => {
     hasNext,
     ensureCollections,
     refresh,
+    loadTrash,
     applyRouteState,
     setQuery,
     setCollection,
@@ -274,7 +337,12 @@ export const useLibraryStore = defineStore("library", () => {
     deleteCollection,
     setPaperCollections,
     setPaperTags,
+    renameTag,
     deleteTag,
+    deletePaper,
+    restorePaper,
+    purgePaper,
+    refreshMetadata,
     importPdf,
     locatePaper,
     sendPaper,

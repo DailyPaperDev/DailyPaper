@@ -108,6 +108,10 @@ html:not(.onboarding-window-mode) .paper-entry .icon-btn[class*="icon-color-"]:n
   color: var(--icon-hover-color, var(--muted));
 }
 
+html:not(.onboarding-window-mode) .library-details-links .icon-btn[class*="icon-color-"]:not(.icon-color-action) {
+  color: var(--icon-hover-color, var(--muted));
+}
+
 html:not(.onboarding-window-mode) .paper-entry .fav-btn {
   background: transparent;
   color: var(--fav-ink);
@@ -213,7 +217,6 @@ html:not(.onboarding-window-mode) .favorite-note {
   resize: vertical;
 }
 
-html:not(.onboarding-window-mode) .settings-panel input:hover,
 html:not(.onboarding-window-mode) .pref-input,
 html:not(.onboarding-window-mode) .pref-textarea {
   display: block;
@@ -513,6 +516,7 @@ html:not(.onboarding-window-mode) .sidebar-collapse-btn {
   padding: 0 10px;
   border: 0;
   border-radius: var(--ui-radius-md);
+  background: transparent;
   color: var(--muted);
   font-size: 13px;
   font-weight: 400;
@@ -526,6 +530,7 @@ html:not(.onboarding-window-mode) .sidebar-collapse-btn .icon-svg {
   flex: none;
   width: 16px;
   height: 16px;
+  color: inherit;
 }
 
 html:not(.onboarding-window-mode) .sidebar-collapse-btn:hover,
@@ -579,6 +584,33 @@ html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-ta
 html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .sidebar-collapse-btn .icon-svg {
   width: 18px;
   height: 18px;
+}
+
+/* 折叠态仅高亮图标本身，不显示圆形背景 */
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .sidebar-collapse-btn,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sidebar-update-rail {
+  background: transparent;
+}
+
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab:hover,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab.is-active,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab.is-active:hover,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .sidebar-collapse-btn:hover,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .sidebar-collapse-btn:focus-visible,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sidebar-update-rail:hover,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sidebar-update-rail:focus-visible {
+  background: transparent;
+  color: var(--ink);
+}
+
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab .tab-icon {
+  color: var(--muted);
+}
+
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab:hover .tab-icon,
+html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sticky-bar .view-tab.is-active .tab-icon {
+  color: var(--ink);
 }
 
 html:not(.onboarding-window-mode)[data-sidebar="collapsed"] .sidebar-footer {

@@ -222,6 +222,23 @@ describe("桌面标题栏与侧栏布局", () => {
     expectDecls(`${collapsed} .sidebar-collapse-label`, { display: "none" });
   });
 
+  it("侧栏折叠按钮重置原生背景并保持 muted/hover 配色与图标继承", () => {
+    expectDecls(mainSelector(".sidebar-collapse-btn"), {
+      border: "0",
+      background: "transparent",
+      color: "var(--muted)",
+    });
+    expectDecls(mainSelector(".sidebar-collapse-btn .icon-svg"), { color: "inherit" });
+    expectDecls(mainSelector(".sidebar-collapse-btn:hover"), {
+      background: "var(--surface-hover)",
+      color: "var(--ink)",
+    });
+    expectDecls(mainSelector(".sidebar-collapse-btn:focus-visible"), {
+      background: "var(--surface-hover)",
+      color: "var(--ink)",
+    });
+  });
+
   it("折叠态导航/收起按钮为 40px 居中圆形", () => {
     const collapsedMain = 'html:not(.onboarding-window-mode)[data-sidebar="collapsed"]';
     const tab = `${collapsedMain} .sticky-bar .view-tab`;
@@ -305,5 +322,30 @@ describe("桌面标题栏与侧栏布局", () => {
       mainSelector(".desktop-titlebar"),
       "1px solid var(--line-soft)",
     );
+  });
+
+  it("折叠态导航/收起图标选中与悬停只高亮图标，不显示圆形背景", () => {
+    const collapsedMain = 'html:not(.onboarding-window-mode)[data-sidebar="collapsed"]';
+    for (const selector of [
+      `${collapsedMain} .sticky-bar .view-tab`,
+      `${collapsedMain} .sticky-bar .sidebar-collapse-btn`,
+      `${collapsedMain} .sidebar-update-rail`,
+    ]) {
+      expectDecls(selector, { background: "transparent" });
+    }
+    for (const selector of [
+      `${collapsedMain} .sticky-bar .view-tab:hover`,
+      `${collapsedMain} .sticky-bar .view-tab.is-active`,
+      `${collapsedMain} .sticky-bar .view-tab.is-active:hover`,
+      `${collapsedMain} .sticky-bar .sidebar-collapse-btn:hover`,
+      `${collapsedMain} .sticky-bar .sidebar-collapse-btn:focus-visible`,
+      `${collapsedMain} .sidebar-update-rail:hover`,
+      `${collapsedMain} .sidebar-update-rail:focus-visible`,
+    ]) {
+      expectDecls(selector, { background: "transparent", color: "var(--ink)" });
+    }
+    expectDecls(`${collapsedMain} .sticky-bar .view-tab .tab-icon`, { color: "var(--muted)" });
+    expectDecls(`${collapsedMain} .sticky-bar .view-tab:hover .tab-icon`, { color: "var(--ink)" });
+    expectDecls(`${collapsedMain} .sticky-bar .view-tab.is-active .tab-icon`, { color: "var(--ink)" });
   });
 });

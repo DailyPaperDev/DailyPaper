@@ -544,7 +544,6 @@ async function onRateClick(level: number): Promise<void> {
         @click="onSendClick"
       >
         <AppIcon :name="sendBusy ? 'loader-circle' : 'send'" :spinning="sendBusy" />
-        <span>{{ sendBusy ? t("paperCard.sendingToLibrary") : t("paperCard.sendToLibrary") }}</span>
       </button>
       <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
         <IconButton
@@ -683,6 +682,6 @@ async function onRateClick(level: number): Promise<void> {
       </button>
     </div>
 
-    <FavoriteTools v-if="favoriteTools && favorite" :paper="paper" :favorite="favorite" />
+    <FavoriteTools v-if="favoriteTools && favorite" :paper="paper" />
   </article>
 </template>

@@ -534,6 +534,26 @@ export interface LibraryOkResponse {
   ok: boolean;
 }
 
+export interface LibraryTrashItem extends LibraryPaperItem {
+  deletedAt: string;
+}
+
+export interface LibraryTrashResponse {
+  ok: boolean;
+  items: LibraryTrashItem[];
+}
+
+export interface LibraryTagResponse {
+  ok: boolean;
+  tag: LibraryTag;
+}
+
+export interface LibraryRefreshMetadataResponse {
+  ok: boolean;
+  paperId: string;
+  updated: boolean;
+}
+
 export interface LibraryPdfImportResponse {
   ok: boolean;
   paperId: string;

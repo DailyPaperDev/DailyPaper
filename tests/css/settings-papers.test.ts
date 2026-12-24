@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  allRules,
   cascadeWinner,
   expectCascadeWinner,
   expectDecls,
@@ -674,17 +675,15 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       display: "inline-flex",
       flex: "none",
       "align-items": "center",
-      gap: "5px",
+      "justify-content": "center",
+      gap: "0",
+      width: "28px",
       height: "28px",
-      padding: "0 8px",
+      padding: "0",
       border: "0",
       "border-radius": "6px",
       background: "transparent",
       color: "var(--muted)",
-      "font-size": "12px",
-      "font-weight": "500",
-      "line-height": "1.4",
-      "white-space": "nowrap",
       cursor: "pointer",
     });
   });
@@ -764,5 +763,23 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       "font-size": "16px",
       "font-weight": "500",
     });
+  });
+
+  it("设置页输入框 hover 规则不会把 AI 功能复选框撑成块级白条", () => {
+    const bad = allRules.filter((rule) => (
+      /\.settings-panel input:hover\b/.test(rule.selector)
+      || (
+        rule.selector.includes(".ai-feature-toggle input")
+        && rule.selector.includes(":hover")
+        && (rule.declarations.get("display") === "block" || rule.declarations.get("width") === "100%")
+      )
+    ));
+    expect(bad).toEqual([]);
+    expectDecls(main(".ai-feature-toggle input"), {
+      width: "16px",
+      height: "16px",
+      background: "transparent",
+    });
+    expectDecls(main(".pref-input"), { display: "block", width: "100%" });
   });
 });

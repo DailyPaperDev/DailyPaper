@@ -50,6 +50,9 @@ import type {
   SetupStatusResponse,
   ProviderTestResult,
   TranslationResponse,
+  LibraryTagResponse,
+  LibraryTrashResponse,
+  LibraryRefreshMetadataResponse,
 } from "../types/api";
 
 interface DesktopCollectorTriggerResult {
@@ -345,6 +348,30 @@ export function setDesktopLibraryPaperTags(paperId: string, tags: string[]): Pro
 
 export function deleteDesktopLibraryTag(tagId: string): Promise<LibraryOkResponse> {
   return invoke<LibraryOkResponse>("library_delete_tag", { tagId });
+}
+
+export function renameDesktopLibraryTag(tagId: string, name: string): Promise<LibraryTagResponse> {
+  return invoke<LibraryTagResponse>("library_rename_tag", { tagId, name });
+}
+
+export function deleteDesktopLibraryPaper(paperId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_delete_paper", { paperId });
+}
+
+export function restoreDesktopLibraryPaper(paperId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_restore_paper", { paperId });
+}
+
+export function purgeDesktopLibraryPaper(paperId: string): Promise<LibraryOkResponse> {
+  return invoke<LibraryOkResponse>("library_purge_paper", { paperId });
+}
+
+export function getDesktopLibraryTrash(): Promise<LibraryTrashResponse> {
+  return invoke<LibraryTrashResponse>("library_get_trash");
+}
+
+export function refreshDesktopLibraryMetadata(paperId: string): Promise<LibraryRefreshMetadataResponse> {
+  return invoke<LibraryRefreshMetadataResponse>("library_refresh_metadata", { paperId });
 }
 
 export interface DesktopLibraryImportPdfOptions {
