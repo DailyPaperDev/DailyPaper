@@ -106,3 +106,6 @@ tauri-plugin-process = { workspace = true }
 tauri-plugin-updater = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-autostart = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9.12"

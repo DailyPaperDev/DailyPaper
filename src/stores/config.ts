@@ -38,6 +38,7 @@ const FONT_STACKS: Record<string, string> = {
 export const useConfigStore = defineStore("config", () => {
   const theme = useThemeStore();
   const config = ref<AppConfig>(defaultAppConfig());
+  const trayAvailable = ref(true);
   const saving = ref(false);
   const lastError = ref("");
   let initializing: Promise<void> | null = null;
@@ -54,11 +55,15 @@ export const useConfigStore = defineStore("config", () => {
     );
   }
 
-  async function syncBackendRuntime(value: AppConfig): Promise<void> {
+  async function syncBackendRuntime(value: AppConfig): Promise<boolean> {
     try {
       await setDesktopMinimizeToTray(value.general.minimizeToTray);
+      if (value.general.minimizeToTray) trayAvailable.value = true;
+      return true;
     } catch {
-      // Tray support is best-effort on platforms without a system tray.
+      // 无系统托盘（如未运行 StatusNotifierWatcher 的 Linux 环境）时降级为普通最小化。
+      trayAvailable.value = false;
+      return false;
     }
   }
 
@@ -66,11 +71,15 @@ export const useConfigStore = defineStore("config", () => {
     if (initializing) return initializing;
     initializing = (async () => {
       try {
-        const data = await getDesktopAppConfig();
+        let data = await getDesktopAppConfig();
+        const traySynced = await syncBackendRuntime(data);
+        if (!traySynced && data.general.minimizeToTray) {
+          // 当前环境没有托盘宿主时不要保留会隐藏窗口的失效配置。
+          data = { ...data, general: { ...data.general, minimizeToTray: false } };
+        }
         config.value = data;
         lastSavedConfig = data;
         applyAppearance(data);
-        await syncBackendRuntime(data);
         try {
           const actual = await isAutostartEnabled();
           if (actual !== data.general.launchAtStartup) {
@@ -173,7 +182,21 @@ export const useConfigStore = defineStore("config", () => {
   }
 
   async function setMinimizeToTray(enabled: boolean): Promise<boolean> {
-    return update({ general: { ...config.value.general, minimizeToTray: enabled } });
+    if (!enabled) {
+      return update({ general: { ...config.value.general, minimizeToTray: false } });
+    }
+    const previous = config.value;
+    config.value = { ...previous, general: { ...previous.general, minimizeToTray: true } };
+    try {
+      await setDesktopMinimizeToTray(true);
+      trayAvailable.value = true;
+    } catch (error) {
+      trayAvailable.value = false;
+      lastError.value = errorMessage(error);
+      config.value = previous;
+      return false;
+    }
+    return update({ general: { ...config.value.general, minimizeToTray: true } });
   }
 
   async function setThemePreference(preference: AppConfig["appearance"]["theme"]): Promise<boolean> {
@@ -187,6 +210,7 @@ export const useConfigStore = defineStore("config", () => {
 
   return {
     config,
+    trayAvailable,
     saving,
     lastError,
     init,

@@ -132,11 +132,16 @@ describe("useConfigStore init", () => {
     expect(store.config.general.language).toBe("zh-CN");
   });
 
-  it("swallows tray sync failures during init", async () => {
+  it("marks the tray unavailable and normalizes the option when init sync fails", async () => {
+    hoisted.getConfig.mockResolvedValueOnce(configFixture({
+      general: { language: "en-US", minimizeToTray: true, launchAtStartup: false },
+    }));
     hoisted.setTray.mockRejectedValueOnce(new Error("no tray"));
     const store = useConfigStore();
     await store.init();
-    expect(store.config.general.language).toBe("zh-CN");
+    expect(store.config.general.language).toBe("en-US");
+    expect(store.config.general.minimizeToTray).toBe(false);
+    expect(store.trayAvailable).toBe(false);
   });
 
   it("falls back to default appearance when loading config fails", async () => {
@@ -350,7 +355,20 @@ describe("useConfigStore launch at startup, tray and theme", () => {
     const store = useConfigStore();
     await expect(store.setMinimizeToTray(true)).resolves.toBe(true);
     expect(store.config.general.minimizeToTray).toBe(true);
+    expect(store.trayAvailable).toBe(true);
     expect(hoisted.setTray).toHaveBeenCalledWith(true);
+  });
+
+  it("rejects enabling minimize-to-tray when no tray host is available", async () => {
+    const store = useConfigStore();
+    await store.init();
+    hoisted.saveConfig.mockClear();
+    hoisted.setTray.mockRejectedValueOnce(new Error("当前系统未提供系统托盘"));
+    await expect(store.setMinimizeToTray(true)).resolves.toBe(false);
+    expect(store.trayAvailable).toBe(false);
+    expect(store.lastError).toBe("当前系统未提供系统托盘");
+    expect(store.config.general.minimizeToTray).toBe(false);
+    expect(hoisted.saveConfig).not.toHaveBeenCalled();
   });
 
   it("sets theme preferences in config and the theme store", async () => {
