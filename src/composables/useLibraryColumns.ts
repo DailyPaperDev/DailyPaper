@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { readStorage, writeStorage } from "../domain";
 import { useLibraryStore } from "../stores/library";
 import type { LibrarySort } from "../types/api";
@@ -133,9 +133,6 @@ export function useLibraryColumns() {
   const library = useLibraryStore();
   const tableRef = ref<HTMLTableElement | null>(null);
   const tableScrollRef = ref<HTMLDivElement | null>(null);
-  const columnsWrapRef = ref<HTMLElement | null>(null);
-  const columnsButtonRef = ref<HTMLButtonElement | null>(null);
-  const columnsMenuOpen = ref(false);
   const visibleColumns = ref<LibraryColumnKey[]>(loadVisibleColumns());
   const desiredColumnWidths = ref<Record<LibraryWidthKey, number>>(
     loadColumnWidths() ?? { ...DEFAULT_COLUMN_WIDTHS },
@@ -204,10 +201,6 @@ export function useLibraryColumns() {
 
   function persistColumnWidths(): void {
     writeStorage(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(desiredColumnWidths.value));
-  }
-
-  function toggleColumnsMenu(): void {
-    columnsMenuOpen.value = !columnsMenuOpen.value;
   }
 
   function toggleColumn(key: LibraryColumnKey): void {
@@ -393,18 +386,6 @@ export function useLibraryColumns() {
     persistColumnWidths();
   }
 
-  function onDocumentPointerDown(event: PointerEvent): void {
-    if (!columnsMenuOpen.value) return;
-    const target = event.target as Node | null;
-    if (!columnsWrapRef.value?.contains(target)) columnsMenuOpen.value = false;
-  }
-
-  function onDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !columnsMenuOpen.value) return;
-    columnsMenuOpen.value = false;
-    columnsButtonRef.value?.focus();
-  }
-
   function observeTableViewport(element: HTMLDivElement | null): void {
     tableResizeObserver?.disconnect();
     tableResizeObserver = undefined;
@@ -425,27 +406,17 @@ export function useLibraryColumns() {
 
   watch(tableScrollRef, (element) => observeTableViewport(element), { flush: "post" });
 
-  onMounted(() => {
-    document.addEventListener("pointerdown", onDocumentPointerDown);
-    document.addEventListener("keydown", onDocumentKeydown);
-  });
-
   onBeforeUnmount(() => {
     endColumnResize();
     tableResizeObserver?.disconnect();
     tableResizeObserver = undefined;
     document.body.classList.remove("is-col-resizing");
-    document.removeEventListener("pointerdown", onDocumentPointerDown);
-    document.removeEventListener("keydown", onDocumentKeydown);
   });
 
   return {
     LIBRARY_COLUMNS,
     tableRef,
     tableScrollRef,
-    columnsWrapRef,
-    columnsButtonRef,
-    columnsMenuOpen,
     visibleColumnSet,
     visibleColumnDefs,
     headerColumns,
@@ -453,7 +424,6 @@ export function useLibraryColumns() {
     effectiveTableWidth,
     resizingColumn,
     sortState,
-    toggleColumnsMenu,
     toggleColumn,
     resetColumns,
     sortIcon,

@@ -83,7 +83,7 @@
 ## DP-036：Library 与推荐/论文池合并
 
 - **推荐页合并**：`RecommendPage.vue` 顶部“推荐 / 论文池”分段开关，`view=pool` 时挂载 `components/pool/PoolView.vue`（原论文池逻辑，保留 `PoolControls`/分页/空态与 URL 同步）；`poolDate` 与推荐 `date` 隔离，切换视图清除共享 `page`；`PaperCard` 关键词/期刊/发表日期聚合跳转到 `{ name: "recommend", query: { view: "pool", ... } }`；`AppTabs` 移除独立论文池页签并新增 `Library` 页签；`router.afterEach` 在论文池视图设置 `ui.currentPage = "pool"` 以保留评分提示的论文池语义；`useDocumentTitle` 按视图切换标题。
-- **Library 页面**：`pages/LibraryPage.vue` 重构为 Zotero 风格三栏布局：左侧分组/标签侧栏（分组三点菜单展开重命名/删除、筛选与计数）、中间表格列表（列选择/恢复默认、列头排序、拖拽列宽并持久化、双击列边界自动适配/再次双击还原、相邻列宽补偿、选中列按比例撑满宽度、横向滚动条，单击行打开右侧 `LibraryDetailsPanel`，双击行直接打开首个 PDF 附件，右键使用可复用 `ContextMenu` 提供打开 PDF/添加分组/添加标签/添加 PDF）、右侧详情面板（标题/作者/摘要/链接 5 行折叠、摘要后翻译图标、资源链接图标分组浮层、详细信息开关显示卷期/页码/添加日期、附件与分组/多标签编辑）；通过 `@tauri-apps/api/webviewWindow` 的 `getCurrentWebviewWindow().onDragDropEvent` 监听原生拖放并展示覆盖层/进度/结果摘要，拖入与顶部添加 PDF 自动归入当前分组；删除分组/标签/附件及设置页危险操作统一改用 `useConfirmStore` + `ConfirmDialog`，不再使用原生 `window.confirm`；`styles/library.css`、`ui-kit.css`、`paper-actions.css` 定义三栏布局、表格/浮层/确认框与浅/深主题样式。
+- **Library 页面**：`pages/LibraryPage.vue` 重构为 Zotero 风格三栏布局：左侧分组/标签侧栏（分组三点菜单展开重命名/删除、筛选与计数）、中间表格列表（表头右键 `ContextMenu` 切换显示列/恢复默认、列头排序、拖拽列宽并持久化、双击列边界自动适配/再次双击还原、相邻列宽补偿、选中列按比例撑满宽度、横向滚动条，单击行打开右侧 `LibraryDetailsPanel`，双击行直接打开首个 PDF 附件，右键使用可复用 `ContextMenu` 提供打开 PDF/添加分组/添加标签/添加 PDF）、右侧详情面板（标题/作者/摘要/链接 5 行折叠、摘要后翻译图标、资源链接图标分组浮层、详细信息开关显示卷期/页码/添加日期、附件与分组/多标签编辑）；通过 `@tauri-apps/api/webviewWindow` 的 `getCurrentWebviewWindow().onDragDropEvent` 监听原生拖放并展示覆盖层/进度/结果摘要，拖入与顶部添加 PDF 自动归入当前分组；删除分组/标签/附件及设置页危险操作统一改用 `useConfirmStore` + `ConfirmDialog`，不再使用原生 `window.confirm`；`styles/library.css`、`ui-kit.css`、`paper-actions.css` 定义三栏布局、表格/浮层/确认框与浅/深主题样式。
 - **PDF 附件适配**：`services/pdf.ts` 的 `readLocalPdfBytes`/`getPdfMetadataApi` 接受可选 `attachmentId`，有附件时调用 Library 附件读取/元信息 IPC；`PdfViewer` 以论文+附件作为加载源并写入 `documentId`/元信息请求校验，`currentWindowViewState` 携带 `attachmentId`，分离/还原事件与 `PdfWindowPage`（解析 `pdfAttachment`）恢复选择的附件；`useUrlStateSync` 同步 `pdfAttachment` query 并在主窗口按 URL 恢复附件选择。`i18n/modules/library.ts` 与 `poolPages.ts` 补充中英文文案（含重复 PDF 弹窗、替换/新增结果 toast 与拖拽跳过统计）；`domain/icons.ts` 增加 `folder/tag/paperclip/upload/columns/chevron-up/more-horizontal/send` 图标。`LibraryDetailsPanel` 复用 `reading`/`content` store 完成摘要翻译与资源分组浮层；`PaperCard` 发送按钮经 `library.ensureCollections`/`library.sendPaper` 调用 `library_send_paper`。`LibraryDuplicateDialog` 展示 PDF 重复候选与匹配原因、已有 PDF 列表、替换目标选择、作为新附件/新论文选项与“打开详情”跳转；`LibraryPage` 的顶部添加与拖拽导入统一走 `runPdfImport`，检测到重复时暂停流程等待用户决策，确认后携带 `decision` 与已解析 `metadata` 再次调用导入，跳转时用 `library.locatePaper` 按标题定位并打开详情，随后继续/结束拖拽队列。
 
 ## DP-037：UI 组件库化与死代码清理
@@ -110,3 +110,9 @@
 
 - `components/library/LibraryDetailsPanel.vue` 的 `expandable()` 在展开态跳过溢出重测，避免展开后 `scrollHeight` 与 `clientHeight` 相等把 `overflow` 置 false 并卸载 `v-if="*Overflow"` 折叠按钮；折叠后再重新测量并在内容不再溢出时隐藏按钮。
 - 链接区域折叠类改为 `:class="{ 'is-collapsed': !linksExpanded }"`，确保未展开时始终以 140px 限高参与首次/尺寸变化测量，展开与折叠切换对称。
+
+## DP-041：Library 顶部工具栏与列菜单交互
+
+- `pages/LibraryPage.vue` 头部改为标题/统计内联 + 紧凑搜索框 + `+` 图标菜单：菜单可展开“添加 PDF”或“通过 DOI 添加”；DOI 模式绝对定位输入浮层，Enter/提交图标触发并展示旋转 loading 与状态文案，完成关闭；点击外部/Escape 关闭（加载中不关闭），移除旧 DOI 常驻输入、刷新与列选择按钮。
+- 列显隐入口迁移到 `thead` 右键 `ContextMenu`：列项为 `menuitemcheckbox`（选中显示 check），支持多列连续切换与“恢复默认”；`useLibraryColumns` 移除旧列菜单 refs/监听与 `toggleColumnsMenu`，列宽拖拽/排序/持久化不变。
+- 表格行增加奇偶交替的浅色背景差以便区分相邻行，hover/选中态仍由更高或更晚规则覆盖。

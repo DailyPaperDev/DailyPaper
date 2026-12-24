@@ -173,3 +173,8 @@ git diff --check
 
 - 前端：`npm run typecheck`、`npx vitest run`（62 个文件 / 841 项）、`npm run build`、`git diff --check` 通过；新增 `tests/components/library-details-panel.test.ts` 覆盖标题/作者/摘要/链接展开→折叠闭环与收起后短内容隐藏按钮。
 - 真实桌面：重启开发应用后可在 Library 详情面板点击任一展开按钮验证箭头旋转、按钮保持可见，再次点击可折叠回截断状态。
+
+## DP-041 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（合并后 62 个文件 / 837 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 `+` 菜单展开、添加 PDF 入口、DOI 菜单项与加载动画/完成后关闭、表头右键列菜单连续切换/重置/Escape 关闭，以及移除刷新/列按钮后的 CSS 契约。
+- 真实桌面：重启开发应用后可验证 Library 顶部单行布局、`+` 菜单两项操作、DOI 提交加载态、表头右键选择显示列与恢复默认，以及列表相邻行交替浅色背景。

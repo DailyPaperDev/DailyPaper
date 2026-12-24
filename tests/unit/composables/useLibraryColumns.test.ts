@@ -87,7 +87,6 @@ describe("useLibraryColumns visibility", () => {
       "added",
       "attachments",
     ]);
-    expect(state.columnsMenuOpen.value).toBe(false);
     wrapper.unmount();
   });
 
@@ -180,58 +179,6 @@ describe("useLibraryColumns visibility", () => {
     empty.wrapper.unmount();
   });
 
-  it("toggles the columns menu and closes it on outside pointerdown", () => {
-    const { wrapper, state } = mountColumns();
-    state.toggleColumnsMenu();
-    expect(state.columnsMenuOpen.value).toBe(true);
-    state.toggleColumnsMenu();
-    expect(state.columnsMenuOpen.value).toBe(false);
-
-    state.toggleColumnsMenu();
-    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(state.columnsMenuOpen.value).toBe(false);
-    wrapper.unmount();
-  });
-
-  it("keeps the columns menu open when pointerdown is inside the menu wrapper", () => {
-    const { wrapper, state } = mountColumns();
-    const wrap = document.createElement("div");
-    const child = document.createElement("button");
-    wrap.appendChild(child);
-    document.body.appendChild(wrap);
-    state.columnsWrapRef.value = wrap;
-    state.toggleColumnsMenu();
-    child.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    expect(state.columnsMenuOpen.value).toBe(true);
-    wrapper.unmount();
-  });
-
-  it("closes the columns menu on Escape and restores focus to the trigger", async () => {
-    const { wrapper, state } = mountColumns();
-    const button = document.createElement("button");
-    document.body.appendChild(button);
-    state.columnsButtonRef.value = button;
-    state.toggleColumnsMenu();
-
-    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-    document.dispatchEvent(enter);
-    expect(state.columnsMenuOpen.value).toBe(true);
-
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(state.columnsMenuOpen.value).toBe(false);
-    await nextTick();
-    expect(document.activeElement).toBe(button);
-    wrapper.unmount();
-  });
-
-  it("removes document listeners on unmount", () => {
-    const { wrapper, state } = mountColumns();
-    state.toggleColumnsMenu();
-    wrapper.unmount();
-    expect(state.columnsMenuOpen.value).toBe(true);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(state.columnsMenuOpen.value).toBe(true);
-  });
 });
 
 describe("useLibraryColumns sorting", () => {
