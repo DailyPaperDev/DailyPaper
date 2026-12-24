@@ -20,7 +20,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## 元信息与 PDF 下载
 
-- `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、卷/期/页码、摘要（去除 JATS 标记）、URL 与主题关键词；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
+- `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、卷/期/页码、摘要（去除 JATS 标记）、URL 与主题关键词；默认不附加占位 `mailto`（避免 CrossRef 对保留示例邮箱返回 429），CrossRef 网络失败/限流/未收录时自动回退 OpenAlex（DOI 与 `search` 检索）并标注 `source`；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
 - 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，尝试从 PDF 内嵌元信息/文件名提取 DOI 并查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录。若当前停留在某个分组，导入的新论文会自动加入该分组。
 - 详情面板内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，不改变该论文的既有元信息；同样自动加入当前分组。
 - 页面拖拽添加：在 Library 页面通过 Tauri 原生 `onDragDropEvent` 捕获文件拖入/放下事件；拖入 `.pdf` 文件时显示覆盖全页的“松开即可添加 PDF”提示层（不阻挡底层交互），松开后忽略非 PDF 文件并依次调用与顶部“添加 PDF”相同的导入流程（元信息匹配/回退、入库、写附件、重载当前页），支持一次拖入多个 PDF 并显示进度与成功/部分失败摘要；拖离或离开 Library 页面时清除提示；PDF 覆盖层打开时不接收拖放。
@@ -69,7 +69,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_create_collection`、`library_rename_collection`、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_rename_tag`、`library_delete_tag`、`library_delete_paper`、`library_restore_paper`、`library_purge_paper`、`library_get_trash`、`library_refresh_metadata`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
 - 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载、变更后重载与 `locatePaper`（按标题定位并打开详情）；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `LibraryDuplicateDialog.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局、重复检测决策与交互；`i18n/modules/library.ts` 提供中英文文案。
 - 回收站与 Crossref 更新后端：`library_delete_paper` 移入 `library_trash`；`library_restore_paper` 按原 `added_at` 恢复；`library_get_trash` 返回带 `deletedAt` 的 `LibraryTrashItem`（复用 `LibraryPaperItem` 关系装配与附件/标签/分组信息）；`library_purge_paper` 经 `purge_library_paper_with_service` 删除回收站记录关联数据与合法 PDF 文件；`library_refresh_metadata` 通过可测试的 `refresh_library_paper_metadata_with_lookup` 注入 Crossref DOI/标题查询，找到后用 `refresh_library_paper_metadata`（`source=crossref`）更新主表与来源元数据（作者/卷期页码等），仅允许活跃 Library 论文。
-- 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“最小化到托盘”且非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`，确保右上角关闭不会退出进程。
+- 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“最小化到托盘”且托盘可用、非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`；无托盘宿主或托盘创建失败时不隐藏窗口，关闭降级为普通最小化并提示。
 
 ## 与推荐/论文池合并的关系
 
@@ -83,6 +83,18 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - **详情与选择交互**：仅左键单击行打开详情，右键/中键不打开；点击 Library 详情与交互控件之外的空白区域自动折叠详情；详情链接图标静止态为对应资源彩色，hover/focus 显示资源色背景与高亮色（与 PaperCard 一致）。
 - **论文卡片与收藏页**：“发送到 Library”按钮改为 28×28 纯图标按钮；收藏页 PaperCard 与推荐页保持一致，移除笔记输入、保存笔记与复制 AI 解读提示词，仅保留收藏 PDF 工具行；小红花评分维持原方案（按评分显示对应数量整朵填充小红花，不改为单花花瓣填充）。
 - **侧栏与设置交互**：侧栏折叠按钮重置原生按钮背景为透明；折叠侧栏导航/收起/更新图标选中与悬停仅高亮图标、不再显示圆形背景；设置页 AI 功能开关乐观更新并在失败时回滚，避免保存期间 checkbox 回跳。
+
+## DP-039：元信息查询回退与托盘关闭
+
+- 元信息查询参照 Zotero `Crossref REST` 翻译器使用 Crossref `/works`（DOI 与 `query.bibliographic` 检索）；移除默认占位 `mailto=research@example.org`（该保留示例域名会触发 CrossRef 429），保留动态代理与安全请求头。
+- CrossRef 返回 429/5xx/超时或 404 未收录时自动回退 OpenAlex：`https://api.openalex.org/works/https://doi.org/<doi>` 与 `?search=<query>&per-page=1`，解析作者、期刊、发表日期、摘要倒排索引、关键词与卷期页码；两路都失败时保留原主查询的安全错误提示。
+- Library 右键“从 CrossRef 更新元信息”、PDF 导入元信息解析、DOI 添加与 DOI 查询统一使用该回退查找链。
+
+## DP-040：详情面板展开后无法折叠修复
+
+- 修复详情面板标题、作者、摘要、链接区域在点击展开后折叠按钮消失的问题：`expandable()` 测量溢出时，展开状态保留此前测得的 `overflow` 状态与折叠按钮，仅在折叠状态重新测量 `scrollHeight > clientHeight`。
+- 链接区域在未展开时始终应用 `is-collapsed` 限高以参与溢出测量，展开后移除限高并保留折叠按钮；再次点击可恢复 5 行/140px 限制与展开按钮状态。
+- 新增 `tests/components/library-details-panel.test.ts` 覆盖四个区域展开→折叠闭环及收起后不再溢出时隐藏按钮。
 
 ## DP-041：Library 顶部工具栏简化与表头右键列菜单
 

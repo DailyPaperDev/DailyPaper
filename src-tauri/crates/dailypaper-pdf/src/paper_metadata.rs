@@ -8,13 +8,13 @@ use reqwest::{Client, StatusCode, header::ACCEPT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const USER_AGENT: &str = "DailyPaper/0.5.0 (mailto:research@example.org)";
-const MAILTO: &str = "research@example.org";
+const USER_AGENT: &str = "DailyPaper/0.5.0";
 const LOOKUP_TIMEOUT_SECONDS: u64 = 12;
 
 #[derive(Clone, Debug)]
 pub struct CrossrefEndpoints {
     pub works: String,
+    pub openalex: String,
     pub mailto: String,
 }
 
@@ -22,7 +22,8 @@ impl Default for CrossrefEndpoints {
     fn default() -> Self {
         Self {
             works: "https://api.crossref.org/works".to_owned(),
-            mailto: MAILTO.to_owned(),
+            openalex: "https://api.openalex.org/works".to_owned(),
+            mailto: String::new(),
         }
     }
 }
@@ -88,15 +89,18 @@ pub fn encode_doi_path(doi: &str) -> String {
 }
 
 fn encode_query(value: &str, mailto: &str) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer
         .append_pair("query.bibliographic", value)
         .append_pair("rows", "1")
         .append_pair(
             "select",
             "DOI,title,author,container-title,short-container-title,issued,published-print,published-online,volume,issue,page,abstract,URL,subject",
-        )
-        .append_pair("mailto", mailto)
-        .finish()
+        );
+    if !mailto.trim().is_empty() {
+        serializer.append_pair("mailto", mailto.trim());
+    }
+    serializer.finish()
 }
 
 fn strip_markup(raw: &str) -> Option<String> {
@@ -259,7 +263,203 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
     })
 }
 
-async fn fetch_work(client: &Client, url: &str) -> Result<Option<Value>, String> {
+fn found(metadata: LibraryPaperMetadata, source: &str) -> MetadataLookup {
+    MetadataLookup {
+        ok: true,
+        found: true,
+        metadata: Some(metadata),
+        source: Some(source.to_owned()),
+        error: None,
+    }
+}
+
+fn found_by_doi(
+    mut metadata: LibraryPaperMetadata,
+    normalized: &str,
+    source: &str,
+) -> MetadataLookup {
+    if metadata.doi.is_empty() {
+        metadata.doi = normalized.to_owned();
+    } else if let Ok(clean) = normalize_library_doi(&metadata.doi) {
+        metadata.doi = clean;
+    }
+    found(metadata, source)
+}
+
+fn encode_openalex_abstract(work: &Value) -> Option<String> {
+    let index = work.get("abstract_inverted_index")?.as_object()?;
+    let mut words: Vec<(u64, &str)> = Vec::new();
+    for (word, positions) in index {
+        let Some(positions) = positions.as_array() else {
+            continue;
+        };
+        for position in positions.iter().filter_map(Value::as_u64) {
+            words.push((position, word.as_str()));
+        }
+    }
+    if words.is_empty() {
+        return None;
+    }
+    words.sort_by_key(|(position, _)| *position);
+    let text = words
+        .into_iter()
+        .map(|(_, word)| word)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        None
+    } else {
+        Some(collapsed.chars().take(4000).collect())
+    }
+}
+
+fn openalex_keywords(work: &Value) -> Vec<String> {
+    let read = |key: &str| -> Vec<String> {
+        work.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("display_name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(|item| item.chars().take(80).collect::<String>())
+            .collect()
+    };
+    let mut keywords = read("keywords");
+    if keywords.is_empty() {
+        keywords = read("concepts");
+    }
+    keywords.truncate(80);
+    keywords
+}
+
+fn parse_openalex_work(work: &Value) -> Option<LibraryPaperMetadata> {
+    let object = work.as_object()?;
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            object
+                .get("display_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })?
+        .to_owned();
+    let raw_doi = object
+        .get("doi")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let doi = raw_doi
+        .strip_prefix("https://doi.org/")
+        .or_else(|| raw_doi.strip_prefix("http://doi.org/"))
+        .unwrap_or(raw_doi)
+        .to_owned();
+    let authors = object
+        .get("authorships")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|authorship| {
+            authorship
+                .get("author")
+                .and_then(|author| author.get("display_name"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    let primary_location = object.get("primary_location");
+    let journal = primary_location
+        .and_then(|location| location.get("source"))
+        .and_then(|source| source.get("display_name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
+    let published = object
+        .get("publication_date")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| valid_iso_date(value))
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            object
+                .get("publication_year")
+                .and_then(Value::as_i64)
+                .filter(|year| (1000..=9999).contains(year))
+                .map(|year| format!("{year:04}"))
+        })
+        .unwrap_or_default();
+    let biblio = object.get("biblio");
+    let biblio_string = |key: &str| -> String {
+        biblio
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect()
+    };
+    let volume = biblio_string("volume");
+    let issue = biblio_string("issue");
+    let first_page = biblio_string("first_page");
+    let last_page = biblio_string("last_page");
+    let pages = match (first_page.is_empty(), last_page.is_empty()) {
+        (false, false) if first_page != last_page => format!("{first_page}-{last_page}"),
+        (false, _) => first_page,
+        (true, false) => last_page,
+        (true, true) => String::new(),
+    };
+    let url = primary_location
+        .and_then(|location| location.get("landing_page_url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+        .map(ToOwned::to_owned)
+        .or_else(|| (!doi.is_empty()).then(|| format!("https://doi.org/{doi}")));
+    Some(LibraryPaperMetadata {
+        doi,
+        title,
+        authors,
+        journal,
+        published,
+        abstract_text: encode_openalex_abstract(work),
+        url,
+        keywords: openalex_keywords(work),
+        volume,
+        issue,
+        pages,
+    })
+}
+
+fn valid_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    match bytes.len() {
+        4 => bytes.iter().all(u8::is_ascii_digit),
+        7 => {
+            bytes[..4].iter().all(u8::is_ascii_digit)
+                && bytes[4] == b'-'
+                && bytes[5..].iter().all(u8::is_ascii_digit)
+        }
+        10 => {
+            bytes[..4].iter().all(u8::is_ascii_digit)
+                && bytes[4] == b'-'
+                && bytes[5..7].iter().all(u8::is_ascii_digit)
+                && bytes[7] == b'-'
+                && bytes[8..].iter().all(u8::is_ascii_digit)
+        }
+        _ => false,
+    }
+}
+
+async fn fetch_json(client: &Client, url: &str) -> Result<Option<Value>, String> {
     let response = client
         .get(url)
         .header(ACCEPT, "application/json")
@@ -285,47 +485,132 @@ async fn fetch_work(client: &Client, url: &str) -> Result<Option<Value>, String>
         .map_err(|_| "元信息响应格式无效".to_owned())
 }
 
+fn mailto_query(mailto: &str) -> String {
+    let mailto = mailto.trim();
+    if mailto.is_empty() {
+        return String::new();
+    }
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("mailto", mailto)
+        .finish()
+}
+
+fn with_mailto(mut url: String, mailto: &str) -> String {
+    let query = mailto_query(mailto);
+    if query.is_empty() {
+        return url;
+    }
+    url.push(if url.contains('?') { '&' } else { '?' });
+    url.push_str(&query);
+    url
+}
+
+async fn fetch_crossref_by_doi(
+    client: &Client,
+    normalized: &str,
+    endpoints: &CrossrefEndpoints,
+) -> Result<Option<LibraryPaperMetadata>, String> {
+    let url = with_mailto(
+        format!(
+            "{}/{}",
+            endpoints.works.trim_end_matches('/'),
+            encode_doi_path(normalized)
+        ),
+        &endpoints.mailto,
+    );
+    let Some(value) = fetch_json(client, &url).await? else {
+        return Ok(None);
+    };
+    let Some(message) = value.get("message") else {
+        return Err("元信息响应格式无效".to_owned());
+    };
+    Ok(parse_crossref_work(message))
+}
+
+async fn fetch_crossref_by_query(
+    client: &Client,
+    text: &str,
+    endpoints: &CrossrefEndpoints,
+) -> Result<Option<LibraryPaperMetadata>, String> {
+    let url = format!(
+        "{}/?{}",
+        endpoints.works.trim_end_matches('/'),
+        encode_query(text, &endpoints.mailto)
+    );
+    let Some(value) = fetch_json(client, &url).await? else {
+        return Ok(None);
+    };
+    let item = value
+        .get("message")
+        .and_then(|message| message.get("items"))
+        .and_then(Value::as_array)
+        .and_then(|items| items.first());
+    Ok(item.and_then(parse_crossref_work))
+}
+
+async fn fetch_openalex_by_doi(
+    client: &Client,
+    normalized: &str,
+    endpoints: &CrossrefEndpoints,
+) -> Result<Option<LibraryPaperMetadata>, String> {
+    let url = with_mailto(
+        format!(
+            "{}/https://doi.org/{}",
+            endpoints.openalex.trim_end_matches('/'),
+            encode_doi_path(normalized)
+        ),
+        &endpoints.mailto,
+    );
+    let Some(value) = fetch_json(client, &url).await? else {
+        return Ok(None);
+    };
+    Ok(parse_openalex_work(&value))
+}
+
+fn encode_openalex_query(text: &str, mailto: &str) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer
+        .append_pair("search", text)
+        .append_pair("per-page", "1");
+    if !mailto.trim().is_empty() {
+        serializer.append_pair("mailto", mailto.trim());
+    }
+    serializer.finish()
+}
+
+async fn fetch_openalex_by_query(
+    client: &Client,
+    text: &str,
+    endpoints: &CrossrefEndpoints,
+) -> Result<Option<LibraryPaperMetadata>, String> {
+    let query = encode_openalex_query(text, &endpoints.mailto);
+    let url = format!("{}/?{}", endpoints.openalex.trim_end_matches('/'), query);
+    let Some(value) = fetch_json(client, &url).await? else {
+        return Ok(None);
+    };
+    let item = value
+        .get("results")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first());
+    Ok(item.and_then(parse_openalex_work))
+}
+
 async fn lookup_by_doi_with_endpoints(doi: &str, endpoints: &CrossrefEndpoints) -> MetadataLookup {
     let normalized = match normalize_library_doi(doi) {
         Ok(value) if !value.is_empty() => value,
         Ok(_) => return failed("DOI 不能为空"),
         Err(error) => return failed(error.to_string()),
     };
-    let mailto = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("mailto", &endpoints.mailto)
-        .finish();
-    let url = format!(
-        "{}/{}?{}",
-        endpoints.works.trim_end_matches('/'),
-        encode_doi_path(&normalized),
-        mailto
-    );
     let client = lookup_client().client();
-    match fetch_work(&client, &url).await {
-        Ok(Some(value)) => {
-            let Some(message) = value.get("message") else {
-                return failed("元信息响应格式无效");
-            };
-            match parse_crossref_work(message) {
-                Some(mut metadata) => {
-                    if metadata.doi.is_empty() {
-                        metadata.doi = normalized;
-                    } else if let Ok(clean) = normalize_library_doi(&metadata.doi) {
-                        metadata.doi = clean;
-                    }
-                    MetadataLookup {
-                        ok: true,
-                        found: true,
-                        metadata: Some(metadata),
-                        source: Some("Crossref".to_owned()),
-                        error: None,
-                    }
-                }
-                None => not_found(),
-            }
-        }
-        Ok(None) => not_found(),
-        Err(error) => failed(error),
+    match fetch_crossref_by_doi(&client, &normalized, endpoints).await {
+        Ok(Some(metadata)) => found_by_doi(metadata, &normalized, "Crossref"),
+        primary => match fetch_openalex_by_doi(&client, &normalized, endpoints).await {
+            Ok(Some(metadata)) => found_by_doi(metadata, &normalized, "OpenAlex"),
+            _ => match primary {
+                Err(error) => failed(error),
+                _ => not_found(),
+            },
+        },
     }
 }
 
@@ -340,7 +625,7 @@ pub async fn lookup_metadata_by_doi(doi: &str) -> MetadataLookup {
     lookup_metadata_by_doi_with_endpoints(doi, &CrossrefEndpoints::default()).await
 }
 
-pub async fn lookup_metadata_by_query_with_endpoints(
+async fn lookup_by_query_with_endpoints(
     query: &str,
     endpoints: &CrossrefEndpoints,
 ) -> MetadataLookup {
@@ -348,34 +633,24 @@ pub async fn lookup_metadata_by_query_with_endpoints(
     if text.is_empty() {
         return failed("检索词不能为空");
     }
-    let query_string = encode_query(text, &endpoints.mailto);
-    let url = format!(
-        "{}/?{}",
-        endpoints.works.trim_end_matches('/'),
-        query_string
-    );
     let client = lookup_client().client();
-    match fetch_work(&client, &url).await {
-        Ok(Some(value)) => {
-            let item = value
-                .get("message")
-                .and_then(|message| message.get("items"))
-                .and_then(Value::as_array)
-                .and_then(|items| items.first());
-            match item.and_then(parse_crossref_work) {
-                Some(metadata) => MetadataLookup {
-                    ok: true,
-                    found: true,
-                    metadata: Some(metadata),
-                    source: Some("Crossref".to_owned()),
-                    error: None,
-                },
-                None => not_found(),
-            }
-        }
-        Ok(None) => not_found(),
-        Err(error) => failed(error),
+    match fetch_crossref_by_query(&client, text, endpoints).await {
+        Ok(Some(metadata)) => found(metadata, "Crossref"),
+        primary => match fetch_openalex_by_query(&client, text, endpoints).await {
+            Ok(Some(metadata)) => found(metadata, "OpenAlex"),
+            _ => match primary {
+                Err(error) => failed(error),
+                _ => not_found(),
+            },
+        },
     }
+}
+
+pub async fn lookup_metadata_by_query_with_endpoints(
+    query: &str,
+    endpoints: &CrossrefEndpoints,
+) -> MetadataLookup {
+    lookup_by_query_with_endpoints(query, endpoints).await
 }
 
 pub async fn lookup_metadata_by_query(query: &str) -> MetadataLookup {

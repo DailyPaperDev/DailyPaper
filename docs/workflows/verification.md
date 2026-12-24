@@ -162,7 +162,19 @@ git diff --check
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo test --offline -p dailypaper-storage -p dailypaper-api -p dailypaper-pdf` 全部通过（storage `library` 17 项、api `library` 7 项）。
 - 真实桌面：已启动开发应用由用户人工检查 Library 左键/右键/空白点击、标签悬停三点菜单、右键 CrossRef 更新、删除入回收站、恢复与彻底删除、侧栏折叠图标高亮、设置页 AI 复选框 hover 与开关乐观更新；小红花维持原整朵计数显示。
 
+## DP-039 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（61 个文件 / 839 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 config store 托盘不可用标记/初始化规范化/启用失败回滚，以及标题栏无托盘时最小化/关闭降级。
+- 后端：清除代理后 `cargo fmt --all -- --check`、`cargo check --offline`、`cargo test --offline -p dailypaper-pdf -p dailypaper-api` 通过（`paper_metadata` 8 项含 OpenAlex DOI/检索回退、双失败与默认端点无占位 mailto）。
+- 网络检查：原先应用请求因 `mailto=research@example.org`（保留示例域名）被 CrossRef 返回 429；移除占位 mailto 后 `https://api.crossref.org/works/<doi>` 与 `works?query.bibliographic=...` 返回 200，OpenAlex 回退接口可用。当前 WSLg 环境无 DBus 会话总线/StatusNotifierWatcher，托盘宿主检测返回不可用，应用启动不创建不可见托盘、不会将窗口隐藏到无法恢复。
+- 真实桌面（Linux 托盘）：需在有 StatusNotifierWatcher（如 KDE 或 GNOME AppIndicator 扩展）的桌面会话验证托盘图标显示、左键/菜单“显示主窗口”恢复与持久化；无托盘宿主时设置页开启开关应失败提示并保持关闭，关闭窗口降级最小化并提示托盘不可用。
+
+## DP-040 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（62 个文件 / 841 项）、`npm run build`、`git diff --check` 通过；新增 `tests/components/library-details-panel.test.ts` 覆盖标题/作者/摘要/链接展开→折叠闭环与收起后短内容隐藏按钮。
+- 真实桌面：重启开发应用后可在 Library 详情面板点击任一展开按钮验证箭头旋转、按钮保持可见，再次点击可折叠回截断状态。
+
 ## DP-041 验证补充
 
-- 前端：`npm run typecheck`、`npx vitest run`（61 个文件 / 833 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 `+` 菜单展开、添加 PDF 入口、DOI 菜单项与加载动画/完成后关闭、表头右键列菜单连续切换/重置/Escape 关闭，以及移除刷新/列按钮后的 CSS 契约。
+- 前端：`npm run typecheck`、`npx vitest run`（合并后 62 个文件 / 837 项）、`npm run build`、`git diff --check` 通过；新增/更新测试覆盖 `+` 菜单展开、添加 PDF 入口、DOI 菜单项与加载动画/完成后关闭、表头右键列菜单连续切换/重置/Escape 关闭，以及移除刷新/列按钮后的 CSS 契约。
 - 真实桌面：重启开发应用后可验证 Library 顶部单行布局、`+` 菜单两项操作、DOI 提交加载态、表头右键选择显示列与恢复默认，以及列表相邻行交替浅色背景。

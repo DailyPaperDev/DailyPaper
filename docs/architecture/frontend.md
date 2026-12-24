@@ -101,6 +101,16 @@
 - **Library 交互**：行仅左键打开详情、空白点击自动收起、右键不打开详情；标签侧栏改为与分组一致的悬停三点菜单（内联重命名/删除）；详情资源链接静止态彩色、hover/focus 资源色背景；行右键新增 CrossRef 更新元信息与删除记录（移入回收站）；侧栏回收站视图显示删除记录并支持快速恢复与确认后的彻底删除（清理附件/分组/标签并移除记录）。
 - **前端服务与类型**：`types/api.ts` 新增 `LibraryTrashItem`/`LibraryTrashResponse`/`LibraryTagResponse`/`LibraryRefreshMetadataResponse`；`services/desktop.ts`/`services/library.ts` 新增删除/恢复/彻底删除/回收站/标签重命名/刷新元信息封装；i18n 补充中英文回收站、标签菜单与 CrossRef 更新文案。
 
+## DP-039：托盘不可用降级与配置状态
+
+- `stores/config.ts` 新增 `trayAvailable`：初始化/保存同步后端托盘状态；`set_minimize_to_tray` 失败时标记不可用，初始化加载到失效的 `minimizeToTray: true` 时在内存中规范化为关闭（不写盘），`setMinimizeToTray(true)` 先校验后端创建成功，失败则回滚乐观状态、记录 `lastError` 且不保存配置。
+- `DesktopTitleBar.vue` 仅在 `minimizeToTray && trayAvailable` 且非独立 PDF 窗口时 `hide()`；托盘不可用时最小化/关闭降级为 `minimize()`，关闭通过 `titlebar.trayUnavailable` toast 提示；设置页开关启用失败沿用 `trayFailed` 提示并保持关闭。
+
+## DP-040：Library 详情展开/折叠状态
+
+- `components/library/LibraryDetailsPanel.vue` 的 `expandable()` 在展开态跳过溢出重测，避免展开后 `scrollHeight` 与 `clientHeight` 相等把 `overflow` 置 false 并卸载 `v-if="*Overflow"` 折叠按钮；折叠后再重新测量并在内容不再溢出时隐藏按钮。
+- 链接区域折叠类改为 `:class="{ 'is-collapsed': !linksExpanded }"`，确保未展开时始终以 140px 限高参与首次/尺寸变化测量，展开与折叠切换对称。
+
 ## DP-041：Library 顶部工具栏与列菜单交互
 
 - `pages/LibraryPage.vue` 头部改为标题/统计内联 + 紧凑搜索框 + `+` 图标菜单：菜单可展开“添加 PDF”或“通过 DOI 添加”；DOI 模式绝对定位输入浮层，Enter/提交图标触发并展示旋转 loading 与状态文案，完成关闭；点击外部/Escape 关闭（加载中不关闭），移除旧 DOI 常驻输入、刷新与列选择按钮。
