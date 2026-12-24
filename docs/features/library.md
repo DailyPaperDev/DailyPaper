@@ -89,3 +89,9 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - 元信息查询参照 Zotero `Crossref REST` 翻译器使用 Crossref `/works`（DOI 与 `query.bibliographic` 检索）；移除默认占位 `mailto=research@example.org`（该保留示例域名会触发 CrossRef 429），保留动态代理与安全请求头。
 - CrossRef 返回 429/5xx/超时或 404 未收录时自动回退 OpenAlex：`https://api.openalex.org/works/https://doi.org/<doi>` 与 `?search=<query>&per-page=1`，解析作者、期刊、发表日期、摘要倒排索引、关键词与卷期页码；两路都失败时保留原主查询的安全错误提示。
 - Library 右键“从 CrossRef 更新元信息”、PDF 导入元信息解析、DOI 添加与 DOI 查询统一使用该回退查找链。
+
+## DP-040：详情面板展开后无法折叠修复
+
+- 修复详情面板标题、作者、摘要、链接区域在点击展开后折叠按钮消失的问题：`expandable()` 测量溢出时，展开状态保留此前测得的 `overflow` 状态与折叠按钮，仅在折叠状态重新测量 `scrollHeight > clientHeight`。
+- 链接区域在未展开时始终应用 `is-collapsed` 限高以参与溢出测量，展开后移除限高并保留折叠按钮；再次点击可恢复 5 行/140px 限制与展开按钮状态。
+- 新增 `tests/components/library-details-panel.test.ts` 覆盖四个区域展开→折叠闭环及收起后不再溢出时隐藏按钮。

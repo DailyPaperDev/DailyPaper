@@ -105,3 +105,8 @@
 
 - `stores/config.ts` 新增 `trayAvailable`：初始化/保存同步后端托盘状态；`set_minimize_to_tray` 失败时标记不可用，初始化加载到失效的 `minimizeToTray: true` 时在内存中规范化为关闭（不写盘），`setMinimizeToTray(true)` 先校验后端创建成功，失败则回滚乐观状态、记录 `lastError` 且不保存配置。
 - `DesktopTitleBar.vue` 仅在 `minimizeToTray && trayAvailable` 且非独立 PDF 窗口时 `hide()`；托盘不可用时最小化/关闭降级为 `minimize()`，关闭通过 `titlebar.trayUnavailable` toast 提示；设置页开关启用失败沿用 `trayFailed` 提示并保持关闭。
+
+## DP-040：Library 详情展开/折叠状态
+
+- `components/library/LibraryDetailsPanel.vue` 的 `expandable()` 在展开态跳过溢出重测，避免展开后 `scrollHeight` 与 `clientHeight` 相等把 `overflow` 置 false 并卸载 `v-if="*Overflow"` 折叠按钮；折叠后再重新测量并在内容不再溢出时隐藏按钮。
+- 链接区域折叠类改为 `:class="{ 'is-collapsed': !linksExpanded }"`，确保未展开时始终以 140px 限高参与首次/尺寸变化测量，展开与折叠切换对称。

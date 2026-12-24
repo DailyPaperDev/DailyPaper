@@ -169,7 +169,9 @@ function expandable(element: Ref<HTMLElement | null>) {
   const expanded = ref(false);
   const overflow = ref(false);
   function measure(): void {
-    overflow.value = !expanded.value && !!element.value
+    // 展开时内容不再被截断，无法据此判断截断溢出；保留折叠按钮直到用户收起后重新测量。
+    if (expanded.value) return;
+    overflow.value = !!element.value
       && element.value.scrollHeight > element.value.clientHeight + 1;
   }
   function toggle(): void {
@@ -338,7 +340,7 @@ onBeforeUnmount(() => {
         <div
           ref="linksRef"
           class="library-details-links"
-          :class="{ 'is-collapsed': !linksExpanded && linksOverflow }"
+          :class="{ 'is-collapsed': !linksExpanded }"
         >
           <template v-for="group in resourceGroups" :key="group.key">
             <a

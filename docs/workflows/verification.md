@@ -168,3 +168,8 @@ git diff --check
 - 后端：清除代理后 `cargo fmt --all -- --check`、`cargo check --offline`、`cargo test --offline -p dailypaper-pdf -p dailypaper-api` 通过（`paper_metadata` 8 项含 OpenAlex DOI/检索回退、双失败与默认端点无占位 mailto）。
 - 网络检查：原先应用请求因 `mailto=research@example.org`（保留示例域名）被 CrossRef 返回 429；移除占位 mailto 后 `https://api.crossref.org/works/<doi>` 与 `works?query.bibliographic=...` 返回 200，OpenAlex 回退接口可用。当前 WSLg 环境无 DBus 会话总线/StatusNotifierWatcher，托盘宿主检测返回不可用，应用启动不创建不可见托盘、不会将窗口隐藏到无法恢复。
 - 真实桌面（Linux 托盘）：需在有 StatusNotifierWatcher（如 KDE 或 GNOME AppIndicator 扩展）的桌面会话验证托盘图标显示、左键/菜单“显示主窗口”恢复与持久化；无托盘宿主时设置页开启开关应失败提示并保持关闭，关闭窗口降级最小化并提示托盘不可用。
+
+## DP-040 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run`（62 个文件 / 841 项）、`npm run build`、`git diff --check` 通过；新增 `tests/components/library-details-panel.test.ts` 覆盖标题/作者/摘要/链接展开→折叠闭环与收起后短内容隐藏按钮。
+- 真实桌面：重启开发应用后可在 Library 详情面板点击任一展开按钮验证箭头旋转、按钮保持可见，再次点击可折叠回截断状态。
