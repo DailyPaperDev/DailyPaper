@@ -672,3 +672,384 @@ async fn updates_library_paper_metadata_and_keeps_old_aliases() {
     assert!(old_lookup[0].match_reasons.contains(&"doi".to_owned()));
     assert!(old_lookup[0].match_reasons.contains(&"title".to_owned()));
 }
+
+#[tokio::test]
+async fn soft_deletes_papers_keeping_relations_and_restores_them() {
+    let (_temp, storage, pool) = temp_storage().await;
+    let paper = storage
+        .upsert_library_paper(paper_input("10.1000/trash-one", "Trash paper one"))
+        .await
+        .unwrap();
+    let paper_id = paper.paper.id.clone();
+    let collection = storage.create_library_collection("Trash").await.unwrap();
+    storage
+        .add_library_paper_to_collection(&paper_id, &collection.id)
+        .await
+        .unwrap();
+    let tags = storage
+        .set_library_paper_tags(&paper_id, &["Important".to_owned()])
+        .await
+        .unwrap();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-trash".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: "att-trash.pdf".to_owned(),
+            display_name: "Trash.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: 512,
+            page_count: Some(2),
+        })
+        .await
+        .unwrap();
+    let original_added_at: String =
+        sqlx::query_scalar("SELECT added_at FROM library_papers WHERE paper_id = ?")
+            .bind(&paper_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    storage.delete_library_paper(&paper_id).await.unwrap();
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 0);
+    assert_eq!(page.all_count, 0);
+    let duplicates = storage
+        .find_library_duplicates(&LibraryPaperMetadata {
+            doi: "10.1000/trash-one".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(duplicates.is_empty());
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        storage
+            .library_collection_ids_for_paper(&paper_id)
+            .await
+            .unwrap(),
+        vec![collection.id.clone()]
+    );
+    assert_eq!(storage.library_tags().await.unwrap()[0].paper_count, 1);
+
+    let trash = storage.library_trash().await.unwrap();
+    assert_eq!(trash.len(), 1);
+    let item = &trash[0];
+    assert_eq!(item.paper.paper.id, paper_id);
+    assert_eq!(item.paper.paper.title, "Trash paper one");
+    assert_eq!(item.paper.authors, vec!["Ada Lovelace", "Grace Hopper"]);
+    assert_eq!(item.paper.volume, "12");
+    assert_eq!(item.paper.issue, "3");
+    assert_eq!(item.paper.pages, "45-67");
+    assert_eq!(item.paper.collection_ids, vec![collection.id.clone()]);
+    assert_eq!(item.paper.user_tags.len(), 1);
+    assert_eq!(item.paper.user_tags[0].id, tags[0].id);
+    assert_eq!(item.paper.attachments.len(), 1);
+    assert_eq!(item.paper.attachments[0].id, "att-trash");
+    assert!(!item.deleted_at.is_empty());
+
+    assert!(storage.delete_library_paper(&paper_id).await.is_err());
+    assert!(
+        storage
+            .delete_library_paper("does-not-exist")
+            .await
+            .is_err()
+    );
+
+    storage.restore_library_paper(&paper_id).await.unwrap();
+    assert!(storage.library_trash().await.unwrap().is_empty());
+    let restored_added_at: String =
+        sqlx::query_scalar("SELECT added_at FROM library_papers WHERE paper_id = ?")
+            .bind(&paper_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(restored_added_at, original_added_at);
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 1);
+    let restored = &page.items[0];
+    assert_eq!(restored.paper.id, paper_id);
+    assert_eq!(restored.authors, vec!["Ada Lovelace", "Grace Hopper"]);
+    assert_eq!(restored.attachments.len(), 1);
+    assert_eq!(restored.collection_ids, vec![collection.id.clone()]);
+    assert_eq!(restored.user_tags.len(), 1);
+    assert_eq!(restored.volume, "12");
+    assert!(storage.restore_library_paper("missing").await.is_err());
+}
+
+#[tokio::test]
+async fn trash_lists_newest_deleted_first_and_readding_clears_trash() {
+    let (_temp, storage, pool) = temp_storage().await;
+    let first = storage
+        .upsert_library_paper(paper_input("10.1000/trash-a", "Trash A"))
+        .await
+        .unwrap();
+    let second = storage
+        .upsert_library_paper(paper_input("10.1000/trash-b", "Trash B"))
+        .await
+        .unwrap();
+    storage.delete_library_paper(&first.paper.id).await.unwrap();
+    storage
+        .delete_library_paper(&second.paper.id)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE library_trash SET deleted_at = ? WHERE paper_id = ?")
+        .bind("2026-01-01T00:00:00Z")
+        .bind(&first.paper.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE library_trash SET deleted_at = ? WHERE paper_id = ?")
+        .bind("2026-01-02T00:00:00Z")
+        .bind(&second.paper.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let trash = storage.library_trash().await.unwrap();
+    assert_eq!(trash.len(), 2);
+    assert_eq!(trash[0].paper.paper.id, second.paper.id);
+    assert_eq!(trash[0].deleted_at, "2026-01-02T00:00:00Z");
+    assert_eq!(trash[1].paper.paper.id, first.paper.id);
+
+    storage.add_library_paper(&first.paper.id).await.unwrap();
+    let trash = storage.library_trash().await.unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].paper.paper.id, second.paper.id);
+    assert!(
+        storage
+            .library_refresh_target(&first.paper.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        storage
+            .library_refresh_target(&second.paper.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn renames_tags_with_validation_and_uniqueness() {
+    let (_temp, storage, _pool) = temp_storage().await;
+    let paper = storage
+        .upsert_library_paper(paper_input("10.1000/rename-tag", "Tag paper"))
+        .await
+        .unwrap();
+    let tags = storage
+        .set_library_paper_tags(&paper.paper.id, &["CRISPR".to_owned(), "Review".to_owned()])
+        .await
+        .unwrap();
+    let crispr = tags.iter().find(|tag| tag.name == "CRISPR").unwrap();
+    let review = tags.iter().find(|tag| tag.name == "Review").unwrap();
+
+    let renamed = storage
+        .rename_library_tag(&crispr.id, "  Genome   Editing  ")
+        .await
+        .unwrap();
+    assert_eq!(renamed.id, crispr.id);
+    assert_eq!(renamed.name, "Genome Editing");
+    assert_eq!(renamed.paper_count, 1);
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].user_tags.len(), 2);
+    assert!(
+        page.items[0]
+            .user_tags
+            .iter()
+            .any(|tag| tag.id == crispr.id && tag.name == "Genome Editing")
+    );
+
+    let duplicate = storage
+        .rename_library_tag(&review.id, "genome editing")
+        .await;
+    assert!(matches!(duplicate, Err(StorageError::InvalidValue(_))));
+    let empty = storage.rename_library_tag(&review.id, "   ").await;
+    assert!(matches!(empty, Err(StorageError::InvalidValue(_))));
+    let missing = storage.rename_library_tag("missing", "New").await;
+    assert!(matches!(missing, Err(StorageError::InvalidValue(_))));
+}
+
+#[tokio::test]
+async fn refresh_metadata_updates_authors_and_source_fields() {
+    let (_temp, storage, _pool) = temp_storage().await;
+    let mut initial = paper_input("10.1101/2026.03.03.123", "Old preprint title");
+    initial.source = "biorxiv".to_owned();
+    initial.source_id = "10.1101/2026.03.03.123".to_owned();
+    initial.metadata.authors = vec!["Old Author".to_owned()];
+    let created = storage.upsert_library_paper(initial).await.unwrap();
+    let paper_id = created.paper.id.clone();
+
+    let target = storage
+        .library_refresh_target(&paper_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.paper_id, paper_id);
+    assert_eq!(target.doi, "10.1101/2026.03.03.123");
+    assert_eq!(target.title, "Old preprint title");
+
+    let refreshed = LibraryPaperMetadata {
+        doi: "10.1038/s41586-026-1234-5".to_owned(),
+        title: "Published journal title".to_owned(),
+        authors: vec!["New Author".to_owned(), "Second Author".to_owned()],
+        journal: "Nature".to_owned(),
+        published: "2026-07-01".to_owned(),
+        abstract_text: Some("Refreshed abstract.".to_owned()),
+        url: Some("https://example.org/refreshed".to_owned()),
+        keywords: vec!["Refreshed".to_owned()],
+        volume: "640".to_owned(),
+        issue: "2".to_owned(),
+        pages: "100-110".to_owned(),
+    };
+    storage
+        .refresh_library_paper_metadata(&paper_id, refreshed)
+        .await
+        .unwrap();
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    let item = &page.items[0];
+    assert_eq!(item.paper.id, paper_id);
+    assert_eq!(item.paper.doi, "10.1038/s41586-026-1234-5");
+    assert_eq!(item.paper.title, "Published journal title");
+    assert_eq!(item.paper.journal, "Nature");
+    assert_eq!(item.paper.published, "2026-07-01");
+    assert_eq!(
+        item.paper.abstract_text.as_deref(),
+        Some("Refreshed abstract.")
+    );
+    assert_eq!(item.paper.tags, vec!["Refreshed"]);
+    assert_eq!(item.authors, vec!["New Author", "Second Author"]);
+    assert_eq!(item.volume, "640");
+    assert_eq!(item.issue, "2");
+    assert_eq!(item.pages, "100-110");
+
+    // Empty refreshed fields keep the previous values.
+    let sparse = LibraryPaperMetadata {
+        title: "Sparse refresh title".to_owned(),
+        ..Default::default()
+    };
+    storage
+        .refresh_library_paper_metadata(&paper_id, sparse)
+        .await
+        .unwrap();
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    let item = &page.items[0];
+    assert_eq!(item.paper.title, "Sparse refresh title");
+    assert_eq!(item.paper.journal, "Nature");
+    assert_eq!(item.authors, vec!["New Author", "Second Author"]);
+    assert_eq!(item.volume, "640");
+    assert_eq!(item.issue, "2");
+    assert_eq!(item.pages, "100-110");
+
+    // Only active Library members can be refreshed.
+    storage.delete_library_paper(&paper_id).await.unwrap();
+    assert!(
+        storage
+            .refresh_library_paper_metadata(
+                &paper_id,
+                LibraryPaperMetadata {
+                    title: "Should not apply".to_owned(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        storage
+            .refresh_library_paper_metadata("missing", LibraryPaperMetadata::default())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn purges_trashed_paper_removing_attachments_relations_and_orphan_tags() {
+    let (_temp, storage, pool) = temp_storage().await;
+    let paper = storage
+        .upsert_library_paper(paper_input("10.1000/purge-one", "Purge paper one"))
+        .await
+        .unwrap();
+    let paper_id = paper.paper.id.clone();
+    let collection = storage.create_library_collection("Purge").await.unwrap();
+    storage
+        .add_library_paper_to_collection(&paper_id, &collection.id)
+        .await
+        .unwrap();
+    storage
+        .set_library_paper_tags(&paper_id, &["PurgeTag".to_owned()])
+        .await
+        .unwrap();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-purge".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: "att-purge.pdf".to_owned(),
+            display_name: "Purge.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: 128,
+            page_count: Some(1),
+        })
+        .await
+        .unwrap();
+
+    // Active papers cannot be purged directly.
+    assert!(storage.purge_library_paper(&paper_id).await.is_err());
+    storage.delete_library_paper(&paper_id).await.unwrap();
+    let files = storage.purge_library_paper(&paper_id).await.unwrap();
+    assert_eq!(files, vec!["att-purge.pdf".to_owned()]);
+
+    assert!(storage.library_trash().await.unwrap().is_empty());
+    assert!(
+        storage
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        storage
+            .library_collection_ids_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(storage.library_tags().await.unwrap().is_empty());
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 0);
+    let paper_still_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM papers WHERE id = ?")
+        .bind(&paper_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(paper_still_exists, 1);
+    assert!(storage.purge_library_paper(&paper_id).await.is_err());
+    assert!(storage.restore_library_paper(&paper_id).await.is_err());
+}
