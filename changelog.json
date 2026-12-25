@@ -1,6 +1,36 @@
 {
   "releases": [
     {
+      "version": "0.5.1",
+      "date": "2026-12-25",
+      "title": {
+        "zh-CN": "pdf_oxide 文献解析、Library 自动元信息刷新与界面完善",
+        "en-US": "pdf_oxide parsing, automatic Library metadata refresh & UI refinements"
+      },
+      "items": [
+        {
+          "zh-CN": "PDF 解析切换为 pdf_oxide，修复 PDF 元信息与全文解析；所有进入 Library 的论文自动通过 CrossRef 刷新标题、作者与 ORCID 链接、期刊、ISSN、出版商、文献类型、语言、发表日期、摘要、关键词、卷期页码与参考文献，失败时回退 OpenAlex",
+          "en-US": "Switched PDF parsing to pdf_oxide to fix metadata and full-text extraction; every Library import now auto-refreshes title, authors with ORCID links, journal, ISSN, publisher, article type, language, dates, abstract, keywords, volume/issue/pages and references from CrossRef with OpenAlex fallback"
+        },
+        {
+          "zh-CN": "Library 详情面板支持作者个人主页外链、详细信息字段、默认展示带编号的参考文献题目与期刊链接，并支持拖拽边界调整面板宽度",
+          "en-US": "Library details panel now shows clickable author homepage/ORCID links, expanded metadata fields, numbered reference titles with journal links by default, and a resizable panel width"
+        },
+        {
+          "zh-CN": "Library 左侧分组/标签改用右键菜单，分组支持 20 种彩色图标（含原子、DNA、望远镜、试管等科研图标）并通过右键紧凑面板更换；列表固定每页 50 篇且仅在超过 50 篇时显示分页",
+          "en-US": "Library sidebar collections/tags now use right-click menus; collections offer 20 colorful icons (including research icons: atom, DNA, telescope and test tube) with a compact picker, and the list uses a fixed 50-item page with pagination only above 50 papers"
+        },
+        {
+          "zh-CN": "Library 界面优化：标题按选择显示“全部文献”/分组名并追加蓝色标签名，移除多余计数与分割线，分组 + 号悬停显示；侧栏折叠为细线并支持连续拖拽展开/折叠",
+          "en-US": "Refined Library UI: dynamic heading (All papers or collection name plus a colored #tag), removed redundant counts and dividers, hover-revealed collection add button, and a thin-line collapsed sidebar with continuous drag resize and expand"
+        },
+        {
+          "zh-CN": "标题栏最小化始终最小化到任务栏，仅在开启“关闭时最小化到托盘”时通过关闭按钮隐藏到托盘",
+          "en-US": "Titlebar minimize always minimizes to the taskbar; hiding to tray now happens only from the close button when minimize-to-tray is enabled"
+        }
+      ]
+    },
+    {
       "version": "0.5.0",
       "date": "2026-12-25",
       "title": {

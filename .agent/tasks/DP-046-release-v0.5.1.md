@@ -1,7 +1,7 @@
 ---
 id: DP-046
 title: 准备并发布 v0.5.1
-status: in_progress
+status: done
 priority: P1
 area: release
 created: 2026-12-25
@@ -35,8 +35,13 @@ claimed_at: 2026-12-25
 
 ## 实现记录
 
-（待补充）
+- `changelog.json` 顶部新增 v0.5.1 中英文条目（pdf_oxide 解析、Library 自动 CrossRef 刷新与元信息详情、右键菜单/分页/彩色图标/侧栏折叠交互、标题栏最小化修复）。
+- 统一版本号至 `0.5.1`：`package.json`、`package-lock.json` 根包、`src-tauri/tauri.conf.json`、workspace 根与 10 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 中 11 个 `dailypaper-*` 工作区包；第三方依赖未改动。
+- 发布示例更新为 `v0.5.1`：`README.md`、`.github/workflows/release.yml`、`docs/workflows/verification.md`；`docs/README.md` 任务范围与 `.agent/tasks/README.md` 索引同步。
 
 ## 验证
 
-（实现完成后补充）
+- 版本号核对：`package.json`、`package-lock.json`（根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.5.1`；第三方依赖未改动。
+- 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 846 项）、`npm run build`、`git diff --check` 通过。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline` 通过。
+- 发布：PR 合并到 `main` 后，准备就绪推送 `v0.5.1` 标签触发 Release 工作流。

@@ -66,7 +66,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.0`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.1`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -201,3 +201,9 @@ git diff --check
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 846 项）、`npm run build`、`git diff --check` 通过；详情面板测试覆盖作者外链、详细信息新字段、参考文献默认显示（从 1 编号、仅题目与期刊、题目外链点击、旧记录从引文解析题目、过滤裸链接）及前三篇展开/收起，页面测试覆盖右键菜单“更新元信息”、详情面板左边界拖拽调宽/持久化/夹取/双击重置、分组/标签右键菜单、分组图标选择弹窗（20 项彩色图标网格/点击更新）、`≤50` 隐藏分页/`>50` 显示分页；CSS 测试覆盖详情 resizer、右键菜单项与图标选择弹窗样式。
 - 真实桌面：Library 打开详情面板后应可看到参考文献默认显示且样式为“1. 题目（可点击）+ 期刊”，不显示额外 DOI 链接文本；拖动详情面板左边界可调整宽窄并持久化，双击边界恢复默认宽度；分组/标签行无悬停三点按钮，右键弹出菜单（分组仅重命名/删除，不支持嵌套或拖拽分组）；分组项左侧显示彩色图标，右键分组选择“更换图标”可在 20 种含原子/DNA/望远镜/试管的科研图标网格中点击更换并持久保存；分组标题行 `+` 默认隐藏，鼠标移入整个分组区块或键盘聚焦时显示并与分组数字右对齐；回收站上方无横线且上下留白一致；Library 列表不超过 50 篇时不显示分页栏，超过 50 篇时显示固定 50 篇分页；折叠 Library 左侧栏后主列表保持正常横向铺满、文字不竖排；折叠后仅见与应用侧栏右边框重合的细线，悬停时该线高亮，向右拖拽时侧栏随指针连续展开，向左拖拽时持续缩窄直到 ≤32px 才完全折叠，双击可恢复默认/已保存宽度。
 - 目标 PDF 实测：使用 `pdf_oxide` 读取 `runtime/pdfs/s41586-026-11434-2.pdf` 得到标题、15 位作者、主题 DOI 与 `doi=10.1038/s41586-026-11434-2`、43 页、33,766,146 字节；全文 Markdown 约 206,057 字符并生成 43 页图片资产。
+
+## DP-046 验证补充
+
+- 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.5.1`；第三方依赖未改动。
+- 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 846 项）、`npm run build`、`git diff --check` 通过；`changelog.json` v0.5.1 中英文条目可由设置页更新日志读取。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline` 通过（仅版本号变更，无 Rust 逻辑改动）。
