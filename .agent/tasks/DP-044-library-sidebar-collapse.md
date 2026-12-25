@@ -1,7 +1,7 @@
 ---
 id: DP-044
 title: Library 分组/标签筛选标题与侧栏拖拽折叠
-status: in_progress
+status: done
 priority: P1
 area: ui
 created: 2026-12-25
@@ -34,6 +34,14 @@ claimed_at: 2026-12-25
 - 现有三栏/详情/响应式断点布局保持正常。
 - 前端测试、类型检查、构建与文档更新通过。
 
+## 实现
+
+- `pages/LibraryPage.vue`：`activeFilters` 仅保留搜索关键词 chip（带清除）；保留 `heading` 对回收站/分组名/`#标签名`/默认标题的切换；新增侧栏宽度与隐藏状态、`layoutRef`/`layoutStyle`、`clampLibrarySidebarWidth`/`initialLibrarySidebarWidth`/`persistSidebarWidth`、`startSidebarResize`/`onSidebarResizeMove`/`stopSidebarResize`、`resetSidebarWidth`/`revealSidebar`；模板加入布局 class/ref/style、侧栏 `v-show`、resizer（`role="separator"`、双击重置）与隐藏态 `#library-sidebar-reveal` 把手；卸载时清理拖拽监听。
+- `styles/library.css`：三栏布局以 `--library-sidebar-width`/`--library-details-width` 变量驱动，新增 `.is-sidebar-hidden` 网格、`.library-sidebar-resizer`、`.library-sidebar-reveal`/grip 与 `html.library-sidebar-resizing` 全局拖拽样式；1180/1024 断点仅更新宽度变量。
+- `i18n/modules/library.ts`：增加侧栏调整宽度、展开侧栏与拖拽/双击提示中英文文案。
+- 测试：更新 `tests/pages/library.test.ts` 的 hydration 筛选断言，新增分组/标签标题无清除 chip 测试与侧栏拖拽调宽/持久化/折叠/reveal 展开/双击重置测试；更新 `tests/css/library.test.ts` 覆盖变量网格、隐藏态、resizer/reveal 与媒体查询变量。
+
 ## 验证
 
-（实现完成后补充）
+- 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 839 项）、`npm run build`、`git diff --check` 通过。
+- 文档：已同步 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/features/library.md`、`docs/architecture/frontend.md`、`docs/workflows/verification.md` 与本任务索引。
