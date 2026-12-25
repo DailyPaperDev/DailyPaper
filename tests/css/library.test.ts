@@ -39,6 +39,18 @@ describe("Library 视图与三栏布局", () => {
     expectDecls(main(".library-layout.is-sidebar-hidden.has-details"), {
       "grid-template-columns": "0 minmax(0, 1fr) var(--library-details-width)",
     });
+    expectDecls(main(".library-sidebar"), {
+      "grid-column": "1",
+      "grid-row": "1",
+    });
+    expectDecls(main(".library-main"), {
+      "grid-column": "2",
+      "grid-row": "1",
+    });
+    expectDecls(main(".library-details"), {
+      "grid-column": "3",
+      "grid-row": "1",
+    });
     expectDecls(main(".library-sidebar-resizer"), {
       position: "absolute",
       top: "0",

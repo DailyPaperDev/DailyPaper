@@ -199,5 +199,5 @@ git diff --check
 
 - 后端：`cargo fmt --all -- --check`、清除代理后的 `cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`（含 dailypaper-pdf 元信息 XMP/Info DOI、CrossRef/OpenAlex 的 ISSN/出版商/类型/语言/作者 ORCID/参考文献题目解析、pdf_oxide Markdown 解析与全文缓存标识、dailypaper-api 的 PDF 导入/DOI 添加/发送到 Library 自动 CrossRef 刷新新字段与失败降级测试）、`git diff --check` 通过。
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 843 项）、`npm run build`、`git diff --check` 通过；详情面板测试覆盖作者外链、详细信息新字段、参考文献默认显示（从 1 编号、仅题目与期刊、题目外链点击、旧记录从引文解析题目、过滤裸链接）及前三篇展开/收起，页面测试覆盖右键菜单“更新元信息”、详情面板左边界拖拽调宽/持久化/夹取/双击重置、分组/标签右键菜单、`≤50` 隐藏分页/`>50` 显示分页；CSS 测试覆盖详情 resizer 与右键菜单项样式。
-- 真实桌面：Library 打开详情面板后应可看到参考文献默认显示且样式为“1. 题目（可点击）+ 期刊”，不显示额外 DOI 链接文本；拖动详情面板左边界可调整宽窄并持久化，双击边界恢复默认宽度；分组/标签行无悬停三点按钮，右键弹出菜单（分组仅重命名/删除，不支持嵌套或拖拽分组）；Library 列表不超过 50 篇时不显示分页栏，超过 50 篇时显示固定 50 篇分页。
+- 真实桌面：Library 打开详情面板后应可看到参考文献默认显示且样式为“1. 题目（可点击）+ 期刊”，不显示额外 DOI 链接文本；拖动详情面板左边界可调整宽窄并持久化，双击边界恢复默认宽度；分组/标签行无悬停三点按钮，右键弹出菜单（分组仅重命名/删除，不支持嵌套或拖拽分组）；Library 列表不超过 50 篇时不显示分页栏，超过 50 篇时显示固定 50 篇分页；折叠 Library 左侧栏后主列表保持正常横向铺满、文字不竖排，展开把手正常恢复侧栏。
 - 目标 PDF 实测：使用 `pdf_oxide` 读取 `runtime/pdfs/s41586-026-11434-2.pdf` 得到标题、15 位作者、主题 DOI 与 `doi=10.1038/s41586-026-11434-2`、43 页、33,766,146 字节；全文 Markdown 约 206,057 字符并生成 43 页图片资产。

@@ -50,4 +50,5 @@ claimed_at: 2026-12-25
 - 后端：`cargo fmt --all -- --check`、清除代理后的 `cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`git diff --check` 通过。
 - 目标 PDF 实测：`pdf_oxide` 解析 `runtime/pdfs/s41586-026-11434-2.pdf` 得到标题、15 位作者、`doi=10.1038/s41586-026-11434-2`、43 页与 206,057 字符 Markdown；实测 CrossRef 目标 DOI 返回 ISSN `0028-0836/1476-4687`、出版商、`journal-article`、语言、作者 ORCID、108 条参考文献及 `published-online`（无卷期），扩展 `select` 查询返回 HTTP 200。
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 843 项）、`npm run build` 通过。
+- **侧栏折叠布局修复**：`.library-sidebar`/`.library-main`/`.library-details` 显式指定 `grid-column`/`grid-row`，避免 `is-sidebar-hidden` 下侧栏经 `v-show` 移除后主列自动落入宽度为 0 的第一列导致右侧内容消失/文字竖排；CSS 测试新增网格列位断言。
 - 文档：已同步 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/features/{library,paper-reading}.md`、`docs/architecture/{backend,data,frontend,overview}.md`、`docs/workflows/verification.md` 与本任务索引。
