@@ -51,7 +51,7 @@ git diff --check
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输。
-  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf4rag 解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）。
+  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）。
   - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
@@ -194,3 +194,9 @@ git diff --check
 
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 839 项）、`npm run build`、`git diff --check` 通过；页面测试覆盖选择分组/标签后标题切换且不显示清除 chip、搜索词仍显示可清除 chip，以及侧栏拖拽调宽/持久化/折叠/reveal 展开/双击重置；CSS 测试覆盖变量网格、隐藏态网格、resizer/reveal 样式与响应式宽度变量。
 - 真实桌面：重启应用后选择任意分组或标签，确认主标题显示对应名称/`#标签名` 且无清除 chip；拖拽侧栏右边缘调宽、拖到最小宽度以下折叠、向右拖拽或双击把手展开、双击边界恢复默认宽度，刷新后自定义宽度保持。
+
+## DP-045 验证补充
+
+- 前端无需改动。
+- 后端：`cargo fmt --all -- --check`、清除代理后的 `cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`（含 dailypaper-pdf 元信息 XMP/Info DOI、pdf_oxide Markdown 解析与全文缓存标识、dailypaper-api 的 PDF 导入/DOI 添加/发送到 Library 自动 CrossRef 刷新与失败降级测试）、`git diff --check` 通过。
+- 目标 PDF 实测：使用 `pdf_oxide` 读取 `runtime/pdfs/s41586-026-11434-2.pdf` 得到标题、15 位作者、主题 DOI 与 `doi=10.1038/s41586-026-11434-2`、43 页、33,766,146 字节；全文 Markdown 约 206,057 字符并生成 43 页图片资产。

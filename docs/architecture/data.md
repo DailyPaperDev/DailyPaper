@@ -29,7 +29,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 | --- | --- |
 | `radar.db`（及临时 SQLite WAL/事务文件） | 全部论文与读者状态、配置、缓存元数据 |
 | `pdfs/` | 下载的开放获取 PDF；`pdfs/library/` 保存 Library 上传与自动下载的附件文件 |
-| `fulltext-cache/` | `pdf4rag` 全文 Markdown、图片与校验 meta |
+| `fulltext-cache/` | `pdf_oxide` 全文 Markdown、图片与校验 meta |
 | `config/collector.json` | 采集配置本地副本（首次启动写入默认配置，含 `concurrency`、来源开关） |
 | `config/app.json` | 应用配置中心持久化（general/appearance/collector；启动读取校验，非法值回退默认） |
 | `collector-state.json` | 采集运行历史与去重状态 |

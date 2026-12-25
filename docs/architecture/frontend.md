@@ -71,7 +71,7 @@
 - **全局 tooltip 延迟**：`domain/tooltip.ts` 的 hover 触发增加 1000ms 延迟（用户按手动体验确认）（移出/按下/滚动/视口变化/Escape 会取消待显示定时器），键盘 `:focus-visible` 仍即时显示完整说明。
 - **小红花评分**：`PaperCard.vue` 顶部最左侧以 `FlowerIcon.vue`（五瓣椭圆 + 花蕊，描边/填充由 `.flower-petal`/`.flower-center` 与 `.is-filled` 控制）展示 1–5 朵小红花；折叠态未评分单朵描边、已评分显示对应数量填充花朵；点击展开五朵按钮、悬停/聚焦预览数量、点击后提交评分并折叠，支持外部点击/Escape 收起回焦与 `aria-pressed`/tooltip。
 - **论文卡片英文标签**：`PaperCard.vue` 英文模式使用 `Abs.` / `Meth.` / `Contrib.`（`paperCard.*Short`）节省第一列宽度，`html[data-language="en-US"] .entry-line` 列宽收窄为 `4.4em`；label 提供 `data-tooltip` 在 hover 1 秒后显示完整词 `Abstract` / `Method` / `Contribution`，中文仍使用两字标签。
-- **PDF 元信息与缩放胶囊**：工具栏最右 info 按钮打开居中 `pdf-metadata-backdrop` 弹窗，经 `get_pdf_metadata` IPC 由后端 PDFium 提取元信息（不在前端解析 PDF），支持 loading/失败重试/空文档提示与 Escape/点击背景/关闭按钮关闭；缩放组从工具栏移到页面左下角 `pdf-zoom-dock`，默认 `opacity: .45`、hover/focus-within 恢复 1，点击中间百分比按钮调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图状态。
+- **PDF 元信息与缩放胶囊**：工具栏最右 info 按钮打开居中 `pdf-metadata-backdrop` 弹窗，经 `get_pdf_metadata` IPC 由后端 `pdf_oxide` 提取元信息（不在前端解析 PDF），支持 loading/失败重试/空文档提示与 Escape/点击背景/关闭按钮关闭；缩放组从工具栏移到页面左下角 `pdf-zoom-dock`，默认 `opacity: .45`、hover/focus-within 恢复 1，点击中间百分比按钮调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图状态。
 
 ## DP-033：采集时间范围选择与前后端联动
 

@@ -21,8 +21,8 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 ## 元信息与 PDF 下载
 
 - `dailypaper-pdf/src/paper_metadata.rs` 通过共享 `dailypaper-net::SharedClient`（自动跟随动态代理）调用 Crossref：`lookup_metadata_by_doi` 与 `lookup_metadata_by_query` 返回 `{ ok, found, metadata, source, error }`，解析标题、作者、期刊、发表日期、卷/期/页码、摘要（去除 JATS 标记）、URL 与主题关键词；默认不附加占位 `mailto`（避免 CrossRef 对保留示例邮箱返回 429），CrossRef 网络失败/限流/未收录时自动回退 OpenAlex（DOI 与 `search` 检索）并标注 `source`；`extract_doi` 可从自由文本提取 DOI。网络错误映射为安全中文提示。
-- 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，尝试从 PDF 内嵌元信息/文件名提取 DOI 并查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录。若当前停留在某个分组，导入的新论文会自动加入该分组。
-- 详情面板内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，不改变该论文的既有元信息；同样自动加入当前分组。
+- 顶部“添加 PDF”：系统文件选择器（过滤 `.pdf`）选择本地 PDF；后端校验文件存在、读取前 5 字节为 `%PDF-`，通过 `pdf_oxide` 合并 Info/XMP 读取 PDF 标题/作者/主题/关键词与 DOI（识别 `prism:doi`/`pdfx:doi`/`crossmark:DOI`/`dc:identifier`/自定义 `/doi` 等），优先按 DOI 查 Crossref，否则按“标题 + 第一作者”检索；查找失败时使用 PDF 内嵌标题/作者/关键词回退并提示未匹配在线元信息。随后复制 PDF 到 `pdfs/library/` 并创建附件记录；入库后自动 CrossRef 刷新该论文全部数据库字段。若当前停留在某个分组，导入的新论文会自动加入该分组。
+- 详情面板内“添加 PDF”：直接关联到当前论文并读取 PDF 页数/大小，随后自动按该论文 DOI/标题执行 CrossRef 刷新并更新全部元信息字段（查询失败保留既有元信息）；同样自动加入当前分组。
 - 页面拖拽添加：在 Library 页面通过 Tauri 原生 `onDragDropEvent` 捕获文件拖入/放下事件；拖入 `.pdf` 文件时显示覆盖全页的“松开即可添加 PDF”提示层（不阻挡底层交互），松开后忽略非 PDF 文件并依次调用与顶部“添加 PDF”相同的导入流程（元信息匹配/回退、入库、写附件、重载当前页），支持一次拖入多个 PDF 并显示进度与成功/部分失败摘要；拖离或离开 Library 页面时清除提示；PDF 覆盖层打开时不接收拖放。
 - 顶部 DOI 输入：规范化 DOI 后查询 Crossref；未找到或网络不可用显示错误且不写入半成品。添加/复用论文后默认自动尝试下载 PDF：
   1. 查询 OpenAlex/Unpaywall 开放获取链接，结合 bioRxiv/Nature 固定 URL 候选链与论文已有缓存链接；
@@ -60,6 +60,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - 链接区复用论文卡片资源图标风格（GitHub/Zenodo/arXiv/PubMed 等）与多链接分组浮层，静止态即使用对应资源彩色、hover/focus 显示对应浅色背景与高亮色，但不包含收藏与 PDF 图标；
   - 元信息默认显示期刊、发表日期、DOI 等简洁字段，作者可折叠；详情开关开启后增加卷期、页码与添加日期；
   - 附件区列出全部 PDF（打开/删除/添加）；分组区支持直接新建分组并归入当前论文，也可通过 `AppSelect` 加入/移出；标签区支持一次输入多个标签（逗号/分号/顿号/换行分隔）。
+- 所有入库路径（PDF 导入/追加/替换、DOI 添加、从推荐/收藏发送到 Library）成功后均自动执行 CrossRef 元信息刷新：优先按 DOI 查询，缺失或未收录时按标题查询（Crossref 失败/限流/未收录回退 OpenAlex），将标题、作者、期刊、发表日期、摘要、DOI、链接、关键词、卷期页码写入 `papers` 与 `paper_sources`（旧 DOI/标题保留为别名）；查询失败或不支持时不阻断入库。
 - 所有写操作调用 storage 后重新读取当前页，保证分组/标签计数、筛选结果与附件列表一致；失败通过 toast 提示。删除分组/标签/附件、带采集任务的关闭窗口等二次确认统一使用全局 `ConfirmDialog`（`stores/confirm.ts` 的 `useConfirmStore().ask(...)`），不再使用原生 `window.confirm`。
 - 点击附件打开现有 PDF 阅读器：`ui.pdfAttachmentByPaper` 记录每篇论文当前选择的附件，`PdfViewer` 据此通过 `library_read_attachment` 读取字节、通过 `library_attachment_metadata` 获取元信息；同一论文切换附件会重新加载查看器。PDF 多标签仍以论文为标签键；分离到独立窗口与还原时 `pdfAttachment`/视图状态携带附件 ID（旧 `pdfWindow` 路由仍兼容无附件论文）。批注仍存储在 `pdf_annotations.paper_id` 维度，按论文共享。
 - 回收站视图：点击侧栏回收站进入 `library-trash` 列表（标题/作者/期刊/DOI/删除日期），每条提供“恢复”按钮快速还原误删记录与危险色“彻底删除”按钮（经 `ConfirmDialog` 确认后永久删除附件记录/PDF 文件/分组与标签关联，无法恢复；底层论文记录/评分/收藏保留）；恢复或彻底删除后重新加载当前页与回收站计数；点击“全部文献”或任意分组/标签退出回收站视图。
@@ -111,3 +112,10 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - **侧栏拖拽折叠**：参照 PDF 缩略图侧栏交互，新增侧栏右边缘 resizer（`role="separator"`）与隐藏态最左 reveal 把手；拖拽 140–360px 调整宽度并持久化，拖到 140px 以下隐藏侧栏，向右拖拽或双击把手展开，双击 resizer 清除自定义宽度并恢复响应式默认宽度；拖拽期间全局 `html.library-sidebar-resizing` 设置列宽光标并禁止选中文本。
 - **样式与文案**：`styles/library.css` 将三栏列宽变量化并新增隐藏态网格、resizer/reveal 样式，媒体查询仅覆盖宽度变量；`i18n/modules/library.ts` 增加侧栏调整/展开/提示文案。
 - **测试**：更新页面测试验证仅查询显示清除 chip、分组/标签标题切换无清除 chip，以及拖拽调宽/持久化/折叠/reveal 展开/双击重置；更新 CSS 契约测试覆盖变量网格、隐藏态、resizer/reveal 与响应式变量。
+
+## DP-045：PDF 元信息解析切换 pdf_oxide 与入库自动 CrossRef 刷新
+
+- 后端 PDF 元信息与全文解析由 `pdf4rag`/`pdfium-render` 切换为纯 Rust `pdf_oxide`：`metadata.rs` 使用 `effective_metadata()` 合并 Info 与 XMP 字段，并从 Info 自定义项与 XMP 的自定义属性（`prism:doi`/`pdfx:doi`/`crossmark:DOI`/`dc:identifier` 等）提取 DOI，返回 `PdfFileMetadata.doi`；`resolve_pdf_metadata` 优先使用该 DOI 查询 Crossref，修复 Nature PDF（如 `s41586-026-11434-2.pdf`）无法解析元信息的问题。
+- `fulltext.rs` 使用 `pdf_oxide` 将整份 PDF 转换为 Markdown 并把图片写入 `extracted_assets/`；`fulltext_service.rs` 的缓存解析器标识更新为 `pdf_oxide`/`0.3.80`，旧缓存因解析器版本变化自动重建。
+- 所有 Library 入库路径统一自动 CrossRef 刷新：`library_import_pdf`（含新增、追加附件、替换附件）、`library_add_by_doi` 与 `library_send_paper` 经注入式测试包装在入库成功后按论文 DOI/标题查询并调用 `refresh_library_paper_metadata` 更新全部数据库字段；查询失败仅忽略刷新、不阻断导入，且 `library_add_by_doi` 即使命中非 Library 采集论文也会用 CrossRef 覆盖其字段。
+- 新增离线测试覆盖 XMP/Info 自定义 DOI 提取、PDF 提取 DOI 优先查询、PDF 导入/DOI 添加/发送到 Library 自动刷新全部字段与查询失败降级。
