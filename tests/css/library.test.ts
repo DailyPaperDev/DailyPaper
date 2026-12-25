@@ -365,6 +365,51 @@ describe("Library 侧栏分组/标签与菜单", () => {
     });
   });
 
+  it("分组图标选择弹窗与紧凑彩色图标网格", () => {
+    expectDecls(main(".collection-icon-grid"), {
+      "--collection-icon-color": "var(--blue)",
+      display: "grid",
+      "grid-template-columns": "repeat(5, minmax(0, 1fr))",
+      gap: "6px",
+      padding: "0",
+    });
+    expectDecls(main(".collection-icon-option"), {
+      position: "relative",
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "100%",
+      height: "38px",
+      padding: "0",
+      border: "1px solid var(--line)",
+      "border-radius": "8px",
+      background: "var(--paper)",
+      color: "var(--muted)",
+    });
+    expectDecls(main(".collection-icon-option:hover"), {
+      "border-color": "var(--collection-icon-color)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(main(".collection-icon-option.is-selected"), {
+      "border-color": "var(--collection-icon-color)",
+      background: "var(--surface-subtle)",
+      "box-shadow": "inset 0 0 0 1px var(--collection-icon-color)",
+    });
+    expectDecls(main(".collection-icon-option .icon-svg"), {
+      width: "16px",
+      height: "16px",
+      color: "var(--collection-icon-color)",
+    });
+    expectDecls(main(".collection-icon-option .collection-icon-check"), {
+      position: "absolute",
+      right: "3px",
+      bottom: "3px",
+      width: "10px",
+      height: "10px",
+      padding: "0",
+    });
+  });
+
   it("内联新建表单、右键菜单项与危险操作", () => {
     expectDecls(main(".library-inline-form"), {
       display: "flex",

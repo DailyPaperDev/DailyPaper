@@ -54,8 +54,8 @@ pub use library::{
     library_delete_paper, library_delete_tag, library_get_page, library_get_trash,
     library_import_pdf, library_purge_paper, library_read_attachment, library_refresh_metadata,
     library_rename_collection, library_rename_tag, library_restore_paper, library_send_paper,
-    library_send_paper_with_service_and_lookup, library_set_paper_collections,
-    library_set_paper_tags, purge_library_paper_with_service,
+    library_send_paper_with_service_and_lookup, library_set_collection_icon,
+    library_set_paper_collections, library_set_paper_tags, purge_library_paper_with_service,
     refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
 };
 pub use pages::{

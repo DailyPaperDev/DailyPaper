@@ -709,6 +709,23 @@ pub async fn library_rename_collection(
 }
 
 #[tauri::command]
+pub async fn library_set_collection_icon(
+    storage: State<'_, dailypaper_storage::Storage>,
+    collection_id: String,
+    icon: String,
+) -> Result<LibraryCollectionResponse, String> {
+    let collection_id = clean_library_id(&collection_id, "分组 ID")?;
+    let collection = storage
+        .set_library_collection_icon(&collection_id, &icon)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(LibraryCollectionResponse {
+        ok: true,
+        collection,
+    })
+}
+
+#[tauri::command]
 pub async fn library_delete_collection(
     storage: State<'_, dailypaper_storage::Storage>,
     collection_id: String,

@@ -418,6 +418,41 @@ async fn library_page_sorts_and_searches_across_fields() {
 }
 
 #[tokio::test]
+async fn updates_and_validates_library_collection_icons() {
+    let (_temp, storage, _pool) = temp_storage().await;
+    let created = storage.create_library_collection("Icons").await.unwrap();
+    assert_eq!(created.icon, "folder");
+
+    let updated = storage
+        .set_library_collection_icon(&created.id, "star")
+        .await
+        .unwrap();
+    assert_eq!(updated.icon, "star");
+    assert_eq!(updated.name, "Icons");
+
+    let listed = storage.library_collections().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].icon, "star");
+
+    let renamed = storage
+        .rename_library_collection(&created.id, "Renamed Icons")
+        .await
+        .unwrap();
+    assert_eq!(renamed.icon, "star");
+
+    let invalid = storage
+        .set_library_collection_icon(&created.id, "not-an-icon")
+        .await;
+    assert!(matches!(invalid, Err(StorageError::InvalidValue(_))));
+    let missing = storage
+        .set_library_collection_icon("missing-collection", "star")
+        .await;
+    assert!(matches!(missing, Err(StorageError::InvalidValue(_))));
+    let still_star = storage.library_collections().await.unwrap();
+    assert_eq!(still_star[0].icon, "star");
+}
+
+#[tokio::test]
 async fn library_membership_and_add_to_collection_preserves_existing() {
     let (_temp, storage, pool) = temp_storage().await;
     let paper = storage

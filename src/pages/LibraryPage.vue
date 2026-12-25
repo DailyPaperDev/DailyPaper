@@ -15,6 +15,7 @@ import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composab
 import { useLibraryColumns, type LibraryColumnKey } from "../composables/useLibraryColumns";
 import { useLibraryImport } from "../composables/useLibraryImport";
 import { parseLibraryRouteState, type LibraryRouteState } from "../domain/urlState";
+import { collectionIcon } from "../domain/libraryIcons";
 import { useLibraryStore, LIBRARY_PAGE_SIZE } from "../stores/library";
 import { useContentStore } from "../stores/content";
 import { useUiStore } from "../stores/ui";
@@ -24,6 +25,7 @@ import type {
   LibraryPaperItem,
   LibraryTag,
 } from "../types/api";
+import CollectionIconPicker from "../components/library/CollectionIconPicker.vue";
 import LibraryDetailsPanel from "../components/library/LibraryDetailsPanel.vue";
 import LibraryDuplicateDialog from "../components/library/LibraryDuplicateDialog.vue";
 import ContextMenu from "../components/ui/ContextMenu.vue";
@@ -84,6 +86,8 @@ const creatingCollection = ref(false);
 const editingCollectionId = ref<string | null>(null);
 const editingCollectionName = ref("");
 const savingCollection = ref(false);
+const savingCollectionIcon = ref(false);
+const iconPickerCollectionId = ref<string | null>(null);
 const deletingIds = reactive(new Set<string>());
 const selectedPaperId = ref<string | null>(null);
 const showTrash = ref(false);
@@ -548,6 +552,41 @@ const sidebarMenuTag = computed<LibraryTag | null>(() => {
   return library.tags.find((tag) => tag.id === menu.id) || null;
 });
 
+const iconPickerCollection = computed<LibraryCollection | null>(() => (
+  library.collections.find((collection) => collection.id === iconPickerCollectionId.value) || null
+));
+
+function openCollectionIconPicker(collection: LibraryCollection): void {
+  closeSidebarMenu();
+  closeRowMenu();
+  closeHeaderMenu();
+  closeAddMenu();
+  iconPickerCollectionId.value = collection.id;
+}
+
+function closeCollectionIconPicker(): void {
+  if (savingCollectionIcon.value) return;
+  iconPickerCollectionId.value = null;
+}
+
+async function chooseCollectionIcon(iconId: string): Promise<void> {
+  const collection = iconPickerCollection.value;
+  if (!collection || savingCollectionIcon.value) return;
+  if (collectionIcon(collection.icon).id === iconId) {
+    closeCollectionIconPicker();
+    return;
+  }
+  savingCollectionIcon.value = true;
+  const ok = await runAction(
+    () => library.updateCollectionIcon(collection.id, iconId),
+    "library.collectionSaveFailed",
+  );
+  savingCollectionIcon.value = false;
+  if (!ok) return;
+  closeCollectionIconPicker();
+  ui.showToast(t("library.collectionIconUpdated"));
+}
+
 function startTagRename(tag: LibraryTag): void {
   closeSidebarMenu();
   editingTagId.value = tag.id;
@@ -971,7 +1010,10 @@ function paperRating(paper: LibraryPaperItem): number | null {
                 @contextmenu.prevent.stop="openCollectionMenu(collection, $event)"
                 @click="selectCollection(collection)"
               >
-                <AppIcon name="folder" />
+                <AppIcon
+                  :name="collectionIcon(collection.icon).icon"
+                  :style="{ color: collectionIcon(collection.icon).color }"
+                />
                 <span class="library-sidebar-item-label">{{ collection.name }}</span>
                 <span class="library-sidebar-item-count">{{ collection.paperCount }}</span>
               </button>
@@ -1484,6 +1526,15 @@ function paperRating(paper: LibraryPaperItem): number | null {
       <template v-if="sidebarMenu?.kind === 'collection' && sidebarMenuCollection">
         <button
           type="button"
+          class="library-row-menu-item library-sidebar-menu-icon"
+          role="menuitem"
+          @click="openCollectionIconPicker(sidebarMenuCollection)"
+        >
+          <AppIcon name="palette" />
+          <span>{{ t("library.collectionIcon") }}</span>
+        </button>
+        <button
+          type="button"
           class="library-row-menu-item library-sidebar-menu-rename"
           role="menuitem"
           @click="startRename(sidebarMenuCollection)"
@@ -1555,7 +1606,10 @@ function paperRating(paper: LibraryPaperItem): number | null {
             :class="{ 'is-checked': rowMenuPaper.collectionIds?.includes(collection.id) }"
             @click="addRowMenuCollection(rowMenuPaper, collection.id)"
           >
-            <AppIcon name="folder" />
+            <AppIcon
+              :name="collectionIcon(collection.icon).icon"
+              :style="{ color: collectionIcon(collection.icon).color }"
+            />
             <span class="library-row-menu-text">{{ collection.name }}</span>
             <AppIcon
               v-if="rowMenuPaper.collectionIds?.includes(collection.id)"
@@ -1626,6 +1680,14 @@ function paperRating(paper: LibraryPaperItem): number | null {
       </form>
       </template>
     </ContextMenu>
+
+    <CollectionIconPicker
+      :open="iconPickerCollection !== null"
+      :selected="iconPickerCollection?.icon"
+      :busy="savingCollectionIcon"
+      @close="closeCollectionIconPicker"
+      @select="chooseCollectionIcon"
+    />
 
     <LibraryDuplicateDialog
       v-if="duplicatePrompt"

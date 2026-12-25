@@ -16,6 +16,7 @@ const hoisted = vi.hoisted(() => ({
   purgePaper: null as any,
   renameCollection: null as any,
   renameTag: null as any,
+  setCollectionIcon: null as any,
   restorePaper: null as any,
   sendPaper: null as any,
   setCollections: null as any,
@@ -37,6 +38,7 @@ vi.mock("../../../src/services/library", () => ({
   renameLibraryCollectionApi: (...args: unknown[]) => hoisted.renameCollection(...args),
   renameLibraryTagApi: (...args: unknown[]) => hoisted.renameTag(...args),
   restoreLibraryPaperApi: (...args: unknown[]) => hoisted.restorePaper(...args),
+  setLibraryCollectionIconApi: (...args: unknown[]) => hoisted.setCollectionIcon(...args),
   sendLibraryPaperApi: (...args: unknown[]) => hoisted.sendPaper(...args),
   setLibraryPaperCollectionsApi: (...args: unknown[]) => hoisted.setCollections(...args),
   setLibraryPaperTagsApi: (...args: unknown[]) => hoisted.setTags(...args),
@@ -87,6 +89,7 @@ beforeEach(() => {
   hoisted.purgePaper = vi.fn().mockResolvedValue({ ok: true });
   hoisted.refreshMetadata = vi.fn().mockResolvedValue({ ok: true, paperId: "p1", updated: true });
   hoisted.renameCollection = vi.fn();
+  hoisted.setCollectionIcon = vi.fn();
   hoisted.renameTag = vi.fn();
   hoisted.restorePaper = vi.fn().mockResolvedValue({ ok: true });
   hoisted.sendPaper = vi.fn();
@@ -362,6 +365,15 @@ describe("useLibraryStore collections, tags and attachments", () => {
     library.collectionId = "c2";
     await library.deleteCollection("other");
     expect(library.collectionId).toBe("c2");
+  });
+
+  it("updates a collection icon and reloads", async () => {
+    const { library } = setup();
+    const updated = { id: "c1", name: "Reading", icon: "atom", paperCount: 1 };
+    hoisted.setCollectionIcon.mockResolvedValueOnce({ ok: true, collection: updated });
+    await expect(library.updateCollectionIcon("c1", "atom")).resolves.toEqual(updated);
+    expect(hoisted.setCollectionIcon).toHaveBeenCalledWith("c1", "atom");
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(1);
   });
 
   it("updates collection and tag relationships and deletes tags", async () => {

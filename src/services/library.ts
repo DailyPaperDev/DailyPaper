@@ -12,6 +12,7 @@ export {
   readDesktopLibraryAttachment as readLibraryAttachmentBytes,
   refreshDesktopLibraryMetadata as refreshLibraryMetadataApi,
   renameDesktopLibraryCollection as renameLibraryCollectionApi,
+  setDesktopLibraryCollectionIcon as setLibraryCollectionIconApi,
   renameDesktopLibraryTag as renameLibraryTagApi,
   purgeDesktopLibraryPaper as purgeLibraryPaperApi,
   restoreDesktopLibraryPaper as restoreLibraryPaperApi,

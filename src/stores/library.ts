@@ -16,6 +16,7 @@ import {
   purgeLibraryPaperApi,
   refreshLibraryMetadataApi,
   renameLibraryCollectionApi,
+  setLibraryCollectionIconApi,
   renameLibraryTagApi,
   restoreLibraryPaperApi,
   sendLibraryPaperApi,
@@ -190,6 +191,12 @@ export const useLibraryStore = defineStore("library", () => {
     return result.collection;
   }
 
+  async function updateCollectionIcon(id: string, icon: string): Promise<LibraryCollection> {
+    const result = await setLibraryCollectionIconApi(id, icon);
+    await load();
+    return result.collection;
+  }
+
   async function deleteCollection(id: string): Promise<void> {
     await deleteLibraryCollectionApi(id);
     if (collectionId.value === id) collectionId.value = null;
@@ -337,6 +344,7 @@ export const useLibraryStore = defineStore("library", () => {
     setPageSize,
     createCollection,
     renameCollection,
+    updateCollectionIcon,
     deleteCollection,
     setPaperCollections,
     setPaperTags,

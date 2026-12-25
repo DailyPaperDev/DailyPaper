@@ -458,6 +458,7 @@ export type LibrarySort =
 export interface LibraryCollection {
   id: string;
   name: string;
+  icon?: string;
   paperCount: number;
 }
 

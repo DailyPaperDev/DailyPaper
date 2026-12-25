@@ -226,8 +226,8 @@ export function favoritesResponseFixture(
 
 export function libraryCollectionsFixture(): LibraryCollection[] {
   return [
-    { id: "col-1", name: "Deep Learning", paperCount: 2 },
-    { id: "col-2", name: "Methods", paperCount: 1 },
+    { id: "col-1", name: "Deep Learning", icon: "star", paperCount: 2 },
+    { id: "col-2", name: "Methods", icon: "folder", paperCount: 1 },
   ];
 }
 

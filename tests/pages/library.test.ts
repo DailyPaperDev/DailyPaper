@@ -77,6 +77,10 @@ function setupLibraryHandlers(
       ok: true,
       collection: { id: args.collectionId, name: args.name, paperCount: 1 },
     }),
+    library_set_collection_icon: (args: Record<string, unknown>) => ({
+      ok: true,
+      collection: { id: args.collectionId, name: "Deep Learning", icon: args.icon, paperCount: 1 },
+    }),
     library_delete_collection: () => ({ ok: true }),
     library_rename_tag: (args: Record<string, unknown>) => ({
       ok: true,
@@ -616,6 +620,48 @@ describe("LibraryPage", () => {
     expect(invocationsOf("library_set_paper_tags").at(-1)?.args).toMatchObject({
       paperId: "lib-paper-1",
       tags: ["reading", "newtag", "second"],
+    });
+  });
+
+  it("changes a collection icon from the sidebar context menu picker", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const row = wrapper.find(".library-sidebar-row:not(.library-tag-row)");
+    expect(row.find(".library-sidebar-item .icon-svg").attributes("style")).toContain("color:");
+
+    await row.find(".library-sidebar-item").trigger("contextmenu", {
+      clientX: 80,
+      clientY: 120,
+    });
+    await settle();
+    const menu = document.body.querySelector<HTMLElement>(".context-menu[role='menu']");
+    expect(menu).not.toBeNull();
+    const iconButton = menu?.querySelector<HTMLButtonElement>(".library-sidebar-menu-icon");
+    expect(iconButton?.textContent).toContain(t("library.collectionIcon"));
+    iconButton!.click();
+    await settle();
+
+    const dialog = document.body.querySelector<HTMLElement>(".collection-icon-dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector("h2")?.textContent).toBe(t("library.collectionIconTitle"));
+    expect(dialog?.querySelector(".collection-icon-hint")).toBeNull();
+    const options = [...(dialog?.querySelectorAll<HTMLButtonElement>(".collection-icon-option") ?? [])];
+    expect(options).toHaveLength(20);
+    const atom = options.find((option) => option.getAttribute("aria-label") === t("library.iconAtom"));
+    expect(atom).not.toBeNull();
+    atom!.click();
+    await settle(6);
+
+    expect(invocationsOf("library_set_collection_icon").at(-1)?.args).toMatchObject({
+      collectionId: "col-1",
+      icon: "atom",
+    });
+    expect(document.body.querySelector(".collection-icon-dialog")).toBeNull();
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.collectionIconUpdated"),
+      isError: false,
     });
   });
 

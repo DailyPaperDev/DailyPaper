@@ -17,6 +17,29 @@ use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{FavoriteRecord, PaperRecord, Storage, StorageError};
 
 pub const LIBRARY_MAX_COLLECTION_NAME_CHARS: usize = 80;
+pub const LIBRARY_DEFAULT_COLLECTION_ICON: &str = "folder";
+pub const LIBRARY_COLLECTION_ICONS: [&str; 20] = [
+    "folder",
+    "star",
+    "heart",
+    "book-open",
+    "flask-conical",
+    "globe",
+    "graduation-cap",
+    "microscope",
+    "code",
+    "database",
+    "library",
+    "lightbulb",
+    "rocket",
+    "leaf",
+    "palette",
+    "compass",
+    "atom",
+    "dna",
+    "telescope",
+    "test-tube",
+];
 pub const LIBRARY_MAX_TAG_CHARS: usize = 64;
 pub const LIBRARY_MAX_TAGS_PER_PAPER: usize = 50;
 pub const LIBRARY_MAX_PAGE_SIZE: usize = 100;
@@ -25,11 +48,20 @@ pub const LIBRARY_UNKNOWN_JOURNAL: &str = "Library";
 
 static LIBRARY_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn sanitize_collection_icon(icon: &str) -> String {
+    if LIBRARY_COLLECTION_ICONS.contains(&icon) {
+        icon.to_owned()
+    } else {
+        LIBRARY_DEFAULT_COLLECTION_ICON.to_owned()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryCollection {
     pub id: String,
     pub name: String,
+    pub icon: String,
     pub paper_count: usize,
     pub created_at: String,
     pub updated_at: String,
@@ -994,7 +1026,7 @@ impl Storage {
     pub async fn library_collections(&self) -> Result<Vec<LibraryCollection>, StorageError> {
         let pool = self.pool();
         let rows = sqlx::query(
-            "SELECT c.id, c.name, c.created_at, c.updated_at, \
+            "SELECT c.id, c.name, c.icon, c.created_at, c.updated_at, \
              (SELECT COUNT(*) FROM library_collection_papers cp WHERE cp.collection_id = c.id) AS paper_count \
              FROM library_collections c \
              ORDER BY c.created_at ASC, c.name COLLATE NOCASE ASC",
@@ -1004,9 +1036,11 @@ impl Storage {
         rows.into_iter()
             .map(|row| {
                 let paper_count: i64 = row.try_get("paper_count")?;
+                let icon: String = row.try_get("icon")?;
                 Ok(LibraryCollection {
                     id: row.try_get("id")?,
                     name: row.try_get("name")?,
+                    icon: sanitize_collection_icon(&icon),
                     paper_count: usize::try_from(paper_count.max(0)).unwrap_or(0),
                     created_at: row.try_get("created_at")?,
                     updated_at: row.try_get("updated_at")?,
@@ -1036,11 +1070,13 @@ impl Storage {
         }
         let id = unique_id("col");
         let now = sqlite_utc_now(&mut transaction).await?;
+        let icon = LIBRARY_DEFAULT_COLLECTION_ICON.to_owned();
         sqlx::query(
-            "INSERT INTO library_collections (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO library_collections (id, name, icon, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&name)
+        .bind(&icon)
         .bind(&now)
         .bind(&now)
         .execute(&mut *transaction)
@@ -1049,6 +1085,7 @@ impl Storage {
         Ok(LibraryCollection {
             id,
             name,
+            icon,
             paper_count: 0,
             created_at: now.clone(),
             updated_at: now,
@@ -1100,15 +1137,64 @@ impl Storage {
         .bind(collection_id)
         .fetch_one(&mut *transaction)
         .await?;
-        let created_at: String =
-            sqlx::query_scalar("SELECT created_at FROM library_collections WHERE id = ?")
-                .bind(collection_id)
-                .fetch_one(&mut *transaction)
-                .await?;
+        let row = sqlx::query("SELECT icon, created_at FROM library_collections WHERE id = ?")
+            .bind(collection_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+        let icon: String = row.try_get("icon")?;
+        let created_at: String = row.try_get("created_at")?;
         transaction.commit().await?;
         Ok(LibraryCollection {
             id: collection_id.to_owned(),
             name,
+            icon: sanitize_collection_icon(&icon),
+            paper_count: usize::try_from(paper_count.max(0)).unwrap_or(0),
+            created_at,
+            updated_at: now,
+        })
+    }
+
+    pub async fn set_library_collection_icon(
+        &self,
+        collection_id: &str,
+        icon: &str,
+    ) -> Result<LibraryCollection, StorageError> {
+        let icon = clean_text(icon, 40);
+        if collection_id.trim().is_empty() {
+            return Err(invalid("分组 ID 无效"));
+        }
+        if !LIBRARY_COLLECTION_ICONS.contains(&icon.as_str()) {
+            return Err(invalid("分组图标无效"));
+        }
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let row = sqlx::query("SELECT name, created_at FROM library_collections WHERE id = ?")
+            .bind(collection_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        let Some(row) = row else {
+            return Err(invalid("分组不存在"));
+        };
+        let name: String = row.try_get("name")?;
+        let created_at: String = row.try_get("created_at")?;
+        let now = sqlite_utc_now(&mut transaction).await?;
+        sqlx::query("UPDATE library_collections SET icon = ?, updated_at = ? WHERE id = ?")
+            .bind(&icon)
+            .bind(&now)
+            .bind(collection_id)
+            .execute(&mut *transaction)
+            .await?;
+        let paper_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM library_collection_papers WHERE collection_id = ?",
+        )
+        .bind(collection_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(LibraryCollection {
+            id: collection_id.to_owned(),
+            name,
+            icon,
             paper_count: usize::try_from(paper_count.max(0)).unwrap_or(0),
             created_at,
             updated_at: now,
