@@ -232,10 +232,7 @@ describe("LibraryPage", () => {
     expect(wrapper.find(".library-tag-row .library-sidebar-item").classes()).toContain("is-active");
     expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
     const chips = wrapper.findAll(".library-active-filters .keyword-filter-chip").map((chip) => chip.text());
-    expect(chips).toHaveLength(3);
-    expect(chips[0]).toBe("Deep Learning");
-    expect(chips[1]).toBe("#reading");
-    expect(chips[2]).toContain("protein");
+    expect(chips).toEqual(["“protein”"]);
     expect(wrapper.find(".library-active-filters .keyword-filter-count").text()).toBe(
       t("library.resultCount", { shown: 25, total: 25 }),
     );
@@ -252,9 +249,10 @@ describe("LibraryPage", () => {
       pageSize: "20",
     });
 
-    // Clearing the query chip refreshes the list without the query filter.
+    // Clearing the query chip refreshes the list; collection/tag remain via the title without clear chips.
     const clearButtons = wrapper.findAll(".library-active-filters .keyword-filter-clear");
-    await clearButtons[2].trigger("click");
+    expect(clearButtons).toHaveLength(1);
+    await clearButtons[0].trigger("click");
     await new Promise((resolve) => window.setTimeout(resolve, 240));
     await settle(6);
     expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
@@ -263,7 +261,40 @@ describe("LibraryPage", () => {
       tagId: "tag-1",
     });
     expect(router.currentRoute.value.query.q).toBeUndefined();
-    expect(wrapper.find(".library-active-filters .keyword-filter-chip").text()).toBe("Deep Learning");
+    expect(wrapper.find(".library-active-filters").exists()).toBe(false);
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+  });
+
+  it("uses selected collection or tag name as the title without clear chips", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
+    expect(wrapper.find(".library-active-filters").exists()).toBe(false);
+
+    const collectionItem = wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item");
+    await collectionItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+    expect(wrapper.find(".library-active-filters").exists()).toBe(false);
+    expect(wrapper.find(".keyword-filter-clear").exists()).toBe(false);
+
+    await collectionItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
+
+    const tagItem = wrapper.find(".library-tag-row .library-sidebar-item");
+    await tagItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe("#reading");
+    expect(wrapper.find(".library-active-filters").exists()).toBe(false);
+    expect(wrapper.find(".keyword-filter-clear").exists()).toBe(false);
+
+    await tagItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
   });
 
   it("updates query, filters and sort from toolbar interactions and syncs the URL", async () => {
@@ -309,6 +340,66 @@ describe("LibraryPage", () => {
     await settle(6);
     expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ page: 2 });
     expect(router.currentRoute.value.query.page).toBe("2");
+  });
+
+  it("resizes, collapses and reveals the library sidebar by dragging", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const layout = wrapper.find(".library-layout");
+    const layoutEl = layout.element as HTMLElement;
+    const resizer = wrapper.find(".library-sidebar-resizer");
+    expect(resizer.exists()).toBe(true);
+    expect(resizer.attributes("role")).toBe("separator");
+
+    await resizer.trigger("pointerdown", { button: 0, clientX: 214 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 260 }));
+    await settle();
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("260px");
+    expect(document.documentElement.classList.contains("library-sidebar-resizing")).toBe(true);
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+    expect(document.documentElement.classList.contains("library-sidebar-resizing")).toBe(false);
+    expect(window.localStorage.getItem("dailypaper.librarySidebarWidth")).toBe("260");
+
+    // Dragging below the minimum collapses the sidebar and shows the reveal handle.
+    await resizer.trigger("pointerdown", { button: 0, clientX: 260 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 80 }));
+    await settle();
+    expect(layout.classes()).toContain("is-sidebar-hidden");
+    expect(wrapper.find(".library-sidebar").attributes("style")).toContain("display: none");
+    const reveal = wrapper.find("#library-sidebar-reveal");
+    expect(reveal.exists()).toBe(true);
+    expect(reveal.attributes("aria-label")).toBe(t("library.sidebarRevealAria"));
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+
+    // Double-clicking the reveal handle restores the sidebar and saved width.
+    await reveal.trigger("dblclick");
+    await settle();
+    expect(layout.classes()).not.toContain("is-sidebar-hidden");
+    expect(wrapper.find("#library-sidebar-reveal").exists()).toBe(false);
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("260px");
+
+    // Dragging the reveal handle right also reveals the sidebar with the new width.
+    await resizer.trigger("pointerdown", { button: 0, clientX: 260 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 60 }));
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+    await wrapper.find("#library-sidebar-reveal").trigger("pointerdown", { button: 0, clientX: 0 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 240 }));
+    await settle();
+    expect(layout.classes()).not.toContain("is-sidebar-hidden");
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("240px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+
+    // Double-clicking the resizer resets to the responsive CSS default and clears storage.
+    await wrapper.find(".library-sidebar-resizer").trigger("dblclick");
+    await settle();
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("");
+    expect(window.localStorage.getItem("dailypaper.librarySidebarWidth")).toBeNull();
   });
 
   it("toggles table columns from the header context menu and resets defaults", async () => {
