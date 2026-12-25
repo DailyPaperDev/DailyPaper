@@ -336,10 +336,19 @@ fn split_keywords(raw: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-async fn resolve_pdf_metadata(
+#[doc(hidden)]
+pub async fn resolve_pdf_metadata_with_lookup<D, DFut, Q, QFut>(
     original_name: &str,
     pdf_meta: Option<&PdfFileMetadata>,
-) -> (LibraryPaperMetadata, bool) {
+    lookup_doi: D,
+    lookup_query: Q,
+) -> (LibraryPaperMetadata, bool)
+where
+    D: FnOnce(String) -> DFut,
+    DFut: std::future::Future<Output = MetadataLookup>,
+    Q: FnOnce(String) -> QFut,
+    QFut: std::future::Future<Output = MetadataLookup>,
+{
     let mut embedded = LibraryPaperMetadata::default();
     if let Some(meta) = pdf_meta {
         embedded.title = meta.title.clone().unwrap_or_default();
@@ -353,8 +362,10 @@ async fn resolve_pdf_metadata(
             .map(|value| value.replace(['_', '-'], " "))
             .unwrap_or_else(|| "Untitled paper".to_owned());
     }
-    let mut doi_candidate: Option<String> = None;
-    if let Some(meta) = pdf_meta {
+    let mut doi_candidate: Option<String> = pdf_meta.and_then(|meta| meta.doi.clone());
+    if doi_candidate.is_none()
+        && let Some(meta) = pdf_meta
+    {
         for value in [
             meta.title.as_deref(),
             meta.subject.as_deref(),
@@ -375,7 +386,7 @@ async fn resolve_pdf_metadata(
     }
 
     if let Some(doi) = doi_candidate.clone() {
-        let lookup = lookup_metadata_by_doi(&doi).await;
+        let lookup = lookup_doi(doi).await;
         if lookup.ok
             && lookup.found
             && let Some(mut metadata) = lookup.metadata
@@ -396,7 +407,7 @@ async fn resolve_pdf_metadata(
         embedded.authors.first().map(String::as_str).unwrap_or("")
     );
     if query.trim().len() >= 4 {
-        let lookup = lookup_metadata_by_query(&query).await;
+        let lookup = lookup_query(query).await;
         if lookup.ok
             && lookup.found
             && let Some(mut metadata) = lookup.metadata
@@ -413,6 +424,19 @@ async fn resolve_pdf_metadata(
 
     embedded.doi = doi_candidate.unwrap_or_default();
     (embedded, false)
+}
+
+async fn resolve_pdf_metadata(
+    original_name: &str,
+    pdf_meta: Option<&PdfFileMetadata>,
+) -> (LibraryPaperMetadata, bool) {
+    resolve_pdf_metadata_with_lookup(
+        original_name,
+        pdf_meta,
+        |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |query| async move { lookup_metadata_by_query(&query).await },
+    )
+    .await
 }
 
 fn pdf_display_name(title: &str) -> String {
@@ -1182,6 +1206,57 @@ pub async fn import_library_pdf_with_service(
     }
 }
 
+/// Import a PDF and then refresh the resulting Library paper from Crossref.
+/// Lookups are injected so tests can verify the automatic refresh offline.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub async fn import_library_pdf_with_service_and_lookup<D, DFut, Q, QFut>(
+    service: &PdfService,
+    file_path: String,
+    paper_id: Option<String>,
+    collection_id: Option<String>,
+    decision: Option<LibraryPdfImportDecision>,
+    metadata: Option<LibraryPaperMetadata>,
+    metadata_matched: Option<bool>,
+    lookup_doi: D,
+    lookup_query: Q,
+) -> Result<LibraryPdfImportResponse, String>
+where
+    D: FnOnce(String) -> DFut,
+    DFut: std::future::Future<Output = MetadataLookup>,
+    Q: FnOnce(String) -> QFut,
+    QFut: std::future::Future<Output = MetadataLookup>,
+{
+    // Without caller-supplied metadata the import path already resolves from
+    // Crossref (for new/replaced papers); only additions to an existing paper
+    // and provided-metadata flows need the post-import refresh.
+    let should_refresh = metadata.is_some()
+        || paper_id.is_some()
+        || decision
+            .as_ref()
+            .is_some_and(|value| value.action.trim() == "addToPaper");
+    let response = import_library_pdf_with_service(
+        service,
+        file_path,
+        paper_id,
+        collection_id,
+        decision,
+        metadata,
+        metadata_matched,
+    )
+    .await?;
+    if should_refresh && !response.needs_confirmation && !response.paper_id.is_empty() {
+        let _ = refresh_library_paper_metadata_with_lookup(
+            service.storage(),
+            &response.paper_id,
+            lookup_doi,
+            lookup_query,
+        )
+        .await;
+    }
+    Ok(response)
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn library_import_pdf(
@@ -1193,7 +1268,7 @@ pub async fn library_import_pdf(
     metadata: Option<LibraryPaperMetadata>,
     metadata_matched: Option<bool>,
 ) -> Result<LibraryPdfImportResponse, String> {
-    import_library_pdf_with_service(
+    import_library_pdf_with_service_and_lookup(
         service.inner().as_ref(),
         file_path,
         paper_id,
@@ -1201,21 +1276,30 @@ pub async fn library_import_pdf(
         decision,
         metadata,
         metadata_matched,
+        |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |query| async move { lookup_metadata_by_query(&query).await },
     )
     .await
 }
 
-#[tauri::command]
-pub async fn library_add_by_doi(
-    service: State<'_, Arc<PdfService>>,
+/// Add a paper by DOI and force-refresh all Library fields from the resolved
+/// Crossref metadata. Lookup is injected for offline tests.
+#[doc(hidden)]
+pub async fn library_add_by_doi_with_service_and_lookup<D, DFut>(
+    service: &PdfService,
     doi: String,
     auto_download_pdf: Option<bool>,
-) -> Result<LibraryDoiResponse, String> {
+    lookup_doi: D,
+) -> Result<LibraryDoiResponse, String>
+where
+    D: FnOnce(String) -> DFut,
+    DFut: std::future::Future<Output = MetadataLookup>,
+{
     let normalized = normalize_library_doi(&doi).map_err(|error| error.to_string())?;
     if normalized.is_empty() {
         return Err("请填写 DOI".to_owned());
     }
-    let lookup = lookup_metadata_by_doi(&normalized).await;
+    let lookup = lookup_doi(normalized.clone()).await;
     if !lookup.ok {
         return Err(lookup.error.unwrap_or_else(|| "元信息查询失败".to_owned()));
     }
@@ -1229,7 +1313,7 @@ pub async fn library_add_by_doi(
     let upsert = service
         .storage()
         .upsert_library_paper(LibraryPaperInput {
-            metadata,
+            metadata: metadata.clone(),
             source: "crossref".to_owned(),
             source_id: normalized.clone(),
             source_url: format!("https://api.crossref.org/works/{normalized}"),
@@ -1237,6 +1321,11 @@ pub async fn library_add_by_doi(
         .await
         .map_err(|error| error.to_string())?;
     let paper_id = upsert.paper.id.clone();
+    service
+        .storage()
+        .refresh_library_paper_metadata(&paper_id, metadata)
+        .await
+        .map_err(|error| error.to_string())?;
     let existing_attachments = service
         .storage()
         .library_attachments_for_paper(&paper_id)
@@ -1245,7 +1334,7 @@ pub async fn library_add_by_doi(
     let mut attachment = None;
     let mut download_error = None;
     if auto_download_pdf.unwrap_or(true) && existing_attachments.is_empty() {
-        match auto_download_attachment(&service, &paper_id, &normalized, &title).await {
+        match auto_download_attachment(service, &paper_id, &normalized, &title).await {
             Ok(downloaded) => attachment = Some(downloaded),
             Err(error) => download_error = Some(error),
         }
@@ -1260,8 +1349,65 @@ pub async fn library_add_by_doi(
 }
 
 #[tauri::command]
+pub async fn library_add_by_doi(
+    service: State<'_, Arc<PdfService>>,
+    doi: String,
+    auto_download_pdf: Option<bool>,
+) -> Result<LibraryDoiResponse, String> {
+    library_add_by_doi_with_service_and_lookup(
+        service.inner().as_ref(),
+        doi,
+        auto_download_pdf,
+        |doi| async move { lookup_metadata_by_doi(&doi).await },
+    )
+    .await
+}
+
+/// Send an existing paper to Library and refresh its fields from Crossref.
+/// Lookups are injected so tests can verify the automatic refresh offline.
+#[doc(hidden)]
+pub async fn library_send_paper_with_service_and_lookup<D, DFut, Q, QFut>(
+    service: &PdfService,
+    paper_id: String,
+    collection_id: Option<String>,
+    lookup_doi: D,
+    lookup_query: Q,
+) -> Result<LibrarySendResponse, String>
+where
+    D: FnOnce(String) -> DFut,
+    DFut: std::future::Future<Output = MetadataLookup>,
+    Q: FnOnce(String) -> QFut,
+    QFut: std::future::Future<Output = MetadataLookup>,
+{
+    let response = send_paper_to_library(service, paper_id, collection_id).await?;
+    let _ = refresh_library_paper_metadata_with_lookup(
+        service.storage(),
+        &response.paper_id,
+        lookup_doi,
+        lookup_query,
+    )
+    .await;
+    Ok(response)
+}
+
+#[tauri::command]
 pub async fn library_send_paper(
     service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+    collection_id: Option<String>,
+) -> Result<LibrarySendResponse, String> {
+    library_send_paper_with_service_and_lookup(
+        service.inner().as_ref(),
+        paper_id,
+        collection_id,
+        |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |query| async move { lookup_metadata_by_query(&query).await },
+    )
+    .await
+}
+
+async fn send_paper_to_library(
+    service: &PdfService,
     paper_id: String,
     collection_id: Option<String>,
 ) -> Result<LibrarySendResponse, String> {
@@ -1300,7 +1446,7 @@ pub async fn library_send_paper(
                         .await
                         .map(|meta| meta.page_count as i64);
                     match store_existing_local_pdf(
-                        &service,
+                        service,
                         &paper_id,
                         &path,
                         &info.title,
