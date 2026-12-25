@@ -30,7 +30,7 @@ export const settingsMessages = {
       startup: {
         title: "启动",
         launchAtStartup: "开机自启",
-        minimizeToTray: "最小化到托盘",
+        minimizeToTray: "关闭时最小化到托盘",
       },
       project: {
         title: "项目",
@@ -122,9 +122,9 @@ export const settingsMessages = {
         autostartFailed: "设置开机自启失败：{error}",
         autostartOn: "已开启开机自启",
         autostartOff: "已关闭开机自启",
-        trayFailed: "设置最小化到托盘失败：{error}",
-        trayOn: "最小化时将隐藏到系统托盘",
-        trayOff: "已关闭最小化到托盘",
+        trayFailed: "设置关闭时最小化到托盘失败：{error}",
+        trayOn: "关闭窗口时将隐藏到系统托盘",
+        trayOff: "已关闭“关闭时最小化到托盘”",
         onboardingFailed: "无法打开首次引导：{error}",
         githubFailed: "无法打开 GitHub：{error}",
         appearanceFailed: "保存外观设置失败：{error}",
@@ -186,7 +186,7 @@ export const settingsMessages = {
       startup: {
         title: "Startup",
         launchAtStartup: "Launch at startup",
-        minimizeToTray: "Minimize to tray",
+        minimizeToTray: "Minimize to tray on close",
       },
       project: {
         title: "Project",
@@ -278,9 +278,9 @@ export const settingsMessages = {
         autostartFailed: "Failed to set launch at startup: {error}",
         autostartOn: "Launch at startup enabled",
         autostartOff: "Launch at startup disabled",
-        trayFailed: "Failed to set minimize to tray: {error}",
-        trayOn: "The app will hide to the system tray when minimized",
-        trayOff: "Minimize to tray disabled",
+        trayFailed: "Failed to set minimize to tray on close: {error}",
+        trayOn: "The app will hide to the system tray when closed",
+        trayOff: "Minimize to tray on close disabled",
         onboardingFailed: "Failed to open onboarding: {error}",
         githubFailed: "Failed to open GitHub: {error}",
         appearanceFailed: "Failed to save appearance settings: {error}",
