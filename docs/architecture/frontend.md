@@ -32,7 +32,7 @@
 
 ## DP-031：配置中心、设置页重构与 PDF 交互
 
-- **Stores**：新增 `stores/config.ts`（`useConfigStore`）管理配置中心 `AppConfig`：启动加载校验、主题/字体/字号/语言同步、`update` 保存与失败回滚、`setLaunchAtStartup`（调用 `@tauri-apps/plugin-autostart` 并在配置保存失败时回滚 OS 设置）、`setMinimizeToTray`（保存并通过 `set_minimize_to_tray` 同步托盘状态）、`syncThemeFromStore` 供标题栏主题切换回写。`main.ts` 在挂载前初始化配置中心（独立 PDF 窗口同样生效）。`AppTabs` 初始折叠状态在无显式 `localStorage` 记录时使用 `appearance.sidebarCollapsedByDefault`；`DesktopTitleBar` 最小化在启用 `minimizeToTray` 且非 PDF 独立窗口时调用 `window.hide()`；右上角关闭在采集进行中先经 `ConfirmDialog` 确认，启用 `minimizeToTray` 时改为隐藏窗口而不退出（后端同时拦截主窗口 `CloseRequested` 兜底）。
+- **Stores**：新增 `stores/config.ts`（`useConfigStore`）管理配置中心 `AppConfig`：启动加载校验、主题/字体/字号/语言同步、`update` 保存与失败回滚、`setLaunchAtStartup`（调用 `@tauri-apps/plugin-autostart` 并在配置保存失败时回滚 OS 设置）、`setMinimizeToTray`（保存并通过 `set_minimize_to_tray` 同步托盘状态）、`syncThemeFromStore` 供标题栏主题切换回写。`main.ts` 在挂载前初始化配置中心（独立 PDF 窗口同样生效）。`AppTabs` 初始折叠状态在无显式 `localStorage` 记录时使用 `appearance.sidebarCollapsedByDefault`；`DesktopTitleBar` 最小化始终调用 `window.minimize()` 最小化到任务栏；右上角关闭在采集进行中先经 `ConfirmDialog` 确认，启用 `minimizeToTray` 且托盘可用、非 PDF 独立窗口时改为隐藏到托盘而不退出（后端同时拦截主窗口 `CloseRequested` 兜底）。
 - **Services / Domain**：新增 `services/system.ts` 封装 `@tauri-apps/plugin-dialog` 文件夹选择（`pickDirectory`）与 `@tauri-apps/plugin-autostart`（查询/开关）；`services/desktop.ts` 新增 `getDesktopAppConfig`/`saveDesktopAppConfig`/`setDesktopMinimizeToTray`；`domain/changelog.ts` 读取根目录 `changelog.json` 并按当前语言选取更新日志文案；`types/api.ts` 新增 `AppConfig` 系列类型；`domain/urlState.ts` 设置状态新增 `section` 分区并兼容旧参数。
 - **设置页** `pages/SettingsPage.vue`：宽度沿用 `.page-width`，`.settings-layout` 两栏（左侧 `settings-nav` 目录、右侧 `settings-content` 分区卡片）；六个分区“应用/外观/论文采集/AI/数据/推荐”，包含更新与托盘/自启/GitHub/更新日志、主题/语言/字体/字号/默认侧栏折叠、采集并发/来源/时间/期刊、AI 配置、系统文件夹选择器数据迁移、复用 `RecommendationSettings.vue` 推荐设置；URL `section` 与旧 flags 同步；旧 `.settings-stack`/面板单列布局仅保留样式兜底。
 - **引导/翻译跳转**：`OnboardingPage` 数据目录步骤不显示输入框，仅提供文件夹选择按钮并以只读文本展示已选路径；`stores/reading.ts` 未配置 AI 时跳转 `settings?section=ai`。
@@ -116,3 +116,9 @@
 - `pages/LibraryPage.vue` 头部改为标题/统计内联 + 紧凑搜索框 + `+` 图标菜单：菜单可展开“添加 PDF”或“通过 DOI 添加”；DOI 模式绝对定位输入浮层，Enter/提交图标触发并展示旋转 loading 与状态文案，完成关闭；点击外部/Escape 关闭（加载中不关闭），移除旧 DOI 常驻输入、刷新与列选择按钮。
 - 列显隐入口迁移到 `thead` 右键 `ContextMenu`：列项为 `menuitemcheckbox`（选中显示 check），支持多列连续切换与“恢复默认”；`useLibraryColumns` 移除旧列菜单 refs/监听与 `toggleColumnsMenu`，列宽拖拽/排序/持久化不变。
 - 表格行增加奇偶交替的浅色背景差以便区分相邻行，hover/选中态仍由更高或更晚规则覆盖。
+
+## DP-043：最小化与关闭到托盘拆分
+
+- `DesktopTitleBar.vue` 的 `minimize()` 不再检查 `minimizeToTray`，始终调用 `currentWindow.minimize()` 进入任务栏。
+- `closeToTray` 为 `!pdfWindow && minimizeToTray && trayAvailable`；仅关闭按钮隐藏到托盘，否则托盘不可用时降级 `minimize()` 并 toast，未开启时 `close()` 正常退出；后端 `CloseRequested` 拦截保持不变。
+- 设置页与提示文案改为“关闭时最小化到托盘”，中英文测试与文档同步。

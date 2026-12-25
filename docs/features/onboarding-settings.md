@@ -30,9 +30,9 @@
   - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
   - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv` 至少启用一个）。
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
-- **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口）；后端仅在托盘创建成功后启用，Linux 需有 StatusNotifierWatcher 托盘宿主，失败时返回错误不隐藏窗口；主窗口标题栏最小化按钮在启用且托盘可用时调用 `window.hide()`，否则降级普通最小化。
+- **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；关闭时最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口）；后端仅在托盘创建成功后启用，Linux 需有 StatusNotifierWatcher 托盘宿主，失败时返回错误不隐藏窗口；主窗口标题栏最小化按钮始终调用 `window.minimize()` 最小化到任务栏，仅关闭按钮在启用且托盘可用时调用 `window.hide()`，否则关闭降级普通最小化并提示。
 - **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
-  - 应用：版本/更新按钮（空闲/检查/下载时为“检查更新”，下载完成后同一按钮变为主按钮“重启更新”并调用安装+重启，失败时变为“重试”）、开机自启、最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
+  - 应用：版本/更新按钮（空闲/检查/下载时为“检查更新”，下载完成后同一按钮变为主按钮“重启更新”并调用安装+重启，失败时变为“重试”）、开机自启、关闭时最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
   - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
   - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
@@ -82,4 +82,10 @@
 
 - 仅当后端成功创建系统托盘（Linux 会话 DBus 中存在 `org.kde.StatusNotifierWatcher` 或 `org.freedesktop.StatusNotifierWatcher`）时才允许启用 `general.minimizeToTray`；无托盘宿主环境切换设置开关会失败提示并保持关闭。
 - 启动时若配置中残留 `minimizeToTray: true` 但当前无托盘宿主，`stores/config.ts` 在内存中将该选项规范化为关闭（`trayAvailable=false`），不隐藏窗口；用户重新开启时会先校验后端托盘创建，失败则回滚且不保存配置。
-- 托盘可用时点击最小化/关闭调用 `window.hide()` 隐藏到托盘；托盘不可用时最小化/关闭降级为普通最小化并提示托盘不可用，避免窗口隐藏后无法恢复。
+- 托盘可用时仅点击关闭调用 `window.hide()` 隐藏到托盘；最小化按钮始终最小化到任务栏；托盘不可用时关闭降级为普通最小化并提示托盘不可用，避免窗口隐藏后无法恢复。
+
+## DP-043：最小化到任务栏、关闭才隐藏到托盘
+
+- 标题栏最小化按钮始终调用 `window.minimize()`，即使开启托盘设置也最小化到任务栏，不隐藏窗口。
+- 仅关闭按钮在开启“关闭时最小化到托盘”（配置字段仍为 `general.minimizeToTray`）且托盘可用时调用 `window.hide()` 隐藏到托盘；托盘不可用时关闭降级为普通最小化并提示，未开启时正常关闭。
+- 设置页开关文案更新为“关闭时最小化到托盘”/“Minimize to tray on close”，开关提示同步说明“关闭窗口时将隐藏到系统托盘”。
