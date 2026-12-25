@@ -402,6 +402,69 @@ describe("LibraryPage", () => {
     expect(window.localStorage.getItem("dailypaper.librarySidebarWidth")).toBeNull();
   });
 
+  it("resizes the details panel by dragging its boundary and persists the width", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const layout = wrapper.find(".library-layout");
+    const layoutEl = layout.element as HTMLElement;
+    layoutEl.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+    expect(wrapper.find(".library-details-resizer").exists()).toBe(false);
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("click");
+    await settle();
+
+    const resizer = wrapper.find(".library-details-resizer");
+    expect(resizer.exists()).toBe(true);
+    expect(resizer.attributes("role")).toBe("separator");
+    expect(resizer.attributes("aria-orientation")).toBe("vertical");
+    expect(resizer.attributes("aria-label")).toBe(t("library.detailsResizeAria"));
+
+    await resizer.trigger("pointerdown", { button: 0, clientX: 664 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 600 }));
+    await settle();
+    expect(wrapper.find(".library-details").exists()).toBe(true);
+    expect(layoutEl.style.getPropertyValue("--library-details-width")).toBe("400px");
+    expect(document.documentElement.classList.contains("library-details-resizing")).toBe(true);
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+    expect(document.documentElement.classList.contains("library-details-resizing")).toBe(false);
+    expect(window.localStorage.getItem("dailypaper.libraryDetailsWidth")).toBe("400");
+
+    // Width is clamped to the supported range.
+    await resizer.trigger("pointerdown", { button: 0, clientX: 664 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 900 }));
+    await settle();
+    expect(layoutEl.style.getPropertyValue("--library-details-width")).toBe("260px");
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 0 }));
+    await settle();
+    expect(layoutEl.style.getPropertyValue("--library-details-width")).toBe("640px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    await settle();
+    expect(window.localStorage.getItem("dailypaper.libraryDetailsWidth")).toBe("640");
+
+    // Double-clicking the resizer resets to the responsive CSS default and clears storage.
+    await resizer.trigger("dblclick");
+    await settle();
+    expect(layoutEl.style.getPropertyValue("--library-details-width")).toBe("");
+    expect(window.localStorage.getItem("dailypaper.libraryDetailsWidth")).toBeNull();
+
+    await wrapper.find(".library-details-close").trigger("click");
+    await settle();
+    expect(wrapper.find(".library-details-resizer").exists()).toBe(false);
+  });
+
   it("toggles table columns from the header context menu and resets defaults", async () => {
     const { wrapper } = await mountPage(LibraryPage, {
       route: { name: "library" },

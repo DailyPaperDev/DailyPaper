@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use dailypaper_net::SharedClient;
-use dailypaper_storage::{LibraryPaperMetadata, normalize_library_doi};
+use dailypaper_storage::{
+    LibraryAuthorLink, LibraryPaperMetadata, LibraryReference, normalize_library_doi,
+};
 use reqwest::{Client, StatusCode, header::ACCEPT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -95,7 +97,7 @@ fn encode_query(value: &str, mailto: &str) -> String {
         .append_pair("rows", "1")
         .append_pair(
             "select",
-            "DOI,title,author,container-title,short-container-title,issued,published-print,published-online,volume,issue,page,abstract,URL,subject",
+            "DOI,title,subtitle,short-title,author,container-title,short-container-title,issued,published,published-print,published-online,volume,issue,page,article-number,abstract,URL,subject,ISSN,issn-type,publisher,type,reference",
         );
     if !mailto.trim().is_empty() {
         serializer.append_pair("mailto", mailto.trim());
@@ -198,6 +200,187 @@ fn scalar_string(value: Option<&Value>) -> String {
     }
 }
 
+fn author_url(value: &Value) -> Option<String> {
+    let raw = ["ORCID", "orcid", "raw_orcid"]
+        .into_iter()
+        .find_map(|key| value.get(key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|url| url.starts_with("http://") || url.starts_with("https://"))?;
+    Some(raw.chars().take(500).collect())
+}
+
+fn joined_issns(values: Vec<String>) -> String {
+    let mut seen = std::collections::BTreeSet::new();
+    values
+        .into_iter()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && seen.insert(value.to_lowercase()))
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(", ")
+        .chars()
+        .take(120)
+        .collect()
+}
+
+fn rfind_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let hay = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    for start in (0..=hay.len() - needle.len()).rev() {
+        if !haystack.is_char_boundary(start) {
+            continue;
+        }
+        if hay[start..start + needle.len()].eq_ignore_ascii_case(needle) {
+            return Some(start);
+        }
+    }
+    None
+}
+
+fn find_initial_boundary(body: &str) -> Option<usize> {
+    let mut result = None;
+    let mut search = 0;
+    while let Some(offset) = body[search..].find(". ") {
+        let dot = search + offset;
+        let before = body[..dot].trim_end();
+        let valid_token = before.chars().next_back().is_some_and(|ch| {
+            if !ch.is_ascii_uppercase() {
+                return false;
+            }
+            match before.chars().rev().nth(1) {
+                None => true,
+                Some(previous) => !previous.is_alphanumeric(),
+            }
+        });
+        let after = &body[dot + 2..];
+        let valid_next = after
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_uppercase() || ch.is_ascii_digit());
+        if valid_token && valid_next {
+            result = Some(dot + 2);
+        }
+        search = dot + 2;
+    }
+    result
+}
+
+fn reference_title_from_unstructured(unstructured: &str, journal: &str, year: &str) -> String {
+    let text = unstructured.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let mut end = text.len();
+    if !journal.trim().is_empty() {
+        if let Some(index) = rfind_ascii_case_insensitive(text, journal.trim()) {
+            end = index;
+        }
+    } else if !year.trim().is_empty() {
+        let marker = format!("({})", year.trim());
+        if let Some(index) = rfind_ascii_case_insensitive(text, &marker) {
+            end = index;
+        }
+    }
+    let body = text[..end]
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':'])
+        .trim();
+    if body.is_empty() {
+        return String::new();
+    }
+    let marker = " et al. ";
+    let title = if let Some(index) = rfind_ascii_case_insensitive(body, marker) {
+        &body[index + marker.len()..]
+    } else if let Some(index) = find_initial_boundary(body) {
+        &body[index..]
+    } else if let Some(index) = body.find(". ") {
+        &body[index + 2..]
+    } else {
+        body
+    };
+    title
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':'])
+        .trim()
+        .chars()
+        .take(500)
+        .collect()
+}
+
+fn parse_crossref_references(value: Option<&Value>) -> Vec<LibraryReference> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut references = Vec::new();
+    for item in items {
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        let doi = scalar_string(object.get("DOI"));
+        let unstructured = scalar_string(object.get("unstructured"));
+        let journal = scalar_string(object.get("journal-title"));
+        let year = scalar_string(object.get("year"));
+        let explicit_title = scalar_string(object.get("article-title"));
+        let title = if explicit_title.is_empty() {
+            reference_title_from_unstructured(&unstructured, &journal, &year)
+        } else {
+            explicit_title.chars().take(500).collect()
+        };
+        let first_page = scalar_string(object.get("first-page"));
+        let last_page = scalar_string(object.get("last-page"));
+        let pages = match (first_page.is_empty(), last_page.is_empty()) {
+            (false, false) if first_page != last_page => format!("{first_page}-{last_page}"),
+            (false, _) => first_page,
+            (true, false) => last_page,
+            (true, true) => scalar_string(object.get("pages")),
+        };
+        let url = if !doi.is_empty() {
+            format!("https://doi.org/{doi}")
+        } else {
+            scalar_string(object.get("URL"))
+        };
+        let reference = LibraryReference {
+            key: scalar_string(object.get("key")),
+            doi,
+            title,
+            unstructured,
+            author: scalar_string(object.get("author")),
+            journal,
+            year,
+            volume: scalar_string(object.get("volume")),
+            issue: scalar_string(object.get("issue")),
+            pages,
+            url: if url.starts_with("http://") || url.starts_with("https://") {
+                url
+            } else {
+                String::new()
+            },
+        };
+        if reference.key.is_empty()
+            && reference.doi.is_empty()
+            && reference.title.is_empty()
+            && reference.unstructured.is_empty()
+            && reference.author.is_empty()
+            && reference.journal.is_empty()
+            && reference.year.is_empty()
+            && reference.volume.is_empty()
+            && reference.issue.is_empty()
+            && reference.pages.is_empty()
+            && reference.url.is_empty()
+        {
+            continue;
+        }
+        references.push(reference);
+        if references.len() >= 500 {
+            break;
+        }
+    }
+    references
+}
+
 fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
     let object = work.as_object()?;
     let title = string_array(object.get("title")).into_iter().next()?;
@@ -220,13 +403,50 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
         .into_iter()
         .find_map(|key| parse_date_parts(object.get(key)))
         .unwrap_or_default();
-    let authors = object
+    let mut authors = Vec::new();
+    let mut author_links = Vec::new();
+    for author in object
         .get("author")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(parse_author)
-        .collect::<Vec<_>>();
+    {
+        if let Some(name) = parse_author(author) {
+            if let Some(url) = author_url(author) {
+                author_links.push(LibraryAuthorLink {
+                    name: name.clone(),
+                    url,
+                });
+            }
+            authors.push(name);
+        }
+    }
+    let mut issns = string_array(object.get("ISSN"));
+    if issns.is_empty() {
+        issns = object
+            .get("issn-type")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("value").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+    }
+    let issn = joined_issns(issns);
+    let publisher = scalar_string(object.get("publisher"))
+        .chars()
+        .take(200)
+        .collect();
+    let article_type = scalar_string(object.get("type")).chars().take(80).collect();
+    let language = scalar_string(object.get("language"))
+        .chars()
+        .take(32)
+        .collect();
+    let published_online = parse_date_parts(object.get("published-online")).unwrap_or_default();
+    let published_print = parse_date_parts(object.get("published-print")).unwrap_or_default();
+    let references = parse_crossref_references(object.get("reference"));
     let abstract_text = object
         .get("abstract")
         .and_then(Value::as_str)
@@ -247,7 +467,13 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
         .chars()
         .take(80)
         .collect();
-    let pages = scalar_string(object.get("page")).chars().take(80).collect();
+    let mut pages: String = scalar_string(object.get("page")).chars().take(80).collect();
+    if pages.is_empty() {
+        pages = scalar_string(object.get("article-number"))
+            .chars()
+            .take(80)
+            .collect();
+    }
     Some(LibraryPaperMetadata {
         doi,
         title,
@@ -260,6 +486,14 @@ fn parse_crossref_work(work: &Value) -> Option<LibraryPaperMetadata> {
         volume,
         issue,
         pages,
+        issn,
+        publisher,
+        article_type,
+        language,
+        published_online,
+        published_print,
+        author_links,
+        references,
     })
 }
 
@@ -359,29 +593,96 @@ fn parse_openalex_work(work: &Value) -> Option<LibraryPaperMetadata> {
         .or_else(|| raw_doi.strip_prefix("http://doi.org/"))
         .unwrap_or(raw_doi)
         .to_owned();
-    let authors = object
+    let mut authors = Vec::new();
+    let mut author_links = Vec::new();
+    for authorship in object
         .get("authorships")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|authorship| {
+    {
+        let Some(author) = authorship.get("author") else {
+            continue;
+        };
+        let Some(name) = author
+            .get("display_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let url = author_url(author).or_else(|| {
             authorship
-                .get("author")
-                .and_then(|author| author.get("display_name"))
+                .get("raw_orcid")
                 .and_then(Value::as_str)
-        })
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(ToOwned::to_owned)
-        .collect::<Vec<_>>();
+                .map(str::trim)
+                .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+                .map(|value| value.chars().take(500).collect::<String>())
+        });
+        if let Some(url) = url {
+            author_links.push(LibraryAuthorLink {
+                name: name.to_owned(),
+                url,
+            });
+        }
+        authors.push(name.to_owned());
+    }
     let primary_location = object.get("primary_location");
-    let journal = primary_location
-        .and_then(|location| location.get("source"))
+    let source = primary_location.and_then(|location| location.get("source"));
+    let journal = source
         .and_then(|source| source.get("display_name"))
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("")
         .to_owned();
+    let mut issns: Vec<String> = source
+        .and_then(|source| source.get("issn"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if issns.is_empty()
+        && let Some(issn_l) = source
+            .and_then(|source| source.get("issn_l"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    {
+        issns.push(issn_l.to_owned());
+    }
+    let issn = joined_issns(issns);
+    let publisher = source
+        .and_then(|source| source.get("host_organization_name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
+    let article_type = scalar_string(object.get("type")).chars().take(80).collect();
+    let language = scalar_string(object.get("language"))
+        .chars()
+        .take(32)
+        .collect();
+    let references = object
+        .get("referenced_works")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+        .take(500)
+        .map(|url| LibraryReference {
+            url: url.chars().take(500).collect(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
     let published = object
         .get("publication_date")
         .and_then(Value::as_str)
@@ -436,6 +737,14 @@ fn parse_openalex_work(work: &Value) -> Option<LibraryPaperMetadata> {
         volume,
         issue,
         pages,
+        issn,
+        publisher,
+        article_type,
+        language,
+        published_online: String::new(),
+        published_print: String::new(),
+        author_links,
+        references,
     })
 }
 

@@ -172,6 +172,41 @@ html.library-sidebar-resizing * {
   user-select: none !important;
 }
 
+html:not(.onboarding-window-mode) .library-details-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(var(--library-details-width) - 4px);
+  z-index: 5;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+html:not(.onboarding-window-mode) .library-details-resizer::after {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 1px;
+  height: 38px;
+  border-radius: 1px;
+  background: var(--line-strong);
+  content: "";
+  transform: translateY(-50%);
+  transition: background-color 0.12s ease, height 0.12s ease;
+}
+
+html:not(.onboarding-window-mode) .library-details-resizer:hover::after {
+  height: 56px;
+  background: var(--accent);
+}
+
+html.library-details-resizing,
+html.library-details-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 /* 左侧分组 / 标签栏 */
 html:not(.onboarding-window-mode) .library-sidebar,
 html:not(.onboarding-window-mode) .library-main,
@@ -1247,6 +1282,114 @@ html:not(.onboarding-window-mode) .library-detail-value {
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
+}
+
+html:not(.onboarding-window-mode) .library-author-link,
+html:not(.onboarding-window-mode) .library-reference-link {
+  color: var(--blue);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+html:not(.onboarding-window-mode) .library-author-link:hover,
+html:not(.onboarding-window-mode) .library-reference-link:hover {
+  text-decoration: underline;
+}
+
+html:not(.onboarding-window-mode) .library-details-authors .library-author-link {
+  color: inherit;
+}
+
+html:not(.onboarding-window-mode) .library-details-authors .library-author-link:hover {
+  color: var(--blue);
+}
+
+html:not(.onboarding-window-mode) .library-reference-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  margin: 0;
+  padding: 0 6px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+html:not(.onboarding-window-mode) .library-reference-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 2px 4px;
+  align-items: start;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--body);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html:not(.onboarding-window-mode) .library-reference-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+html:not(.onboarding-window-mode) .library-reference-number {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  text-align: right;
+  white-space: nowrap;
+}
+
+html:not(.onboarding-window-mode) .library-reference-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+html:not(.onboarding-window-mode) .library-reference-title {
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+
+html:not(.onboarding-window-mode) .library-reference-title.library-reference-link {
+  color: var(--blue);
+  text-decoration: none;
+}
+
+html:not(.onboarding-window-mode) .library-reference-title.library-reference-link:hover {
+  text-decoration: underline;
+}
+
+html:not(.onboarding-window-mode) .library-reference-journal {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+html:not(.onboarding-window-mode) .library-references-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--blue);
+  font-size: 12px;
+}
+
+html:not(.onboarding-window-mode) .library-references-toggle .icon-svg {
+  transition: transform 0.15s ease;
+}
+
+html:not(.onboarding-window-mode) .library-references-toggle .icon-svg.is-rotated {
+  transform: rotate(180deg);
 }
 
 html:not(.onboarding-window-mode) .library-meta-doi {

@@ -15,8 +15,10 @@ import { useContentStore } from "../../stores/content";
 import { useReadingStore } from "../../stores/reading";
 import type {
   LibraryAttachment,
+  LibraryAuthorLink,
   LibraryCollection,
   LibraryPaperItem,
+  LibraryReference,
   LibraryTag,
 } from "../../types/api";
 import AppSelect from "../ui/AppSelect.vue";
@@ -95,17 +97,146 @@ const shownAbstract = computed(() => (
 ));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
 const addedDate = computed(() => libraryAddedDate(props.paper));
+const issn = computed(() => (props.paper.issn || "").trim());
+const publisher = computed(() => (props.paper.publisher || "").trim());
+const articleType = computed(() => (props.paper.articleType || "").trim());
+const language = computed(() => (props.paper.language || "").trim());
+const publishedOnline = computed(() => (props.paper.publishedOnline || "").trim());
+const publishedPrint = computed(() => (props.paper.publishedPrint || "").trim());
+const authorLinks = computed<LibraryAuthorLink[]>(() => (
+  (props.paper.authorLinks || [])
+    .map((link) => ({ name: (link.name || "").trim(), url: (link.url || "").trim() }))
+    .filter((link) => link.name && link.url)
+));
+const authorItems = computed(() => {
+  const links = new Map(authorLinks.value.map((link) => [link.name.toLowerCase(), link.url]));
+  return (props.paper.authors || [])
+    .map((raw) => String(raw || "").trim())
+    .filter(Boolean)
+    .map((name) => ({ name, url: links.get(name.toLowerCase()) || "" }));
+});
+const references = computed<LibraryReference[]>(() => (
+  (props.paper.references || [])
+    .map((reference) => ({
+      ...reference,
+      title: referenceTitle(reference),
+      journal: (reference.journal || "").trim(),
+      url: (reference.url || "").trim(),
+    }))
+    .filter((reference) => Boolean(reference.title))
+));
+const referencesExpanded = ref(false);
+const visibleReferences = computed(() => (
+  referencesExpanded.value ? references.value : references.value.slice(0, 3)
+));
+const metaKeywords = computed(() => (
+  (props.paper.tags || [])
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+));
+function articleTypeText(value: string): string {
+  switch (value.toLowerCase()) {
+    case "journal-article":
+      return t("library.articleTypeJournalArticle");
+    case "article":
+      return t("library.articleTypeArticle");
+    case "posted-content":
+    case "preprint":
+      return t("library.articleTypePreprint");
+    case "proceedings-article":
+      return t("library.articleTypeProceedings");
+    case "book-chapter":
+      return t("library.articleTypeBookChapter");
+    default:
+      return value;
+  }
+}
+function deriveReferenceTitle(reference: LibraryReference): string {
+  const text = (reference.unstructured || "").trim();
+  if (!text) return "";
+  const journal = (reference.journal || "").trim();
+  const year = (reference.year || "").trim();
+  let end = text.length;
+  if (journal) {
+    let index = text.lastIndexOf(journal);
+    if (index < 0) index = text.toLowerCase().lastIndexOf(journal.toLowerCase());
+    if (index >= 0) end = index;
+  } else if (year) {
+    const marker = `(${year})`;
+    const index = text.toLowerCase().lastIndexOf(marker.toLowerCase());
+    if (index >= 0) end = index;
+  }
+  const body = text.slice(0, end).trim().replace(/[.,;:]+$/, "").trim();
+  if (!body) return "";
+  const etAlMarker = " et al. ";
+  const etAl = body.toLowerCase().lastIndexOf(etAlMarker);
+  let title: string;
+  if (etAl >= 0) {
+    title = body.slice(etAl + etAlMarker.length);
+  } else {
+    let boundary = -1;
+    for (let index = 0; index < body.length - 1; index += 1) {
+      if (body[index] !== "." || body[index + 1] !== " ") continue;
+      const before = body.slice(0, index).trimEnd();
+      const last = before.slice(-1);
+      const previous = before.length >= 2 ? before.slice(-2, -1) : "";
+      if (!/[A-Z]/.test(last) || (previous && /[\p{L}\p{N}]/u.test(previous))) continue;
+      if (/^[A-Z0-9]/.test(body.slice(index + 2))) boundary = index + 2;
+    }
+    if (boundary >= 0) {
+      title = body.slice(boundary);
+    } else {
+      const firstBreak = body.indexOf(". ");
+      title = firstBreak >= 0 ? body.slice(firstBreak + 2) : body;
+    }
+  }
+  return title.trim().replace(/[.,;:]+$/, "").trim().slice(0, 500);
+}
+function referenceTitle(reference: LibraryReference): string {
+  return (reference.title || "").trim() || deriveReferenceTitle(reference);
+}
 const metaRows = computed(() => {
   const rows: { key: string; label: string; value: string }[] = [];
   if (journal.value) rows.push({ key: "journal", label: t("library.metaJournal"), value: journal.value });
-  if (showDetailedInfo.value) {
-    const volumeIssue = [volume.value, issue.value].filter(Boolean).join(" · ");
-    if (volumeIssue) rows.push({ key: "volume", label: t("library.metaVolumeIssue"), value: volumeIssue });
-    if (pages.value) rows.push({ key: "pages", label: t("library.metaPages"), value: pages.value });
-  }
   if (props.paper.published) rows.push({ key: "published", label: t("library.metaPublished"), value: props.paper.published });
-  if (showDetailedInfo.value && addedDate.value) {
-    rows.push({ key: "added", label: t("library.metaAdded"), value: addedDate.value });
+  if (showDetailedInfo.value) {
+    if (volume.value) rows.push({ key: "volume", label: t("library.metaVolume"), value: volume.value });
+    if (issue.value) rows.push({ key: "issue", label: t("library.metaIssue"), value: issue.value });
+    if (pages.value) rows.push({ key: "pages", label: t("library.metaPages"), value: pages.value });
+    if (issn.value) rows.push({ key: "issn", label: t("library.metaIssn"), value: issn.value });
+    if (publisher.value) rows.push({ key: "publisher", label: t("library.metaPublisher"), value: publisher.value });
+    if (articleType.value) {
+      rows.push({
+        key: "articleType",
+        label: t("library.metaArticleType"),
+        value: articleTypeText(articleType.value),
+      });
+    }
+    if (language.value) rows.push({ key: "language", label: t("library.metaLanguage"), value: language.value });
+    if (publishedOnline.value && publishedOnline.value !== props.paper.published) {
+      rows.push({
+        key: "publishedOnline",
+        label: t("library.metaPublishedOnline"),
+        value: publishedOnline.value,
+      });
+    }
+    if (publishedPrint.value && publishedPrint.value !== props.paper.published) {
+      rows.push({
+        key: "publishedPrint",
+        label: t("library.metaPublishedPrint"),
+        value: publishedPrint.value,
+      });
+    }
+    if (metaKeywords.value.length) {
+      rows.push({
+        key: "keywords",
+        label: t("library.metaKeywords"),
+        value: metaKeywords.value.join(" · "),
+      });
+    }
+    if (addedDate.value) {
+      rows.push({ key: "added", label: t("library.metaAdded"), value: addedDate.value });
+    }
   }
   return rows;
 });
@@ -200,6 +331,9 @@ watch(() => [props.paper.title, authorsText.value, hasLinks.value], () => {
   linksExpanded.value = false;
   void nextTick(measureOverflows);
 });
+watch(() => props.paper.id, () => {
+  referencesExpanded.value = false;
+});
 
 onMounted(() => {
   void nextTick(measureOverflows);
@@ -258,9 +392,22 @@ onBeforeUnmount(() => {
           <div class="library-detail-value">
             <span
               ref="authorsRef"
-              class="library-clamp-5"
+              class="library-clamp-5 library-details-authors"
               :class="{ 'is-expanded': authorsExpanded }"
-            >{{ authorsText }}</span>
+            >
+              <template v-for="(author, index) in authorItems" :key="`${author.name}-${index}`">
+                <a
+                  v-if="author.url"
+                  class="library-author-link"
+                  :href="author.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :data-tooltip="author.url"
+                >{{ author.name }}</a>
+                <template v-else>{{ author.name }}</template>
+                <template v-if="index < authorItems.length - 1">, </template>
+              </template>
+            </span>
             <IconButton
               v-if="authorsOverflow"
               icon="chevron-down"
@@ -425,6 +572,50 @@ onBeforeUnmount(() => {
           :aria-expanded="linksExpanded ? 'true' : 'false'"
           @click="toggleLinksExpanded"
         />
+      </section>
+
+      <section
+        v-if="references.length"
+        class="library-details-section library-references-section"
+      >
+        <div class="library-details-section-head">
+          <h4>{{ t("library.referencesTitle", { count: references.length }) }}</h4>
+        </div>
+        <ol class="library-reference-list">
+          <li
+            v-for="(reference, index) in visibleReferences"
+            :key="`${reference.key || index}-${reference.doi || reference.url || index}`"
+            class="library-reference-item"
+          >
+            <span class="library-reference-number" aria-hidden="true">{{ index + 1 }}.</span>
+            <span class="library-reference-body">
+              <a
+                v-if="reference.url"
+                class="library-reference-title library-reference-link"
+                :href="reference.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                :data-tooltip="reference.url"
+              >{{ reference.title }}</a>
+              <span v-else class="library-reference-title">{{ reference.title }}</span>
+              <span v-if="reference.journal" class="library-reference-journal">{{ reference.journal }}</span>
+            </span>
+          </li>
+        </ol>
+        <button
+          v-if="references.length > 3"
+          type="button"
+          class="text-btn library-references-toggle"
+          :aria-expanded="referencesExpanded ? 'true' : 'false'"
+          @click="referencesExpanded = !referencesExpanded"
+        >
+          <AppIcon name="chevron-down" :class="{ 'is-rotated': referencesExpanded }" />
+          <span>
+            {{ referencesExpanded
+              ? t("library.collapseReferences")
+              : t("library.showAllReferences", { count: references.length - 3 }) }}
+          </span>
+        </button>
       </section>
 
       <section class="library-details-section">

@@ -35,6 +35,9 @@ import { useConfirmStore } from "../stores/confirm";
 const LIBRARY_SIDEBAR_STORAGE_KEY = "dailypaper.librarySidebarWidth";
 const LIBRARY_SIDEBAR_MIN_WIDTH = 140;
 const LIBRARY_SIDEBAR_MAX_WIDTH = 360;
+const LIBRARY_DETAILS_STORAGE_KEY = "dailypaper.libraryDetailsWidth";
+const LIBRARY_DETAILS_MIN_WIDTH = 260;
+const LIBRARY_DETAILS_MAX_WIDTH = 640;
 
 const { t } = useI18n();
 const route = useRoute();
@@ -103,19 +106,39 @@ function clampLibrarySidebarWidth(value: number): number {
   );
 }
 
+function clampLibraryDetailsWidth(value: number): number {
+  return Math.min(
+    LIBRARY_DETAILS_MAX_WIDTH,
+    Math.max(LIBRARY_DETAILS_MIN_WIDTH, Math.round(value)),
+  );
+}
+
 function initialLibrarySidebarWidth(): number | null {
   const stored = Number(readStorage(LIBRARY_SIDEBAR_STORAGE_KEY));
   if (Number.isFinite(stored) && stored > 0) return clampLibrarySidebarWidth(stored);
   return null;
 }
 
+function initialLibraryDetailsWidth(): number | null {
+  const stored = Number(readStorage(LIBRARY_DETAILS_STORAGE_KEY));
+  if (Number.isFinite(stored) && stored > 0) return clampLibraryDetailsWidth(stored);
+  return null;
+}
+
 const sidebarWidth = ref<number | null>(initialLibrarySidebarWidth());
+const detailsWidth = ref<number | null>(initialLibraryDetailsWidth());
 const layoutStyle = computed<Record<string, string>>(() => {
-  const width = sidebarWidth.value;
-  if (sidebarHidden.value || width === null) return {} as Record<string, string>;
-  return { "--library-sidebar-width": `${width}px` };
+  const style: Record<string, string> = {};
+  if (!sidebarHidden.value && sidebarWidth.value !== null) {
+    style["--library-sidebar-width"] = `${sidebarWidth.value}px`;
+  }
+  if (detailsWidth.value !== null) {
+    style["--library-details-width"] = `${detailsWidth.value}px`;
+  }
+  return style;
 });
 let sidebarResizeDragging = false;
+let detailsResizeDragging = false;
 
 const {
   duplicatePrompt,
@@ -198,6 +221,43 @@ function revealSidebar(): void {
   sidebarHidden.value = false;
 }
 
+function persistDetailsWidth(): void {
+  if (detailsWidth.value === null) removeStorage(LIBRARY_DETAILS_STORAGE_KEY);
+  else writeStorage(LIBRARY_DETAILS_STORAGE_KEY, String(detailsWidth.value));
+}
+
+function startDetailsResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  detailsResizeDragging = true;
+  document.documentElement.classList.add("library-details-resizing");
+  window.addEventListener("pointermove", onDetailsResizeMove);
+  window.addEventListener("pointerup", stopDetailsResize);
+  window.addEventListener("pointercancel", stopDetailsResize);
+}
+
+function onDetailsResizeMove(event: PointerEvent): void {
+  if (!detailsResizeDragging) return;
+  const rect = layoutRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  detailsWidth.value = clampLibraryDetailsWidth(rect.right - event.clientX);
+}
+
+function stopDetailsResize(): void {
+  if (!detailsResizeDragging) return;
+  detailsResizeDragging = false;
+  document.documentElement.classList.remove("library-details-resizing");
+  window.removeEventListener("pointermove", onDetailsResizeMove);
+  window.removeEventListener("pointerup", stopDetailsResize);
+  window.removeEventListener("pointercancel", stopDetailsResize);
+  if (detailsWidth.value !== null) persistDetailsWidth();
+}
+
+function resetDetailsWidth(): void {
+  detailsWidth.value = null;
+  removeStorage(LIBRARY_DETAILS_STORAGE_KEY);
+}
+
 function sameAsRoute(state: LibraryRouteState): boolean {
   return library.loaded
     && library.query === state.query
@@ -263,6 +323,7 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (selectedPaperId.value && event.button === 0 && !showTrash.value) {
     if (element && !element.closest(`
       .library-details,
+      .library-details-resizer,
       .library-row,
       .context-menu,
       .library-collection-menu,
@@ -301,6 +362,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   closeRowMenu();
   stopSidebarResize();
+  stopDetailsResize();
   document.removeEventListener("pointerdown", onDocumentPointerDown);
   document.removeEventListener("keydown", onDocumentKeydown);
 });
@@ -1403,6 +1465,16 @@ function paperRating(paper: LibraryPaperItem): number | null {
           @update:page-size="library.setPageSize"
         />
       </div>
+
+      <div
+        v-if="selectedPaper"
+        class="library-details-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-label="t('library.detailsResizeAria')"
+        @pointerdown="startDetailsResize"
+        @dblclick="resetDetailsWidth"
+      ></div>
 
       <LibraryDetailsPanel
         v-if="selectedPaper"

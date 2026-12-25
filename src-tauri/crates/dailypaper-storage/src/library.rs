@@ -63,6 +63,42 @@ pub struct LibraryAttachmentFile {
     pub file_name: String,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryAuthorLink {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryReference {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub doi: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub unstructured: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub journal: String,
+    #[serde(default)]
+    pub year: String,
+    #[serde(default)]
+    pub volume: String,
+    #[serde(default)]
+    pub issue: String,
+    #[serde(default)]
+    pub pages: String,
+    #[serde(default)]
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryPaperItem {
@@ -75,6 +111,14 @@ pub struct LibraryPaperItem {
     pub volume: String,
     pub issue: String,
     pub pages: String,
+    pub issn: String,
+    pub publisher: String,
+    pub article_type: String,
+    pub language: String,
+    pub published_online: String,
+    pub published_print: String,
+    pub author_links: Vec<LibraryAuthorLink>,
+    pub references: Vec<LibraryReference>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -127,17 +171,37 @@ pub struct LibraryPaperMetadata {
     pub issue: String,
     #[serde(default)]
     pub pages: String,
+    #[serde(default)]
+    pub issn: String,
+    #[serde(default)]
+    pub publisher: String,
+    #[serde(default)]
+    pub article_type: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub published_online: String,
+    #[serde(default)]
+    pub published_print: String,
+    #[serde(default)]
+    pub author_links: Vec<LibraryAuthorLink>,
+    #[serde(default)]
+    pub references: Vec<LibraryReference>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct LibrarySourceExtra {
-    #[serde(default)]
     volume: String,
-    #[serde(default)]
     issue: String,
-    #[serde(default)]
     pages: String,
+    publisher: String,
+    article_type: String,
+    language: String,
+    published_online: String,
+    published_print: String,
+    author_links: Vec<LibraryAuthorLink>,
+    references: Vec<LibraryReference>,
 }
 
 #[derive(Clone, Debug)]
@@ -374,6 +438,7 @@ fn parse_links(raw: &str) -> Vec<PaperLink> {
 #[derive(Default)]
 struct LibraryItemRelations {
     authors_by_paper: HashMap<String, Vec<String>>,
+    issn_by_paper: HashMap<String, String>,
     extra_by_paper: HashMap<String, LibrarySourceExtra>,
     attachments_by_paper: HashMap<String, Vec<LibraryAttachment>>,
     tags_by_paper: HashMap<String, Vec<LibraryTag>>,
@@ -418,6 +483,46 @@ impl LibraryItemRelations {
                 .get(&paper.id)
                 .map(|extra| extra.pages.clone())
                 .unwrap_or_default(),
+            issn: self
+                .issn_by_paper
+                .get(&paper.id)
+                .cloned()
+                .unwrap_or_default(),
+            publisher: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.publisher.clone())
+                .unwrap_or_default(),
+            article_type: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.article_type.clone())
+                .unwrap_or_default(),
+            language: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.language.clone())
+                .unwrap_or_default(),
+            published_online: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.published_online.clone())
+                .unwrap_or_default(),
+            published_print: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.published_print.clone())
+                .unwrap_or_default(),
+            author_links: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.author_links.clone())
+                .unwrap_or_default(),
+            references: self
+                .extra_by_paper
+                .get(&paper.id)
+                .map(|extra| extra.references.clone())
+                .unwrap_or_default(),
             paper,
         }
     }
@@ -429,13 +534,20 @@ async fn load_library_item_relations(
 ) -> Result<LibraryItemRelations, StorageError> {
     let mut relations = LibraryItemRelations::default();
     let author_rows = sqlx::query(
-        "SELECT paper_id, authors_json, extra_json FROM paper_sources \
+        "SELECT paper_id, issn, authors_json, extra_json FROM paper_sources \
          ORDER BY paper_id ASC, source ASC, source_id ASC",
     )
     .fetch_all(pool)
     .await?;
     for row in author_rows {
         let paper_id: String = row.try_get("paper_id")?;
+        let issn: String = row.try_get("issn").unwrap_or_default();
+        if !issn.trim().is_empty() {
+            relations
+                .issn_by_paper
+                .entry(paper_id.clone())
+                .or_insert_with(|| issn.trim().to_owned());
+        }
         let raw: String = row.try_get("authors_json")?;
         let authors = parse_string_list(&raw);
         if !authors.is_empty() {
@@ -455,6 +567,27 @@ async fn load_library_item_relations(
             }
             if entry.pages.is_empty() {
                 entry.pages = extra.pages;
+            }
+            if entry.publisher.is_empty() {
+                entry.publisher = extra.publisher;
+            }
+            if entry.article_type.is_empty() {
+                entry.article_type = extra.article_type;
+            }
+            if entry.language.is_empty() {
+                entry.language = extra.language;
+            }
+            if entry.published_online.is_empty() {
+                entry.published_online = extra.published_online;
+            }
+            if entry.published_print.is_empty() {
+                entry.published_print = extra.published_print;
+            }
+            if entry.author_links.is_empty() {
+                entry.author_links = extra.author_links;
+            }
+            if entry.references.is_empty() {
+                entry.references = extra.references;
             }
         }
     }
@@ -543,8 +676,49 @@ async fn load_effective_source_extra(
         if effective.pages.is_empty() {
             effective.pages = extra.pages;
         }
+        if effective.publisher.is_empty() {
+            effective.publisher = extra.publisher;
+        }
+        if effective.article_type.is_empty() {
+            effective.article_type = extra.article_type;
+        }
+        if effective.language.is_empty() {
+            effective.language = extra.language;
+        }
+        if effective.published_online.is_empty() {
+            effective.published_online = extra.published_online;
+        }
+        if effective.published_print.is_empty() {
+            effective.published_print = extra.published_print;
+        }
+        if effective.author_links.is_empty() {
+            effective.author_links = extra.author_links;
+        }
+        if effective.references.is_empty() {
+            effective.references = extra.references;
+        }
     }
     Ok(effective)
+}
+
+async fn load_effective_source_issn(
+    connection: &mut SqliteConnection,
+    paper_id: &str,
+) -> Result<String, StorageError> {
+    let rows = sqlx::query(
+        "SELECT issn FROM paper_sources WHERE paper_id = ? AND issn <> ''          ORDER BY source ASC, source_id ASC",
+    )
+    .bind(paper_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    for row in rows {
+        let issn: String = row.try_get("issn").unwrap_or_default();
+        let trimmed = issn.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_owned());
+        }
+    }
+    Ok(String::new())
 }
 
 fn attachment_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<LibraryAttachment, StorageError> {
@@ -651,17 +825,24 @@ async fn upsert_source(
         volume: metadata.volume.trim().chars().take(80).collect(),
         issue: metadata.issue.trim().chars().take(80).collect(),
         pages: metadata.pages.trim().chars().take(80).collect(),
+        publisher: metadata.publisher.trim().chars().take(200).collect(),
+        article_type: metadata.article_type.trim().chars().take(80).collect(),
+        language: metadata.language.trim().chars().take(32).collect(),
+        published_online: metadata.published_online.trim().chars().take(32).collect(),
+        published_print: metadata.published_print.trim().chars().take(32).collect(),
+        author_links: clean_author_links(&metadata.author_links),
+        references: clean_references(&metadata.references),
     })?;
     sqlx::query(
         "INSERT INTO paper_sources \
          (paper_id, source, source_id, source_url, published, journal, issn, \
           authors_json, keywords_json, extra_json, fetched_at) \
-         VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(paper_id, source, source_id) DO UPDATE SET \
          source_url = excluded.source_url, published = excluded.published, \
-         journal = excluded.journal, authors_json = excluded.authors_json, \
-         keywords_json = excluded.keywords_json, extra_json = excluded.extra_json, \
-         fetched_at = excluded.fetched_at",
+         journal = excluded.journal, issn = excluded.issn, \
+         authors_json = excluded.authors_json, keywords_json = excluded.keywords_json, \
+         extra_json = excluded.extra_json, fetched_at = excluded.fetched_at",
     )
     .bind(paper_id)
     .bind(source)
@@ -669,6 +850,7 @@ async fn upsert_source(
     .bind(source_url)
     .bind(&metadata.published)
     .bind(&metadata.journal)
+    .bind(metadata.issn.trim().chars().take(120).collect::<String>())
     .bind(authors)
     .bind(keywords)
     .bind(&extra)
@@ -706,8 +888,89 @@ async fn upsert_source(
             .execute(&mut *connection)
             .await?;
         }
+        if !metadata.issn.trim().is_empty() {
+            sqlx::query(
+                "UPDATE paper_sources SET issn = '' \
+                 WHERE paper_id = ? AND NOT (source = ? AND source_id = ?)",
+            )
+            .bind(paper_id)
+            .bind(source)
+            .bind(source_id)
+            .execute(&mut *connection)
+            .await?;
+        }
     }
     Ok(())
+}
+
+fn clean_author_links(values: &[LibraryAuthorLink]) -> Vec<LibraryAuthorLink> {
+    let mut result = Vec::new();
+    let mut seen = BTreeSet::new();
+    for value in values {
+        let name = clean_text(&value.name, 160);
+        let url = value.url.trim();
+        if name.is_empty()
+            || !(url.starts_with("http://") || url.starts_with("https://"))
+            || url.chars().count() > 500
+        {
+            continue;
+        }
+        if seen.insert((name.clone(), url.to_owned())) {
+            result.push(LibraryAuthorLink {
+                name,
+                url: url.to_owned(),
+            });
+            if result.len() >= 200 {
+                break;
+            }
+        }
+    }
+    result
+}
+
+fn clean_references(values: &[LibraryReference]) -> Vec<LibraryReference> {
+    let mut result = Vec::new();
+    for value in values {
+        let reference = LibraryReference {
+            key: clean_text(&value.key, 120),
+            doi: clean_text(&value.doi, 255),
+            title: clean_text(&value.title, 500),
+            unstructured: clean_text(&value.unstructured, 1000),
+            author: clean_text(&value.author, 300),
+            journal: clean_text(&value.journal, 300),
+            year: clean_text(&value.year, 16),
+            volume: clean_text(&value.volume, 80),
+            issue: clean_text(&value.issue, 80),
+            pages: clean_text(&value.pages, 80),
+            url: {
+                let url = value.url.trim();
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    url.chars().take(500).collect()
+                } else {
+                    String::new()
+                }
+            },
+        };
+        if reference.key.is_empty()
+            && reference.doi.is_empty()
+            && reference.title.is_empty()
+            && reference.unstructured.is_empty()
+            && reference.author.is_empty()
+            && reference.journal.is_empty()
+            && reference.year.is_empty()
+            && reference.volume.is_empty()
+            && reference.issue.is_empty()
+            && reference.pages.is_empty()
+            && reference.url.is_empty()
+        {
+            continue;
+        }
+        result.push(reference);
+        if result.len() >= 500 {
+            break;
+        }
+    }
+    result
 }
 
 async fn ensure_library_member(
@@ -1457,6 +1720,14 @@ impl Storage {
         let mut metadata = input.metadata.clone();
         metadata.authors = clean_list(&metadata.authors, 200, 160);
         metadata.keywords = clean_list(&metadata.keywords, 80, 80);
+        metadata.issn = clean_text(&metadata.issn, 120);
+        metadata.publisher = clean_text(&metadata.publisher, 200);
+        metadata.article_type = clean_text(&metadata.article_type, 80);
+        metadata.language = clean_text(&metadata.language, 32);
+        metadata.published_online = metadata.published_online.trim().chars().take(32).collect();
+        metadata.published_print = metadata.published_print.trim().chars().take(32).collect();
+        metadata.author_links = clean_author_links(&metadata.author_links);
+        metadata.references = clean_references(&metadata.references);
         let title = clean_text(&metadata.title, 500);
         if title.is_empty() {
             return Err(invalid("论文标题不能为空"));
@@ -1721,6 +1992,14 @@ impl Storage {
         let mut metadata = input.metadata.clone();
         metadata.authors = clean_list(&metadata.authors, 200, 160);
         metadata.keywords = clean_list(&metadata.keywords, 80, 80);
+        metadata.issn = clean_text(&metadata.issn, 120);
+        metadata.publisher = clean_text(&metadata.publisher, 200);
+        metadata.article_type = clean_text(&metadata.article_type, 80);
+        metadata.language = clean_text(&metadata.language, 32);
+        metadata.published_online = metadata.published_online.trim().chars().take(32).collect();
+        metadata.published_print = metadata.published_print.trim().chars().take(32).collect();
+        metadata.author_links = clean_author_links(&metadata.author_links);
+        metadata.references = clean_references(&metadata.references);
         let title_input = clean_text(&metadata.title, 500);
         let journal_input = clean_text(&metadata.journal, 200);
         let published_input = metadata
@@ -1766,6 +2045,7 @@ impl Storage {
         let existing_tags: String = row.try_get("tags_json")?;
         let existing_doi: String = row.try_get("doi")?;
         let existing_extra = load_effective_source_extra(&mut transaction, paper_id).await?;
+        let existing_issn = load_effective_source_issn(&mut transaction, paper_id).await?;
         if metadata.volume.trim().is_empty() {
             metadata.volume = existing_extra.volume;
         }
@@ -1774,6 +2054,30 @@ impl Storage {
         }
         if metadata.pages.trim().is_empty() {
             metadata.pages = existing_extra.pages;
+        }
+        if metadata.issn.trim().is_empty() {
+            metadata.issn = existing_issn;
+        }
+        if metadata.publisher.trim().is_empty() {
+            metadata.publisher = existing_extra.publisher;
+        }
+        if metadata.article_type.trim().is_empty() {
+            metadata.article_type = existing_extra.article_type;
+        }
+        if metadata.language.trim().is_empty() {
+            metadata.language = existing_extra.language;
+        }
+        if metadata.published_online.trim().is_empty() {
+            metadata.published_online = existing_extra.published_online;
+        }
+        if metadata.published_print.trim().is_empty() {
+            metadata.published_print = existing_extra.published_print;
+        }
+        if metadata.author_links.is_empty() {
+            metadata.author_links = existing_extra.author_links;
+        }
+        if metadata.references.is_empty() {
+            metadata.references = existing_extra.references;
         }
 
         let mut next_doi = existing_doi.clone();

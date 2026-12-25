@@ -10,7 +10,8 @@ use dailypaper_api::{
 use dailypaper_pdf::{MetadataLookup, PdfFileMetadata, PdfService};
 use dailypaper_storage::{
     CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
-    LibraryAttachmentInput, LibraryPaperInput, LibraryPaperMetadata, Storage,
+    LibraryAttachmentInput, LibraryAuthorLink, LibraryPaperInput, LibraryPaperMetadata,
+    LibraryReference, Storage,
 };
 use serde_json::json;
 use tempfile::tempdir;
@@ -32,6 +33,7 @@ fn metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetadata {
         volume: "99".to_owned(),
         issue: "4".to_owned(),
         pages: "1-9".to_owned(),
+        ..Default::default()
     }
 }
 
@@ -290,6 +292,25 @@ fn crossref_metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetad
         volume: "640".to_owned(),
         issue: "2".to_owned(),
         pages: "101-112".to_owned(),
+        issn: "0028-0836, 1476-4687".to_owned(),
+        publisher: "Springer Science and Business Media LLC".to_owned(),
+        article_type: "journal-article".to_owned(),
+        language: "en".to_owned(),
+        published_online: "2026-12-16".to_owned(),
+        published_print: String::new(),
+        author_links: vec![LibraryAuthorLink {
+            name: "Jiakun Tian".to_owned(),
+            url: "https://orcid.org/0000-0002-1238-780X".to_owned(),
+        }],
+        references: vec![LibraryReference {
+            key: "CR1".to_owned(),
+            doi: "10.1126/science.aaf2403".to_owned(),
+            title: "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics".to_owned(),
+            unstructured: "Ståhl et al. Science (2016)".to_owned(),
+            year: "2016".to_owned(),
+            url: "https://doi.org/10.1126/science.aaf2403".to_owned(),
+            ..Default::default()
+        }],
     }
 }
 
@@ -377,6 +398,22 @@ async fn assert_refreshed_crossref_fields(storage: &Storage, paper_id: &str, doi
     assert_eq!(item.volume, "640");
     assert_eq!(item.issue, "2");
     assert_eq!(item.pages, "101-112");
+    assert_eq!(item.issn, "0028-0836, 1476-4687");
+    assert_eq!(item.publisher, "Springer Science and Business Media LLC");
+    assert_eq!(item.article_type, "journal-article");
+    assert_eq!(item.language, "en");
+    assert_eq!(item.published_online, "2026-12-16");
+    assert_eq!(item.author_links.len(), 1);
+    assert_eq!(
+        item.author_links[0].url,
+        "https://orcid.org/0000-0002-1238-780X"
+    );
+    assert_eq!(item.references.len(), 1);
+    assert_eq!(item.references[0].doi, "10.1126/science.aaf2403");
+    assert_eq!(
+        item.references[0].title,
+        "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics"
+    );
     assert!(
         item.paper
             .links
@@ -435,6 +472,7 @@ async fn storage_with_biorxiv_paper(
                 volume: "1".to_owned(),
                 issue: "1".to_owned(),
                 pages: "1".to_owned(),
+                ..Default::default()
             },
             source: "biorxiv".to_owned(),
             source_id: if doi.is_empty() {
@@ -478,6 +516,7 @@ async fn refresh_metadata_helper_looks_up_by_doi_and_updates_authors() {
                     volume: "640".to_owned(),
                     issue: "2".to_owned(),
                     pages: "100-110".to_owned(),
+                    ..Default::default()
                 })
             }
         },

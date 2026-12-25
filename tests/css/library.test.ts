@@ -93,6 +93,35 @@ describe("Library 视图与三栏布局", () => {
       cursor: "col-resize !important",
       "user-select": "none !important",
     });
+    expectDecls(main(".library-details-resizer"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      right: "calc(var(--library-details-width) - 4px)",
+      "z-index": "5",
+      width: "7px",
+      cursor: "col-resize",
+      "touch-action": "none",
+    });
+    expectDecls(main(".library-details-resizer::after"), {
+      position: "absolute",
+      top: "50%",
+      left: "3px",
+      width: "1px",
+      height: "38px",
+      "border-radius": "1px",
+      background: "var(--line-strong)",
+      content: '""',
+      transform: "translateY(-50%)",
+    });
+    expectDecls(main(".library-details-resizer:hover::after"), {
+      height: "56px",
+      background: "var(--accent)",
+    });
+    expectDecls("html.library-details-resizing", {
+      cursor: "col-resize !important",
+      "user-select": "none !important",
+    });
   });
 
   it("侧栏/主列/详情列均为满高 flex 列且背景为 paper", () => {

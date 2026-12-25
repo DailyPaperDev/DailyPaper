@@ -55,10 +55,11 @@ pub use feedback::{
 pub use library::{
     LIBRARY_DATA_CODE, LIBRARY_MAX_COLLECTION_NAME_CHARS, LIBRARY_MAX_PAGE_SIZE,
     LIBRARY_MAX_TAG_CHARS, LIBRARY_MAX_TAGS_PER_PAPER, LIBRARY_UNKNOWN_JOURNAL, LibraryAttachment,
-    LibraryAttachmentFile, LibraryAttachmentInput, LibraryCollection, LibraryDuplicateCandidate,
-    LibraryPage, LibraryPaperInput, LibraryPaperItem, LibraryPaperMetadata, LibraryPaperUpsert,
-    LibraryRefreshTarget, LibraryTag, LibraryTrashItem, is_preprint_identifier,
-    normalize_dedup_doi, normalize_library_doi, normalize_title_key,
+    LibraryAttachmentFile, LibraryAttachmentInput, LibraryAuthorLink, LibraryCollection,
+    LibraryDuplicateCandidate, LibraryPage, LibraryPaperInput, LibraryPaperItem,
+    LibraryPaperMetadata, LibraryPaperUpsert, LibraryReference, LibraryRefreshTarget, LibraryTag,
+    LibraryTrashItem, is_preprint_identifier, normalize_dedup_doi, normalize_library_doi,
+    normalize_title_key,
 };
 pub use migration::{
     DataMigrationReport, MigrationDatabaseReport, MigrationError, MigrationPdfReport,

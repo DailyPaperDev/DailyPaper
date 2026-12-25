@@ -1,8 +1,8 @@
 mod support;
 
 use dailypaper_storage::{
-    LibraryAttachmentInput, LibraryPaperInput, LibraryPaperMetadata, Storage, StorageError,
-    normalize_library_doi, normalize_title_key,
+    LibraryAttachmentInput, LibraryAuthorLink, LibraryPaperInput, LibraryPaperMetadata,
+    LibraryReference, Storage, StorageError, normalize_library_doi, normalize_title_key,
 };
 use sqlx::SqlitePool;
 use tempfile::tempdir;
@@ -28,6 +28,23 @@ fn metadata(doi: &str, title: &str) -> LibraryPaperMetadata {
         volume: "12".to_owned(),
         issue: "3".to_owned(),
         pages: "45-67".to_owned(),
+        issn: "1234-5678".to_owned(),
+        publisher: "Test Publisher".to_owned(),
+        article_type: "journal-article".to_owned(),
+        language: "en".to_owned(),
+        published_online: "2026-01-01".to_owned(),
+        published_print: "2026-01-02".to_owned(),
+        author_links: vec![LibraryAuthorLink {
+            name: "Ada Lovelace".to_owned(),
+            url: "https://orcid.org/0000-0001-2345-6789".to_owned(),
+        }],
+        references: vec![LibraryReference {
+            key: "ref-1".to_owned(),
+            doi: "10.1000/ref".to_owned(),
+            title: "Reference title".to_owned(),
+            unstructured: "Reference citation".to_owned(),
+            ..Default::default()
+        }],
     }
 }
 
@@ -918,6 +935,23 @@ async fn refresh_metadata_updates_authors_and_source_fields() {
         volume: "640".to_owned(),
         issue: "2".to_owned(),
         pages: "100-110".to_owned(),
+        issn: "0028-0836, 1476-4687".to_owned(),
+        publisher: "Springer Nature".to_owned(),
+        article_type: "journal-article".to_owned(),
+        language: "en".to_owned(),
+        published_online: "2026-06-15".to_owned(),
+        published_print: "2026-07-01".to_owned(),
+        author_links: vec![LibraryAuthorLink {
+            name: "New Author".to_owned(),
+            url: "https://orcid.org/0000-0002-0000-0001".to_owned(),
+        }],
+        references: vec![LibraryReference {
+            key: "ref-2".to_owned(),
+            doi: "10.1000/ref-2".to_owned(),
+            title: "Refreshed reference title".to_owned(),
+            unstructured: "Refreshed reference".to_owned(),
+            ..Default::default()
+        }],
     };
     storage
         .refresh_library_paper_metadata(&paper_id, refreshed)
@@ -942,6 +976,20 @@ async fn refresh_metadata_updates_authors_and_source_fields() {
     assert_eq!(item.volume, "640");
     assert_eq!(item.issue, "2");
     assert_eq!(item.pages, "100-110");
+    assert_eq!(item.issn, "0028-0836, 1476-4687");
+    assert_eq!(item.publisher, "Springer Nature");
+    assert_eq!(item.article_type, "journal-article");
+    assert_eq!(item.language, "en");
+    assert_eq!(item.published_online, "2026-06-15");
+    assert_eq!(item.published_print, "2026-07-01");
+    assert_eq!(item.author_links.len(), 1);
+    assert_eq!(
+        item.author_links[0].url,
+        "https://orcid.org/0000-0002-0000-0001"
+    );
+    assert_eq!(item.references.len(), 1);
+    assert_eq!(item.references[0].doi, "10.1000/ref-2");
+    assert_eq!(item.references[0].title, "Refreshed reference title");
 
     // Empty refreshed fields keep the previous values.
     let sparse = LibraryPaperMetadata {
@@ -963,6 +1011,14 @@ async fn refresh_metadata_updates_authors_and_source_fields() {
     assert_eq!(item.volume, "640");
     assert_eq!(item.issue, "2");
     assert_eq!(item.pages, "100-110");
+    assert_eq!(item.issn, "0028-0836, 1476-4687");
+    assert_eq!(item.publisher, "Springer Nature");
+    assert_eq!(item.article_type, "journal-article");
+    assert_eq!(item.language, "en");
+    assert_eq!(item.published_online, "2026-06-15");
+    assert_eq!(item.published_print, "2026-07-01");
+    assert_eq!(item.author_links.len(), 1);
+    assert_eq!(item.references.len(), 1);
 
     // Only active Library members can be refreshed.
     storage.delete_library_paper(&paper_id).await.unwrap();

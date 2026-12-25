@@ -652,6 +652,7 @@ async fn upgrades_existing_preprint_when_journal_version_is_collected() {
                 volume: String::new(),
                 issue: String::new(),
                 pages: String::new(),
+                ..Default::default()
             },
             source: "biorxiv".to_owned(),
             source_id: "10.1101/2026.12.01.111".to_owned(),
