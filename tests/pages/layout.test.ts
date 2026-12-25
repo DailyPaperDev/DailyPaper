@@ -250,7 +250,7 @@ describe("DesktopTitleBar", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 
-  it("handles minimize/close according to minimizeToTray and confirms while collecting", async () => {
+  it("minimizes to taskbar and hides to tray only on close, confirming while collecting", async () => {
     const { wrapper, pinia } = await mountWithMemoryRouter(DesktopTitleBar, {
       route: { name: "recommend" },
     });
@@ -259,11 +259,15 @@ describe("DesktopTitleBar", () => {
 
     await wrapper.find("#desktop-window-minimize").trigger("click");
     await settle();
-    expect(mockState.windowCalls).toContain("hide");
+    expect(mockState.windowCalls).toContain("minimize");
+    expect(mockState.windowCalls).not.toContain("hide");
 
+    mockState.windowCalls = [];
     await wrapper.find("#desktop-window-close").trigger("click");
     await settle();
-    expect(mockState.windowCalls.filter((call) => call === "hide")).toHaveLength(2);
+    expect(mockState.windowCalls).toContain("hide");
+    expect(mockState.windowCalls).not.toContain("minimize");
+    expect(mockState.windowCalls).not.toContain("close");
 
     config.config.general.minimizeToTray = false;
     mockState.windowCalls = [];
@@ -392,7 +396,7 @@ describe("DesktopTitleBar", () => {
     expect(wrapper.findAll(".desktop-titlebar-divider")).toHaveLength(2);
     expect(useUiStore(pinia).pdfViewerId).toBe("paper-1");
 
-    // PDF window never hides to tray even when minimizeToTray is enabled.
+    // PDF window minimizes/close normally even when minimizeToTray is enabled.
     useConfigStore(pinia).config.general.minimizeToTray = true;
     await wrapper.find("#desktop-window-minimize").trigger("click");
     await flushPromises();
