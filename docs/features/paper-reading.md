@@ -79,7 +79,7 @@
 ## DP-032：卡片标签简写、1 秒 tooltip、后端元信息与缩放胶囊
 
 - **卡片简写与 tooltip**：英文模式 `PaperCard.vue` 三行字段标签使用 `paperCard.abstractShort`/`methodShort`/`contributionShort`（`Abs.` / `Meth.` / `Contrib.`）与紧凑列宽，hover 1 秒后经全局 `data-tooltip` 浮层显示完整英文；`domain/tooltip.ts` 对所有 hover tooltip 统一增加 1000ms 延迟（用户手动调整确认），移除/按下/滚动/Escape 取消待显示，键盘 focus-visible 即时显示。
-- **PDF 元信息**：`PdfToolbarControls.vue` 最右新增 info（圆圈 i）按钮，`PdfViewer.vue` 渲染居中元信息弹窗；点击时经 `get_pdf_metadata` IPC 由后端 `dailypaper-pdf::metadata` 用 PDFium 读取并返回标题/作者/主题/关键词/创建程序/生成器/创建时间/修改时间/页数/文件大小/文件名（前端不解析 PDF），支持 loading、失败重试、空文档提示，Escape/点击遮罩/关闭按钮关闭；切换论文/卸载时递增请求序号防止竞态。
+- **PDF 元信息**：`PdfToolbarControls.vue` 最右新增 info（圆圈 i）按钮，`PdfViewer.vue` 渲染居中元信息弹窗；点击时经 `get_pdf_metadata` IPC 由后端 `dailypaper-pdf::metadata` 用 `pdf_oxide` 读取并返回标题/作者/主题/关键词/创建程序/生成器/创建时间/修改时间/页数/文件大小/文件名（前端不解析 PDF），支持 loading、失败重试、空文档提示，Escape/点击遮罩/关闭按钮关闭；切换论文/卸载时递增请求序号防止竞态。
 - **缩放胶囊**：移除工具栏上一页/下一页和缩放组，PDF 页面左下角新增 `.pdf-zoom-dock` 胶囊（缩小/百分比/放大），默认半透明、hover/focus-within 不透明；中间百分比为按钮，点击调用 `stage.zoomTo(1)` 恢复 100% 并同步 URL/视图。
 - **多标签保活补充**：每个 PDF 标签常驻独立 `PdfViewer` 实例并按论文隔离标注缓存，隐藏标签不响应快捷键/不污染 URL/不产生重复 DOM ID；标注/备注、滚动、缩放、缩略图状态在切换标签与页面后保留。
 

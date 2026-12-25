@@ -16,6 +16,7 @@ import {
   purgeLibraryPaperApi,
   refreshLibraryMetadataApi,
   renameLibraryCollectionApi,
+  setLibraryCollectionIconApi,
   renameLibraryTagApi,
   restoreLibraryPaperApi,
   sendLibraryPaperApi,
@@ -35,6 +36,8 @@ import type {
   LibraryTrashItem,
 } from "../types/api";
 import { useContentStore } from "./content";
+
+export const LIBRARY_PAGE_SIZE = 50;
 
 export const useLibraryStore = defineStore("library", () => {
   const content = useContentStore();
@@ -80,6 +83,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   const pager = usePagedRequest<LibraryPageResponse>({
+    pageSize: LIBRARY_PAGE_SIZE,
     fetchPage: (page, pageSize) => {
       error.value = "";
       return fetchLibraryPageApi({
@@ -183,6 +187,12 @@ export const useLibraryStore = defineStore("library", () => {
 
   async function renameCollection(id: string, name: string): Promise<LibraryCollection> {
     const result = await renameLibraryCollectionApi(id, name);
+    await load();
+    return result.collection;
+  }
+
+  async function updateCollectionIcon(id: string, icon: string): Promise<LibraryCollection> {
+    const result = await setLibraryCollectionIconApi(id, icon);
     await load();
     return result.collection;
   }
@@ -334,6 +344,7 @@ export const useLibraryStore = defineStore("library", () => {
     setPageSize,
     createCollection,
     renameCollection,
+    updateCollectionIcon,
     deleteCollection,
     setPaperCollections,
     setPaperTags,

@@ -24,17 +24,36 @@ async fn parses_crossref_doi_metadata_and_markup_abstract() {
                 "DOI": "10.1000/ABC.1",
                 "title": ["A Flower Paper"],
                 "author": [
-                    {"given": "Ada", "family": "Lovelace"},
+                    {"given": "Ada", "family": "Lovelace", "ORCID": "https://orcid.org/0000-0002-1825-0097"},
                     {"name": "Consortium"}
                 ],
                 "container-title": ["Journal of Flowers"],
+                "ISSN": ["1234-5678", "8765-4321"],
+                "publisher": "Flower Press",
+                "type": "journal-article",
+                "language": "en",
                 "volume": "42",
                 "issue": "2",
                 "page": "101-120",
                 "published-print": {"date-parts": [[2025, 3, 4]]},
+                "published-online": {"date-parts": [[2025, 2, 20]]},
                 "abstract": "<jats:p>Hello <jats:italic>world</jats:italic> &amp; friends.</jats:p>",
                 "URL": "https://example.org/paper",
-                "subject": ["Botany", "Genomics"]
+                "subject": ["Botany", "Genomics"],
+                "reference": [
+                    {
+                        "key": "ref-1",
+                        "DOI": "10.1000/ref.1",
+                        "author": "A Author",
+                        "journal-title": "Reference Journal",
+                        "year": "2020",
+                        "volume": "9",
+                        "issue": "1",
+                        "first-page": "10",
+                        "last-page": "20",
+                        "unstructured": "Author, A. Reference work. Reference Journal 9, 10–20 (2020)."
+                    }
+                ]
             }
         })
         .to_string(),
@@ -60,6 +79,116 @@ async fn parses_crossref_doi_metadata_and_markup_abstract() {
     assert_eq!(metadata.volume, "42");
     assert_eq!(metadata.issue, "2");
     assert_eq!(metadata.pages, "101-120");
+    assert_eq!(metadata.issn, "1234-5678, 8765-4321");
+    assert_eq!(metadata.publisher, "Flower Press");
+    assert_eq!(metadata.article_type, "journal-article");
+    assert_eq!(metadata.language, "en");
+    assert_eq!(metadata.published_online, "2025-02-20");
+    assert_eq!(metadata.published_print, "2025-03-04");
+    assert_eq!(metadata.author_links.len(), 1);
+    assert_eq!(metadata.author_links[0].name, "Ada Lovelace");
+    assert_eq!(
+        metadata.author_links[0].url,
+        "https://orcid.org/0000-0002-1825-0097"
+    );
+    assert_eq!(metadata.references.len(), 1);
+    let reference = &metadata.references[0];
+    assert_eq!(reference.key, "ref-1");
+    assert_eq!(reference.doi, "10.1000/ref.1");
+    assert_eq!(reference.title, "Reference work");
+    assert_eq!(reference.author, "A Author");
+    assert_eq!(reference.journal, "Reference Journal");
+    assert_eq!(reference.year, "2020");
+    assert_eq!(reference.volume, "9");
+    assert_eq!(reference.issue, "1");
+    assert_eq!(reference.pages, "10-20");
+    assert_eq!(
+        reference.unstructured,
+        "Author, A. Reference work. Reference Journal 9, 10–20 (2020)."
+    );
+    assert_eq!(reference.url, "https://doi.org/10.1000/ref.1");
+}
+
+#[tokio::test]
+async fn extracts_reference_titles_from_crossref_unstructured_citations() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        json!({
+            "message": {
+                "DOI": "10.1000/refs",
+                "title": ["Reference collection paper"],
+                "reference": [
+                    {
+                        "key": "a",
+                        "DOI": "10.1/a",
+                        "journal-title": "Science",
+                        "unstructured": "Ståhl, P. L. et al. Visualization and analysis of gene expression in tissue sections by spatial transcriptomics. Science 353, 78–82 (2016)."
+                    },
+                    {
+                        "key": "b",
+                        "article-title": "Explicit Reference Title",
+                        "journal-title": "Cell",
+                        "unstructured": "Unstructured fallback must not override article-title."
+                    },
+                    {
+                        "key": "c",
+                        "DOI": "10.1/c",
+                        "journal-title": "Nat. Rev. Genet.",
+                        "unstructured": "Vogel, C. & Marcotte, E. M. Insights into the regulation of protein abundance from proteomic and transcriptomic analyses. Nat. Rev. Genet. 13, 227–232 (2012)."
+                    },
+                    {
+                        "key": "d",
+                        "DOI": "10.1/d",
+                        "journal-title": "Science",
+                        "unstructured": "Chen, K. H., Boettiger, A. N., Moffitt, J. R., Wang, S. & Zhuang, X. RNA imaging. Spatially resolved, highly multiplexed RNA profiling in single cells. Science 348, aaa6090 (2015)."
+                    },
+                    {
+                        "key": "e",
+                        "journal-title": "Cell",
+                        "unstructured": "Zeng, H. What is a cell type and how to define it? Cell 185, 2739–2755 (2022)."
+                    },
+                    {
+                        "key": "f",
+                        "journal-title": "Nature",
+                        "unstructured": "The Tabula Muris Consortium. A single-cell transcriptomic atlas characterizes ageing tissues in the mouse. Nature 583, 590–595 (2020)."
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )])
+    .await;
+    let lookup = lookup_metadata_by_doi_with_endpoints("10.1000/refs", &endpoints(&server)).await;
+    assert!(lookup.ok);
+    let metadata = lookup.metadata.unwrap();
+    let references = metadata.references;
+    assert_eq!(references.len(), 6);
+    assert_eq!(
+        references[0].title,
+        "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics"
+    );
+    assert_eq!(references[0].journal, "Science");
+    assert_eq!(references[1].title, "Explicit Reference Title");
+    assert_eq!(references[1].journal, "Cell");
+    assert_eq!(
+        references[2].title,
+        "Insights into the regulation of protein abundance from proteomic and transcriptomic analyses"
+    );
+    assert_eq!(references[2].journal, "Nat. Rev. Genet.");
+    assert_eq!(
+        references[3].title,
+        "RNA imaging. Spatially resolved, highly multiplexed RNA profiling in single cells"
+    );
+    assert_eq!(
+        references[4].title,
+        "What is a cell type and how to define it?"
+    );
+    assert_eq!(references[4].journal, "Cell");
+    assert_eq!(
+        references[5].title,
+        "A single-cell transcriptomic atlas characterizes ageing tissues in the mouse"
+    );
+    assert_eq!(references[5].journal, "Nature");
 }
 
 #[tokio::test]
@@ -128,13 +257,19 @@ async fn falls_back_to_openalex_when_crossref_is_rate_limited() {
                 "doi": "https://doi.org/10.1000/oa.1",
                 "title": "OpenAlex Paper",
                 "authorships": [
-                    {"author": {"display_name": "Ada Lovelace"}},
+                    {"author": {"display_name": "Ada Lovelace", "orcid": "https://orcid.org/0000-0002-1825-0097"}},
                     {"author": {"display_name": "Grace Hopper"}}
                 ],
                 "primary_location": {
                     "landing_page_url": "https://example.org/oa-paper",
-                    "source": {"display_name": "Journal of OpenAlex"}
+                    "source": {
+                        "display_name": "Journal of OpenAlex",
+                        "issn": ["1111-2222", "3333-4444"],
+                        "host_organization_name": "OpenAlex Press"
+                    }
                 },
+                "type": "article",
+                "language": "en",
                 "publication_date": "2025-03-04",
                 "biblio": {
                     "volume": "12",
@@ -146,7 +281,8 @@ async fn falls_back_to_openalex_when_crossref_is_rate_limited() {
                     "Hello": [0],
                     "world": [1]
                 },
-                "keywords": [{"display_name": "Botany"}]
+                "keywords": [{"display_name": "Botany"}],
+                "referenced_works": ["https://openalex.org/W1", "https://openalex.org/W2"]
             })
             .to_string(),
         ),
@@ -171,6 +307,18 @@ async fn falls_back_to_openalex_when_crossref_is_rate_limited() {
         Some("https://example.org/oa-paper")
     );
     assert_eq!(metadata.keywords, vec!["Botany"]);
+    assert_eq!(metadata.issn, "1111-2222, 3333-4444");
+    assert_eq!(metadata.publisher, "OpenAlex Press");
+    assert_eq!(metadata.article_type, "article");
+    assert_eq!(metadata.language, "en");
+    assert_eq!(metadata.author_links.len(), 1);
+    assert_eq!(metadata.author_links[0].name, "Ada Lovelace");
+    assert_eq!(
+        metadata.author_links[0].url,
+        "https://orcid.org/0000-0002-1825-0097"
+    );
+    assert_eq!(metadata.references.len(), 2);
+    assert_eq!(metadata.references[0].url, "https://openalex.org/W1");
 }
 
 #[tokio::test]

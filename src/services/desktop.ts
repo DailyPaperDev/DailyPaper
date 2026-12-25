@@ -331,6 +331,13 @@ export function renameDesktopLibraryCollection(
   return invoke<LibraryCollectionResponse>("library_rename_collection", { collectionId, name });
 }
 
+export function setDesktopLibraryCollectionIcon(
+  collectionId: string,
+  icon: string,
+): Promise<LibraryCollectionResponse> {
+  return invoke<LibraryCollectionResponse>("library_set_collection_icon", { collectionId, icon });
+}
+
 export function deleteDesktopLibraryCollection(collectionId: string): Promise<LibraryOkResponse> {
   return invoke<LibraryOkResponse>("library_delete_collection", { collectionId });
 }

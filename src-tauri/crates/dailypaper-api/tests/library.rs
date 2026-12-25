@@ -3,12 +3,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dailypaper_api::{
     LibraryPdfImportDecision, LibraryPdfImportResponse, import_library_pdf_with_service,
-    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
+    import_library_pdf_with_service_and_lookup, library_add_by_doi_with_service_and_lookup,
+    library_send_paper_with_service_and_lookup, purge_library_paper_with_service,
+    refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
 };
-use dailypaper_pdf::{MetadataLookup, PdfService};
+use dailypaper_pdf::{MetadataLookup, PdfFileMetadata, PdfService};
 use dailypaper_storage::{
-    LibraryAttachmentInput, LibraryPaperInput, LibraryPaperMetadata, Storage,
+    CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
+    LibraryAttachmentInput, LibraryAuthorLink, LibraryPaperInput, LibraryPaperMetadata,
+    LibraryReference, Storage,
 };
+use serde_json::json;
 use tempfile::tempdir;
 use tokio::fs;
 
@@ -28,6 +33,7 @@ fn metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetadata {
         volume: "99".to_owned(),
         issue: "4".to_owned(),
         pages: "1-9".to_owned(),
+        ..Default::default()
     }
 }
 
@@ -270,6 +276,152 @@ async fn adds_pdf_to_existing_paper_or_creates_new_paper_when_confirmed() {
     );
 }
 
+fn crossref_metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetadata {
+    LibraryPaperMetadata {
+        doi: doi.to_owned(),
+        title: title.to_owned(),
+        authors: vec!["Jiakun Tian".to_owned(), "Jianting Guo".to_owned()],
+        journal: journal.to_owned(),
+        published: "2026-12-15".to_owned(),
+        abstract_text: Some("Updated abstract from CrossRef.".to_owned()),
+        url: Some(format!("https://doi.org/{doi}")),
+        keywords: vec![
+            "spatial transcriptome".to_owned(),
+            "brain ageing".to_owned(),
+        ],
+        volume: "640".to_owned(),
+        issue: "2".to_owned(),
+        pages: "101-112".to_owned(),
+        issn: "0028-0836, 1476-4687".to_owned(),
+        publisher: "Springer Science and Business Media LLC".to_owned(),
+        article_type: "journal-article".to_owned(),
+        language: "en".to_owned(),
+        published_online: "2026-12-16".to_owned(),
+        published_print: String::new(),
+        author_links: vec![LibraryAuthorLink {
+            name: "Jiakun Tian".to_owned(),
+            url: "https://orcid.org/0000-0002-1238-780X".to_owned(),
+        }],
+        references: vec![LibraryReference {
+            key: "CR1".to_owned(),
+            doi: "10.1126/science.aaf2403".to_owned(),
+            title: "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics".to_owned(),
+            unstructured: "Ståhl et al. Science (2016)".to_owned(),
+            year: "2016".to_owned(),
+            url: "https://doi.org/10.1126/science.aaf2403".to_owned(),
+            ..Default::default()
+        }],
+    }
+}
+
+async fn create_collected_paper(storage: &Storage, doi: &str, title: &str) -> String {
+    let key: String = doi
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let candidate = CollectionCandidate {
+        id: format!("collected-{key}"),
+        title: title.to_owned(),
+        short_title: None,
+        doi: doi.to_owned(),
+        journal: "Preprint Journal".to_owned(),
+        journal_group: "core".to_owned(),
+        published: "2026-01-01".to_owned(),
+        abstract_text: "Old collected abstract.".to_owned(),
+        tags: vec!["old-tag".to_owned()],
+        links: Vec::new(),
+        source: "europepmc".to_owned(),
+        source_id: format!("PPR-{key}"),
+        source_url: "https://example.org/collected".to_owned(),
+        authors: vec!["Old Collected Author".to_owned()],
+        issn: "0028-0836".to_owned(),
+        extra: json!({}),
+    };
+    storage
+        .apply_collection_batch(&CollectionBatch {
+            collected_date: "2026-01-02".to_owned(),
+            window_start: "2025-12-26".to_owned(),
+            window_end: "2026-01-02".to_owned(),
+            raw_hits: 1,
+            sources: vec![CollectionSourceStatus {
+                source: "europepmc".to_owned(),
+                raw_hits: 1,
+                error: None,
+            }],
+            checked_journals: vec![CheckedJournalRecord {
+                name: "Preprint Journal".to_owned(),
+                group: "core".to_owned(),
+                records: 1,
+                new: 1,
+            }],
+            candidates: vec![candidate],
+            fetched_at: "2026-01-02T06:00:00Z".to_owned(),
+        })
+        .await
+        .unwrap();
+    storage
+        .list_papers()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|paper| paper.doi.eq_ignore_ascii_case(doi))
+        .map(|paper| paper.id)
+        .expect("collected paper")
+}
+
+async fn assert_refreshed_crossref_fields(storage: &Storage, paper_id: &str, doi: &str) {
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    let item = page
+        .items
+        .iter()
+        .find(|item| item.paper.id == paper_id)
+        .expect("paper in library");
+    assert_eq!(item.paper.doi, doi);
+    assert_eq!(
+        item.paper.title,
+        "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain"
+    );
+    assert_eq!(item.paper.journal, "Nature");
+    assert_eq!(item.paper.published, "2026-12-15");
+    assert_eq!(
+        item.paper.abstract_text.as_deref(),
+        Some("Updated abstract from CrossRef.")
+    );
+    assert_eq!(
+        item.paper.tags,
+        vec!["spatial transcriptome", "brain ageing"]
+    );
+    assert_eq!(item.authors, vec!["Jiakun Tian", "Jianting Guo"]);
+    assert_eq!(item.volume, "640");
+    assert_eq!(item.issue, "2");
+    assert_eq!(item.pages, "101-112");
+    assert_eq!(item.issn, "0028-0836, 1476-4687");
+    assert_eq!(item.publisher, "Springer Science and Business Media LLC");
+    assert_eq!(item.article_type, "journal-article");
+    assert_eq!(item.language, "en");
+    assert_eq!(item.published_online, "2026-12-16");
+    assert_eq!(item.author_links.len(), 1);
+    assert_eq!(
+        item.author_links[0].url,
+        "https://orcid.org/0000-0002-1238-780X"
+    );
+    assert_eq!(item.references.len(), 1);
+    assert_eq!(item.references[0].doi, "10.1126/science.aaf2403");
+    assert_eq!(
+        item.references[0].title,
+        "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics"
+    );
+    assert!(
+        item.paper
+            .links
+            .iter()
+            .any(|link| link.url == format!("https://doi.org/{doi}"))
+    );
+}
+
 fn lookup_found(metadata: LibraryPaperMetadata) -> MetadataLookup {
     MetadataLookup {
         ok: true,
@@ -320,6 +472,7 @@ async fn storage_with_biorxiv_paper(
                 volume: "1".to_owned(),
                 issue: "1".to_owned(),
                 pages: "1".to_owned(),
+                ..Default::default()
             },
             source: "biorxiv".to_owned(),
             source_id: if doi.is_empty() {
@@ -363,6 +516,7 @@ async fn refresh_metadata_helper_looks_up_by_doi_and_updates_authors() {
                     volume: "640".to_owned(),
                     issue: "2".to_owned(),
                     pages: "100-110".to_owned(),
+                    ..Default::default()
                 })
             }
         },
@@ -604,4 +758,156 @@ async fn purge_helper_removes_trashed_paper_records_and_pdf_file() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn pdf_import_auto_refreshes_all_library_fields_from_crossref() {
+    let (_temp, storage, service, source_pdf) = setup().await;
+    let doi = "10.1038/s41586-026-11434-2";
+    let raw_metadata = metadata(doi, "Raw PDF title", "Raw Journal");
+    let resolved = crossref_metadata(
+        doi,
+        "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain",
+        "Nature",
+    );
+    let response = import_library_pdf_with_service_and_lookup(
+        &service,
+        source_pdf.to_string_lossy().into_owned(),
+        None,
+        None,
+        Some(decision("new", None, None)),
+        Some(raw_metadata),
+        Some(false),
+        |requested| {
+            assert_eq!(requested, doi);
+            async move { lookup_found(resolved) }
+        },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap();
+    assert!(response.created);
+    assert_refreshed_crossref_fields(&storage, &response.paper_id, doi).await;
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&response.paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn add_by_doi_auto_refreshes_existing_collected_paper_fields() {
+    let (_temp, storage, _service, _source_pdf) = setup().await;
+    let doi = "10.1038/s41586-026-11434-2";
+    let paper_id = create_collected_paper(&storage, doi, "Old collected title").await;
+    let pdf_dir = tempdir().unwrap();
+    let service = PdfService::new_with_policy(storage.clone(), pdf_dir.path(), false);
+    let resolved = crossref_metadata(
+        doi,
+        "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain",
+        "Nature",
+    );
+    let response = library_add_by_doi_with_service_and_lookup(
+        &service,
+        doi.to_owned(),
+        Some(false),
+        |requested| {
+            assert_eq!(requested, doi);
+            async move { lookup_found(resolved) }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.paper_id, paper_id);
+    assert!(!response.created);
+    assert!(response.attachment.is_none());
+    assert_refreshed_crossref_fields(&storage, &paper_id, doi).await;
+}
+
+#[tokio::test]
+async fn send_to_library_auto_refreshes_collected_paper_and_ignores_lookup_failure() {
+    let (_temp, storage, service, _source_pdf) = setup().await;
+    let doi = "10.1000/send-auto-refresh";
+    let paper_id = create_collected_paper(&storage, doi, "Old tracked title").await;
+    let resolved = crossref_metadata(
+        doi,
+        "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain",
+        "Nature",
+    );
+    let sent = library_send_paper_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        None,
+        |requested| {
+            assert_eq!(requested, doi);
+            async move { lookup_found(resolved) }
+        },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.paper_id, paper_id);
+    assert_refreshed_crossref_fields(&storage, &paper_id, doi).await;
+
+    let failed_doi = "10.1000/send-lookup-failure";
+    let failed_id = create_collected_paper(&storage, failed_doi, "Second tracked title").await;
+    let sent_failure = library_send_paper_with_service_and_lookup(
+        &service,
+        failed_id.clone(),
+        None,
+        |_doi| async { lookup_failed("元信息查询超时或网络不可用") },
+        |_query| async { lookup_not_found() },
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent_failure.paper_id, failed_id);
+    let page = storage
+        .library_page("", None, None, "added", 1, 20)
+        .await
+        .unwrap();
+    assert!(page.items.iter().any(|item| item.paper.id == failed_id));
+}
+
+#[tokio::test]
+async fn pdf_metadata_prefers_extracted_doi_and_resolves_crossref_metadata() {
+    let pdf_meta = PdfFileMetadata {
+        page_count: 43,
+        file_size: 33_766_146,
+        title: Some(
+            "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain"
+                .to_owned(),
+        ),
+        author: Some("Jiakun Tian; Jianting Guo".to_owned()),
+        subject: Some("Nature, doi:10.1038/s41586-026-11434-2".to_owned()),
+        keywords: None,
+        creator: Some("Springer".to_owned()),
+        producer: None,
+        creation_date: Some("D:20261215161017+05'30'".to_owned()),
+        modification_date: None,
+        doi: Some("10.1038/s41586-026-11434-2".to_owned()),
+    };
+    let doi = "10.1038/s41586-026-11434-2";
+    let resolved = crossref_metadata(
+        doi,
+        "Spatial single-cell transcriptome–translatome co-profiling in the ageing brain",
+        "Nature",
+    );
+    let (metadata, matched) = resolve_pdf_metadata_with_lookup(
+        "s41586-026-11434-2.pdf",
+        Some(&pdf_meta),
+        |requested| {
+            assert_eq!(requested, doi);
+            async move { lookup_found(resolved) }
+        },
+        |_query| async { panic!("title query should not be used when extracted DOI exists") },
+    )
+    .await;
+    assert!(matched);
+    assert_eq!(metadata.doi, doi);
+    assert_eq!(metadata.journal, "Nature");
+    assert_eq!(metadata.authors, vec!["Jiakun Tian", "Jianting Guo"]);
+    assert_eq!(metadata.volume, "640");
 }

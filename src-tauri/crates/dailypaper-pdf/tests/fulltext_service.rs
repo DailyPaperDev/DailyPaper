@@ -276,8 +276,8 @@ async fn loads_local_pdf_markdown_and_reuses_validated_cache() {
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(cache_dir.join("meta.json")).unwrap()).unwrap();
     assert_eq!(meta["schemaVersion"], 1);
-    assert_eq!(meta["parser"], "pdf4rag");
-    assert_eq!(meta["parserVersion"], "0.5.1");
+    assert_eq!(meta["parser"], "pdf_oxide");
+    assert_eq!(meta["parserVersion"], "0.3.80");
     assert_eq!(meta["pdfSize"], pdf_bytes.len() as u64);
     assert_eq!(
         meta["markdownFile"],

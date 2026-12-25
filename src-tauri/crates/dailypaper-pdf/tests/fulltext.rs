@@ -57,7 +57,7 @@ fn validates_input_before_parsing() {
 }
 
 #[test]
-fn parses_real_pdf_to_markdown_with_pdf4rag() {
+fn parses_real_pdf_to_markdown_with_pdf_oxide() {
     let temp = tempdir().unwrap();
     let pdf_path = temp.path().join("sample.pdf");
     fs::write(&pdf_path, minimal_pdf("Hello DailyPaper PDF")).unwrap();

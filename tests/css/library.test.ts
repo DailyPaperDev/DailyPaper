@@ -39,6 +39,18 @@ describe("Library 视图与三栏布局", () => {
     expectDecls(main(".library-layout.is-sidebar-hidden.has-details"), {
       "grid-template-columns": "0 minmax(0, 1fr) var(--library-details-width)",
     });
+    expectDecls(main(".library-sidebar"), {
+      "grid-column": "1",
+      "grid-row": "1",
+    });
+    expectDecls(main(".library-main"), {
+      "grid-column": "2",
+      "grid-row": "1",
+    });
+    expectDecls(main(".library-details"), {
+      "grid-column": "3",
+      "grid-row": "1",
+    });
     expectDecls(main(".library-sidebar-resizer"), {
       position: "absolute",
       top: "0",
@@ -66,30 +78,65 @@ describe("Library 视图与三栏布局", () => {
       background: "var(--accent)",
     });
     expectDecls(main(".library-sidebar-reveal"), {
-      position: "absolute",
-      top: "0",
+      position: "fixed",
+      top: "var(--desktop-titlebar-height, 40px)",
       bottom: "0",
-      left: "0",
-      "z-index": "6",
-      display: "flex",
-      "align-items": "center",
-      "justify-content": "center",
-      width: "11px",
+      left: "calc(var(--desktop-sidebar-width) - 4px)",
+      "z-index": "31",
+      width: "8px",
       padding: "0",
       border: "0",
-      "border-right": "1px solid var(--line)",
-      background: "var(--paper)",
+      outline: "none",
+      background: "transparent",
       cursor: "col-resize",
       "touch-action": "none",
     });
-    expectDecls(main(".library-sidebar-reveal-grip"), {
+    expectDecls(main(".library-sidebar-reveal::after"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      left: "3px",
+      width: "1px",
+      background: "var(--line-soft)",
+      content: '""',
+      "pointer-events": "none",
+    });
+    expectDecls(main(".library-sidebar-reveal:hover::after"), {
+      left: "2px",
       width: "2px",
-      height: "30px",
-      "border-radius": "99px",
-      background: "var(--muted)",
-      opacity: "0.55",
+      background: "var(--accent)",
+      "box-shadow": "0 0 8px color-mix(in srgb, var(--accent) 55%, transparent)",
     });
     expectDecls("html.library-sidebar-resizing", {
+      cursor: "col-resize !important",
+      "user-select": "none !important",
+    });
+    expectDecls(main(".library-details-resizer"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      right: "calc(var(--library-details-width) - 4px)",
+      "z-index": "5",
+      width: "7px",
+      cursor: "col-resize",
+      "touch-action": "none",
+    });
+    expectDecls(main(".library-details-resizer::after"), {
+      position: "absolute",
+      top: "50%",
+      left: "3px",
+      width: "1px",
+      height: "38px",
+      "border-radius": "1px",
+      background: "var(--line-strong)",
+      content: '""',
+      transform: "translateY(-50%)",
+    });
+    expectDecls(main(".library-details-resizer:hover::after"), {
+      height: "56px",
+      background: "var(--accent)",
+    });
+    expectDecls("html.library-details-resizing", {
       cursor: "col-resize !important",
       "user-select": "none !important",
     });
@@ -108,7 +155,7 @@ describe("Library 视图与三栏布局", () => {
     }
     expectDecls(main(".library-sidebar"), {
       gap: "6px",
-      padding: "10px 8px 18px",
+      padding: "10px 8px",
       "border-right": "1px solid var(--line)",
       "overflow-y": "auto",
     });
@@ -179,7 +226,7 @@ describe("Library 视图与三栏布局", () => {
 });
 
 describe("Library 侧栏分组/标签与菜单", () => {
-  it("侧栏头部、标题、总数与 item 基础尺寸", () => {
+  it("侧栏头部、标题与 item 基础尺寸", () => {
     expectDecls(main(".library-sidebar-head"), {
       display: "flex",
       "align-items": "center",
@@ -192,11 +239,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "font-size": "14px",
       "font-weight": "650",
       "letter-spacing": "0.01em",
-    });
-    expectDecls(main(".library-sidebar-total"), {
-      color: "var(--muted)",
-      "font-size": "11.5px",
-      "font-variant-numeric": "tabular-nums",
     });
     expectDecls(main(".library-sidebar-item"), {
       display: "flex",
@@ -252,13 +294,32 @@ describe("Library 侧栏分组/标签与菜单", () => {
     });
   });
 
-  it("侧栏分组区块、行操作与更多按钮的 hover 显隐", () => {
+  it("侧栏分组区块与行操作 hover 显隐", () => {
     expectDecls(main(".library-sidebar-section"), {
       display: "flex",
       "flex-direction": "column",
       gap: "4px",
       "padding-top": "7px",
       "border-top": "1px solid var(--line-soft)",
+    });
+    expectDecls(main(".library-sidebar-section-head"), {
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "space-between",
+      gap: "6px",
+      padding: "2px 0 2px 6px",
+    });
+    expectDecls(main(".library-sidebar-section-head > .icon-btn"), {
+      flex: "none",
+      width: "24px",
+      height: "24px",
+      "margin-right": "1px",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(main(".library-sidebar-section:hover .library-sidebar-section-head > .icon-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
     });
     expectDecls(main(".library-sidebar-list"), {
       display: "flex",
@@ -271,9 +332,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "align-items": "center",
       "min-width": "0",
       "border-radius": "7px",
-    });
-    expectDecls(main(".library-sidebar-row.has-menu .library-sidebar-item"), {
-      "padding-right": "30px",
     });
     expectDecls(main(".library-sidebar-row-actions"), {
       position: "absolute",
@@ -295,23 +353,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       opacity: "1",
       "pointer-events": "auto",
     });
-    expectDecls(main(".library-sidebar-more-btn"), {
-      position: "absolute",
-      top: "50%",
-      right: "2px",
-      "z-index": "1",
-      transform: "translateY(-50%)",
-      opacity: "0",
-      "pointer-events": "none",
-    });
-    expectDecls(main(".library-sidebar-row:hover .library-sidebar-more-btn"), {
-      opacity: "1",
-      "pointer-events": "auto",
-    });
-    expectDecls(main(".library-sidebar-row.is-menu-open .library-sidebar-more-btn"), {
-      opacity: "1",
-      "pointer-events": "auto",
-    });
     expectDecls(main(".library-sidebar-row-actions .icon-btn"), {
       width: "24px",
       height: "24px",
@@ -324,7 +365,52 @@ describe("Library 侧栏分组/标签与菜单", () => {
     });
   });
 
-  it("内联新建表单、右键/集合菜单项与危险操作", () => {
+  it("分组图标选择弹窗与紧凑彩色图标网格", () => {
+    expectDecls(main(".collection-icon-grid"), {
+      "--collection-icon-color": "var(--blue)",
+      display: "grid",
+      "grid-template-columns": "repeat(5, minmax(0, 1fr))",
+      gap: "6px",
+      padding: "0",
+    });
+    expectDecls(main(".collection-icon-option"), {
+      position: "relative",
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "100%",
+      height: "38px",
+      padding: "0",
+      border: "1px solid var(--line)",
+      "border-radius": "8px",
+      background: "var(--paper)",
+      color: "var(--muted)",
+    });
+    expectDecls(main(".collection-icon-option:hover"), {
+      "border-color": "var(--collection-icon-color)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(main(".collection-icon-option.is-selected"), {
+      "border-color": "var(--collection-icon-color)",
+      background: "var(--surface-subtle)",
+      "box-shadow": "inset 0 0 0 1px var(--collection-icon-color)",
+    });
+    expectDecls(main(".collection-icon-option .icon-svg"), {
+      width: "16px",
+      height: "16px",
+      color: "var(--collection-icon-color)",
+    });
+    expectDecls(main(".collection-icon-option .collection-icon-check"), {
+      position: "absolute",
+      right: "3px",
+      bottom: "3px",
+      width: "10px",
+      height: "10px",
+      padding: "0",
+    });
+  });
+
+  it("内联新建表单、右键菜单项与危险操作", () => {
     expectDecls(main(".library-inline-form"), {
       display: "flex",
       flex: "1 1 auto",
@@ -340,34 +426,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       padding: "0 8px",
       "border-radius": "7px",
       "font-size": "12.5px",
-    });
-    expectDecls(main(".library-collection-menu"), {
-      position: "absolute",
-      top: "calc(100% - 1px)",
-      right: "2px",
-      "z-index": "32",
-      "min-width": "136px",
-      padding: "4px",
-      border: "1px solid var(--line-strong)",
-      "border-radius": "8px",
-      background: "var(--paper)",
-      "box-shadow": "0 8px 22px rgba(0, 0, 0, 0.14)",
-    });
-    expectDecls(main(".library-collection-menu-item"), {
-      display: "flex",
-      flex: "none",
-      "align-items": "center",
-      gap: "7px",
-      width: "100%",
-      "min-height": "29px",
-      padding: "0 8px",
-      border: "0",
-      "border-radius": "5px",
-      background: "transparent",
-      color: "var(--body)",
-      "font-size": "12px",
-      "text-align": "left",
-      "white-space": "nowrap",
     });
     expectDecls(main(".library-row-menu-item"), {
       display: "flex",
@@ -385,19 +443,15 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "text-align": "left",
       "white-space": "nowrap",
     });
-    expectDecls(main(".library-collection-menu-item:hover"), {
+    expectDecls(main(".library-row-menu-item:hover"), {
       background: "var(--surface-hover)",
       color: "var(--ink)",
     });
-    expectDecls(main(".library-collection-menu-item .icon-svg"), {
+    expectDecls(main(".library-row-menu-item .icon-svg"), {
       flex: "none",
       width: "14px",
       height: "14px",
       color: "var(--muted)",
-    });
-    expectDecls(main(".library-collection-menu-item.is-danger:hover"), {
-      background: "var(--red-soft)",
-      color: "var(--red)",
     });
     expectDecls(main(".library-sidebar-empty"), {
       margin: "2px 6px 4px",
@@ -426,16 +480,15 @@ describe("Library 主区域头部、工具栏与表格", () => {
       gap: "4px 10px",
       "min-width": "0",
     });
+    expectDecls(main(".library-heading-tag"), {
+      "margin-left": "3px",
+      color: "var(--blue)",
+      "font-weight": "600",
+    });
     expectDecls(main(".library-main-head .section-title"), {
       margin: "0",
       "font-size": "19px",
       "line-height": "1.3",
-    });
-    expectDecls(main(".library-stats"), {
-      margin: "0",
-      color: "var(--muted)",
-      "font-size": "12px",
-      "line-height": "1.5",
     });
     expectDecls(main(".library-head-actions"), {
       display: "flex",
@@ -1594,7 +1647,11 @@ describe("Library 重复 PDF 导入弹窗", () => {
   });
 
   it("回收站视图、恢复按钮与危险右键菜单项样式", () => {
-    expectDecls(main(".library-sidebar-trash-section"), { "margin-top": "auto" });
+    expectDecls(main(".library-sidebar-trash-section"), {
+      "margin-top": "auto",
+      "padding-top": "4px",
+      "border-top": "0",
+    });
     expectDecls(main(".library-trash-view"), {
       display: "flex",
       flex: "1 1 auto",

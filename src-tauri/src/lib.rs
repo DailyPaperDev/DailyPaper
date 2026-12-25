@@ -411,6 +411,7 @@ pub fn run() {
             dailypaper_api::library_get_page,
             dailypaper_api::library_create_collection,
             dailypaper_api::library_rename_collection,
+            dailypaper_api::library_set_collection_icon,
             dailypaper_api::library_delete_collection,
             dailypaper_api::library_set_paper_collections,
             dailypaper_api::library_set_paper_tags,

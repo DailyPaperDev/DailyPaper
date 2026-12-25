@@ -5,7 +5,7 @@ import { translate as t } from "../../src/i18n";
 import { sampleLibraryPaper } from "../pages/fixtures";
 import { createTestPinia, mountWithI18n } from "./helpers";
 
-function makePaper() {
+function makePaper(overrides: Parameters<typeof sampleLibraryPaper>[0] = {}) {
   return sampleLibraryPaper({
     title: "A very long library paper title ".repeat(12),
     authors: Array.from({ length: 20 }, (_, index) => `Author ${index + 1}`),
@@ -14,7 +14,17 @@ function makePaper() {
       label: `Dataset ${index + 1}`,
       url: `https://example.org/resource-${index + 1}`,
     })),
+    ...overrides,
   });
+}
+
+function detailLines(wrapper: ReturnType<typeof mountWithI18n>): Record<string, string> {
+  return Object.fromEntries(
+    wrapper.findAll(".library-details-meta .library-detail-line").map((line) => [
+      line.find(".library-detail-label").text(),
+      line.find(".library-detail-value").text(),
+    ]),
+  );
 }
 
 function defineHeights(
@@ -139,5 +149,238 @@ describe("LibraryDetailsPanel expandable sections", () => {
     window.dispatchEvent(new Event("resize"));
     await settle();
     expect(wrapper.find(".library-details-title-block .library-details-expand-btn").exists()).toBe(false);
+  });
+
+  it("shows references by default as title and journal links, and full metadata after toggling details", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({
+      journal: "Nature",
+      published: "2026-12-16",
+      doi: "10.1038/s41586-026-11434-2",
+      volume: "640",
+      issue: "2",
+      pages: "101-112",
+      issn: "0028-0836, 1476-4687",
+      publisher: "Springer Science and Business Media LLC",
+      articleType: "journal-article",
+      language: "en",
+      publishedOnline: "2026-12-15",
+      publishedPrint: "2027-01-01",
+      tags: ["spatial transcriptome", "brain ageing"],
+      collectedDate: "2026-12-20",
+      authors: ["Jiakun Tian", "Anish R. Roy", "Other Author"],
+      authorLinks: [
+        { name: "Jiakun Tian", url: "https://orcid.org/0000-0002-1238-780X" },
+        { name: "Anish R. Roy", url: "https://orcid.org/0000-0001-6768-5882" },
+      ],
+      references: [
+        {
+          key: "11434_CR1",
+          doi: "10.1126/science.aaf2403",
+          title: "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics",
+          unstructured: "Ståhl, P. L. et al. Visualization and analysis of gene expression in tissue sections by spatial transcriptomics. Science 353, 78–82 (2016).",
+          author: "PL Ståhl",
+          journal: "Science",
+          year: "2016",
+          volume: "353",
+          issue: "",
+          pages: "78",
+          url: "https://doi.org/10.1126/science.aaf2403",
+        },
+        {
+          key: "",
+          doi: "",
+          title: "",
+          unstructured: "",
+          author: "",
+          journal: "",
+          year: "",
+          volume: "",
+          issue: "",
+          pages: "",
+          url: "https://openalex.org/W1501571963",
+        },
+        {
+          key: "11434_CR3",
+          doi: "",
+          title: "",
+          unstructured: "Doe, J. et al. Third reference title from citation. Third Journal 12, 1–2 (2024).",
+          author: "",
+          journal: "Third Journal",
+          year: "2024",
+          volume: "",
+          issue: "",
+          pages: "",
+          url: "",
+        },
+        {
+          key: "11434_CR4",
+          doi: "10.1000/fourth",
+          title: "Fourth reference behind expand",
+          unstructured: "Fourth reference behind expand. Fourth Journal 12, 1–2 (2024).",
+          author: "",
+          journal: "Fourth Journal",
+          year: "2024",
+          volume: "",
+          issue: "",
+          pages: "",
+          url: "https://doi.org/10.1000/fourth",
+        },
+        {
+          key: "11434_CR5",
+          doi: "10.1000/fifth",
+          title: "Fifth reference behind expand",
+          unstructured: "Fifth reference behind expand. Fifth Journal 13, 3–4 (2025).",
+          author: "",
+          journal: "Fifth Journal",
+          year: "2025",
+          volume: "",
+          issue: "",
+          pages: "",
+          url: "https://doi.org/10.1000/fifth",
+        },
+      ],
+    });
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [] },
+      global: { plugins: [pinia] },
+    });
+
+    expect(detailLines(wrapper)).toMatchObject({
+      [t("library.metaJournal")]: "Nature",
+      [t("library.metaPublished")]: "2026-12-16",
+      [t("library.metaDoi")]: "10.1038/s41586-026-11434-2",
+    });
+    for (const key of [
+      "metaVolume",
+      "metaIssue",
+      "metaPages",
+      "metaIssn",
+      "metaPublisher",
+      "metaArticleType",
+      "metaLanguage",
+      "metaPublishedOnline",
+      "metaPublishedPrint",
+      "metaKeywords",
+      "metaAdded",
+    ]) {
+      expect(detailLines(wrapper)).not.toHaveProperty(t(`library.${key}`));
+    }
+    expect(wrapper.findAll(".library-details-authors .library-author-link")).toHaveLength(2);
+
+    const references = () => wrapper.findAll(".library-references-section .library-reference-item");
+    expect(wrapper.find(".library-references-section").exists()).toBe(true);
+    expect(references()).toHaveLength(3);
+    expect(wrapper.find(".library-references-section h4").text()).toBe(
+      t("library.referencesTitle", { count: 4 }),
+    );
+    expect(references()[0].find(".library-reference-title").text()).toBe(
+      "Visualization and analysis of gene expression in tissue sections by spatial transcriptomics",
+    );
+    expect(references()[0].find(".library-reference-title").attributes("href")).toBe(
+      "https://doi.org/10.1126/science.aaf2403",
+    );
+    expect(references()[0].find(".library-reference-journal").text()).toBe("Science");
+    expect(references()[0].text()).not.toContain("Ståhl, P. L. et al.");
+    expect(references()[0].findAll("a")).toHaveLength(1);
+    expect(references()[1].find(".library-reference-title").text()).toBe(
+      "Third reference title from citation",
+    );
+    expect(references()[1].find(".library-reference-title").element.tagName).toBe("SPAN");
+    expect(references()[1].findAll("a")).toHaveLength(0);
+    expect(references()[1].find(".library-reference-journal").text()).toBe("Third Journal");
+    expect(references()[2].find(".library-reference-title").text()).toBe(
+      "Fourth reference behind expand",
+    );
+    expect(references()[2].find(".library-reference-title").attributes("href")).toBe(
+      "https://doi.org/10.1000/fourth",
+    );
+    expect(references()[2].find(".library-reference-journal").text()).toBe("Fourth Journal");
+    expect(wrapper.find(".library-references-section").text()).not.toContain("openalex.org");
+    expect(wrapper.find(".library-references-section").text()).not.toContain("10.1126/science.aaf2403");
+    expect(references().map((item) => item.find(".library-reference-number").text())).toEqual([
+      "1.",
+      "2.",
+      "3.",
+    ]);
+
+    const referenceToggle = wrapper.find(".library-references-toggle");
+    expect(referenceToggle.text()).toBe(t("library.showAllReferences", { count: 1 }));
+    expect(referenceToggle.attributes("aria-expanded")).toBe("false");
+    await referenceToggle.trigger("click");
+    await settle();
+    expect(references()).toHaveLength(4);
+    expect(references()[3].find(".library-reference-title").text()).toBe(
+      "Fifth reference behind expand",
+    );
+    expect(references()[3].find(".library-reference-title").attributes("href")).toBe(
+      "https://doi.org/10.1000/fifth",
+    );
+    expect(references()[3].find(".library-reference-journal").text()).toBe("Fifth Journal");
+    expect(references().map((item) => item.find(".library-reference-number").text())).toEqual([
+      "1.",
+      "2.",
+      "3.",
+      "4.",
+    ]);
+    expect(wrapper.find(".library-references-toggle").text()).toBe(t("library.collapseReferences"));
+    expect(wrapper.find(".library-references-toggle").attributes("aria-expanded")).toBe("true");
+
+    await wrapper.find(".library-references-toggle").trigger("click");
+    await settle();
+    expect(references()).toHaveLength(3);
+
+    await wrapper.find(".library-details-info-btn").trigger("click");
+    await settle();
+
+    expect(detailLines(wrapper)).toMatchObject({
+      [t("library.metaJournal")]: "Nature",
+      [t("library.metaPublished")]: "2026-12-16",
+      [t("library.metaVolume")]: "640",
+      [t("library.metaIssue")]: "2",
+      [t("library.metaPages")]: "101-112",
+      [t("library.metaIssn")]: "0028-0836, 1476-4687",
+      [t("library.metaPublisher")]: "Springer Science and Business Media LLC",
+      [t("library.metaArticleType")]: t("library.articleTypeJournalArticle"),
+      [t("library.metaLanguage")]: "en",
+      [t("library.metaPublishedOnline")]: "2026-12-15",
+      [t("library.metaPublishedPrint")]: "2027-01-01",
+      [t("library.metaKeywords")]: "spatial transcriptome · brain ageing",
+      [t("library.metaAdded")]: "2026-12-20",
+      [t("library.metaDoi")]: "10.1038/s41586-026-11434-2",
+    });
+
+    const links = wrapper.findAll(".library-details-authors .library-author-link");
+    expect(links).toHaveLength(2);
+    expect(links[0].text()).toBe("Jiakun Tian");
+    expect(links[0].attributes("href")).toBe("https://orcid.org/0000-0002-1238-780X");
+    expect(links[1].text()).toBe("Anish R. Roy");
+    expect(links[1].attributes("href")).toBe("https://orcid.org/0000-0001-6768-5882");
+    expect(wrapper.find(".library-details-authors").text()).toBe(
+      "Jiakun Tian, Anish R. Roy, Other Author",
+    );
+    expect(references()).toHaveLength(3);
+  });
+
+  it("hides empty article detail fields and toggles back off", async () => {
+    const pinia = createTestPinia();
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper: makePaper({ tags: [] }), collections: [] },
+      global: { plugins: [pinia] },
+    });
+    const infoButton = wrapper.find(".library-details-info-btn");
+    expect(infoButton.attributes("aria-pressed")).toBe("false");
+    await infoButton.trigger("click");
+    await settle();
+    expect(infoButton.attributes("aria-pressed")).toBe("true");
+    expect(detailLines(wrapper)).not.toHaveProperty(t("library.metaVolume"));
+    expect(detailLines(wrapper)).not.toHaveProperty(t("library.metaIssue"));
+    expect(detailLines(wrapper)).not.toHaveProperty(t("library.metaPages"));
+    expect(detailLines(wrapper)).not.toHaveProperty(t("library.metaKeywords"));
+    expect(detailLines(wrapper)).not.toHaveProperty(t("library.metaAuthorLinks"));
+    expect(wrapper.find(".library-references-section").exists()).toBe(false);
+    await infoButton.trigger("click");
+    await settle();
+    expect(infoButton.attributes("aria-pressed")).toBe("false");
   });
 });

@@ -458,6 +458,7 @@ export type LibrarySort =
 export interface LibraryCollection {
   id: string;
   name: string;
+  icon?: string;
   paperCount: number;
 }
 
@@ -475,11 +476,38 @@ export interface LibraryAttachment {
   pageCount: number | null;
 }
 
+export interface LibraryAuthorLink {
+  name: string;
+  url: string;
+}
+
+export interface LibraryReference {
+  key: string;
+  doi: string;
+  title: string;
+  unstructured: string;
+  author: string;
+  journal: string;
+  year: string;
+  volume: string;
+  issue: string;
+  pages: string;
+  url: string;
+}
+
 export interface LibraryPaperItem extends Paper {
   authors: string[];
   attachments: LibraryAttachment[];
   userTags: LibraryTag[];
   collectionIds: string[];
+  issn?: string;
+  publisher?: string;
+  articleType?: string;
+  language?: string;
+  publishedOnline?: string;
+  publishedPrint?: string;
+  authorLinks?: LibraryAuthorLink[];
+  references?: LibraryReference[];
 }
 
 export interface LibraryPaperMetadata {
@@ -494,6 +522,14 @@ export interface LibraryPaperMetadata {
   volume?: string;
   issue?: string;
   pages?: string;
+  issn?: string;
+  publisher?: string;
+  articleType?: string;
+  language?: string;
+  publishedOnline?: string;
+  publishedPrint?: string;
+  authorLinks?: LibraryAuthorLink[];
+  references?: LibraryReference[];
 }
 
 export interface LibraryDuplicateCandidate {
