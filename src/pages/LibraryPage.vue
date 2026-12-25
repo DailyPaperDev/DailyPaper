@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import AppIcon from "../components/ui/AppIcon.vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { errorMessage } from "../domain";
+import { errorMessage, readStorage, removeStorage, writeStorage } from "../domain";
 import {
   libraryAddedDate,
   libraryAuthorsText,
@@ -31,6 +31,10 @@ import IconButton from "../components/ui/IconButton.vue";
 import PagerBar from "../components/ui/PagerBar.vue";
 import FlowerIcon from "../components/ui/FlowerIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
+
+const LIBRARY_SIDEBAR_STORAGE_KEY = "dailypaper.librarySidebarWidth";
+const LIBRARY_SIDEBAR_MIN_WIDTH = 140;
+const LIBRARY_SIDEBAR_MAX_WIDTH = 360;
 
 const { t } = useI18n();
 const route = useRoute();
@@ -62,7 +66,9 @@ const {
 } = useLibraryColumns();
 
 let hydrated = false;
+const layoutRef = ref<HTMLElement | null>(null);
 const sidebarRef = ref<HTMLElement | null>(null);
+const sidebarHidden = ref(false);
 const doiInput = ref("");
 const doiInputRef = ref<HTMLInputElement | null>(null);
 const addMenuWrapRef = ref<HTMLElement | null>(null);
@@ -90,6 +96,27 @@ const rowMenuTagInputRef = ref<HTMLInputElement | null>(null);
 const rowMenuTagDraft = ref("");
 let lastRowClick: { paperId: string; at: number } | null = null;
 
+function clampLibrarySidebarWidth(value: number): number {
+  return Math.min(
+    LIBRARY_SIDEBAR_MAX_WIDTH,
+    Math.max(LIBRARY_SIDEBAR_MIN_WIDTH, Math.round(value)),
+  );
+}
+
+function initialLibrarySidebarWidth(): number | null {
+  const stored = Number(readStorage(LIBRARY_SIDEBAR_STORAGE_KEY));
+  if (Number.isFinite(stored) && stored > 0) return clampLibrarySidebarWidth(stored);
+  return null;
+}
+
+const sidebarWidth = ref<number | null>(initialLibrarySidebarWidth());
+const layoutStyle = computed<Record<string, string>>(() => {
+  const width = sidebarWidth.value;
+  if (sidebarHidden.value || width === null) return {} as Record<string, string>;
+  return { "--library-sidebar-width": `${width}px` };
+});
+let sidebarResizeDragging = false;
+
 const {
   duplicatePrompt,
   duplicateBusy,
@@ -114,30 +141,62 @@ const rowMenuPaper = computed<LibraryPaperItem | null>(() => (
   library.visibleItems.find((paper) => paper.id === rowMenu.value?.paperId) || null
 ));
 const activeFilters = computed(() => {
-  const filters: { key: string; label: string; clear: () => void }[] = [];
-  if (library.activeCollection) {
-    filters.push({
-      key: "collection",
-      label: library.activeCollection.name,
-      clear: () => library.setCollection(null),
-    });
-  }
-  if (library.activeTag) {
-    filters.push({
-      key: "tag",
-      label: `#${library.activeTag.name}`,
-      clear: () => library.setTag(null),
-    });
-  }
-  if (library.query.trim()) {
-    filters.push({
-      key: "query",
-      label: `“${library.query}”`,
-      clear: () => library.setQuery(""),
-    });
-  }
-  return filters;
+  const query = library.query.trim();
+  if (!query) return [];
+  return [{
+    key: "query",
+    label: `“${query}”`,
+    clear: () => library.setQuery(""),
+  }];
 });
+
+function persistSidebarWidth(): void {
+  if (sidebarWidth.value === null) removeStorage(LIBRARY_SIDEBAR_STORAGE_KEY);
+  else writeStorage(LIBRARY_SIDEBAR_STORAGE_KEY, String(sidebarWidth.value));
+}
+
+function startSidebarResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  sidebarResizeDragging = true;
+  document.documentElement.classList.add("library-sidebar-resizing");
+  window.addEventListener("pointermove", onSidebarResizeMove);
+  window.addEventListener("pointerup", stopSidebarResize);
+  window.addEventListener("pointercancel", stopSidebarResize);
+}
+
+function onSidebarResizeMove(event: PointerEvent): void {
+  if (!sidebarResizeDragging) return;
+  const rect = layoutRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  const raw = event.clientX - rect.left;
+  if (raw < LIBRARY_SIDEBAR_MIN_WIDTH) {
+    sidebarHidden.value = true;
+    return;
+  }
+  sidebarHidden.value = false;
+  sidebarWidth.value = clampLibrarySidebarWidth(raw);
+}
+
+function stopSidebarResize(): void {
+  if (!sidebarResizeDragging) return;
+  sidebarResizeDragging = false;
+  document.documentElement.classList.remove("library-sidebar-resizing");
+  window.removeEventListener("pointermove", onSidebarResizeMove);
+  window.removeEventListener("pointerup", stopSidebarResize);
+  window.removeEventListener("pointercancel", stopSidebarResize);
+  if (sidebarWidth.value !== null) persistSidebarWidth();
+}
+
+function resetSidebarWidth(): void {
+  sidebarHidden.value = false;
+  sidebarWidth.value = null;
+  removeStorage(LIBRARY_SIDEBAR_STORAGE_KEY);
+}
+
+function revealSidebar(): void {
+  sidebarHidden.value = false;
+}
 
 function sameAsRoute(state: LibraryRouteState): boolean {
   return library.loaded
@@ -241,6 +300,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   closeRowMenu();
+  stopSidebarResize();
   document.removeEventListener("pointerdown", onDocumentPointerDown);
   document.removeEventListener("keydown", onDocumentKeydown);
 });
@@ -722,8 +782,13 @@ function paperRating(paper: LibraryPaperItem): number | null {
 
 <template>
   <section class="tab-view library-view" id="library-view" :aria-label="t('library.aria')">
-    <div class="library-layout" :class="{ 'has-details': selectedPaper !== null }">
-      <aside ref="sidebarRef" class="library-sidebar" :aria-label="t('library.sidebarLabel')">
+    <div
+      ref="layoutRef"
+      class="library-layout"
+      :class="{ 'has-details': selectedPaper !== null, 'is-sidebar-hidden': sidebarHidden }"
+      :style="layoutStyle"
+    >
+      <aside v-show="!sidebarHidden" ref="sidebarRef" class="library-sidebar" :aria-label="t('library.sidebarLabel')">
         <div class="library-sidebar-head">
           <span class="library-sidebar-title">{{ t("library.title") }}</span>
           <span class="library-sidebar-total">{{ library.allCount }}</span>
@@ -972,6 +1037,27 @@ function paperRating(paper: LibraryPaperItem): number | null {
           </button>
         </section>
       </aside>
+      <div
+        v-show="!sidebarHidden"
+        class="library-sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-label="t('library.sidebarResizeAria')"
+        @pointerdown="startSidebarResize"
+        @dblclick="resetSidebarWidth"
+      ></div>
+      <button
+        v-if="sidebarHidden"
+        type="button"
+        id="library-sidebar-reveal"
+        class="library-sidebar-reveal"
+        :aria-label="t('library.sidebarRevealAria')"
+        :data-tooltip="t('library.sidebarRevealTooltip')"
+        @pointerdown="startSidebarResize"
+        @dblclick="revealSidebar"
+      >
+        <span class="library-sidebar-reveal-grip" aria-hidden="true"></span>
+      </button>
 
       <div class="library-main">
         <header class="library-main-head">

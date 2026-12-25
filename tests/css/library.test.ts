@@ -21,14 +21,77 @@ describe("Library 视图与三栏布局", () => {
       background: "var(--bg)",
     });
     expectDecls(main(".library-layout"), {
+      "--library-sidebar-width": "214px",
+      "--library-details-width": "336px",
+      position: "relative",
       display: "grid",
-      "grid-template-columns": "214px minmax(0, 1fr)",
+      "grid-template-columns": "var(--library-sidebar-width) minmax(0, 1fr)",
       height: "100%",
       "min-height": "0",
       overflow: "hidden",
     });
     expectDecls(main(".library-layout.has-details"), {
-      "grid-template-columns": "214px minmax(0, 1fr) 336px",
+      "grid-template-columns": "var(--library-sidebar-width) minmax(0, 1fr) var(--library-details-width)",
+    });
+    expectDecls(main(".library-layout.is-sidebar-hidden"), {
+      "grid-template-columns": "0 minmax(0, 1fr)",
+    });
+    expectDecls(main(".library-layout.is-sidebar-hidden.has-details"), {
+      "grid-template-columns": "0 minmax(0, 1fr) var(--library-details-width)",
+    });
+    expectDecls(main(".library-sidebar-resizer"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      left: "var(--library-sidebar-width)",
+      "z-index": "5",
+      width: "7px",
+      "margin-left": "-3px",
+      cursor: "col-resize",
+      "touch-action": "none",
+    });
+    expectDecls(main(".library-sidebar-resizer::after"), {
+      position: "absolute",
+      top: "50%",
+      left: "3px",
+      width: "1px",
+      height: "38px",
+      "border-radius": "1px",
+      background: "var(--line-strong)",
+      content: '""',
+      transform: "translateY(-50%)",
+    });
+    expectDecls(main(".library-sidebar-resizer:hover::after"), {
+      height: "56px",
+      background: "var(--accent)",
+    });
+    expectDecls(main(".library-sidebar-reveal"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      left: "0",
+      "z-index": "6",
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "11px",
+      padding: "0",
+      border: "0",
+      "border-right": "1px solid var(--line)",
+      background: "var(--paper)",
+      cursor: "col-resize",
+      "touch-action": "none",
+    });
+    expectDecls(main(".library-sidebar-reveal-grip"), {
+      width: "2px",
+      height: "30px",
+      "border-radius": "99px",
+      background: "var(--muted)",
+      opacity: "0.55",
+    });
+    expectDecls("html.library-sidebar-resizing", {
+      cursor: "col-resize !important",
+      "user-select": "none !important",
     });
   });
 
@@ -57,17 +120,13 @@ describe("Library 视图与三栏布局", () => {
   it("Library 响应式断点 1180/1024 调整三栏宽度", () => {
     const m1180 = "max-width: 1180px";
     expectDeclsInMedia(m1180, main(".library-layout"), {
-      "grid-template-columns": "196px minmax(0, 1fr)",
-    });
-    expectDeclsInMedia(m1180, main(".library-layout.has-details"), {
-      "grid-template-columns": "196px minmax(0, 1fr) 300px",
+      "--library-sidebar-width": "196px",
+      "--library-details-width": "300px",
     });
     const m1024 = "max-width: 1024px";
     expectDeclsInMedia(m1024, main(".library-layout"), {
-      "grid-template-columns": "184px minmax(0, 1fr)",
-    });
-    expectDeclsInMedia(m1024, main(".library-layout.has-details"), {
-      "grid-template-columns": "184px minmax(0, 1fr) 280px",
+      "--library-sidebar-width": "184px",
+      "--library-details-width": "280px",
     });
     expectDeclsInMedia(m1024, main(".library-head-actions"), {
       "flex-basis": "100%",
