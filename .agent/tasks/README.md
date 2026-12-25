@@ -59,3 +59,4 @@
 | [DP-042](DP-042-release-v0.5.0.md) | 准备并发布 v0.5.0 | P1 | done |
 | [DP-043](DP-043-close-to-tray.md) | 标题栏最小化到任务栏、关闭才隐藏到托盘 | P1 | done |
 | [DP-044](DP-044-library-sidebar-collapse.md) | Library 分组/标签筛选标题与侧栏拖拽折叠 | P1 | done |
+| [DP-045](DP-045-pdf-oxide-auto-crossref.md) | PDF 解析切换 pdf_oxide 与 Library 入库自动 CrossRef 刷新 | P1 | in_progress |
