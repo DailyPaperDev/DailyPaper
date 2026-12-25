@@ -1,4 +1,4 @@
-//! Full-text retrieval for AI insights: local PDFs parsed with `pdf4rag` (with
+//! Full-text retrieval for AI insights: local PDFs parsed with `pdf_oxide` (with
 //! a validated per-paper Markdown/image cache), discovered open-access PDFs and
 //! Europe PMC JATS XML as a last fallback.
 
@@ -32,8 +32,8 @@ pub const FULLTEXT_CACHE_DIRNAME: &str = "fulltext-cache";
 pub const CACHE_SCHEMA_VERSION: u32 = 1;
 pub const MIN_FULL_TEXT_CHARS: usize = 200;
 pub const FETCH_TIMEOUT_SECONDS: u64 = 20;
-const FULLTEXT_PARSER: &str = "pdf4rag";
-const FULLTEXT_PARSER_VERSION: &str = "0.5.1";
+const FULLTEXT_PARSER: &str = "pdf_oxide";
+const FULLTEXT_PARSER_VERSION: &str = "0.3.80";
 const USER_AGENT: &str = "DailyPaper/0.5.0 (full-text retrieval)";
 const DEFAULT_EUROPE_PMC_SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_EUROPE_PMC_XML: &str =

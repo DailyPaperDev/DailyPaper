@@ -1,23 +1,9 @@
-use std::{
-    path::Path,
-    sync::{Mutex, MutexGuard},
-};
+use std::path::Path;
 
-use pdfium_render::prelude::{PdfDocumentMetadataTagType, Pdfium};
+use pdf_oxide::{PdfDocument, extractors::XmpExtractor};
 use serde::{Deserialize, Serialize};
 
 use crate::{PdfError, PdfErrorCategory};
-
-/// Process-wide lock for native PDFium access. PDFium is not thread-safe, and
-/// both metadata extraction and `pdf4rag` full-text parsing use the same
-/// embedded library.
-static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
-
-pub(crate) fn lock_pdfium() -> MutexGuard<'static, ()> {
-    PDFIUM_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-}
 
 const MAX_METADATA_VALUE_CHARS: usize = 4000;
 
@@ -34,6 +20,9 @@ pub struct PdfFileMetadata {
     pub producer: Option<String>,
     pub creation_date: Option<String>,
     pub modification_date: Option<String>,
+    /// DOI resolved from Info custom entries or XMP (for example Springer
+    /// `prism:doi` / Info `/doi`), so metadata lookup can prefer it.
+    pub doi: Option<String>,
 }
 
 fn clean_metadata_value(value: Option<String>) -> Option<String> {
@@ -48,15 +37,28 @@ fn clean_metadata_value(value: Option<String>) -> Option<String> {
     Some(trimmed.chars().take(MAX_METADATA_VALUE_CHARS).collect())
 }
 
-fn metadata_tag(
-    metadata: &pdfium_render::prelude::PdfMetadata<'_>,
-    tag: PdfDocumentMetadataTagType,
-) -> Option<String> {
-    clean_metadata_value(metadata.get(tag).map(|item| item.value().to_owned()))
+fn extract_document_doi(document: &PdfDocument, custom_info: &[String]) -> Option<String> {
+    for value in custom_info {
+        if let Some(doi) = crate::extract_doi(value) {
+            return Some(doi);
+        }
+    }
+    let xmp = XmpExtractor::extract(document).ok().flatten()?;
+    for key in ["prism:doi", "pdfx:doi", "crossmark:DOI", "dc:identifier"] {
+        if let Some(value) = xmp.custom.get(key)
+            && let Some(doi) = crate::extract_doi(value)
+        {
+            return Some(doi);
+        }
+    }
+    xmp.custom
+        .values()
+        .find_map(|value| crate::extract_doi(value))
 }
 
 /// Extract standard document metadata and file facts from a local PDF using
-/// the bundled PDFium library. Runs on a blocking worker in the API layer.
+/// the pure-Rust `pdf_oxide` backend (Info dictionary merged with XMP).
+/// Runs on a blocking worker in the API layer.
 pub fn extract_pdf_metadata(pdf_path: &Path) -> Result<PdfFileMetadata, PdfError> {
     if !pdf_path.is_file() {
         return Err(PdfError::new("本地 PDF 不存在", PdfErrorCategory::NotFound));
@@ -79,26 +81,27 @@ pub fn extract_pdf_metadata(pdf_path: &Path) -> Result<PdfFileMetadata, PdfError
         ));
     }
 
-    let _guard = lock_pdfium();
-    let bindings = Pdfium::bind_to_library(pdf4rag::pdfium_lib_path())
-        .map_err(|_| PdfError::new("PDF 元信息解析不可用", PdfErrorCategory::Parse))?;
-    let pdfium = Pdfium::new(bindings);
-    let document = pdfium
-        .load_pdf_from_file(pdf_path, None)
+    let document = PdfDocument::open(pdf_path)
         .map_err(|_| PdfError::new("PDF 元信息解析失败", PdfErrorCategory::Parse))?;
-    let metadata = document.metadata();
-    let page_count = document.pages().len() as usize;
-    let file_metadata = PdfFileMetadata {
+    let page_count = document
+        .page_count()
+        .map_err(|_| PdfError::new("PDF 元信息解析失败", PdfErrorCategory::Parse))?;
+    let info = document
+        .effective_metadata()
+        .map_err(|_| PdfError::new("PDF 元信息解析失败", PdfErrorCategory::Parse))?;
+    let custom_info: Vec<String> = info.custom.values().cloned().collect();
+    let doi = extract_document_doi(&document, &custom_info);
+    Ok(PdfFileMetadata {
         page_count,
         file_size,
-        title: metadata_tag(metadata, PdfDocumentMetadataTagType::Title),
-        author: metadata_tag(metadata, PdfDocumentMetadataTagType::Author),
-        subject: metadata_tag(metadata, PdfDocumentMetadataTagType::Subject),
-        keywords: metadata_tag(metadata, PdfDocumentMetadataTagType::Keywords),
-        creator: metadata_tag(metadata, PdfDocumentMetadataTagType::Creator),
-        producer: metadata_tag(metadata, PdfDocumentMetadataTagType::Producer),
-        creation_date: metadata_tag(metadata, PdfDocumentMetadataTagType::CreationDate),
-        modification_date: metadata_tag(metadata, PdfDocumentMetadataTagType::ModificationDate),
-    };
-    Ok(file_metadata)
+        title: clean_metadata_value(info.title),
+        author: clean_metadata_value(info.author),
+        subject: clean_metadata_value(info.subject),
+        keywords: clean_metadata_value(info.keywords),
+        creator: clean_metadata_value(info.creator),
+        producer: clean_metadata_value(info.producer),
+        creation_date: clean_metadata_value(info.creation_date),
+        modification_date: clean_metadata_value(info.mod_date),
+        doi,
+    })
 }

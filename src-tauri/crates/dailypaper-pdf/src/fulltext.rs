@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::{fs, path::Path};
 
-use pdf4rag::{ParseOptions, parse_pdf, resolve_output_paths};
+use pdf_oxide::{PdfDocument, converters::ConversionOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::{PdfError, PdfErrorCategory};
@@ -22,12 +22,8 @@ pub struct ParsedPdf {
     pub page_count: usize,
 }
 
-/// Parse a local PDF into Markdown (+ figure crops under `output_dir`) with
-/// `pdf4rag` in a single in-process PDFium worker.
-///
-/// Keeping `num_workers = 1` matches the existing single-worker parse behavior
-/// and avoids spawning `--worker` subprocesses before the desktop binary wires
-/// that mode. `llm = None` and `image_summary = false` keep parsing local.
+/// Parse a local PDF into Markdown (+ extracted image files under
+/// `output_dir/extracted_assets`) with the pure-Rust `pdf_oxide` backend.
 pub fn parse_pdf_to_markdown(
     pdf_path: &Path,
     output_dir: &Path,
@@ -45,27 +41,38 @@ pub fn parse_pdf_to_markdown(
     if !crate::validate_pdf_header(&header) {
         return Err(PdfError::new("PDF 文件无效", PdfErrorCategory::Content));
     }
-    let (pdf, _out_dir, assets_dir, markdown_path) =
-        resolve_output_paths(pdf_path, None, Some(output_dir)).map_err(map_parse_error)?;
-    let parse_options = ParseOptions {
-        num_workers: 1,
-        llm: None,
-        image_summary: false,
-        plain: options.plain,
-        write_files: true,
-        include_blocks: options.include_blocks,
+    fs::create_dir_all(output_dir)
+        .map_err(|_| PdfError::new("PDF 全文解析失败", PdfErrorCategory::Io))?;
+    let document = PdfDocument::open(pdf_path)
+        .map_err(|_| PdfError::new("PDF 全文解析失败", PdfErrorCategory::Parse))?;
+    let page_count = document
+        .page_count()
+        .map_err(|_| PdfError::new("PDF 全文解析失败", PdfErrorCategory::Parse))?;
+    let assets_dir = output_dir.join("extracted_assets");
+    let conversion_options = ConversionOptions {
+        detect_headings: !options.plain,
+        extract_tables: !options.plain,
+        include_images: true,
+        embed_images: false,
+        image_output_dir: Some(assets_dir.to_string_lossy().into_owned()),
         ..Default::default()
     };
-    let _pdfium_guard = crate::metadata::lock_pdfium();
-    let outcome =
-        parse_pdf(&pdf, &markdown_path, &assets_dir, &parse_options).map_err(map_parse_error)?;
+    let markdown = document
+        .to_markdown_all(&conversion_options)
+        .map_err(|_| PdfError::new("PDF 全文解析失败", PdfErrorCategory::Parse))?;
+    let assets_prefix = format!("{}/", assets_dir.to_string_lossy());
+    let markdown = markdown.replace(&assets_prefix, "extracted_assets/");
+    let stem = pdf_path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("document");
+    let markdown_path = output_dir.join(format!("{stem}.md"));
+    fs::write(&markdown_path, &markdown)
+        .map_err(|_| PdfError::new("PDF 全文解析结果写入失败", PdfErrorCategory::Io))?;
     Ok(ParsedPdf {
-        markdown: outcome.markdown,
+        markdown,
         markdown_path: markdown_path.to_string_lossy().into_owned(),
-        page_count: outcome.pages.len(),
+        page_count,
     })
-}
-
-fn map_parse_error(_error: pdf4rag::Error) -> PdfError {
-    PdfError::new("PDF 全文解析失败", PdfErrorCategory::Parse)
 }

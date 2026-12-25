@@ -1,6 +1,6 @@
 //! Local PDF capability: safe open-access URL policy, local file naming/path
-//! validation, PDF header checks, async `reqwest` download and `pdf4rag`
-//! full-text Markdown parsing.
+//! validation, PDF header checks, async `reqwest` download and `pdf_oxide`
+//! metadata / full-text Markdown parsing.
 
 mod download;
 mod fulltext;

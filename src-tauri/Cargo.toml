@@ -34,8 +34,7 @@ dailypaper-recommend = { path = "crates/dailypaper-recommend" }
 dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }
 open = "5.4.5"
-pdf4rag = "0.5.1"
-pdfium-render = "0.8"
+pdf_oxide = { version = "0.3.80", default-features = false, features = ["legacy-crypto"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "rustls",
   "json",
