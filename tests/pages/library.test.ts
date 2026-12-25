@@ -133,7 +133,7 @@ describe("LibraryPage", () => {
     expect(sidebar.exists()).toBe(true);
     expect(sidebar.attributes("aria-label")).toBe(t("library.sidebarLabel"));
     expect(sidebar.find(".library-sidebar-title").text()).toBe(t("library.title"));
-    expect(sidebar.find(".library-sidebar-total").text()).toBe("25");
+    expect(sidebar.find(".library-sidebar-total").exists()).toBe(false);
     expect(sidebar.find(".library-all-item").classes()).toContain("is-active");
     expect(sidebar.findAll(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item-label").map((label) => label.text()))
       .toEqual(["Deep Learning", "Methods"]);
@@ -147,8 +147,8 @@ describe("LibraryPage", () => {
     // Main column header, actions and toolbar.
     const main = wrapper.find(".library-main");
     expect(main.exists()).toBe(true);
-    expect(main.find("#library-title").text()).toBe(t("library.title"));
-    expect(main.find(".library-stats").text()).toBe(t("library.totalCount", { total: 25 }));
+    expect(main.find("#library-title").text()).toBe(t("library.allPapers"));
+    expect(main.find(".library-stats").exists()).toBe(false);
     expect(main.find("#library-add-btn").exists()).toBe(true);
     expect(main.find("#library-add-btn").attributes("aria-haspopup")).toBe("menu");
     expect(main.find("#library-add-btn").attributes("aria-expanded")).toBe("false");
@@ -225,12 +225,10 @@ describe("LibraryPage", () => {
     expect((wrapper.find("#library-search-input").element as HTMLInputElement).value).toBe("protein");
     expect(wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item").classes()).toContain("is-active");
     expect(wrapper.find(".library-tag-row .library-sidebar-item").classes()).toContain("is-active");
-    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning #reading");
     const chips = wrapper.findAll(".library-active-filters .keyword-filter-chip").map((chip) => chip.text());
     expect(chips).toEqual(["“protein”"]);
-    expect(wrapper.find(".library-active-filters .keyword-filter-count").text()).toBe(
-      t("library.resultCount", { shown: 25, total: 25 }),
-    );
+    expect(wrapper.find(".library-active-filters .keyword-filter-count").exists()).toBe(false);
     expect(wrapper.find('th.library-th-title').attributes("aria-sort")).toBe("ascending");
     expect(wrapper.find("#library-pagination").exists()).toBe(false);
     expect(router.currentRoute.value.query).toMatchObject({
@@ -255,7 +253,7 @@ describe("LibraryPage", () => {
     });
     expect(router.currentRoute.value.query.q).toBeUndefined();
     expect(wrapper.find(".library-active-filters").exists()).toBe(false);
-    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning #reading");
   });
 
   it("uses selected collection or tag name as the title without clear chips", async () => {
@@ -264,7 +262,7 @@ describe("LibraryPage", () => {
       settleRounds: 6,
     });
 
-    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
+    expect(wrapper.find("#library-title").text()).toBe(t("library.allPapers"));
     expect(wrapper.find(".library-active-filters").exists()).toBe(false);
 
     const collectionItem = wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item");
@@ -276,18 +274,26 @@ describe("LibraryPage", () => {
 
     await collectionItem.trigger("click");
     await settle(6);
-    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
+    expect(wrapper.find("#library-title").text()).toBe(t("library.allPapers"));
 
     const tagItem = wrapper.find(".library-tag-row .library-sidebar-item");
     await tagItem.trigger("click");
     await settle(6);
-    expect(wrapper.find("#library-title").text()).toBe("#reading");
+    expect(wrapper.find("#library-title").text()).toBe(`${t("library.allPapers")} #reading`);
     expect(wrapper.find(".library-active-filters").exists()).toBe(false);
     expect(wrapper.find(".keyword-filter-clear").exists()).toBe(false);
 
+    await collectionItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning #reading");
+
     await tagItem.trigger("click");
     await settle(6);
-    expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
+    expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
+
+    await collectionItem.trigger("click");
+    await settle(6);
+    expect(wrapper.find("#library-title").text()).toBe(t("library.allPapers"));
   });
 
   it("updates query, filters and sort from toolbar interactions and syncs the URL", async () => {
@@ -360,9 +366,14 @@ describe("LibraryPage", () => {
     expect(document.documentElement.classList.contains("library-sidebar-resizing")).toBe(false);
     expect(window.localStorage.getItem("dailypaper.librarySidebarWidth")).toBe("260");
 
-    // Dragging below the minimum collapses the sidebar and shows the reveal handle.
+    // Shrinking below the old 140px minimum keeps following the pointer; the
+    // sidebar only fully collapses at the small collapse threshold.
     await resizer.trigger("pointerdown", { button: 0, clientX: 260 });
     window.dispatchEvent(new MouseEvent("pointermove", { clientX: 80 }));
+    await settle();
+    expect(layout.classes()).not.toContain("is-sidebar-hidden");
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("80px");
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 20 }));
     await settle();
     expect(layout.classes()).toContain("is-sidebar-hidden");
     expect(wrapper.find(".library-sidebar").attributes("style")).toContain("display: none");
@@ -379,18 +390,25 @@ describe("LibraryPage", () => {
     expect(wrapper.find("#library-sidebar-reveal").exists()).toBe(false);
     expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("260px");
 
-    // Dragging the reveal handle right also reveals the sidebar with the new width.
+    // Collapse again, then drag the reveal handle out: the sidebar grows
+    // smoothly with the pointer instead of jumping to the full width at once.
     await resizer.trigger("pointerdown", { button: 0, clientX: 260 });
-    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 60 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 20 }));
     window.dispatchEvent(new MouseEvent("pointerup"));
     await settle();
-    await wrapper.find("#library-sidebar-reveal").trigger("pointerdown", { button: 0, clientX: 0 });
-    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 240 }));
+    const revealAgain = wrapper.find("#library-sidebar-reveal");
+    expect(revealAgain.exists()).toBe(true);
+    await revealAgain.trigger("pointerdown", { button: 0, clientX: 0 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 80 }));
     await settle();
     expect(layout.classes()).not.toContain("is-sidebar-hidden");
+    expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("80px");
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 240 }));
+    await settle();
     expect(layoutEl.style.getPropertyValue("--library-sidebar-width")).toBe("240px");
     window.dispatchEvent(new MouseEvent("pointerup"));
     await settle();
+    expect(window.localStorage.getItem("dailypaper.librarySidebarWidth")).toBe("240");
 
     // Double-clicking the resizer resets to the responsive CSS default and clears storage.
     await wrapper.find(".library-sidebar-resizer").trigger("dblclick");
@@ -937,7 +955,7 @@ describe("LibraryPage", () => {
     expect(wrapper.find(".library-details").exists()).toBe(true);
 
     // Clicking blank area in the main pane collapses details.
-    await wrapper.find(".library-stats").trigger("pointerdown", { button: 0 });
+    await wrapper.find(".library-main-head").trigger("pointerdown", { button: 0 });
     await settle();
     expect(wrapper.find(".library-details").exists()).toBe(false);
   });

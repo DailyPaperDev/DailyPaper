@@ -78,28 +78,34 @@ describe("Library 视图与三栏布局", () => {
       background: "var(--accent)",
     });
     expectDecls(main(".library-sidebar-reveal"), {
-      position: "absolute",
-      top: "0",
+      position: "fixed",
+      top: "var(--desktop-titlebar-height, 40px)",
       bottom: "0",
-      left: "0",
-      "z-index": "6",
-      display: "flex",
-      "align-items": "center",
-      "justify-content": "center",
-      width: "11px",
+      left: "calc(var(--desktop-sidebar-width) - 4px)",
+      "z-index": "31",
+      width: "8px",
       padding: "0",
       border: "0",
-      "border-right": "1px solid var(--line)",
-      background: "var(--paper)",
+      outline: "none",
+      background: "transparent",
       cursor: "col-resize",
       "touch-action": "none",
     });
-    expectDecls(main(".library-sidebar-reveal-grip"), {
+    expectDecls(main(".library-sidebar-reveal::after"), {
+      position: "absolute",
+      top: "0",
+      bottom: "0",
+      left: "3px",
+      width: "1px",
+      background: "var(--line-soft)",
+      content: '""',
+      "pointer-events": "none",
+    });
+    expectDecls(main(".library-sidebar-reveal:hover::after"), {
+      left: "2px",
       width: "2px",
-      height: "30px",
-      "border-radius": "99px",
-      background: "var(--muted)",
-      opacity: "0.55",
+      background: "var(--accent)",
+      "box-shadow": "0 0 8px color-mix(in srgb, var(--accent) 55%, transparent)",
     });
     expectDecls("html.library-sidebar-resizing", {
       cursor: "col-resize !important",
@@ -149,7 +155,7 @@ describe("Library 视图与三栏布局", () => {
     }
     expectDecls(main(".library-sidebar"), {
       gap: "6px",
-      padding: "10px 8px 18px",
+      padding: "10px 8px",
       "border-right": "1px solid var(--line)",
       "overflow-y": "auto",
     });
@@ -220,7 +226,7 @@ describe("Library 视图与三栏布局", () => {
 });
 
 describe("Library 侧栏分组/标签与菜单", () => {
-  it("侧栏头部、标题、总数与 item 基础尺寸", () => {
+  it("侧栏头部、标题与 item 基础尺寸", () => {
     expectDecls(main(".library-sidebar-head"), {
       display: "flex",
       "align-items": "center",
@@ -233,11 +239,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "font-size": "14px",
       "font-weight": "650",
       "letter-spacing": "0.01em",
-    });
-    expectDecls(main(".library-sidebar-total"), {
-      color: "var(--muted)",
-      "font-size": "11.5px",
-      "font-variant-numeric": "tabular-nums",
     });
     expectDecls(main(".library-sidebar-item"), {
       display: "flex",
@@ -300,6 +301,25 @@ describe("Library 侧栏分组/标签与菜单", () => {
       gap: "4px",
       "padding-top": "7px",
       "border-top": "1px solid var(--line-soft)",
+    });
+    expectDecls(main(".library-sidebar-section-head"), {
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "space-between",
+      gap: "6px",
+      padding: "2px 0 2px 6px",
+    });
+    expectDecls(main(".library-sidebar-section-head > .icon-btn"), {
+      flex: "none",
+      width: "24px",
+      height: "24px",
+      "margin-right": "1px",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(main(".library-sidebar-section:hover .library-sidebar-section-head > .icon-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
     });
     expectDecls(main(".library-sidebar-list"), {
       display: "flex",
@@ -415,16 +435,15 @@ describe("Library 主区域头部、工具栏与表格", () => {
       gap: "4px 10px",
       "min-width": "0",
     });
+    expectDecls(main(".library-heading-tag"), {
+      "margin-left": "3px",
+      color: "var(--blue)",
+      "font-weight": "600",
+    });
     expectDecls(main(".library-main-head .section-title"), {
       margin: "0",
       "font-size": "19px",
       "line-height": "1.3",
-    });
-    expectDecls(main(".library-stats"), {
-      margin: "0",
-      color: "var(--muted)",
-      "font-size": "12px",
-      "line-height": "1.5",
     });
     expectDecls(main(".library-head-actions"), {
       display: "flex",
@@ -1583,7 +1602,11 @@ describe("Library 重复 PDF 导入弹窗", () => {
   });
 
   it("回收站视图、恢复按钮与危险右键菜单项样式", () => {
-    expectDecls(main(".library-sidebar-trash-section"), { "margin-top": "auto" });
+    expectDecls(main(".library-sidebar-trash-section"), {
+      "margin-top": "auto",
+      "padding-top": "4px",
+      "border-top": "0",
+    });
     expectDecls(main(".library-trash-view"), {
       display: "flex",
       flex: "1 1 auto",

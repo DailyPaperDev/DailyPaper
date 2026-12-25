@@ -147,33 +147,38 @@ html:not(.onboarding-window-mode) .library-sidebar-resizer:hover::after {
 }
 
 html:not(.onboarding-window-mode) .library-sidebar-reveal {
-  position: absolute;
-  top: 0;
+  position: fixed;
+  top: var(--desktop-titlebar-height, 40px);
   bottom: 0;
-  left: 0;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 11px;
+  left: calc(var(--desktop-sidebar-width) - 4px);
+  z-index: 31;
+  width: 8px;
   padding: 0;
   border: 0;
-  border-right: 1px solid var(--line);
-  background: var(--paper);
+  outline: none;
+  background: transparent;
   cursor: col-resize;
   touch-action: none;
 }
 
-html:not(.onboarding-window-mode) .library-sidebar-reveal:hover {
-  background: var(--surface-hover);
+html:not(.onboarding-window-mode) .library-sidebar-reveal::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--line-soft);
+  content: "";
+  pointer-events: none;
+  transition: left 0.14s ease, width 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-html:not(.onboarding-window-mode) .library-sidebar-reveal-grip {
+html:not(.onboarding-window-mode) .library-sidebar-reveal:hover::after,
+html:not(.onboarding-window-mode) .library-sidebar-reveal:focus-visible::after {
+  left: 2px;
   width: 2px;
-  height: 30px;
-  border-radius: 99px;
-  background: var(--muted);
-  opacity: 0.55;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 html.library-sidebar-resizing,
@@ -231,8 +236,9 @@ html:not(.onboarding-window-mode) .library-details {
 
 html:not(.onboarding-window-mode) .library-sidebar {
   gap: 6px;
-  padding: 10px 8px 18px;
+  padding: 10px 8px;
   border-right: 1px solid var(--line);
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -255,12 +261,6 @@ html:not(.onboarding-window-mode) .library-sidebar-title {
   letter-spacing: 0.01em;
 }
 
-html:not(.onboarding-window-mode) .library-sidebar-total {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 html:not(.onboarding-window-mode) .library-sidebar-item {
   display: flex;
   flex: 1 1 auto;
@@ -270,6 +270,7 @@ html:not(.onboarding-window-mode) .library-sidebar-item {
   min-width: 0;
   height: 32px;
   padding: 0 8px;
+  overflow: hidden;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -338,7 +339,24 @@ html:not(.onboarding-window-mode) .library-sidebar-section-head {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 2px 6px;
+  padding: 2px 0 2px 6px;
+}
+
+html:not(.onboarding-window-mode) .library-sidebar-section-head > .icon-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 1px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+html:not(.onboarding-window-mode) .library-sidebar-section:hover .library-sidebar-section-head > .icon-btn,
+html:not(.onboarding-window-mode) .library-sidebar-section:focus-within .library-sidebar-section-head > .icon-btn,
+html:not(.onboarding-window-mode) .library-sidebar-section-head > .icon-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 html:not(.onboarding-window-mode) .library-sidebar-section-head,
@@ -500,17 +518,16 @@ html:not(.onboarding-window-mode) .library-heading-block {
   min-width: 0;
 }
 
+html:not(.onboarding-window-mode) .library-heading-tag {
+  margin-left: 3px;
+  color: var(--blue);
+  font-weight: 600;
+}
+
 html:not(.onboarding-window-mode) .library-main-head .section-title {
   margin: 0;
   font-size: 19px;
   line-height: 1.3;
-}
-
-html:not(.onboarding-window-mode) .library-stats {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 html:not(.onboarding-window-mode) .library-head-actions {
@@ -1702,6 +1719,8 @@ html:not(.onboarding-window-mode) .library-row-menu-empty {
 /* 回收站 */
 html:not(.onboarding-window-mode) .library-sidebar-trash-section {
   margin-top: auto;
+  padding-top: 4px;
+  border-top: 0;
 }
 
 html:not(.onboarding-window-mode) .library-trash-view {

@@ -46,8 +46,8 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## 页面交互
 
-- 左侧边栏：全部文献（计数）、分组列表（单层、不支持嵌套；悬停不显示三点按钮，右键分组弹出 `ContextMenu` 提供重命名/删除）、标签列表（悬停不显示三点按钮，右键标签弹出 `ContextMenu` 重命名/删除）、底部回收站入口（删除记录计数）；选择分组或标签时主区域标题改为对应分组名或 `#标签名`（回收站显示“回收站”，未筛选显示“Library”），不再显示带“清除”的筛选 chip，仅搜索关键词保留可清除 chip；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`），刷新/前进后退/旧链接保持状态（旧 `pageSize` 参数忽略并清理）。
-- 左侧边栏宽度/折叠：拖拽侧栏右边缘 resizer 在 140–360px 间调整宽度并持久化到 `localStorage`（`dailypaper.librarySidebarWidth`）；向左拖到 140px 以下自动隐藏侧栏并显示最左侧细条 reveal 把手（向右拖拽调整宽度或双击展开），双击 resizer 清除自定义宽度并恢复响应式 CSS 默认列宽（宽屏 214px、≤1180px 196px、≤1024px 184px）；布局使用 `--library-sidebar-width`/`--library-details-width` 变量驱动网格，隐藏时第一列为 `0`，详情面板宽度与响应式断点保持正常。
+- 左侧边栏：全部文献（计数）、分组列表（单层、不支持嵌套；悬停不显示三点按钮，右键分组弹出 `ContextMenu` 提供重命名/删除；分组标题行 `+` 仅在鼠标悬停整个分组区块或键盘聚焦时显示，位置与分组数字右边缘对齐）、标签列表（悬停不显示三点按钮，右键标签弹出 `ContextMenu` 重命名/删除）、底部回收站入口（删除记录计数）；主区域标题按当前选择动态显示：全部文献显示“全部文献”，选择分组显示分组名，若同时选择标签则在后面追加 `#标签名`（如 `Group Name #Tag`、`全部文献 #Tag`），标签名与分组名之间保留间距并以蓝色字体与分组名区分；回收站显示“回收站”；侧栏顶部仅显示 `Library` 标题、不显示右侧总数；右侧标题区不显示“共多少篇文献/显示多少篇”等篇数统计行，筛选条中的搜索关键词 chip 也不显示篇数计数；不再显示带“清除”的筛选 chip，仅搜索关键词保留可清除 chip；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`），刷新/前进后退/旧链接保持状态（旧 `pageSize` 参数忽略并清理）。
+- 左侧边栏宽度/折叠：拖拽侧栏右边缘 resizer 连续调整宽度并持久化到 `localStorage`（`dailypaper.librarySidebarWidth`），可见宽度范围约 33–360px；仅当拖到 ≤32px 的折叠阈值时才完全隐藏侧栏，折叠后不保留空白条，仅在应用侧栏右边界叠加一条与边框重合的细线（`position: fixed` 对齐 `--desktop-sidebar-width`），鼠标悬停该细线时高亮描边，向右拖拽时侧栏随指针连续展开（双击展开把手或 resizer 可恢复/清除自定义宽度，恢复响应式 CSS 默认列宽 214/196/184px）；布局使用 `--library-sidebar-width`/`--library-details-width` 变量驱动网格，隐藏时第一列为 `0` 且侧栏主列固定在第 2 列，详情面板宽度与响应式断点保持正常。
 - 详情面板宽度/拖拽：详情面板打开时在详情与列表之间显示左边界 resizer（`role="separator"`、`aria-orientation="vertical"`、`aria-label="调整详情面板宽度"`），向左/右拖动在 260–640px 间调整详情宽度并持久化到 `localStorage`（`dailypaper.libraryDetailsWidth`）；拖动期间 `html.library-details-resizing` 全局使用 `col-resize` 光标并禁止选中文本；双击边界清除自定义宽度并恢复响应式 CSS 默认宽度（336/300/280px）；关闭详情面板后隐藏 resizer，侧栏折叠/拖拽不影响已设置的详情宽度。
 - 中间列表（Zotero 风格表格）：
   - 顶部为紧凑单行：标题与统计、搜索框、`+` 图标菜单；点击 `+` 展开“添加 PDF / 导入 DOI”，选择“导入 DOI”后弹出 DOI 输入浮层，Enter 或点击提交图标进入加载动画并禁用重复提交直到完成；不再提供刷新与列按钮；
@@ -112,8 +112,8 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## DP-044：分组/标签筛选标题与侧栏拖拽折叠
 
-- **分组/标签标题**：`LibraryPage.vue` 的 `activeFilters` 仅保留搜索关键词 chip（带“清除”）；分组与标签筛选不再生成清除 chip，改由主区域标题显示当前分组名或 `#标签名` 并保留统计行中的筛选结果计数。
-- **侧栏拖拽折叠**：参照 PDF 缩略图侧栏交互，新增侧栏右边缘 resizer（`role="separator"`）与隐藏态最左 reveal 把手；拖拽 140–360px 调整宽度并持久化，拖到 140px 以下隐藏侧栏，向右拖拽或双击把手展开，双击 resizer 清除自定义宽度并恢复响应式默认宽度；拖拽期间全局 `html.library-sidebar-resizing` 设置列宽光标并禁止选中文本。
+- **分组/标签标题**：`LibraryPage.vue` 的 `activeFilters` 仅保留搜索关键词 chip（带“清除”）；分组与标签筛选不再生成清除 chip，改由主区域标题显示当前选择（全部文献/分组名，并在同时选择标签时追加 `#标签名`），移除标题下的篇数统计行与搜索筛选条的结果计数；侧栏顶部 `Library` 标题右侧不再显示总数字。
+- **侧栏拖拽折叠**：参照 PDF 缩略图侧栏交互，新增侧栏右边缘 resizer（`role="separator"`）与隐藏态边界 reveal 细线把手；拖拽连续调整宽度并持久化（可见宽度约 33–360px，仅 ≤32px 完全折叠），折叠后细线与左侧应用侧栏右边框重合、悬停高亮，向右拖拽时侧栏随指针连续展开，双击把手展开，双击 resizer 清除自定义宽度并恢复响应式默认宽度；拖拽期间全局 `html.library-sidebar-resizing` 设置列宽光标并禁止选中文本。
 - **样式与文案**：`styles/library.css` 将三栏列宽变量化并新增隐藏态网格、resizer/reveal 样式，媒体查询仅覆盖宽度变量；`i18n/modules/library.ts` 增加侧栏调整/展开/提示文案。
 - **测试**：更新页面测试验证仅查询显示清除 chip、分组/标签标题切换无清除 chip，以及拖拽调宽/持久化/折叠/reveal 展开/双击重置；更新 CSS 契约测试覆盖变量网格、隐藏态、resizer/reveal 与响应式变量。
 

@@ -50,5 +50,7 @@ claimed_at: 2026-12-25
 - 后端：`cargo fmt --all -- --check`、清除代理后的 `cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline`、`git diff --check` 通过。
 - 目标 PDF 实测：`pdf_oxide` 解析 `runtime/pdfs/s41586-026-11434-2.pdf` 得到标题、15 位作者、`doi=10.1038/s41586-026-11434-2`、43 页与 206,057 字符 Markdown；实测 CrossRef 目标 DOI 返回 ISSN `0028-0836/1476-4687`、出版商、`journal-article`、语言、作者 ORCID、108 条参考文献及 `published-online`（无卷期），扩展 `select` 查询返回 HTTP 200。
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 843 项）、`npm run build` 通过。
+- **侧栏折叠交互与外观**：折叠态改为与左侧应用侧栏右边框重合的透明细线（`position: fixed` 对齐 `--desktop-sidebar-width`），悬停/聚焦时高亮 `::after` 描边，不显示白色竖向把手/空白条；侧栏拖拽改为连续跟随指针（可见约 33–360px），仅拖到 ≤32px 才完全折叠，折叠后向右拖拽从边界逐步展开而非越过 140px 才突然出现，并更新页面测试覆盖连续展开/折叠阈值。
+- **Library 标题与侧栏头部**：侧栏顶部 `Library` 移除右侧总数字；主区域 `heading` 默认显示“全部文献”，选择分组显示分组名，同时选择标签时追加 `#标签名`（如 `Group Name #Tag`），标签与分组名之间保留间距并以蓝色区别于分组名，回收站仍显示“回收站”；右侧标题区移除篇数统计行与搜索筛选条结果计数；分组标题行 `+` 改为仅在悬停整个分组区块/键盘聚焦时显示并与分组数字右对齐；回收站入口去掉顶部横线、移到侧栏底部并令上下留白一致；更新页面/CSS 测试与文档。
 - **侧栏折叠布局修复**：`.library-sidebar`/`.library-main`/`.library-details` 显式指定 `grid-column`/`grid-row`，避免 `is-sidebar-hidden` 下侧栏经 `v-show` 移除后主列自动落入宽度为 0 的第一列导致右侧内容消失/文字竖排；CSS 测试新增网格列位断言。
 - 文档：已同步 `README.md`、`AGENTS.md`、`docs/README.md`、`docs/features/{library,paper-reading}.md`、`docs/architecture/{backend,data,frontend,overview}.md`、`docs/workflows/verification.md` 与本任务索引。

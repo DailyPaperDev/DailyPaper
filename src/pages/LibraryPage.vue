@@ -33,7 +33,7 @@ import FlowerIcon from "../components/ui/FlowerIcon.vue";
 import { useConfirmStore } from "../stores/confirm";
 
 const LIBRARY_SIDEBAR_STORAGE_KEY = "dailypaper.librarySidebarWidth";
-const LIBRARY_SIDEBAR_MIN_WIDTH = 140;
+const LIBRARY_SIDEBAR_COLLAPSE_WIDTH = 32;
 const LIBRARY_SIDEBAR_MAX_WIDTH = 360;
 const LIBRARY_DETAILS_STORAGE_KEY = "dailypaper.libraryDetailsWidth";
 const LIBRARY_DETAILS_MIN_WIDTH = 260;
@@ -101,7 +101,7 @@ let lastRowClick: { paperId: string; at: number } | null = null;
 function clampLibrarySidebarWidth(value: number): number {
   return Math.min(
     LIBRARY_SIDEBAR_MAX_WIDTH,
-    Math.max(LIBRARY_SIDEBAR_MIN_WIDTH, Math.round(value)),
+    Math.max(LIBRARY_SIDEBAR_COLLAPSE_WIDTH + 1, Math.round(value)),
   );
 }
 
@@ -137,6 +137,7 @@ const layoutStyle = computed<Record<string, string>>(() => {
   return style;
 });
 let sidebarResizeDragging = false;
+let sidebarResizeStartWidth: number | null = null;
 let detailsResizeDragging = false;
 
 const {
@@ -181,6 +182,7 @@ function startSidebarResize(event: PointerEvent): void {
   if (event.button !== 0) return;
   event.preventDefault();
   sidebarResizeDragging = true;
+  sidebarResizeStartWidth = sidebarWidth.value;
   document.documentElement.classList.add("library-sidebar-resizing");
   window.addEventListener("pointermove", onSidebarResizeMove);
   window.addEventListener("pointerup", stopSidebarResize);
@@ -192,22 +194,32 @@ function onSidebarResizeMove(event: PointerEvent): void {
   const rect = layoutRef.value?.getBoundingClientRect();
   if (!rect) return;
   const raw = event.clientX - rect.left;
-  if (raw < LIBRARY_SIDEBAR_MIN_WIDTH) {
-    sidebarHidden.value = true;
+  if (raw <= LIBRARY_SIDEBAR_COLLAPSE_WIDTH) {
+    if (!sidebarHidden.value) {
+      sidebarHidden.value = true;
+      if (sidebarResizeStartWidth !== null) sidebarWidth.value = sidebarResizeStartWidth;
+    }
     return;
   }
   sidebarHidden.value = false;
-  sidebarWidth.value = clampLibrarySidebarWidth(raw);
+  sidebarWidth.value = Math.min(
+    LIBRARY_SIDEBAR_MAX_WIDTH,
+    Math.max(LIBRARY_SIDEBAR_COLLAPSE_WIDTH + 1, Math.round(raw)),
+  );
 }
 
 function stopSidebarResize(): void {
   if (!sidebarResizeDragging) return;
   sidebarResizeDragging = false;
+  sidebarResizeStartWidth = null;
   document.documentElement.classList.remove("library-sidebar-resizing");
   window.removeEventListener("pointermove", onSidebarResizeMove);
   window.removeEventListener("pointerup", stopSidebarResize);
   window.removeEventListener("pointercancel", stopSidebarResize);
-  if (sidebarWidth.value !== null) persistSidebarWidth();
+  if (!sidebarHidden.value && sidebarWidth.value !== null) {
+    sidebarWidth.value = clampLibrarySidebarWidth(sidebarWidth.value);
+    persistSidebarWidth();
+  }
 }
 
 function resetSidebarWidth(): void {
@@ -358,20 +370,13 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", onDocumentKeydown);
 });
 
-const heading = computed(() => {
+const headingBase = computed(() => {
   if (showTrash.value) return t("library.trash");
-  if (library.activeCollection) return library.activeCollection.name;
-  if (library.activeTag) return `#${library.activeTag.name}`;
-  return t("library.title");
+  return library.activeCollection?.name || t("library.allPapers");
 });
-const statsLine = computed(() => {
-  if (showTrash.value) return t("library.trashCount", { count: library.trashItems.length });
-  const parts = [t("library.totalCount", { total: library.allCount })];
-  if (library.collectionId || library.tagId || library.query.trim()) {
-    parts.push(t("library.resultCount", { shown: library.total, total: library.allCount }));
-  }
-  return parts.join(" · ");
-});
+const headingTag = computed(() => (
+  showTrash.value ? "" : library.activeTag?.name || ""
+));
 function onSearchInput(event: Event): void {
   library.setQuery((event.target as HTMLInputElement).value);
 }
@@ -875,7 +880,6 @@ function paperRating(paper: LibraryPaperItem): number | null {
       <aside v-show="!sidebarHidden" ref="sidebarRef" class="library-sidebar" :aria-label="t('library.sidebarLabel')">
         <div class="library-sidebar-head">
           <span class="library-sidebar-title">{{ t("library.title") }}</span>
-          <span class="library-sidebar-total">{{ library.allCount }}</span>
         </div>
         <button
           type="button"
@@ -1062,15 +1066,17 @@ function paperRating(paper: LibraryPaperItem): number | null {
         :data-tooltip="t('library.sidebarRevealTooltip')"
         @pointerdown="startSidebarResize"
         @dblclick="revealSidebar"
-      >
-        <span class="library-sidebar-reveal-grip" aria-hidden="true"></span>
-      </button>
+      ></button>
 
       <div class="library-main">
         <header class="library-main-head">
           <div class="library-heading-block">
-            <h2 class="section-title" id="library-title">{{ heading }}</h2>
-            <p class="library-stats" role="status" aria-live="polite">{{ statsLine }}</p>
+            <h2 class="section-title" id="library-title">
+              <template v-if="headingTag">
+                <span class="library-heading-base">{{ headingBase }}</span>{{ " " }}<span class="library-heading-tag">#{{ headingTag }}</span>
+              </template>
+              <template v-else>{{ headingBase }}</template>
+            </h2>
           </div>
           <div v-if="!showTrash" class="library-head-actions">
             <div class="library-search-wrap">
@@ -1191,7 +1197,6 @@ function paperRating(paper: LibraryPaperItem): number | null {
             <strong class="keyword-filter-chip">{{ filter.label }}</strong>
             <button type="button" class="text-btn keyword-filter-clear" @click="filter.clear">{{ t("common.clear") }}</button>
           </span>
-          <span class="keyword-filter-count">{{ t("library.resultCount", { shown: library.total, total: library.allCount }) }}</span>
         </div>
 
         <p v-if="library.error" class="settings-status settings-error" role="alert">
