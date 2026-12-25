@@ -6,6 +6,7 @@ interface PagedRequestOptions<TPage extends PageInfo> {
   fetchPage: (page: number, pageSize: number) => Promise<TPage>;
   applyPage: (response: TPage) => void;
   onError: (cause: unknown) => void;
+  pageSize?: number;
 }
 
 /**
@@ -29,7 +30,8 @@ export function usePagedRequest<TPage extends PageInfo>(options: PagedRequestOpt
     const seq = ++requestSeq;
     loading.value = true;
     try {
-      const response = await options.fetchPage(page.value, ui.pageSize);
+      const pageSize = options.pageSize ?? ui.pageSize;
+      const response = await options.fetchPage(page.value, pageSize);
       if (seq !== requestSeq) return false;
       if (response.total > 0 && response.page > response.totalPages) {
         page.value = response.totalPages;
@@ -68,6 +70,7 @@ export function usePagedRequest<TPage extends PageInfo>(options: PagedRequestOpt
   }
 
   function setPageSize(value: number): void {
+    if (options.pageSize !== undefined) return;
     if (value === ui.pageSize) return;
     ui.setPageSize(value);
     page.value = 1;

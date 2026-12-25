@@ -15,9 +15,9 @@ import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composab
 import { useLibraryColumns, type LibraryColumnKey } from "../composables/useLibraryColumns";
 import { useLibraryImport } from "../composables/useLibraryImport";
 import { parseLibraryRouteState, type LibraryRouteState } from "../domain/urlState";
-import { useLibraryStore } from "../stores/library";
+import { useLibraryStore, LIBRARY_PAGE_SIZE } from "../stores/library";
 import { useContentStore } from "../stores/content";
-import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, useUiStore } from "../stores/ui";
+import { useUiStore } from "../stores/ui";
 import type {
   LibraryAttachment,
   LibraryCollection,
@@ -89,8 +89,7 @@ const selectedPaperId = ref<string | null>(null);
 const showTrash = ref(false);
 const restoringIds = reactive(new Set<string>());
 const purgingIds = reactive(new Set<string>());
-const openCollectionMenuId = ref<string | null>(null);
-const openTagMenuId = ref<string | null>(null);
+const sidebarMenu = ref<{ kind: "collection" | "tag"; id: string; x: number; y: number } | null>(null);
 const editingTagId = ref<string | null>(null);
 const editingTagName = ref("");
 const savingTag = ref(false);
@@ -277,7 +276,7 @@ function writeRoute(): void {
       tag: library.tagId || null,
       sort: library.sort !== "added" ? library.sort : null,
       page: library.page > 1 ? library.page : null,
-      pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
+      pageSize: null,
     });
     return currentRouteTarget(current, query);
   });
@@ -285,10 +284,8 @@ function writeRoute(): void {
 
 function syncFromRoute(force = false): void {
   if (route.name !== "library") return;
-  const state = parseLibraryRouteState(route.query, PAGE_SIZE_OPTIONS);
-  const pageSizeChanged = state.pageSize !== null && state.pageSize !== ui.pageSize;
-  if (pageSizeChanged) ui.setPageSize(state.pageSize!);
-  if (force || pageSizeChanged || !sameAsRoute(state)) library.applyRouteState(state);
+  const state = parseLibraryRouteState(route.query);
+  if (force || !sameAsRoute(state)) library.applyRouteState(state);
   hydrated = true;
   writeRoute();
 }
@@ -298,7 +295,7 @@ watch(() => route.fullPath, () => {
   syncFromRoute();
 });
 watch(
-  () => [library.query, library.collectionId, library.tagId, library.sort, library.page, ui.pageSize],
+  () => [library.query, library.collectionId, library.tagId, library.sort, library.page],
   () => writeRoute(),
 );
 watch(() => library.visibleItems, (items) => {
@@ -312,11 +309,6 @@ watch(() => library.visibleItems, (items) => {
 
 function onDocumentPointerDown(event: PointerEvent): void {
   const element = event.target instanceof Element ? event.target : null;
-  if ((openCollectionMenuId.value || openTagMenuId.value)
-    && !element?.closest(".library-sidebar-more-btn, .library-collection-menu")) {
-    openCollectionMenuId.value = null;
-    openTagMenuId.value = null;
-  }
   if (addMenuOpen.value && !element?.closest(".library-add-wrap")) {
     closeAddMenu();
   }
@@ -326,7 +318,6 @@ function onDocumentPointerDown(event: PointerEvent): void {
       .library-details-resizer,
       .library-row,
       .context-menu,
-      .library-collection-menu,
       .library-duplicate-dialog,
       .library-drop-overlay,
       .library-inline-form,
@@ -346,8 +337,7 @@ function onDocumentPointerDown(event: PointerEvent): void {
 
 function onDocumentKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
-  if (openCollectionMenuId.value) openCollectionMenuId.value = null;
-  if (openTagMenuId.value) openTagMenuId.value = null;
+  if (sidebarMenu.value) closeSidebarMenu();
   if (rowMenu.value) closeRowMenu();
   if (addMenuOpen.value) closeAddMenu(true);
   if (headerMenu.value) closeHeaderMenu();
@@ -361,6 +351,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   closeRowMenu();
+  closeSidebarMenu();
   stopSidebarResize();
   stopDetailsResize();
   document.removeEventListener("pointerdown", onDocumentPointerDown);
@@ -408,8 +399,7 @@ function closeRowMenu(): void {
 }
 
 function openRowMenu(paper: LibraryPaperItem, event: MouseEvent): void {
-  openCollectionMenuId.value = null;
-  openTagMenuId.value = null;
+  closeSidebarMenu();
   closeHeaderMenu();
   rowMenu.value = { paperId: paper.id, x: event.clientX, y: event.clientY, mode: "menu" };
   rowMenuTagDraft.value = "";
@@ -484,8 +474,7 @@ function openTrash(): void {
   closeRowMenu();
   closeHeaderMenu();
   closeAddMenu();
-  openCollectionMenuId.value = null;
-  openTagMenuId.value = null;
+  closeSidebarMenu();
   void fetchAction(() => library.loadTrash(), "library.trashLoadFailed");
 }
 
@@ -514,18 +503,48 @@ function selectTag(tag: LibraryTag): void {
   else library.setTag(tag.id);
 }
 
-function toggleCollectionMenu(id: string): void {
-  openTagMenuId.value = null;
-  openCollectionMenuId.value = openCollectionMenuId.value === id ? null : id;
+function closeSidebarMenu(): void {
+  sidebarMenu.value = null;
 }
 
-function toggleTagMenu(id: string): void {
-  openCollectionMenuId.value = null;
-  openTagMenuId.value = openTagMenuId.value === id ? null : id;
+function openCollectionMenu(collection: LibraryCollection, event: MouseEvent): void {
+  closeRowMenu();
+  closeHeaderMenu();
+  closeAddMenu();
+  sidebarMenu.value = {
+    kind: "collection",
+    id: collection.id,
+    x: event.clientX,
+    y: event.clientY,
+  };
 }
+
+function openTagMenu(tag: LibraryTag, event: MouseEvent): void {
+  closeRowMenu();
+  closeHeaderMenu();
+  closeAddMenu();
+  sidebarMenu.value = {
+    kind: "tag",
+    id: tag.id,
+    x: event.clientX,
+    y: event.clientY,
+  };
+}
+
+const sidebarMenuCollection = computed<LibraryCollection | null>(() => {
+  const menu = sidebarMenu.value;
+  if (!menu || menu.kind !== "collection") return null;
+  return library.collections.find((collection) => collection.id === menu.id) || null;
+});
+
+const sidebarMenuTag = computed<LibraryTag | null>(() => {
+  const menu = sidebarMenu.value;
+  if (!menu || menu.kind !== "tag") return null;
+  return library.tags.find((tag) => tag.id === menu.id) || null;
+});
 
 function startTagRename(tag: LibraryTag): void {
-  openTagMenuId.value = null;
+  closeSidebarMenu();
   editingTagId.value = tag.id;
   editingTagName.value = tag.name;
   void nextTick(() => sidebarRef.value?.querySelector<HTMLInputElement>(".library-edit-tag-input")?.focus());
@@ -587,6 +606,7 @@ async function purgeTrashedPaper(item: LibraryPaperItem & { deletedAt: string })
 }
 
 function toggleNewCollection(): void {
+  closeSidebarMenu();
   newCollectionOpen.value = !newCollectionOpen.value;
   newCollectionName.value = "";
   if (newCollectionOpen.value) {
@@ -626,7 +646,7 @@ async function submitNewCollection(): Promise<void> {
 }
 
 function startRename(collection: LibraryCollection): void {
-  openCollectionMenuId.value = null;
+  closeSidebarMenu();
   editingCollectionId.value = collection.id;
   editingCollectionName.value = collection.name;
   void nextTick(() => sidebarRef.value?.querySelector<HTMLInputElement>(".library-edit-collection-input")?.focus());
@@ -650,7 +670,7 @@ async function submitRename(): Promise<void> {
 }
 
 async function removeCollection(collection: LibraryCollection): Promise<void> {
-  openCollectionMenuId.value = null;
+  closeSidebarMenu();
   const confirmed = await confirmDialog.ask({
     message: t("library.confirmDeleteCollection", { name: collection.name }),
     danger: true,
@@ -662,7 +682,7 @@ async function removeCollection(collection: LibraryCollection): Promise<void> {
 }
 
 async function removeTag(tag: LibraryTag): Promise<void> {
-  openTagMenuId.value = null;
+  closeSidebarMenu();
   const confirmed = await confirmDialog.ask({
     message: t("library.confirmDeleteTag", { name: tag.name }),
     danger: true,
@@ -691,6 +711,7 @@ function toggleAddMenu(): void {
     return;
   }
   closeHeaderMenu();
+  closeSidebarMenu();
   addMenuOpen.value = true;
   addMenuMode.value = "menu";
 }
@@ -710,6 +731,7 @@ function openHeaderMenu(event: MouseEvent): void {
   event.preventDefault();
   if (showTrash.value || !library.visibleItems.length) return;
   closeRowMenu();
+  closeSidebarMenu();
   if (!library.addingDoi) closeAddMenu();
   headerMenu.value = { x: event.clientX, y: event.clientY };
 }
@@ -907,11 +929,8 @@ function paperRating(paper: LibraryPaperItem): number | null {
             <div
               v-for="collection in library.collections"
               :key="collection.id"
-              class="library-sidebar-row has-menu"
-              :class="{
-                'is-active': !showTrash && library.collectionId === collection.id,
-                'is-menu-open': openCollectionMenuId === collection.id,
-              }"
+              class="library-sidebar-row"
+              :class="{ 'is-active': !showTrash && library.collectionId === collection.id }"
             >
               <form
                 v-if="editingCollectionId === collection.id"
@@ -939,54 +958,19 @@ function paperRating(paper: LibraryPaperItem): number | null {
                   @click="cancelRename"
                 />
               </form>
-              <template v-else>
-                <button
-                  type="button"
-                  class="library-sidebar-item"
-                  :class="{ 'is-active': !showTrash && library.collectionId === collection.id }"
-                  :aria-current="!showTrash && library.collectionId === collection.id ? 'true' : undefined"
-                  @click="selectCollection(collection)"
-                >
-                  <AppIcon name="folder" />
-                  <span class="library-sidebar-item-label">{{ collection.name }}</span>
-                  <span class="library-sidebar-item-count">{{ collection.paperCount }}</span>
-                </button>
-                <IconButton
-                  icon="more-horizontal"
-                  class="library-sidebar-more-btn"
-                  :tooltip="t('library.collectionActions')"
-                  :label="t('library.collectionActions')"
-                  aria-haspopup="menu"
-                  :aria-expanded="openCollectionMenuId === collection.id ? 'true' : 'false'"
-                  @click.stop="toggleCollectionMenu(collection.id)"
-                />
-                <div
-                  v-if="openCollectionMenuId === collection.id"
-                  class="library-collection-menu"
-                  role="menu"
-                  :aria-label="t('library.collectionActions')"
-                  @click.stop
-                >
-                  <button
-                    type="button"
-                    class="library-collection-menu-item"
-                    role="menuitem"
-                    @click="startRename(collection)"
-                  >
-                    <AppIcon name="pencil" />
-                    <span>{{ t("library.renameCollection") }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="library-collection-menu-item is-danger"
-                    role="menuitem"
-                    @click="removeCollection(collection)"
-                  >
-                    <AppIcon name="trash-2" />
-                    <span>{{ t("library.deleteCollection") }}</span>
-                  </button>
-                </div>
-              </template>
+              <button
+                v-else
+                type="button"
+                class="library-sidebar-item"
+                :class="{ 'is-active': !showTrash && library.collectionId === collection.id }"
+                :aria-current="!showTrash && library.collectionId === collection.id ? 'true' : undefined"
+                @contextmenu.prevent.stop="openCollectionMenu(collection, $event)"
+                @click="selectCollection(collection)"
+              >
+                <AppIcon name="folder" />
+                <span class="library-sidebar-item-label">{{ collection.name }}</span>
+                <span class="library-sidebar-item-count">{{ collection.paperCount }}</span>
+              </button>
             </div>
           </div>
           <p v-else-if="!newCollectionOpen" class="library-sidebar-empty">{{ t("library.noCollections") }}</p>
@@ -1000,11 +984,7 @@ function paperRating(paper: LibraryPaperItem): number | null {
             <div
               v-for="tag in library.tags"
               :key="tag.id"
-              class="library-sidebar-row library-tag-row has-menu"
-              :class="{
-                'is-active': !showTrash && library.tagId === tag.id,
-                'is-menu-open': openTagMenuId === tag.id,
-              }"
+              class="library-sidebar-row library-tag-row"
             >
               <form
                 v-if="editingTagId === tag.id"
@@ -1032,54 +1012,19 @@ function paperRating(paper: LibraryPaperItem): number | null {
                   @click="cancelTagRename"
                 />
               </form>
-              <template v-else>
-                <button
-                  type="button"
-                  class="library-sidebar-item"
-                  :class="{ 'is-active': !showTrash && library.tagId === tag.id }"
-                  :aria-current="!showTrash && library.tagId === tag.id ? 'true' : undefined"
-                  @click="selectTag(tag)"
-                >
-                  <span class="library-tag-hash" aria-hidden="true">#</span>
-                  <span class="library-sidebar-item-label">{{ tag.name }}</span>
-                  <span class="library-sidebar-item-count">{{ tag.paperCount }}</span>
-                </button>
-                <IconButton
-                  icon="more-horizontal"
-                  class="library-sidebar-more-btn"
-                  :tooltip="t('library.tagActions')"
-                  :label="t('library.tagActions')"
-                  aria-haspopup="menu"
-                  :aria-expanded="openTagMenuId === tag.id ? 'true' : 'false'"
-                  @click.stop="toggleTagMenu(tag.id)"
-                />
-                <div
-                  v-if="openTagMenuId === tag.id"
-                  class="library-collection-menu library-tag-menu"
-                  role="menu"
-                  :aria-label="t('library.tagActions')"
-                  @click.stop
-                >
-                  <button
-                    type="button"
-                    class="library-collection-menu-item"
-                    role="menuitem"
-                    @click="startTagRename(tag)"
-                  >
-                    <AppIcon name="pencil" />
-                    <span>{{ t("library.renameTag") }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="library-collection-menu-item is-danger"
-                    role="menuitem"
-                    @click="removeTag(tag)"
-                  >
-                    <AppIcon name="trash-2" />
-                    <span>{{ t("library.deleteTag") }}</span>
-                  </button>
-                </div>
-              </template>
+              <button
+                v-else
+                type="button"
+                class="library-sidebar-item"
+                :class="{ 'is-active': !showTrash && library.tagId === tag.id }"
+                :aria-current="!showTrash && library.tagId === tag.id ? 'true' : undefined"
+                @contextmenu.prevent.stop="openTagMenu(tag, $event)"
+                @click="selectTag(tag)"
+              >
+                <span class="library-tag-hash" aria-hidden="true">#</span>
+                <span class="library-sidebar-item-label">{{ tag.name }}</span>
+                <span class="library-sidebar-item-count">{{ tag.paperCount }}</span>
+              </button>
             </div>
           </div>
           <p v-else class="library-sidebar-empty">{{ t("library.noTags") }}</p>
@@ -1449,7 +1394,7 @@ function paperRating(paper: LibraryPaperItem): number | null {
         </div>
 
         <PagerBar
-          v-if="library.total > 0"
+          v-if="library.total > LIBRARY_PAGE_SIZE"
           id="library-pagination"
           class="library-pagination"
           :aria-label="t('library.paginationAria')"
@@ -1458,11 +1403,8 @@ function paperRating(paper: LibraryPaperItem): number | null {
           :total="library.total"
           :has-prev="library.hasPrev"
           :has-next="library.hasNext"
-          show-page-size
-          page-size-id="library-page-size"
           @prev="library.setPage(library.page - 1)"
           @next="library.setPage(library.page + 1)"
-          @update:page-size="library.setPageSize"
         />
       </div>
 
@@ -1524,6 +1466,56 @@ function paperRating(paper: LibraryPaperItem): number | null {
         <AppIcon name="refresh-cw" />
         <span>{{ t("library.columnsReset") }}</span>
       </button>
+    </ContextMenu>
+
+    <ContextMenu
+      :open="sidebarMenu !== null && (sidebarMenuCollection !== null || sidebarMenuTag !== null)"
+      :x="sidebarMenu?.x ?? 0"
+      :y="sidebarMenu?.y ?? 0"
+      :width="176"
+      :aria-label="sidebarMenu?.kind === 'tag' ? t('library.tagActions') : t('library.collectionActions')"
+      @close="closeSidebarMenu"
+    >
+      <template v-if="sidebarMenu?.kind === 'collection' && sidebarMenuCollection">
+        <button
+          type="button"
+          class="library-row-menu-item library-sidebar-menu-rename"
+          role="menuitem"
+          @click="startRename(sidebarMenuCollection)"
+        >
+          <AppIcon name="pencil" />
+          <span>{{ t("library.renameCollection") }}</span>
+        </button>
+        <button
+          type="button"
+          class="library-row-menu-item library-sidebar-menu-delete is-danger"
+          role="menuitem"
+          @click="removeCollection(sidebarMenuCollection)"
+        >
+          <AppIcon name="trash-2" />
+          <span>{{ t("library.deleteCollection") }}</span>
+        </button>
+      </template>
+      <template v-else-if="sidebarMenu?.kind === 'tag' && sidebarMenuTag">
+        <button
+          type="button"
+          class="library-row-menu-item library-sidebar-menu-rename"
+          role="menuitem"
+          @click="startTagRename(sidebarMenuTag)"
+        >
+          <AppIcon name="pencil" />
+          <span>{{ t("library.renameTag") }}</span>
+        </button>
+        <button
+          type="button"
+          class="library-row-menu-item library-sidebar-menu-delete is-danger"
+          role="menuitem"
+          @click="removeTag(sidebarMenuTag)"
+        >
+          <AppIcon name="trash-2" />
+          <span>{{ t("library.deleteTag") }}</span>
+        </button>
+      </template>
     </ContextMenu>
 
     <ContextMenu

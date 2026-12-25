@@ -32,11 +32,6 @@ html:not(.onboarding-window-mode) .recommend-view-btn {
 
 html:not(.onboarding-window-mode) .recommend-view-btn:hover,
 html:not(.onboarding-window-mode) .library-sidebar-item:hover,
-html:not(.onboarding-window-mode) .library-sidebar-more-btn:hover,
-html:not(.onboarding-window-mode) .library-sidebar-more-btn:focus-visible,
-html:not(.onboarding-window-mode) .library-sidebar-row.is-menu-open .library-sidebar-more-btn,
-html:not(.onboarding-window-mode) .library-collection-menu-item:hover,
-html:not(.onboarding-window-mode) .library-collection-menu-item:focus-visible,
 html:not(.onboarding-window-mode) .library-row-menu-item:hover,
 html:not(.onboarding-window-mode) .library-row-menu-item:focus-visible,
 html:not(.onboarding-window-mode) .library-chip-remove:hover,
@@ -378,24 +373,6 @@ html:not(.onboarding-window-mode) .library-sidebar-row-actions {
   transition: opacity 0.14s ease;
 }
 
-html:not(.onboarding-window-mode) .library-sidebar-row.has-menu .library-sidebar-item {
-  padding-right: 30px;
-}
-
-html:not(.onboarding-window-mode) .library-sidebar-more-btn {
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  z-index: 1;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-html:not(.onboarding-window-mode) .library-sidebar-row:hover .library-sidebar-more-btn,
-html:not(.onboarding-window-mode) .library-sidebar-row:focus-within .library-sidebar-more-btn,
-html:not(.onboarding-window-mode) .library-sidebar-row.is-menu-open .library-sidebar-more-btn,
 html:not(.onboarding-window-mode) .library-sidebar-row:hover .library-sidebar-row-actions,
 html:not(.onboarding-window-mode) .library-sidebar-row:focus-within .library-sidebar-row-actions {
   opacity: 1;
@@ -411,8 +388,6 @@ html:not(.onboarding-window-mode) .library-inline-form .icon-btn {
 
 html:not(.onboarding-window-mode) .library-sidebar-row-actions .icon-btn[aria-label*="删除"]:hover,
 html:not(.onboarding-window-mode) .library-sidebar-row-actions .icon-btn[aria-label*="Delete"]:hover,
-html:not(.onboarding-window-mode) .library-collection-menu-item.is-danger:hover,
-html:not(.onboarding-window-mode) .library-collection-menu-item.is-danger:focus-visible,
 html:not(.onboarding-window-mode) .library-row-pdf-btn:hover,
 html:not(.onboarding-window-mode) .library-row-pdf-btn:focus-visible,
 html:not(.onboarding-window-mode) .library-attachment-item .library-attachment-delete:hover,
@@ -421,20 +396,6 @@ html:not(.onboarding-window-mode) .library-attachment-item .library-attachment-d
   color: var(--red);
 }
 
-html:not(.onboarding-window-mode) .library-collection-menu {
-  position: absolute;
-  top: calc(100% - 1px);
-  right: 2px;
-  z-index: 32;
-  min-width: 136px;
-  padding: 4px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--paper);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14);
-}
-
-html:not(.onboarding-window-mode) .library-collection-menu-item,
 html:not(.onboarding-window-mode) .library-row-menu-item {
   display: flex;
   flex: none;
@@ -452,15 +413,12 @@ html:not(.onboarding-window-mode) .library-row-menu-item {
   white-space: nowrap;
 }
 
-html:not(.onboarding-window-mode) .library-collection-menu-item:hover,
-html:not(.onboarding-window-mode) .library-collection-menu-item:focus-visible,
 html:not(.onboarding-window-mode) .library-row-menu-item:hover,
 html:not(.onboarding-window-mode) .library-row-menu-item:focus-visible {
   background: var(--surface-hover);
   color: var(--ink);
 }
 
-html:not(.onboarding-window-mode) .library-collection-menu-item .icon-svg,
 html:not(.onboarding-window-mode) .library-row-menu-item .icon-svg {
   flex: none;
   width: 14px;

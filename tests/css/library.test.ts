@@ -281,7 +281,7 @@ describe("Library 侧栏分组/标签与菜单", () => {
     });
   });
 
-  it("侧栏分组区块、行操作与更多按钮的 hover 显隐", () => {
+  it("侧栏分组区块与行操作 hover 显隐", () => {
     expectDecls(main(".library-sidebar-section"), {
       display: "flex",
       "flex-direction": "column",
@@ -300,9 +300,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "align-items": "center",
       "min-width": "0",
       "border-radius": "7px",
-    });
-    expectDecls(main(".library-sidebar-row.has-menu .library-sidebar-item"), {
-      "padding-right": "30px",
     });
     expectDecls(main(".library-sidebar-row-actions"), {
       position: "absolute",
@@ -324,23 +321,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       opacity: "1",
       "pointer-events": "auto",
     });
-    expectDecls(main(".library-sidebar-more-btn"), {
-      position: "absolute",
-      top: "50%",
-      right: "2px",
-      "z-index": "1",
-      transform: "translateY(-50%)",
-      opacity: "0",
-      "pointer-events": "none",
-    });
-    expectDecls(main(".library-sidebar-row:hover .library-sidebar-more-btn"), {
-      opacity: "1",
-      "pointer-events": "auto",
-    });
-    expectDecls(main(".library-sidebar-row.is-menu-open .library-sidebar-more-btn"), {
-      opacity: "1",
-      "pointer-events": "auto",
-    });
     expectDecls(main(".library-sidebar-row-actions .icon-btn"), {
       width: "24px",
       height: "24px",
@@ -353,7 +333,7 @@ describe("Library 侧栏分组/标签与菜单", () => {
     });
   });
 
-  it("内联新建表单、右键/集合菜单项与危险操作", () => {
+  it("内联新建表单、右键菜单项与危险操作", () => {
     expectDecls(main(".library-inline-form"), {
       display: "flex",
       flex: "1 1 auto",
@@ -369,34 +349,6 @@ describe("Library 侧栏分组/标签与菜单", () => {
       padding: "0 8px",
       "border-radius": "7px",
       "font-size": "12.5px",
-    });
-    expectDecls(main(".library-collection-menu"), {
-      position: "absolute",
-      top: "calc(100% - 1px)",
-      right: "2px",
-      "z-index": "32",
-      "min-width": "136px",
-      padding: "4px",
-      border: "1px solid var(--line-strong)",
-      "border-radius": "8px",
-      background: "var(--paper)",
-      "box-shadow": "0 8px 22px rgba(0, 0, 0, 0.14)",
-    });
-    expectDecls(main(".library-collection-menu-item"), {
-      display: "flex",
-      flex: "none",
-      "align-items": "center",
-      gap: "7px",
-      width: "100%",
-      "min-height": "29px",
-      padding: "0 8px",
-      border: "0",
-      "border-radius": "5px",
-      background: "transparent",
-      color: "var(--body)",
-      "font-size": "12px",
-      "text-align": "left",
-      "white-space": "nowrap",
     });
     expectDecls(main(".library-row-menu-item"), {
       display: "flex",
@@ -414,19 +366,15 @@ describe("Library 侧栏分组/标签与菜单", () => {
       "text-align": "left",
       "white-space": "nowrap",
     });
-    expectDecls(main(".library-collection-menu-item:hover"), {
+    expectDecls(main(".library-row-menu-item:hover"), {
       background: "var(--surface-hover)",
       color: "var(--ink)",
     });
-    expectDecls(main(".library-collection-menu-item .icon-svg"), {
+    expectDecls(main(".library-row-menu-item .icon-svg"), {
       flex: "none",
       width: "14px",
       height: "14px",
       color: "var(--muted)",
-    });
-    expectDecls(main(".library-collection-menu-item.is-danger:hover"), {
-      background: "var(--red-soft)",
-      color: "var(--red)",
     });
     expectDecls(main(".library-sidebar-empty"), {
       margin: "2px 6px 4px",

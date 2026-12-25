@@ -36,6 +36,8 @@ import type {
 } from "../types/api";
 import { useContentStore } from "./content";
 
+export const LIBRARY_PAGE_SIZE = 50;
+
 export const useLibraryStore = defineStore("library", () => {
   const content = useContentStore();
 
@@ -80,6 +82,7 @@ export const useLibraryStore = defineStore("library", () => {
   }
 
   const pager = usePagedRequest<LibraryPageResponse>({
+    pageSize: LIBRARY_PAGE_SIZE,
     fetchPage: (page, pageSize) => {
       error.value = "";
       return fetchLibraryPageApi({

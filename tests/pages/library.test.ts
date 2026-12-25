@@ -46,7 +46,7 @@ function echoLibraryResponse(
   overrides: Partial<LibraryPageResponse> = {},
 ): LibraryPageResponse {
   const page = Number(args.page ?? 1);
-  const pageSize = Number(args.pageSize ?? 10);
+  const pageSize = Number(args.pageSize ?? 50);
   return libraryResponseFixture({
     page,
     pageSize,
@@ -116,7 +116,7 @@ beforeEach(() => {
 });
 
 describe("LibraryPage", () => {
-  it("renders the three-column library structure, sidebar lists, table and pagination", async () => {
+  it("renders the three-column library structure, sidebar lists, table and hides pagination up to 50 papers", async () => {
     const { wrapper } = await mountPage(LibraryPage, {
       route: { name: "library" },
       settleRounds: 6,
@@ -135,12 +135,12 @@ describe("LibraryPage", () => {
     expect(sidebar.find(".library-sidebar-title").text()).toBe(t("library.title"));
     expect(sidebar.find(".library-sidebar-total").text()).toBe("25");
     expect(sidebar.find(".library-all-item").classes()).toContain("is-active");
-    expect(sidebar.findAll(".library-sidebar-row.has-menu:not(.library-tag-row)").map((row) => row.find(".library-sidebar-item-label").text()))
+    expect(sidebar.findAll(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item-label").map((label) => label.text()))
       .toEqual(["Deep Learning", "Methods"]);
     expect(sidebar.findAll(".library-tag-row").map((row) => row.find(".library-sidebar-item-label").text()))
       .toEqual(["reading", "important"]);
-    expect(sidebar.findAll(".library-tag-row.has-menu")).toHaveLength(2);
-    expect(sidebar.findAll(".library-sidebar-more-btn")).toHaveLength(4);
+    expect(sidebar.findAll(".library-tag-row")).toHaveLength(2);
+    expect(sidebar.findAll(".library-sidebar-more-btn")).toHaveLength(0);
     expect(sidebar.find(".library-trash-item .library-sidebar-item-label").text()).toBe(t("library.trash"));
     expect(sidebar.find(".library-trash-item .library-sidebar-item-count").text()).toBe("0");
 
@@ -187,22 +187,17 @@ describe("LibraryPage", () => {
     expect(rows[0].find(".library-row-pdf-btn").text()).toContain("1");
     expect(rows[1].find(".library-td-attachments .library-cell-empty").text()).toBe("—");
 
-    const pagination = main.find("#library-pagination");
-    expect(pagination.exists()).toBe(true);
-    expect(pagination.find("#library-page-size").exists()).toBe(true);
-    expect(pagination.find(".pagination-info").text()).toBe(
-      t("pager.info", { page: 1, totalPages: 3, total: 25 }),
-    );
+    expect(main.find("#library-pagination").exists()).toBe(false);
     expect(main.find(".library-details").exists()).toBe(false);
     expect(main.find("#library-empty").exists()).toBe(false);
     expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
       query: "",
       page: 1,
-      pageSize: 10,
+      pageSize: 50,
     });
   });
 
-  it("hydrates search, collection, tag, sort, page and page size from the URL", async () => {
+  it("hydrates search, collection, tag, sort and page from the URL and ignores legacy pageSize", async () => {
     const { wrapper, pinia, router } = await mountPage(LibraryPage, {
       route: {
         name: "library",
@@ -224,11 +219,11 @@ describe("LibraryPage", () => {
       tagId: "tag-1",
       sort: "title",
       page: 2,
-      pageSize: 20,
+      pageSize: 50,
     });
-    expect(useUiStore(pinia).pageSize).toBe(20);
+    expect(useUiStore(pinia).pageSize).toBe(10);
     expect((wrapper.find("#library-search-input").element as HTMLInputElement).value).toBe("protein");
-    expect(wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").classes()).toContain("is-active");
+    expect(wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item").classes()).toContain("is-active");
     expect(wrapper.find(".library-tag-row .library-sidebar-item").classes()).toContain("is-active");
     expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
     const chips = wrapper.findAll(".library-active-filters .keyword-filter-chip").map((chip) => chip.text());
@@ -237,17 +232,15 @@ describe("LibraryPage", () => {
       t("library.resultCount", { shown: 25, total: 25 }),
     );
     expect(wrapper.find('th.library-th-title').attributes("aria-sort")).toBe("ascending");
-    expect(wrapper.find("#library-pagination .pagination-info").text()).toBe(
-      t("pager.info", { page: 2, totalPages: 3, total: 25 }),
-    );
+    expect(wrapper.find("#library-pagination").exists()).toBe(false);
     expect(router.currentRoute.value.query).toMatchObject({
       q: "protein",
       collection: "col-1",
       tag: "tag-1",
       sort: "title",
       page: "2",
-      pageSize: "20",
     });
+    expect(router.currentRoute.value.query.pageSize).toBeUndefined();
 
     // Clearing the query chip refreshes the list; collection/tag remain via the title without clear chips.
     const clearButtons = wrapper.findAll(".library-active-filters .keyword-filter-clear");
@@ -274,7 +267,7 @@ describe("LibraryPage", () => {
     expect(wrapper.find("#library-title").text()).toBe(t("library.title"));
     expect(wrapper.find(".library-active-filters").exists()).toBe(false);
 
-    const collectionItem = wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item");
+    const collectionItem = wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item");
     await collectionItem.trigger("click");
     await settle(6);
     expect(wrapper.find("#library-title").text()).toBe("Deep Learning");
@@ -298,6 +291,9 @@ describe("LibraryPage", () => {
   });
 
   it("updates query, filters and sort from toolbar interactions and syncs the URL", async () => {
+    setInvokeHandler("library_get_page", (args: Record<string, unknown>) => (
+      echoLibraryResponse(args, { total: 60, allCount: 60, totalPages: 2 })
+    ));
     const { wrapper, router } = await mountPage(LibraryPage, {
       route: { name: "library" },
       settleRounds: 6,
@@ -312,14 +308,14 @@ describe("LibraryPage", () => {
     });
     expect(router.currentRoute.value.query.q).toBe("cancer");
 
-    await wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").trigger("click");
+    await wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item").trigger("click");
     await settle(6);
     expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({
       query: "cancer",
       collectionId: "col-1",
     });
     expect(router.currentRoute.value.query.collection).toBe("col-1");
-    expect(wrapper.find(".library-sidebar-row.has-menu .library-sidebar-item").classes()).toContain("is-active");
+    expect(wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item").classes()).toContain("is-active");
 
     await wrapper.find(".library-tag-row .library-sidebar-item").trigger("click");
     await settle(6);
@@ -336,6 +332,7 @@ describe("LibraryPage", () => {
     expect(router.currentRoute.value.query.sort).toBe("title");
     expect(wrapper.find('th[data-column="title"]').attributes("aria-sort")).toBe("ascending");
 
+    expect(wrapper.find("#library-pagination").exists()).toBe(true);
     await wrapper.find('#library-pagination [data-action="next-page"]').trigger("click");
     await settle(6);
     expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ page: 2 });
@@ -624,9 +621,18 @@ describe("LibraryPage", () => {
     expect(invocationsOf("library_create_collection").at(-1)?.args).toMatchObject({ name: "New Collection" });
     expect(wrapper.find(".library-new-collection-form").exists()).toBe(false);
 
-    await wrapper.find(".library-sidebar-more-btn").trigger("click");
-    expect(wrapper.find(".library-collection-menu[role='menu']").exists()).toBe(true);
-    await wrapper.find(".library-collection-menu-item").trigger("click");
+    await wrapper.find(".library-sidebar-row:not(.library-tag-row) .library-sidebar-item").trigger("contextmenu", {
+      clientX: 80,
+      clientY: 120,
+    });
+    await settle();
+    const collectionMenu = document.body.querySelector<HTMLElement>(".context-menu[role='menu']");
+    expect(collectionMenu).not.toBeNull();
+    expect(collectionMenu?.getAttribute("aria-label")).toBe(t("library.collectionActions"));
+    expect(collectionMenu?.querySelector(".library-sidebar-menu-create")).toBeNull();
+    expect(collectionMenu?.querySelector(".library-sidebar-menu-rename")).not.toBeNull();
+    expect(collectionMenu?.querySelector(".library-sidebar-menu-delete")).not.toBeNull();
+    collectionMenu?.querySelector<HTMLButtonElement>(".library-sidebar-menu-rename")?.click();
     await settle();
     const renameForm = wrapper.find(".library-rename-collection-form");
     expect(renameForm.exists()).toBe(true);
@@ -638,16 +644,51 @@ describe("LibraryPage", () => {
       name: "Renamed Collection",
     });
 
-    await wrapper.find(".library-tag-row .library-sidebar-more-btn").trigger("click");
+    await wrapper.find(".library-tag-row .library-sidebar-item").trigger("contextmenu", {
+      clientX: 80,
+      clientY: 160,
+    });
     await settle();
-    expect(wrapper.find(".library-tag-row .library-tag-menu[role='menu']").exists()).toBe(true);
-    await wrapper.find(".library-tag-row .library-tag-menu .library-collection-menu-item.is-danger").trigger("click");
+    const tagMenu = document.body.querySelector<HTMLElement>(".context-menu[role='menu']");
+    expect(tagMenu).not.toBeNull();
+    expect(tagMenu?.getAttribute("aria-label")).toBe(t("library.tagActions"));
+    tagMenu?.querySelector<HTMLButtonElement>(".library-sidebar-menu-delete")?.click();
     await settle();
     expect(confirm.current?.message).toBe(t("library.confirmDeleteTag", { name: "reading" }));
     expect(confirm.current?.danger).toBe(true);
     confirm.accept();
     await settle(6);
     expect(invocationsOf("library_delete_tag").at(-1)?.args).toMatchObject({ tagId: "tag-1" });
+  });
+
+  it("shows pagination only when the library list contains more than 50 papers", async () => {
+    setupLibraryHandlers((args) => echoLibraryResponse(args, {
+      total: 50,
+      allCount: 50,
+      totalPages: 1,
+    }));
+    const { wrapper: atLimit } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    expect(atLimit.find("#library-pagination").exists()).toBe(false);
+
+    setupLibraryHandlers((args) => echoLibraryResponse(args, {
+      total: 51,
+      allCount: 51,
+      totalPages: 2,
+    }));
+    const { wrapper: overLimit } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+    const pagination = overLimit.find("#library-pagination");
+    expect(pagination.exists()).toBe(true);
+    expect(pagination.find("#library-page-size").exists()).toBe(false);
+    expect(pagination.find(".pagination-info").text()).toBe(
+      t("pager.info", { page: 1, totalPages: 2, total: 51 }),
+    );
+    expect(invocationsOf("library_get_page").at(-1)?.args).toMatchObject({ pageSize: 50 });
   });
 
   it("adds a paper by DOI from the add menu with loading feedback", async () => {
@@ -901,17 +942,21 @@ describe("LibraryPage", () => {
     expect(wrapper.find(".library-details").exists()).toBe(false);
   });
 
-  it("renames a tag from its hover action menu", async () => {
+  it("renames a tag from its right-click context menu", async () => {
     const { wrapper } = await mountPage(LibraryPage, {
       route: { name: "library" },
       settleRounds: 6,
     });
 
     const tagRow = wrapper.find(".library-tag-row");
-    await tagRow.find(".library-sidebar-more-btn").trigger("click");
+    await tagRow.find(".library-sidebar-item").trigger("contextmenu", {
+      clientX: 60,
+      clientY: 140,
+    });
     await settle();
-    expect(tagRow.find(".library-tag-menu").exists()).toBe(true);
-    await tagRow.find(".library-tag-menu .library-collection-menu-item").trigger("click");
+    const menu = document.body.querySelector<HTMLElement>(".context-menu[role='menu']");
+    expect(menu).not.toBeNull();
+    menu?.querySelector<HTMLButtonElement>(".library-sidebar-menu-rename")?.click();
     await settle();
 
     const renameForm = tagRow.find(".library-rename-tag-form");

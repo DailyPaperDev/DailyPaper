@@ -13,6 +13,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - 增量迁移 `0005_library_membership.sql` 新增 `library_papers(paper_id PRIMARY KEY, added_at)`：Library 仅展示库成员论文，与每日采集的论文池/推荐数据分离。迁移按“文献库导入”标记论文、已有附件/分组关联/标签关联回填成员，并按 `added_at` 建索引。
 - 增量迁移 `0006_paper_aliases.sql` 新增 `paper_aliases(paper_id, alias_type=doi|title, alias_key, created_at)`（按类型/键建索引）：在预印本与期刊版本合并、或替换 PDF 更新元信息后保留旧 DOI/旧标题作为别名，继续参与去重和重复检测。
 - 增量迁移 `0007_library_trash.sql` 新增 `library_trash(paper_id PK, added_at, deleted_at)`（按 `deleted_at` 建索引）：Library 删除记录为软删除（从 `library_papers` 移入回收站），保留其分组/标签关联、附件记录与 PDF 文件；恢复时按原 `added_at` 写回 `library_papers` 并删除回收站行；彻底删除时清理回收站行、PDF 附件记录与磁盘文件、分组关联、标签关联及无引用标签，保留底层 `papers` 记录与评分/收藏；论文重新加入 Library 时（`ensure_library_member`）自动清理同 ID 回收站记录。
+- 增量迁移 `0008_nested_library_collections.sql` 与 `0009_revert_nested_library_collections.sql`：`0008` 曾为 `library_collections` 增加可空 `parent_id` 自引用外键及索引，`0009` 删除该索引与列；最终分组表保持单层，不支持嵌套分组，保留 `0008` 仅用于兼容已应用该迁移的本地数据库。
 - 手动通过 PDF 导入的新论文写入 `papers`：确保存在“文献库导入” run 与 `Library` 期刊，使用 `pool_only=1`、`availability='unverified'` 与 `data_code` 标记；没有可识别 DOI 时写入 `local:<paper_id>` 合成 DOI，避免与真实 DOI 唯一索引冲突。已存在的论文按规范化 DOI 复用并补全缺失元信息，不重复插入。
 - 论文来源元信息：`paper_sources.issn` 保存来源返回的 ISSN（多个以 `, ` 连接）；`paper_sources.extra_json` 保存 `volume/issue/pages`、`publisher`、`articleType`、`language`、`publishedOnline`、`publishedPrint`、`authorLinks`（作者名与 ORCID/个人主页 URL）与 `references`（key/DOI/title/unstructured/author/journal/year/volume/issue/pages/url，最多 500 条）；`reference.title` 优先取 CrossRef `article-title`，缺失时从 `unstructured` 引文按期刊/年份边界与作者前缀解析题目，详情面板仅展示题目与期刊。`LibraryPaperItem` 随分页返回这些字段（`issn`、`volume`、`issue`、`pages`、`publisher`、`articleType`、`language`、`publishedOnline`、`publishedPrint`、`authorLinks`、`references`），`Paper` 序列化返回可选 `volume/issue/pages`。
 - 附件文件保存在 `<dataDir>/pdfs/library/<safe_file_name(attachment_id)>`（只存安全文件名，不存绝对路径或用户原始文件名）；删除附件时先删除数据库记录再清理磁盘文件。
@@ -45,7 +46,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## 页面交互
 
-- 左侧边栏：全部文献（计数）、分组列表（新建、悬停三点菜单重命名/删除、论文计数）、标签列表（点击筛选、与分组一致的悬停三点菜单重命名/删除）、底部回收站入口（删除记录计数）；选择分组或标签时主区域标题改为对应分组名或 `#标签名`（回收站显示“回收站”，未筛选显示“Library”），不再显示带“清除”的筛选 chip，仅搜索关键词保留可清除 chip；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`、`pageSize`），刷新/前进后退/旧链接保持状态。
+- 左侧边栏：全部文献（计数）、分组列表（单层、不支持嵌套；悬停不显示三点按钮，右键分组弹出 `ContextMenu` 提供重命名/删除）、标签列表（悬停不显示三点按钮，右键标签弹出 `ContextMenu` 重命名/删除）、底部回收站入口（删除记录计数）；选择分组或标签时主区域标题改为对应分组名或 `#标签名`（回收站显示“回收站”，未筛选显示“Library”），不再显示带“清除”的筛选 chip，仅搜索关键词保留可清除 chip；筛选可叠加，当前筛选同步到 URL query（`q`、`collection`、`tag`、`sort`、`page`），刷新/前进后退/旧链接保持状态（旧 `pageSize` 参数忽略并清理）。
 - 左侧边栏宽度/折叠：拖拽侧栏右边缘 resizer 在 140–360px 间调整宽度并持久化到 `localStorage`（`dailypaper.librarySidebarWidth`）；向左拖到 140px 以下自动隐藏侧栏并显示最左侧细条 reveal 把手（向右拖拽调整宽度或双击展开），双击 resizer 清除自定义宽度并恢复响应式 CSS 默认列宽（宽屏 214px、≤1180px 196px、≤1024px 184px）；布局使用 `--library-sidebar-width`/`--library-details-width` 变量驱动网格，隐藏时第一列为 `0`，详情面板宽度与响应式断点保持正常。
 - 详情面板宽度/拖拽：详情面板打开时在详情与列表之间显示左边界 resizer（`role="separator"`、`aria-orientation="vertical"`、`aria-label="调整详情面板宽度"`），向左/右拖动在 260–640px 间调整详情宽度并持久化到 `localStorage`（`dailypaper.libraryDetailsWidth`）；拖动期间 `html.library-details-resizing` 全局使用 `col-resize` 光标并禁止选中文本；双击边界清除自定义宽度并恢复响应式 CSS 默认宽度（336/300/280px）；关闭详情面板后隐藏 resizer，侧栏折叠/拖拽不影响已设置的详情宽度。
 - 中间列表（Zotero 风格表格）：
@@ -53,6 +54,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - 列默认 `Title / Authors / Published / Added / Attachments`，可勾选显示作者、发表日期、添加日期、附件、评分、期刊、DOI、卷期、页码等列，可随时恢复默认；选中列始终按比例撑满可用宽度，同时保留 1px 防伪滚动条余量，避免右侧空白或多余滚动条；
   - 支持点击列头切换排序方向（URL `sort` 同步）；右键表头弹出可复用 `ContextMenu`，以复选菜单项切换显示列并可“恢复默认”，点击菜单项保持菜单打开、点击外部或 Escape 关闭；鼠标拖动列边界调整相邻列宽并持久化到 `localStorage`（`dailypaper.library.columnWidths.v1`），超过可用宽度时出现横向滚动条；双击列边界基于克隆表头与单元格测量自然宽度自动适配最佳宽度，再次双击恢复原始宽度；
   - 仅鼠标左键单击行选中并在右侧打开详情面板（右键/中键不打开详情）；双击行直接打开详情中第一个 PDF 附件进入 PDF 阅读器；点击 Library 详情与交互控件之外的空白区域自动收起详情面板；行不显示 hover 完整字段 tooltip；附件列/行内 PDF 按钮可直接打开首个附件；
+  - 列表分页：默认每页 50 篇（`LIBRARY_PAGE_SIZE = 50`），当前列表文献数不超过 50 时一次显示全部且不渲染分页栏；超过 50 篇时才显示简洁分页栏（总数/页码与上一页/下一页，不显示每页数量选择器）。
   - 右键行弹出可复用 `ContextMenu`：打开 PDF、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签）、添加 PDF、更新元信息（按 DOI 优先、标题回退查询 Crossref/OpenAlex 并刷新标题/作者与 ORCID 链接/期刊/ISSN/出版商/文献类型/语言/发表日期与在线/印刷日期/摘要/关键词/卷期页码/DOI/参考文献与来源元信息，失败 toast 提示）、删除记录（经 `ConfirmDialog` 确认后移入回收站）。
   - 右键菜单、表头列菜单与导入菜单等浮层经 `Teleport` 挂载到 `body` 或绝对定位，支持视口夹取/边界保护、点击外部与 Escape 关闭。
 - 右侧详情面板：
@@ -127,4 +129,5 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - 根据 CrossRef/OpenAlex 实际返回字段，`LibraryPaperMetadata` 新增 `issn`、`publisher`、`article_type`、`language`、`published_online`、`published_print`、`author_links`（作者名 + ORCID/个人主页 URL）与 `references`（key/DOI/title/unstructured/author/journal/year/volume/issue/pages/url）；CrossRef 的 `ISSN/issn-type/publisher/type/language/reference`、作者 ORCID 与 `published-online`/`published-print` 均被解析，`page` 缺失时回退 `article-number`，查询接口 `select` 同步扩展且 OpenAlex 回退映射对应字段与 `referenced_works` 链接。CrossRef `reference` 实际不含 `article-title`，后端优先读取 `article-title` 并在缺失时从 `unstructured` 提取题目（支持 `et al.`、多作者 `&`/首字母缩写与机构作者格式；按 `journal-title` 或 `(year)` 截断期刊卷页部分）。
 - 存储层扩展 `paper_sources.extra_json`（出版商/文献类型/语言/在线与印刷发表日期/作者链接/参考文献）并写入 `paper_sources.issn`；刷新时保留缺失字段的旧值，`LibraryPaperItem` 与前端类型返回上述全部字段。若来源未提供 ISSN/出版信息等则保留空值或旧值。
 - `LibraryDetailsPanel.vue`：作者行按 `authorLinks` 渲染可点击外链；详细信息开关展开卷、期、页码、ISSN、出版商、文献类型、语言、在线/印刷发表日期、关键词与添加日期；参考文献无需打开详细信息即默认展示，每条前为从 `1.` 开始的顺序编号，仅显示题目与期刊，题目带 DOI/URL 时本身作为可点击跳转链接（不单独显示 DOI/链接文本），默认前三篇并支持“展开其余 N 篇/收起”；旧记录缺少 `title` 时前端从 `unstructured` 解析题目，无题目可解析的裸链接引用不展示；右侧详情面板左边界新增拖拽 resizer，260–640px 调宽并持久化 `dailypaper.libraryDetailsWidth`，双击恢复响应式默认宽度。
+- 分组交互与列表分页：侧栏分组/标签移除三点按钮，改为右键 `ContextMenu`（分组右键重命名/删除，标签右键重命名/删除）；分组保持单层，不支持嵌套或拖拽分组；Library 列表固定每页 50 篇且仅在列表总数超过 50 时显示分页栏（无每页数量选择器），旧 URL `pageSize` 参数被忽略并清理。
 - 右键菜单文案改为“更新元信息”/“Update metadata”，toast 仍提示刷新结果。

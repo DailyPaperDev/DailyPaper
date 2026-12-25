@@ -67,7 +67,7 @@ function routeState(overrides: Record<string, unknown> = {}) {
     tagId: null,
     sort: "added" as const,
     page: 1,
-    pageSize: 10,
+    pageSize: 50,
     ...overrides,
   };
 }
@@ -116,7 +116,7 @@ describe("useLibraryStore page loading", () => {
       ],
       allCount: 9,
       page: 2,
-      pageSize: 10,
+      pageSize: 50,
       total: 15,
       totalPages: 2,
       ratings: { p1: 4 },
@@ -139,7 +139,7 @@ describe("useLibraryStore page loading", () => {
       tagId: "t1",
       sort: "title",
       page: 2,
-      pageSize: 10,
+      pageSize: 50,
     });
     expect(library.query).toBe("cancer");
     expect(library.collectionId).toBe("c1");
@@ -203,25 +203,33 @@ describe("useLibraryStore page loading", () => {
     expect(hoisted.fetchPage).toHaveBeenCalledTimes(2);
   });
 
-  it("paginates and changes page size through the shared pager", async () => {
+  it("paginates with a fixed library page size of 50", async () => {
     const { library } = setup();
     hoisted.fetchPage.mockResolvedValueOnce(makeLibraryPageResponse([], {
       page: 1,
-      total: 25,
-      totalPages: 3,
+      total: 60,
+      totalPages: 2,
     }));
     await library.refresh();
+    expect(hoisted.fetchPage).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 1,
+      pageSize: 50,
+    }));
     hoisted.fetchPage.mockClear();
 
-    hoisted.fetchPage.mockResolvedValueOnce(makeLibraryPageResponse([], { page: 2, total: 25, totalPages: 3 }));
+    hoisted.fetchPage.mockResolvedValueOnce(makeLibraryPageResponse([], { page: 2, total: 60, totalPages: 2 }));
     library.setPage(2);
     await flushPromises();
-    expect(hoisted.fetchPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(hoisted.fetchPage).toHaveBeenLastCalledWith(expect.objectContaining({
+      page: 2,
+      pageSize: 50,
+    }));
 
-    hoisted.fetchPage.mockResolvedValueOnce(makeLibraryPageResponse([], { page: 1, pageSize: 20, total: 25, totalPages: 2 }));
+    // Library page size is fixed, so changing it is ignored.
+    hoisted.fetchPage.mockClear();
     library.setPageSize(20);
     await flushPromises();
-    expect(hoisted.fetchPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 20 }));
+    expect(hoisted.fetchPage).not.toHaveBeenCalled();
   });
 });
 
