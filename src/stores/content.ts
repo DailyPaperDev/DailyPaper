@@ -78,11 +78,18 @@ export const useContentStore = defineStore("content", () => {
   function rememberPaper(paper: Paper): Paper {
     const existing = papersById[paper.id];
     if (existing) {
+      const libraryMember = Boolean(existing.libraryMember) || Boolean(paper.libraryMember);
       Object.assign(existing, paper);
+      if (libraryMember) existing.libraryMember = true;
       return existing;
     }
     papersById[paper.id] = paper;
     return papersById[paper.id];
+  }
+
+  function markLibraryMember(paperId: string): void {
+    const paper = papersById[paperId];
+    if (paper) paper.libraryMember = true;
   }
 
   function paperById(paperId: string): Paper | null {
@@ -251,6 +258,7 @@ export const useContentStore = defineStore("content", () => {
     applyFavoriteMutation,
     applyFavoritePdf,
     rememberPaper,
+    markLibraryMember,
     paperById,
     rememberPaperTitle,
     paperTitle,

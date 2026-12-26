@@ -686,6 +686,14 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       color: "var(--muted)",
       cursor: "pointer",
     });
+    expectDecls('.paper-send-btn[aria-disabled="true"]', {
+      cursor: "default",
+      opacity: "0.72",
+    });
+    expectDecls('.paper-send-btn[aria-disabled="true"]:hover', {
+      background: "transparent",
+      color: "var(--muted)",
+    });
   });
 
   it("工具条、筛选 chip、标题与空态契约", () => {

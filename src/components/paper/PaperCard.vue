@@ -46,11 +46,20 @@ const ui = useUiStore();
 
 const sendingToLibrary = ref(false);
 const loadingSendCollections = ref(false);
+const sentToLibrary = ref(false);
 const sendMenuOpen = ref(false);
 const sendMenuStyle = ref<Record<string, string>>({});
 const sendButtonRef = ref<HTMLButtonElement | null>(null);
 const sendMenuRef = ref<HTMLElement | null>(null);
 const sendBusy = computed(() => sendingToLibrary.value || loadingSendCollections.value);
+const inLibrary = computed(() => (
+  sentToLibrary.value
+  || Boolean(props.paper.libraryMember)
+  || Boolean(content.paperById(props.paper.id)?.libraryMember)
+));
+const sendButtonLabel = computed(() => (
+  inLibrary.value ? t("paperCard.alreadyInLibrary") : t("paperCard.sendToLibrary")
+));
 
 const translationEnabled = computed<boolean>(() => content.aiFeatures.translation);
 const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
@@ -223,6 +232,9 @@ async function sendPaperToLibrary(collection: LibraryCollection | null): Promise
   sendingToLibrary.value = true;
   try {
     const result = await library.sendPaper(props.paper.id, collection?.id ?? null);
+    sentToLibrary.value = true;
+    content.markLibraryMember(props.paper.id);
+    closeSendMenu();
     if (result.attachmentError) {
       ui.showToast(t("paperCard.sentToLibraryPdfFailed", { error: result.attachmentError }), true);
     } else if (collection) {
@@ -238,7 +250,7 @@ async function sendPaperToLibrary(collection: LibraryCollection | null): Promise
 }
 
 async function onSendClick(): Promise<void> {
-  if (sendBusy.value) return;
+  if (sendBusy.value || inLibrary.value) return;
   if (sendMenuOpen.value) {
     closeSendMenu();
     return;
@@ -250,6 +262,10 @@ async function onSendClick(): Promise<void> {
     } finally {
       loadingSendCollections.value = false;
     }
+  }
+  if (inLibrary.value) {
+    closeSendMenu();
+    return;
   }
   const collections = library.collections;
   if (collections.length > 1) {
@@ -263,6 +279,11 @@ function chooseSendCollection(collection: LibraryCollection): void {
   closeSendMenu();
   void sendPaperToLibrary(collection);
 }
+
+watch(() => props.paper.id, () => {
+  sentToLibrary.value = false;
+  closeSendMenu();
+});
 
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onRateDocumentPointerDown, true);
@@ -535,15 +556,16 @@ async function onRateClick(level: number): Promise<void> {
         ref="sendButtonRef"
         type="button"
         class="paper-send-btn"
-        :class="{ 'is-busy': sendBusy }"
+        :class="{ 'is-busy': sendBusy, 'is-added': inLibrary }"
         :disabled="sendBusy"
-        :aria-label="t('paperCard.sendToLibrary')"
-        :data-tooltip="t('paperCard.sendToLibrary')"
-        :aria-haspopup="library.collections.length > 1 ? 'menu' : undefined"
+        :aria-disabled="inLibrary ? 'true' : undefined"
+        :aria-label="sendButtonLabel"
+        :data-tooltip="sendButtonLabel"
+        :aria-haspopup="!inLibrary && library.collections.length > 1 ? 'menu' : undefined"
         :aria-expanded="sendMenuOpen ? 'true' : 'false'"
         @click="onSendClick"
       >
-        <AppIcon :name="sendBusy ? 'loader-circle' : 'send'" :spinning="sendBusy" />
+        <AppIcon :name="inLibrary ? 'check' : (sendBusy ? 'loader-circle' : 'send')" :spinning="sendBusy && !inLibrary" />
       </button>
       <div class="entry-tools" role="group" :aria-label="t('paperCard.resourcesGroup')">
         <IconButton

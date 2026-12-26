@@ -334,6 +334,17 @@
   opacity: 0.65;
 }
 
+.paper-send-btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.paper-send-btn[aria-disabled="true"]:hover,
+.paper-send-btn[aria-disabled="true"]:focus-visible {
+  background: transparent;
+  color: var(--muted);
+}
+
 .paper-send-btn .icon-svg {
   width: 14px;
   height: 14px;

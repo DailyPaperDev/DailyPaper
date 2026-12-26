@@ -197,6 +197,28 @@ describe("PDF 覆盖层基础结构", () => {
       height: "100%",
       background: "var(--pdf-stage-bg)",
     });
+    expectDecls(".pdf-stage [data-embedpdf-scrollbar]", {
+      "z-index": "8",
+      background: "transparent",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="y"]', {
+      width: "var(--scrollbar-size) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="x"]', {
+      height: "var(--scrollbar-size) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="y"] [data-embedpdf-scrollbar-thumb]', {
+      left: "1px !important",
+      right: "1px !important",
+      "border-radius": "999px !important",
+      background: "var(--scrollbar-thumb) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="x"] [data-embedpdf-scrollbar-thumb]', {
+      top: "1px !important",
+      bottom: "1px !important",
+      "border-radius": "999px !important",
+      background: "var(--scrollbar-thumb) !important",
+    });
     expectDecls(".pdf-mark-layer", {
       position: "absolute",
       inset: "0",
