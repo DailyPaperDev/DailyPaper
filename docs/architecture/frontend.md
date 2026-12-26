@@ -143,10 +143,10 @@
 
 - `styles/base.css` 定义 `--scrollbar-size: 8px`、浅/深主题半透明 `--scrollbar-thumb`/`--scrollbar-thumb-hover`，统一 `scrollbar-width: thin` 与 WebKit 滚动条；`onboarding.css`/`ui-kit.css` 移除局部覆盖；`styles/pdf.css` 缩略图列表默认透明并在 hover/focus-within 显示 6px 半透明 thumb，EmbedPDF 自定义滚动条按 `data-axis="y"` 的 `left/right` 与 `data-axis="x"` 的 `top/bottom` 分别定位。
 - `PaperCard.vue` 用 `sentToLibrary`、`paper.libraryMember` 与 `content.paperById(...).libraryMember` 计算已加入状态：显示 `check` 图标、`aria-disabled="true"`、禁用点击但仍保留 tooltip；原生 `disabled` 仅用于发送中；发送成功调用 `content.markLibraryMember` 并关闭菜单。
-- `domain/library.ts` 新增 `libraryAvailableTags(tags, assignedTags)`，大小写不敏感排除当前已分配标签并去重；`LibraryPage.vue` 行右键标签表单与 `LibraryDetailsPanel.vue` 标签区渲染 `library-tag-suggestions`，点击直接 emit 添加标签，相关样式位于 `styles/library.css`。
+- `domain/library.ts` 新增 `libraryAvailableTags(tags, assignedTags)`，大小写不敏感排除当前已分配标签并去重；`LibraryPage.vue` 行右键标签表单展示未分配已有标签建议并可点击添加；`LibraryDetailsPanel.vue` 的分组与标签区默认只展示已有 chips 与 `+` 按钮，不渲染常驻下拉或空态文案，点击 `+` 后在 chip 列表内就地展开 `.library-relation-editor`（`.library-relation-input` 与存在未分配候选时的 `.library-relation-select`），通过输入创建或选择已有项后自动收起，再次点击 `+`、Escape 或切换论文时清空草稿并关闭，相关样式位于 `styles/library.css`。
 - `LibraryPage.vue` 行右键菜单在 `attachments` 为空时显示“下载 PDF”（有附件时保持“打开 PDF”），触发时先提示下载中并调用 `library.downloadPdf`，请求期间菜单项禁用/旋转加载，成功后重载页面并提示；`stores/library.ts` 新增 `pdfDownloadingIds` 防重入集合与 `downloadPdf`，`services/desktop.ts`/`services/library.ts` 暴露 `library_download_pdf` 封装。
 - `PdfViewer.vue` 选区菜单使用 `@pointerdown.stop` 防止动作点击清空选区；`domain/pdfAnnotations.ts` 的 `quadNumbers` 将非有限值归零并把负坐标夹取到 0。
-- 测试覆盖：PaperCard 已加入/多分组/无分组、content store 保留与标记 `libraryMember`、Library 标签建议 domain/组件/页面/CSS、Library 无附件右键下载/有附件隐藏/store 防重入、滚动条 CSS 与 EmbedPDF 轴定位、PDF 标记几何与 Library 附件标注。
+- 测试覆盖：PaperCard 已加入/多分组/无分组、content store 保留与标记 `libraryMember`、Library 已有标签建议 domain/页面与详情按需关系编辑组件/CSS、Library 无附件右键下载/有附件隐藏/store 防重入、滚动条 CSS 与 EmbedPDF 轴定位、PDF 标记几何与 Library 附件标注。
 
 ## DP-047 补充：详情页 PDF 来源选择与前端去重
 
@@ -156,3 +156,10 @@
 - **页面与状态**：`LibraryPage.vue` 在 `selectedPaperId` 变化时调用 `library.loadPdfSources(paperId)`，向详情面板传递 `pdfSourcesByPaper[paperId]`/`pdfSourcesLoadingIds`/`pdfSourcesErrors`/`pdfDownloadingIds`，并实现 `downloadSelectedPdf`（透传 `source.url` 给 `library.downloadPdf`）与 `refreshSelectedPdfSources`（强制刷新）；`stores/library.ts` 维护 `pdfSourcesByPaper`/`pdfSourcesErrors`/`pdfSourcesLoadingIds`/`pdfSourcesLoadedIds`、`loadPdfSources(paperId, force)` 与 `invalidatePdfSources(paperId?)`（删除/彻底删除/元信息刷新后清理缓存），`downloadPdf(paperId, sourceUrl?)` 透传来源 URL。
 - **服务与类型**：`types/api.ts` 新增 `LibraryPdfSource` 与 `LibraryPdfSourcesResponse`；`services/desktop.ts` 新增 `getDesktopLibraryPdfSources(paperId)` 并为 `downloadDesktopLibraryPdf` 增加可选 `sourceUrl`；`services/library.ts` 导出 `getLibraryPdfSourcesApi`；`i18n/modules/library.ts` 与 `styles/library.css` 提供来源选择区中英文文案与样式。
 - **测试**：`tests/unit/domain/library.test.ts` 覆盖 URL 变体、版本/PMC/PMID、出版商 PDF/文章页、DOI 落地页去重；`tests/components/library-details-panel.test.ts` 覆盖来源区默认隐藏、仅点击“详细信息”后显示与再次收起、等价来源折叠后仅渲染一个条目、默认选中、下载事件与候选 URL 复制（不改变选中项并显示 toast）；`tests/unit/domain/misc-domain.test.ts` 覆盖 Clipboard API、`execCommand` 兜底与失败返回；`tests/unit/stores/library.test.ts`、`tests/pages/library.test.ts` 与 `tests/css/library.test.ts` 覆盖来源缓存、页面加载/刷新/下载与复制按钮样式契约。
+
+## DP-047 补充：详情页分组/标签按需就地编辑
+
+- `LibraryDetailsPanel.vue` 移除分组区常驻 `AppSelect` 与新建分组开关、标签区常驻输入框与建议列表；已有分组/标签 chips 后紧跟 `.library-chip-add` `+` 按钮，点击后在对应 chip 列表内就地展开 `.library-relation-editor`，包含 `.library-relation-input` 与仅当存在未分配已有项时才渲染的 `.library-relation-select` `AppSelect`。
+- 分组输入回车创建新分组，选择已有分组立即 emit `add-collection` 并关闭；标签输入支持逗号/分号/顿号/换行批量添加，选择已有标签立即 emit `add-tags` 并关闭；`+` 展开后切换为 `x` 并带 `is-active`，再次点击、输入框 Escape 或切换论文时关闭并清空草稿；无未分配候选时不渲染下拉，无已有项且未展开时不显示旧空态文案。
+- `styles/library.css` 删除 `.library-details-add-collection`、`.library-tag-input`、`.library-tag-suggestions` 与 `.library-collection-select`，新增 `.library-chip-add`、`.library-relation-editor`、`.library-relation-input` 与 `.library-relation-select` 样式；`i18n/modules/library.ts` 补充中英文 `addCollection`/`selectCollection`/`newCollectionPlaceholder`/`addTag`/`selectTag` 文案。
+- 测试：`tests/components/library-details-panel.test.ts` 覆盖分组/标签 `+` 展开与收起、选择已有项、输入创建、无候选时不渲染下拉与旧空态隐藏；CSS 契约测试同步更新新样式并移除旧选择器断言。

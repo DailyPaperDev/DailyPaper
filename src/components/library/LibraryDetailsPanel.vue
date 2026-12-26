@@ -68,8 +68,11 @@ const content = useContentStore();
 const reading = useReadingStore();
 const ui = useUiStore();
 const tagDraft = ref("");
-const newCollectionOpen = ref(false);
-const newCollectionName = ref("");
+const collectionComposerOpen = ref(false);
+const collectionNameDraft = ref("");
+const tagComposerOpen = ref(false);
+const collectionNameInputRef = ref<HTMLInputElement | null>(null);
+const tagInputRef = ref<HTMLInputElement | null>(null);
 const showDetailedInfo = ref(false);
 
 const titleRef = ref<HTMLElement | null>(null);
@@ -271,14 +274,13 @@ const collectionIds = computed(() => props.paper.collectionIds || []);
 const assignedCollections = computed(() => props.collections.filter((collection) => (
   collectionIds.value.includes(collection.id)
 )));
-const collectionOptions = computed(() => {
-  const options = [{ value: "", label: t("library.addToCollection") }];
-  for (const collection of props.collections) {
-    if (collectionIds.value.includes(collection.id)) continue;
-    options.push({ value: collection.id, label: collection.name });
-  }
-  return options;
-});
+const collectionOptions = computed(() => props.collections
+  .filter((collection) => !collectionIds.value.includes(collection.id))
+  .map((collection) => ({ value: collection.id, label: collection.name })));
+const tagOptions = computed(() => availableTagSuggestions.value.map((tag) => ({
+  value: tag.id,
+  label: `#${tag.name}`,
+})));
 const hasLinks = computed(() => resourceGroups.value.length > 0 || Boolean(props.paper.supplementaryUrl));
 
 function attachmentMeta(attachment: LibraryAttachment): string {
@@ -330,22 +332,47 @@ async function copyPdfSourceUrl(source: LibraryPdfSource): Promise<void> {
   );
 }
 
+function closeCollectionComposer(): void {
+  collectionComposerOpen.value = false;
+  collectionNameDraft.value = "";
+}
+
+function toggleCollectionComposer(): void {
+  if (collectionComposerOpen.value) {
+    closeCollectionComposer();
+    return;
+  }
+  collectionComposerOpen.value = true;
+  collectionNameDraft.value = "";
+  void nextTick(() => collectionNameInputRef.value?.focus());
+}
+
 function onCollectionSelect(value: string): void {
   if (!value) return;
+  closeCollectionComposer();
   emit("add-collection", props.paper, value);
 }
 
-function toggleNewCollection(): void {
-  newCollectionOpen.value = !newCollectionOpen.value;
-  newCollectionName.value = "";
+function submitNewCollection(): void {
+  const name = collectionNameDraft.value.trim();
+  if (!name) return;
+  closeCollectionComposer();
+  emit("create-collection", props.paper, name);
 }
 
-function submitNewCollection(): void {
-  const name = newCollectionName.value.trim();
-  if (!name) return;
-  newCollectionOpen.value = false;
-  newCollectionName.value = "";
-  emit("create-collection", props.paper, name);
+function closeTagComposer(): void {
+  tagComposerOpen.value = false;
+  tagDraft.value = "";
+}
+
+function toggleTagComposer(): void {
+  if (tagComposerOpen.value) {
+    closeTagComposer();
+    return;
+  }
+  tagComposerOpen.value = true;
+  tagDraft.value = "";
+  void nextTick(() => tagInputRef.value?.focus());
 }
 
 function submitTags(): void {
@@ -353,12 +380,15 @@ function submitTags(): void {
     .split(/[,，;；、\n]+/)
     .map((name) => name.trim())
     .filter(Boolean);
-  tagDraft.value = "";
   if (!names.length) return;
+  closeTagComposer();
   emit("add-tags", props.paper, names);
 }
 
-function addSuggestedTag(tag: LibraryTag): void {
+function onTagSelect(tagId: string): void {
+  const tag = availableTagSuggestions.value.find((item) => item.id === tagId);
+  if (!tag) return;
+  closeTagComposer();
   emit("add-tags", props.paper, [tag.name]);
 }
 
@@ -399,6 +429,8 @@ watch(() => [props.paper.title, authorsText.value, hasLinks.value], () => {
 });
 watch(() => props.paper.id, () => {
   referencesExpanded.value = false;
+  closeCollectionComposer();
+  closeTagComposer();
   selectedPdfSourceUrl.value = uniquePdfSources.value[0]?.url || "";
 });
 watch(uniquePdfSources, (sources) => {
@@ -862,43 +894,8 @@ onBeforeUnmount(() => {
       <section class="library-details-section">
         <div class="library-details-section-head">
           <h4>{{ t("library.sectionCollections") }}</h4>
-          <button
-            type="button"
-            class="text-btn library-details-add-collection"
-            :aria-expanded="newCollectionOpen ? 'true' : 'false'"
-            @click="toggleNewCollection"
-          >
-            <AppIcon :name="newCollectionOpen ? 'x' : 'plus'" />
-            {{ t("library.newCollection") }}
-          </button>
         </div>
-        <form
-          v-if="newCollectionOpen"
-          class="library-inline-form"
-          @submit.prevent="submitNewCollection"
-        >
-          <input
-            v-model="newCollectionName"
-            type="text"
-            maxlength="80"
-            autocomplete="off"
-            :placeholder="t('library.collectionNamePlaceholder')"
-            :aria-label="t('library.collectionNamePlaceholder')"
-            @keydown.escape.prevent="toggleNewCollection"
-          >
-          <IconButton
-            type="submit"
-            icon="check"
-            :disabled="!newCollectionName.trim()"
-            :label="t('common.confirm')"
-          />
-          <IconButton
-            icon="x"
-            :label="t('common.cancel')"
-            @click="toggleNewCollection"
-          />
-        </form>
-        <div v-if="assignedCollections.length || collectionOptions.length > 1" class="library-chip-list">
+        <div class="library-chip-list">
           <span v-for="collection in assignedCollections" :key="collection.id" class="library-chip is-collection">
             <span class="library-chip-text">{{ collection.name }}</span>
             <button
@@ -911,16 +908,46 @@ onBeforeUnmount(() => {
               <AppIcon name="x" />
             </button>
           </span>
-          <AppSelect
-            v-if="collectionOptions.length > 1"
-            class="library-collection-select"
-            :model-value="''"
-            :options="collectionOptions"
-            :aria-label="t('library.addToCollection')"
-            @update:model-value="onCollectionSelect"
-          />
+          <button
+            type="button"
+            class="library-chip-add"
+            :class="{ 'is-active': collectionComposerOpen }"
+            :aria-label="collectionComposerOpen ? t('common.cancel') : t('library.addCollection')"
+            :data-tooltip="collectionComposerOpen ? t('common.cancel') : t('library.addCollection')"
+            :aria-expanded="collectionComposerOpen ? 'true' : 'false'"
+            :aria-controls="collectionComposerOpen ? 'library-details-collection-composer' : undefined"
+            @click="toggleCollectionComposer"
+          >
+            <AppIcon :name="collectionComposerOpen ? 'x' : 'plus'" />
+          </button>
+          <form
+            v-if="collectionComposerOpen"
+            id="library-details-collection-composer"
+            class="library-relation-editor"
+            @submit.prevent="submitNewCollection"
+          >
+            <input
+              ref="collectionNameInputRef"
+              v-model="collectionNameDraft"
+              type="text"
+              class="library-relation-input"
+              maxlength="80"
+              autocomplete="off"
+              :placeholder="t('library.newCollectionPlaceholder')"
+              :aria-label="t('library.newCollectionPlaceholder')"
+              @keydown.escape.prevent="toggleCollectionComposer"
+            >
+            <AppSelect
+              v-if="collectionOptions.length"
+              class="library-relation-select"
+              :model-value="''"
+              :options="collectionOptions"
+              :placeholder="t('library.selectCollection')"
+              :aria-label="t('library.selectCollection')"
+              @update:model-value="onCollectionSelect"
+            />
+          </form>
         </div>
-        <p v-else-if="!newCollectionOpen" class="library-details-empty">{{ t("library.noCollections") }}</p>
       </section>
 
       <section class="library-details-section">
@@ -940,34 +967,46 @@ onBeforeUnmount(() => {
               <AppIcon name="x" />
             </button>
           </span>
-          <div v-if="availableTagSuggestions.length" class="library-tag-suggestions">
-            <span class="library-tag-suggestions-label">{{ t("library.existingTags") }}</span>
-            <div class="library-tag-suggestion-list">
-              <button
-                v-for="tag in availableTagSuggestions"
-                :key="tag.id"
-                type="button"
-                class="library-tag-suggestion"
-                :data-tooltip="t('library.addExistingTag', { name: tag.name })"
-                :aria-label="t('library.addExistingTag', { name: tag.name })"
-                @click="addSuggestedTag(tag)"
-              >
-                <AppIcon name="plus" />
-                <span>#{{ tag.name }}</span>
-              </button>
-            </div>
-          </div>
-          <input
-            v-model="tagDraft"
-            type="text"
-            class="library-tag-input"
-            autocomplete="off"
-            spellcheck="false"
-            maxlength="256"
-            :placeholder="t('library.tagPlaceholder')"
-            :aria-label="t('library.tagInputAria', { title: paper.title })"
-            @keydown.enter.prevent="submitTags"
+          <button
+            type="button"
+            class="library-chip-add"
+            :class="{ 'is-active': tagComposerOpen }"
+            :aria-label="tagComposerOpen ? t('common.cancel') : t('library.addTag')"
+            :data-tooltip="tagComposerOpen ? t('common.cancel') : t('library.addTag')"
+            :aria-expanded="tagComposerOpen ? 'true' : 'false'"
+            :aria-controls="tagComposerOpen ? 'library-details-tag-composer' : undefined"
+            @click="toggleTagComposer"
           >
+            <AppIcon :name="tagComposerOpen ? 'x' : 'plus'" />
+          </button>
+          <form
+            v-if="tagComposerOpen"
+            id="library-details-tag-composer"
+            class="library-relation-editor"
+            @submit.prevent="submitTags"
+          >
+            <input
+              ref="tagInputRef"
+              v-model="tagDraft"
+              type="text"
+              class="library-relation-input"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="256"
+              :placeholder="t('library.tagPlaceholder')"
+              :aria-label="t('library.tagInputAria', { title: paper.title })"
+              @keydown.escape.prevent="toggleTagComposer"
+            >
+            <AppSelect
+              v-if="tagOptions.length"
+              class="library-relation-select"
+              :model-value="''"
+              :options="tagOptions"
+              :placeholder="t('library.selectTag')"
+              :aria-label="t('library.selectTag')"
+              @update:model-value="onTagSelect"
+            />
+          </form>
         </div>
       </section>
     </div>

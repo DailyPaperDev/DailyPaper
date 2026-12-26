@@ -54,6 +54,13 @@ async function openDetailedInfo(wrapper: ReturnType<typeof mountWithI18n>): Prom
   await settle();
 }
 
+function sectionByTitle(wrapper: ReturnType<typeof mountWithI18n>, title: string) {
+  const sections = wrapper.findAll(".library-details-section")
+    .filter((section) => section.find("h4").text() === title);
+  expect(sections).toHaveLength(1);
+  return sections[0];
+}
+
 describe("LibraryDetailsPanel expandable sections", () => {
   it("keeps collapse buttons visible after expanding and collapses every section", async () => {
     const pinia = createTestPinia();
@@ -392,7 +399,55 @@ describe("LibraryDetailsPanel expandable sections", () => {
     expect(infoButton.attributes("aria-pressed")).toBe("false");
   });
 
-  it("shows existing Library tags that are not yet assigned and emits add-tags on click", async () => {
+  it("toggles the collection composer from +, adds an existing collection and creates a new one", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({ collectionIds: ["col-1"] });
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: {
+        paper,
+        collections: [
+          { id: "col-1", name: "Reading", paperCount: 1 },
+          { id: "col-2", name: "Methods", paperCount: 2 },
+        ],
+      },
+      global: { plugins: [pinia] },
+    });
+    const section = sectionByTitle(wrapper, t("library.sectionCollections"));
+
+    expect(section.findAll(".library-chip.is-collection").map((chip) => chip.text())).toEqual(["Reading"]);
+    const addButton = section.find(".library-chip-add");
+    expect(addButton.attributes("aria-label")).toBe(t("library.addCollection"));
+    expect(addButton.attributes("aria-expanded")).toBe("false");
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
+
+    await addButton.trigger("click");
+    await settle();
+
+    expect(section.find(".library-chip-add").attributes("aria-expanded")).toBe("true");
+    expect(section.find(".library-relation-editor").exists()).toBe(true);
+    expect(section.find(".library-relation-input").attributes("placeholder")).toBe(
+      t("library.newCollectionPlaceholder"),
+    );
+    await section.find(".library-relation-select .app-select__trigger").trigger("click");
+    const options = [...document.body.querySelectorAll<HTMLButtonElement>(".app-select-option")];
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Methods"]);
+    options[0].click();
+    await settle();
+
+    expect(wrapper.emitted("add-collection")).toEqual([[paper, "col-2"]]);
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
+
+    await section.find(".library-chip-add").trigger("click");
+    await settle();
+    await section.find(".library-relation-input").setValue("New Group");
+    await section.find(".library-relation-editor").trigger("submit");
+    await settle();
+
+    expect(wrapper.emitted("create-collection")).toEqual([[paper, "New Group"]]);
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
+  });
+
+  it("toggles the tag composer from +, adds existing tags from the dropdown and creates tags from input", async () => {
     const pinia = createTestPinia();
     const paper = makePaper({
       userTags: [{ id: "tag-1", name: "reading", paperCount: 1 }],
@@ -409,16 +464,66 @@ describe("LibraryDetailsPanel expandable sections", () => {
       },
       global: { plugins: [pinia] },
     });
+    const section = sectionByTitle(wrapper, t("library.sectionTags"));
 
-    expect(wrapper.find(".library-tag-suggestions").text()).toContain(t("library.existingTags"));
-    const suggestions = wrapper.findAll(".library-tag-suggestion");
-    expect(suggestions.map((item) => item.text())).toEqual(["#important", "#methods"]);
-    expect(suggestions[0].attributes("aria-label")).toBe(
-      t("library.addExistingTag", { name: "important" }),
-    );
+    expect(section.findAll(".library-chip.is-tag").map((chip) => chip.text())).toEqual(["#reading"]);
+    const addButton = section.find(".library-chip-add");
+    expect(addButton.attributes("aria-label")).toBe(t("library.addTag"));
+    expect(addButton.attributes("aria-expanded")).toBe("false");
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
 
-    await suggestions[0].trigger("click");
+    await addButton.trigger("click");
+    await settle();
+
+    expect(section.find(".library-relation-editor").exists()).toBe(true);
+    await section.find(".library-relation-select .app-select__trigger").trigger("click");
+    const options = [...document.body.querySelectorAll<HTMLButtonElement>(".app-select-option")];
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["#important", "#methods"]);
+    options[0].click();
+    await settle();
+
     expect(wrapper.emitted("add-tags")).toEqual([[paper, ["important"]]]);
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
+
+    await section.find(".library-chip-add").trigger("click");
+    await settle();
+    await section.find(".library-relation-input").setValue("new-tag, second-tag");
+    await section.find(".library-relation-editor").trigger("submit");
+    await settle();
+
+    expect(wrapper.emitted("add-tags")).toEqual([
+      [paper, ["important"]],
+      [paper, ["new-tag", "second-tag"]],
+    ]);
+    expect(section.find(".library-relation-editor").exists()).toBe(false);
+  });
+
+  it("hides the existing-item dropdowns when there are no unassigned options", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({
+      collectionIds: ["col-1"],
+      userTags: [{ id: "tag-1", name: "reading", paperCount: 1 }],
+    });
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: {
+        paper,
+        collections: [{ id: "col-1", name: "Reading", paperCount: 1 }],
+        availableTags: [{ id: "tag-1", name: "reading", paperCount: 1 }],
+      },
+      global: { plugins: [pinia] },
+    });
+
+    const collectionSection = sectionByTitle(wrapper, t("library.sectionCollections"));
+    const tagSection = sectionByTitle(wrapper, t("library.sectionTags"));
+    await collectionSection.find(".library-chip-add").trigger("click");
+    await tagSection.find(".library-chip-add").trigger("click");
+    await settle();
+
+    expect(collectionSection.find(".library-relation-input").exists()).toBe(true);
+    expect(collectionSection.find(".library-relation-select").exists()).toBe(false);
+    expect(collectionSection.find(".library-details-empty").exists()).toBe(false);
+    expect(tagSection.find(".library-relation-input").exists()).toBe(true);
+    expect(tagSection.find(".library-relation-select").exists()).toBe(false);
   });
 
   it("lists ranked PDF sources, defaults to the journal version and emits the chosen source", async () => {

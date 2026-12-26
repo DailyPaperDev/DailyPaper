@@ -147,7 +147,6 @@ describe("CSS 样式回归约束", () => {
   });
 
   it("Library 详情操作按钮、附件删除与分页标签样式存在", () => {
-    expect(declaration("html:not(.onboarding-window-mode) .library-details .library-details-add-collection", "color")).toBe("var(--blue)");
     expect(declaration("html:not(.onboarding-window-mode) .library-details .library-details-add-pdf", "color")).toBe("var(--blue)");
     expect(declaration("html:not(.onboarding-window-mode) .library-details .library-details-close", "width")).toBe("28px");
     expect(declaration("html:not(.onboarding-window-mode) .library-details .library-details-expand-btn", "width")).toBe("24px");

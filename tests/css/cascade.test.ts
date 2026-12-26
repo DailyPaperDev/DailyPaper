@@ -106,12 +106,6 @@ describe("关键覆盖规则在层叠中胜出", () => {
     );
   });
 
-  it(".library-details .library-details-add-collection 同样胜过 .text-btn", () => {
-    const textBase = main(".text-btn");
-    const addBase = main(".library-details .library-details-add-collection");
-    expectCascadeWinner([textBase, addBase], "color", addBase, "var(--blue)");
-  });
-
   it(".library-details .library-details-close 胜过 .icon-btn 的 30px 尺寸", () => {
     const iconBase = main(".icon-btn");
     const close = main(".library-details .library-details-close");
