@@ -207,3 +207,9 @@ git diff --check
 - 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 10 个 crate `Cargo.toml` 及 `Cargo.lock` 中 11 个 `dailypaper-*` 包均为 `0.5.1`；第三方依赖未改动。
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 846 项）、`npm run build`、`git diff --check` 通过；`changelog.json` v0.5.1 中英文条目可由设置页更新日志读取。
 - Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline` 通过（仅版本号变更，无 Rust 逻辑改动）。
+
+## DP-047 验证补充
+
+- 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 856 项）、`npm run test:css`（8 文件 / 135 项）、`npm run build`、`git diff --check` 通过。新增/更新测试覆盖全局滚动条与 PDF 缩略图/EmbedPDF 轴滚动条 CSS、PaperCard 已加入 Library/多分组/无分组发送、content store `libraryMember` 保留与标记、Library 已有标签建议 domain/组件/页面/CSS、PDF 选区标记几何与 Library 附件标注接口。
+- Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline` 通过；`cargo test -p dailypaper-api --offline --test library -- --test-threads=1`（15 项）覆盖 Library 自动下载 3 轮重试、发送论文自动刷新/下载、附件 PDF 标注校验与重复候选；storage/recommend 测试覆盖论文池来源过滤、兼容旧数据与 `libraryMember` 读模型。
+- 真实桌面：建议手动确认缩略图滚动条仅在 hover/focus 时显示、页签/表格/设置页滚动条样式统一；Library 添加 PDF/DOI 后无 PDF 时可重试下载，发送到 Library 后 PaperCard 变为已加入且无重复发送；多分组时弹出分组选择、单/无分组直达；行右键与详情可点击已有标签建议；Library 附件 PDF 可正常划线与添加备注。

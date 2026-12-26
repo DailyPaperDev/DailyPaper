@@ -10,7 +10,7 @@
 - `dailypaper-storage`：全部本地数据管理，使用 SQLx/SQLite：
   - `lib.rs`：`Storage` 共享热切换状态、migrations、完整性检查、健康摘要、轻量 `bootstrap`（元数据、期刊分组、运行摘要、计数、AI 配置/开关与签名）；`open_with_data_dir`/`swap_to`。
   - `sql.rs` / `fs_util.rs`：内部共享辅助——SQLite UTC 时间与论文存在性检查，数据库 sidecar 判断、`VACUUM INTO` 快照与文件辅助，供迁移与各数据模块复用。
-  - `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段）、关键词查询与聚合计数。
+  - `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段、`library_member` 读模型）、关键词查询与聚合计数；`list_papers()` 返回全部论文，`list_pool_papers()` 仅返回存在 `europepmc`/`pubmed`/`biorxiv` 来源或无 `paper_sources` 的兼容论文。
   - `collection/mod.rs`：`apply_collection_batch` 事务写入 run/期刊/论文/关键词/来源元信息/meta；关键词 NFKC + 空白折叠 + 小写规范化。
   - `daily.rs`：每日推荐快照列表、幂等插入与替换。
   - `favorites.rs` / `favorites_page.rs`：收藏切换、笔记、Markdown 导出与收藏页服务端分页/隐藏过滤/标签；取消收藏或重新收藏时清理收藏 PDF 尝试记录，`is_favorite` 供后台任务确认收藏状态。
@@ -26,7 +26,7 @@
   - `profile.rs`：偏好关键词清理与 `IntentProfile::from_storage`（推荐 AI 功能关闭时清除 AI 扩展词，仅保留本地关键词/描述）。
   - `engine/{mod,features,ranking}.rs`：`RecommendationModel` 可解释本地推荐。`features.rs` 负责中英文特征与信号提取（标题/标签/未生成解读的方法与贡献/摘要/期刊），`ranking.rs` 负责评分反馈加权内容与标签、期刊偏好、意图关键词/描述匹配、新鲜度、探索多样性及前 60 候选重排，输出每篇 `score`、`match`、`tone`、`signal`、维度百分比与理由、正/负评分来源、统计与标签偏好。
   - `pool.rs`：`pool_day`/`papers_for_day`/`list_days`/`group_ids_by_day`、查询解析（引号短语）、论文全文匹配与 `published`/`published_asc`/`collected`/`interest`/`curated`/`journal` 排序；兴趣排序档位为 5 > 4 > 未评分(3.5) > 3 > 2 > 1，未评分仅在 `hasSignal` 时按推荐分排序。
-  - `pages/{mod,pool,recommendations,preferences,daily}.rs`：`get_pool_page`、`get_recommendations_page`、`get_preferences`、`ensure_daily_recommendation`、`rebuild_daily_recommendation` 读模型与输入校验（日期 `YYYY-MM-DD`、`page >= 1`、`pageSize` 1–100、查询长度上限）；页面响应只带当前页评分/分数/收藏/本地 PDF。
+  - `pages/{mod,pool,recommendations,preferences,daily}.rs`：`get_pool_page`、`get_recommendations_page`、`get_preferences`、`ensure_daily_recommendation`、`rebuild_daily_recommendation` 读模型与输入校验（日期 `YYYY-MM-DD`、`page >= 1`、`pageSize` 1–100、查询长度上限）；论文池、每日推荐候选与推荐上下文统一使用 `Storage::list_pool_papers()`，页面响应只带当前页评分/分数/收藏/本地 PDF。
 - `dailypaper-net`：共享网络层。`ProxySettings` 按环境变量优先，其次平台系统设置（Windows 注册表 `ProxyEnable`/`ProxyServer`/`ProxyOverride`，macOS `scutil --proxy` 含 `ExceptionsList`，Linux GNOME `gsettings` `manual` 模式）检测 HTTP/HTTPS/ALL 代理与 `NO_PROXY`，自动合并 `localhost,127.0.0.1,::1` 绕过、支持凭据/SOCKS；`SharedClient` 按检测结果缓存 `reqwest::Client`，设置变化时重建；`current_proxy_settings` 带 2 秒 TTL，应用启动时同时运行 2 秒后台 watcher；日志不输出代理 URL 凭据。
 - `dailypaper-collector`：配置解析与内嵌 `config/collector.json`、storage 私有文件配置/状态/暂存/期刊选择（启动时确保写入并按 `version` 迁移补齐新默认来源）、模型与规范化/去重、经 `SharedClient` 自动跟随代理的 `reqwest` 重试/限速客户端（限速器在锁内仅预留下一时间槽、锁外等待，避免持锁阻塞并发请求）、Europe PMC/PubMed/bioRxiv provider（共用 16 并发 worker 上限：Europe PMC 分页与长查询分批并发、PubMed esearch/EFetch 分批并发与 `spawn_blocking` XML 解析并允许 DTD、bioRxiv details API 30 条分页并发抓取与本地关键词/版本筛选、固定 `bioRxiv` 预印本期刊与 `extended` 分组，均通过共享 `SourceProgressReporter`/`Arc<CollectionProgress>` 上报页/批级进度）、窗口解析/多线程并发编排（`JoinSet` 为每个启用来源创建独立 HTTP 客户端/限流器并发执行）/dry-run/事务入库、线程安全 `CollectionProgress`/`ProgressListener`/`collector-progress` 事件常量、`CollectorManager` 监听器绑定与调度。Tauri 壳层在初始化时注册 listener，经 `Emitter::emit("collector-progress", snapshot)` 向前端实时推送并在运行结束后发送最终快照。
 - `dailypaper-ai`：provider 类型/URL/字段校验、Key 掩码与 Debug 脱敏、安全错误分类、推荐偏好 JSON 解析；基于 `rig` 的翻译、全文解读与推荐偏好扩展。自定义 `DynamicReqwestClient` 每次请求从 `SharedClient` 取当前代理客户端，代理切换后立即生效；OpenAI-compatible 的 `opencode.ai`（含子域）base URL 通过中间件注入 `x-opencode-session: dailypaper` 并走 Responses 端点。
@@ -89,3 +89,10 @@
 - **托盘可用性与失败回滚**：`src-tauri/src/lib.rs` 在 Linux 上先检查会话 DBus（`DBUS_SESSION_BUS_ADDRESS` 或 `$XDG_RUNTIME_DIR/bus`），再通过 DBus `NameHasOwner` 检测 `org.kde.StatusNotifierWatcher`/`org.freedesktop.StatusNotifierWatcher`；无托盘宿主时 `set_minimize_to_tray(true)` 返回错误且不创建托盘。`TrayController::set_enabled` 仅在 `TrayIconBuilder::build` 成功后才将 `enabled` 置真，失败/禁用时回滚为 false，避免 `CloseRequested` 在无托盘时仍拦截关闭并隐藏窗口；`src-tauri/Cargo.toml` 增加 Linux 目标依赖 `dbus`。
 - **元信息查询**：`dailypaper-pdf/src/paper_metadata.rs` 参照 Zotero `Crossref REST` 的 Crossref `/works` 查询（DOI 路径与 `query.bibliographic`），默认不发送占位 `mailto`（`research@example.org` 等保留示例邮箱会触发 CrossRef 429）；CrossRef 网络失败/限流/未收录时回退 OpenAlex（DOI 与 `search` 检索，解析作者/期刊/日期/摘要倒排索引/关键词/卷期页码），`MetadataLookup.source` 标注 `Crossref` 或 `OpenAlex`，原安全中文错误提示保持不变。
 - **测试**：`tests/paper_metadata.rs` 新增 CrossRef 429/503 回退 OpenAlex DOI/检索、双失败保留主错误与默认端点不携带占位 `mailto` 测试。
+
+## DP-047：论文池来源隔离、Library PDF 重试与附件标注
+
+- **论文池来源过滤**：`Storage::list_pool_papers()` 在共享论文读模型 SQL 上增加来源过滤：保留无 `paper_sources` 记录的旧论文与来源为 `europepmc`/`pubmed`/`biorxiv` 的论文，排除仅由 Library 入库（如 `pdf`/`crossref`）的论文；`PaperRecord.library_member` 通过 `EXISTS (SELECT 1 FROM library_papers ...)` 计算，序列化为 `libraryMember`（false 省略），用于 PaperCard 标记已加入状态。
+- **Library 自动 PDF 重试**：`dailypaper-api/src/library.rs` 的 `auto_download_attachment` 最多执行 3 轮候选下载（轮间约 300ms），候选来自 OpenAlex/Unpaywall 与 `deterministic_pdf_urls`（带论文来源信息），经 `download_pdf_with_policy` 复用 URL 安全策略与动态代理；`library_send_paper` 在插入库成员并刷新 CrossRef 后，若无附件且论文有 DOI，也走同一自动下载链并回写 `attachment`/`attachment_error`。测试通过 `dailypaper-api/tests/support/mod.rs` 的本地 mock HTTP 服务注入 DOI/OA/PDF 响应。
+- **Library 附件标注**：`pdf.rs` 的 `create_annotation_with_service` 先校验本地 PDF；本地 PDF 不可用时调用 `library::verify_library_pdf_available` 校验任一 Library 附件的安全文件名、文件存在与 `%PDF-` 头，修复 Library 附件无法创建标记的问题。
+- **测试**：`dailypaper-storage/tests/papers.rs` 覆盖论文池来源过滤与 `library_member`；`dailypaper-recommend/tests/pool_page.rs` 覆盖 Library 入库论文不进入论文池；`dailypaper-api/tests/library.rs` 覆盖 3 轮重试/发送自动下载、附件标注校验与元信息刷新（15 项通过）。

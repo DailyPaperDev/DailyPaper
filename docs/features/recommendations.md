@@ -4,7 +4,7 @@
 
 ## 每日推荐快照
 
-1. 采集将候选论文写入数据库，记录采集日与 `poolOnly` 状态。论文池按采集日（`collectedDate`）汇集当天全部论文（含 `poolOnly` 与 1 档论文）；`paper_pool::pool_day`/`papers_for_day` 是每日推荐候选与论文池共用的口径，`recommendedIds` 始终是对应日期 `poolIds` 的子集。
+1. 采集将候选论文写入数据库，记录采集日与 `poolOnly` 状态。论文池按采集日（`collectedDate`）汇集当天 Collector 来源论文（Europe PMC/PubMed/bioRxiv，兼容无 `paper_sources` 的旧数据；含 `poolOnly` 与 1 档论文），Library 手动 PDF/DOI 入库论文不参与；`paper_pool::pool_day`/`papers_for_day` 是每日推荐候选与论文池共用的口径，`recommendedIds` 始终是对应日期 `poolIds` 的子集。
 2. `get_bootstrap`（轻量）只返回元数据、计数摘要、AI 配置/开关与状态签名；`get_recommendations_page` 按日期分页返回 `records` 日期摘要、当前 `record`（含 `poolIds`/`recommendedIds`/`completed`）、`complete`、`sections`、当前页 `ratings`/`recommendation`/`favorites`/`localPdfs` 与分页/隐藏计数，不返回全量论文与全部日期数据。
 3. `ensure_daily_recommendation(date, size?)`：日期必须为 `YYYY-MM-DD`，数量默认 20、范围 1–100；该日期无论文返回错误；未完成快照在当日论文池数量变化（例如采集新增 bioRxiv 等来源）时自动按最新池重建并返回 `created: false, rebuilt: true`，池未变化时复用原快照。已评分完成态快照始终冻结。有评分/意图信号时按全库推荐分数降序、原论文顺序升序截取候选；无评分且无意图（所有分数相同）时按期刊分布比例（D'Hondt）分配名额并在各期刊内按发表日期新→旧选取，避免按插入顺序排除新来源/新论文。目标大小取实际选中数量。
 4. `rebuild_daily_recommendation(date, size?)`：快照内论文全部已评分（完成态）时冻结，返回 `created: false, rebuilt: false, completed: true` 与原 `recommendedIds`；未完成或不存在时按最新评分/偏好重建并返回 `rebuilt: true`。
