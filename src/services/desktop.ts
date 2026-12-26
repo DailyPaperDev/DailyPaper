@@ -509,8 +509,13 @@ export function getDesktopPathMigrationStatus(): Promise<PathMigrationStatusResp
   return invoke<PathMigrationStatusResponse>("get_path_migration_status");
 }
 
-export function listDesktopAnnotations(paperId: string): Promise<PdfAnnotationsResponse> {
-  return invoke<PdfAnnotationsResponse>("list_annotations", { paperId });
+export function listDesktopAnnotations(
+  paperId: string,
+  attachmentId?: string | null,
+): Promise<PdfAnnotationsResponse> {
+  const args: Record<string, unknown> = { paperId };
+  if (attachmentId) args.attachmentId = attachmentId;
+  return invoke<PdfAnnotationsResponse>("list_annotations", args);
 }
 
 export function createDesktopAnnotation(

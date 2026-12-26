@@ -98,6 +98,7 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   --pdf-control-bg: var(--paper);
   --pdf-control-hover: var(--surface-hover);
   --pdf-control-border: var(--line);
+  --pdf-agent-width: 380px;
   --epdf-page-shadow: none;
   --epdf-page-background: #ffffff;
   --epdf-accent: var(--blue);
@@ -1211,4 +1212,133 @@ html.pdf-thumbnail-resizing * {
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* PDF Agent 右侧面板与待确认标记 */
+.pdf-agent-panel {
+  position: relative;
+  display: flex;
+  flex: 0 1 var(--pdf-agent-width, 380px);
+  width: var(--pdf-agent-width, 380px);
+  min-width: 300px;
+  min-height: 0;
+  max-width: 640px;
+  background: var(--pdf-panel-bg);
+}
+
+.pdf-agent-panel > .agent-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pdf-agent-resizer {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 7px;
+  width: 7px;
+  min-height: 0;
+  margin-right: -1px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pdf-agent-resizer::after {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 1px;
+  height: 38px;
+  border-radius: 1px;
+  background: var(--pdf-line);
+  content: "";
+  transform: translateY(-50%);
+  transition: background 120ms ease, height 120ms ease;
+}
+
+.pdf-agent-resizer:hover::after,
+.pdf-agent-resizer:focus-visible::after {
+  height: 56px;
+  background: var(--pdf-accent);
+}
+
+html.pdf-agent-resizing,
+html.pdf-agent-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+@media (max-width: 900px) {
+  .pdf-agent-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 21;
+    flex: none;
+    width: min(var(--pdf-agent-width, 380px), 92vw);
+    min-width: 0;
+    max-width: 92vw;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-agent-resizer::after {
+    transition: none;
+  }
+}
+
+.pdf-mark.is-pending .pdf-mark-highlight {
+  fill-opacity: 0.28;
+  stroke: var(--amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.pdf-mark.is-pending .pdf-mark-line {
+  stroke-dasharray: 5 4;
+}
+
+.pdf-mark-pending-badge {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.pdf-mark-pending-badge circle {
+  fill: var(--amber);
+  stroke: var(--pdf-paper);
+  stroke-width: 1.2;
+}
+
+.pdf-mark-pending-badge text {
+  fill: var(--pdf-paper);
+  font-size: 10px;
+  font-weight: 700;
+  user-select: none;
+  pointer-events: none;
+}
+
+.pdf-mark-pending-badge:hover circle,
+.pdf-mark-pending-badge:focus-visible circle {
+  fill: color-mix(in srgb, var(--amber) 82%, var(--ink));
+}
+
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-card.is-pending {
+  border-color: color-mix(in srgb, var(--amber) 48%, var(--line-soft));
+  background: color-mix(in srgb, var(--amber-soft) 60%, var(--paper));
+}
+
+.pdf-note-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pdf-note-pending {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
 }

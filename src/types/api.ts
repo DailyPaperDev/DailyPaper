@@ -744,6 +744,8 @@ export interface ProfileSaveResponse {
 }
 
 export type PdfAnnotationKind = "highlight" | "underline" | "strikeout";
+export type PdfAnnotationSource = "user" | "agent";
+export type PdfAnnotationStatus = "pending" | "confirmed" | "discarded";
 
 export interface PdfAnnotationPage {
   pageIndex: number;
@@ -753,6 +755,7 @@ export interface PdfAnnotationPage {
 export interface PdfAnnotation {
   id: string;
   paperId: string;
+  attachmentId?: string | null;
   pageIndex: number;
   kind: PdfAnnotationKind;
   color: string;
@@ -761,9 +764,15 @@ export interface PdfAnnotation {
   quote: string;
   note: string;
   createdAt: string;
+  source?: PdfAnnotationSource;
+  status?: PdfAnnotationStatus;
+  conversationId?: string | null;
+  runId?: string | null;
+  toolCallId?: string | null;
 }
 
 export interface PdfAnnotationCreate {
+  attachmentId?: string | null;
   pageIndex?: number;
   kind: PdfAnnotationKind;
   color: string;

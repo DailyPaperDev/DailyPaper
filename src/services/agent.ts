@@ -1,0 +1,149 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type {
+  AgentReasoningEffort,
+  AgentStreamChunk,
+  AgentUIMessage,
+} from "@dailypaper/agent-ui-core";
+import type {
+  AgentTauriRunRequest,
+  AgentTauriSnapshotSubmission,
+} from "@dailypaper/agent-ui-tauri";
+import type { PdfAnnotation } from "../types/api";
+
+export type AgentResolveAction = "keep" | "discard";
+export type AgentAnnotationStatus = "pending" | "confirmed" | "discarded";
+
+export interface AgentAnnotation extends PdfAnnotation {
+  attachmentId?: string | null;
+  source?: "user" | "agent";
+  status?: AgentAnnotationStatus;
+  conversationId?: string | null;
+  runId?: string | null;
+  toolCallId?: string | null;
+}
+
+export interface AgentConversationMeta {
+  conversationId?: string;
+  id?: string;
+  paperId?: string;
+  attachmentId?: string;
+  title?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  messageCount?: number;
+  compactedAt?: string;
+}
+
+export interface AgentCompaction {
+  id: string;
+  summary: string;
+  upToIndex: number;
+  createdAt: string;
+  model?: string;
+}
+
+export interface AgentConversationDetail {
+  meta: AgentConversationMeta;
+  messages: AgentUIMessage[];
+  compactions?: AgentCompaction[];
+}
+
+export interface AgentConversationSummary {
+  id: string;
+  paperId?: string;
+  attachmentId?: string;
+  title?: string;
+  preview?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  messageCount?: number;
+  compactedAt?: string;
+}
+
+export interface AgentConversationsResponse {
+  ok: boolean;
+  conversations: AgentConversationSummary[];
+}
+
+export interface AgentConversationResponse {
+  ok: boolean;
+  conversation: AgentConversationDetail;
+}
+
+export interface AgentSearchHit {
+  conversationId: string;
+  messageId: string;
+  role: string;
+  textSnippet: string;
+  createdAt: string;
+  rank: number;
+}
+
+export interface AgentSearchResponse {
+  ok: boolean;
+  hits: AgentSearchHit[];
+}
+
+export interface AgentResolveAnnotationsParams {
+  paperId: string;
+  action: AgentResolveAction;
+  annotationIds?: string[];
+  conversationId?: string | null;
+}
+
+export interface AgentResolveAnnotationsResponse {
+  ok: boolean;
+  annotations: AgentAnnotation[];
+}
+
+export interface AgentRunRequestInput {
+  conversationId?: string;
+  message?: AgentUIMessage;
+  messages?: AgentUIMessage[];
+  reasoning?: AgentReasoningEffort;
+  context?: AgentTauriRunRequest["context"];
+}
+
+export function startAgentRunApi(
+  request: AgentRunRequestInput,
+  onEvent: Channel<AgentStreamChunk>,
+): Promise<unknown> {
+  return invoke("start_agent_run", { request, onEvent });
+}
+
+export function cancelAgentRunApi(runId: string): Promise<void> {
+  return invoke<void>("cancel_agent_run", { runId });
+}
+
+export function submitAgentSnapshotApi(snapshot: AgentTauriSnapshotSubmission): Promise<void> {
+  return invoke<void>("submit_agent_snapshot", { snapshot });
+}
+
+export function listAgentConversationsApi(): Promise<AgentConversationsResponse> {
+  return invoke<AgentConversationsResponse>("list_agent_conversations");
+}
+
+export function getAgentConversationApi(conversationId: string): Promise<AgentConversationResponse> {
+  return invoke<AgentConversationResponse>("get_agent_conversation", { conversationId });
+}
+
+export function searchAgentConversationsApi(
+  query: string,
+  limit?: number,
+): Promise<AgentSearchResponse> {
+  const args: Record<string, unknown> = { query };
+  if (limit !== undefined) args.limit = limit;
+  return invoke<AgentSearchResponse>("search_agent_conversations", args);
+}
+
+export function resolveAgentAnnotationsApi(
+  params: AgentResolveAnnotationsParams,
+): Promise<AgentResolveAnnotationsResponse> {
+  const args: Record<string, unknown> = {
+    paperId: params.paperId,
+    action: params.action,
+  };
+  if (params.annotationIds !== undefined) args.annotationIds = params.annotationIds;
+  if (params.conversationId) args.conversationId = params.conversationId;
+  return invoke<AgentResolveAnnotationsResponse>("resolve_agent_annotations", args);
+}

@@ -32,7 +32,13 @@ import { RenderLayer, RenderToken, type RenderCapability } from "@embedpdf/vue/r
 import PdfPageInput from "./PdfPageInput.vue";
 import PdfToolbarControls from "./PdfToolbarControls.vue";
 import PdfMetadataDialog from "./PdfMetadataDialog.vue";
+import AgentPanel from "../agent/AgentPanel.vue";
 import AppIcon from "../ui/AppIcon.vue";
+import type { AgentSnapshotRect } from "@dailypaper/agent-ui-core";
+import type {
+  AgentTauriSnapshotCapture,
+  AgentTauriSnapshotRequestChunk,
+} from "@dailypaper/agent-ui-tauri";
 import { SelectionHandles, SelectionLayer, SelectionMenu, SelectionToken } from "@embedpdf/vue/selection";
 import type { SelectionCapability } from "@embedpdf/vue/selection";
 import { Scrollbar, Stage, StageToken } from "@embedpdf/vue/stage";
@@ -92,6 +98,18 @@ interface SelectionPayload {
   quote: string;
 }
 
+interface AgentPanelSelection {
+  quote?: string;
+  pageIndex?: number;
+  rect?: AgentSnapshotRect;
+}
+
+interface AgentFocusPdfPayload {
+  pageIndex: number;
+  rect?: AgentSnapshotRect;
+  zoom?: number;
+}
+
 const MAX_QUOTE_LENGTH = 4000;
 const SCROLLBAR_MIN_THUMB = 36;
 const THUMBNAIL_STORAGE_KEY = "dailypaper.pdfThumbnailWidth";
@@ -99,6 +117,13 @@ const THUMBNAIL_DEFAULT_WIDTH = 180;
 const THUMBNAIL_MIN_WIDTH = 96;
 const THUMBNAIL_MAX_WIDTH = 360;
 const THUMBNAIL_WORKERS = 2;
+const AGENT_STORAGE_KEY = "dailypaper.pdfAgentWidth";
+const AGENT_DEFAULT_WIDTH = 380;
+const AGENT_MIN_WIDTH = 300;
+const AGENT_MAX_WIDTH = 640;
+const AGENT_SNAPSHOT_MAX_EDGE = 2048;
+const AGENT_SNAPSHOT_CROP_SCALE = 2;
+const AGENT_SNAPSHOT_PAGE_SCALE = 1.5;
 
 const props = withDefaults(defineProps<{ standalone?: boolean; paperId?: string; active?: boolean }>(), {
   standalone: false,
@@ -124,7 +149,7 @@ const attachmentId = computed<string | null>(() => (
 ));
 const overlayVisible = computed(() => props.standalone || props.active);
 const rootRef = ref<HTMLElement | null>(null);
-const paperAnnotations = computed(() => pdf.annotationsFor(activePaperId.value));
+const paperAnnotations = computed(() => pdf.annotationsFor(activePaperId.value, attachmentId.value));
 const paperAnnotationsLoading = computed(() => pdf.annotationsLoadingFor(activePaperId.value));
 const paperAnnotationsError = computed(() => pdf.annotationsErrorFor(activePaperId.value));
 const documentId = computed(() => (activePaperId.value
@@ -316,6 +341,60 @@ function revealThumbnails(): void {
   persistThumbnailWidth();
 }
 
+const agentOpen = ref(false);
+const agentWidth = ref(initialAgentWidth());
+let agentResizeDragging = false;
+
+function clampAgentWidth(value: number): number {
+  return Math.min(AGENT_MAX_WIDTH, Math.max(AGENT_MIN_WIDTH, Math.round(value)));
+}
+
+function persistAgentWidth(): void {
+  writeStorage(AGENT_STORAGE_KEY, String(agentWidth.value));
+}
+
+function initialAgentWidth(): number {
+  const stored = Number(readStorage(AGENT_STORAGE_KEY));
+  if (Number.isFinite(stored) && stored > 0) return clampAgentWidth(stored);
+  return AGENT_DEFAULT_WIDTH;
+}
+
+function startAgentResize(event: PointerEvent): void {
+  if (event.button !== 0 || !agentOpen.value) return;
+  event.preventDefault();
+  agentResizeDragging = true;
+  document.documentElement.classList.add("pdf-agent-resizing");
+  window.addEventListener("pointermove", onAgentResizeMove);
+  window.addEventListener("pointerup", stopAgentResize);
+  window.addEventListener("pointercancel", stopAgentResize);
+}
+
+function onAgentResizeMove(event: PointerEvent): void {
+  if (!agentResizeDragging) return;
+  const rect = shellRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  agentWidth.value = clampAgentWidth(rect.right - event.clientX);
+}
+
+function stopAgentResize(): void {
+  if (!agentResizeDragging) return;
+  agentResizeDragging = false;
+  document.documentElement.classList.remove("pdf-agent-resizing");
+  window.removeEventListener("pointermove", onAgentResizeMove);
+  window.removeEventListener("pointerup", stopAgentResize);
+  window.removeEventListener("pointercancel", stopAgentResize);
+  persistAgentWidth();
+}
+
+function resetAgentWidth(): void {
+  agentWidth.value = AGENT_DEFAULT_WIDTH;
+  persistAgentWidth();
+}
+
+function toggleAgent(): void {
+  agentOpen.value = !agentOpen.value;
+}
+
 interface PdfRouteViewState {
   page: number | null;
   zoomPercent: number | null;
@@ -373,6 +452,378 @@ const viewerSessionKey = ref(0);
 const nativeFallback = ref(false);
 const loadFailure = ref("");
 let selectionStash: Promise<SelectionPayload | null> | null = null;
+const viewerContextTick = ref(0);
+const agentSelection = ref<AgentPanelSelection | null>(null);
+let agentSelectionSeq = 0;
+let boundStage: StageCapability | null = null;
+let boundSelection: SelectionCapability | null = null;
+let stageUnsubscribers: Array<() => void> = [];
+let selectionUnsubscribers: Array<() => void> = [];
+let agentContextFrame: number | null = null;
+const agentSnapshotControllers = new Set<AbortController>();
+
+type RenderedPageImage = Awaited<ReturnType<RenderCapability["renderPage"]>>;
+
+const agentPaperId = computed(() => activePaperId.value || paperId.value || "");
+
+const agentPageInfo = computed(() => {
+  viewerContextTick.value;
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value || !toolbar.ready) return null;
+  try {
+    return kernel.documents.getPage(page.value, documentId.value);
+  } catch {
+    return null;
+  }
+});
+
+const agentPageSize = computed<{ width: number; height: number } | null>(() => {
+  const info = agentPageInfo.value;
+  if (!info || !Number.isFinite(info.size.width) || !Number.isFinite(info.size.height)) return null;
+  if (info.size.width <= 0 || info.size.height <= 0) return null;
+  return { width: info.size.width, height: info.size.height };
+});
+
+function normalizeRotation(value: number): 0 | 90 | 180 | 270 {
+  const quarter = Math.round(value / 90) * 90;
+  return (((quarter % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+}
+
+const agentRotation = computed(() => {
+  viewerContextTick.value;
+  const info = agentPageInfo.value;
+  const pageRotation = info?.rotation ?? 0;
+  let viewRotation = 0;
+  try {
+    viewRotation = getStage()?.getViewRotation() ?? 0;
+  } catch {
+    viewRotation = 0;
+  }
+  return normalizeRotation(pageRotation + viewRotation);
+});
+
+const agentViewport = computed<AgentSnapshotRect | null>(() => {
+  viewerContextTick.value;
+  const stage = getStage();
+  if (!stage) return null;
+  try {
+    const visible = stage.listVisiblePages().find((entry) => entry.pageIndex === page.value)
+      ?? stage.listVisiblePages().find((entry) => entry.visibleRect.width > 0 && entry.visibleRect.height > 0);
+    if (!visible || visible.visibleRect.width <= 0 || visible.visibleRect.height <= 0) return null;
+    return { ...visible.visibleRect };
+  } catch {
+    return null;
+  }
+});
+
+const selectedAnnotation = computed(() => {
+  if (!selectedId.value) return null;
+  return paperAnnotations.value.find((annotation) => annotation.id === selectedId.value) ?? null;
+});
+
+const agentFocus = computed<unknown>(() => {
+  const annotation = selectedAnnotation.value;
+  if (!annotation) return undefined;
+  const pageIndex = annotationPages(annotation)[0]?.pageIndex ?? annotation.pageIndex;
+  const rect = annotationRevealRect(annotation, pageIndex);
+  if (!rect) {
+    return { annotationId: annotation.id, pageIndex, quote: annotation.quote };
+  }
+  return {
+    annotationId: annotation.id,
+    pageIndex,
+    quote: annotation.quote,
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+    rect,
+  };
+});
+
+function clearAgentSelection(): void {
+  agentSelectionSeq += 1;
+  agentSelection.value = null;
+}
+
+function selectionViewportRange(snapshot: ReturnType<SelectionCapability["getSnapshot"]>): AgentPanelSelection | null {
+  const kernel = kernelRef.value;
+  if (!kernel) return null;
+  for (const entry of snapshot.pages) {
+    if (!entry.segments.length) continue;
+    const pageIndex = kernel.documents.getPageIndex(entry.page, documentId.value);
+    if (pageIndex < 0) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const segment of entry.segments) {
+      const rect = segment.rect;
+      if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) continue;
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+      maxX = Math.max(maxX, rect.x + rect.width);
+      maxY = Math.max(maxY, rect.y + rect.height);
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY) || maxX <= minX || maxY <= minY) continue;
+    return {
+      pageIndex,
+      rect: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+    };
+  }
+  return null;
+}
+
+async function refreshAgentSelection(): Promise<void> {
+  const selection = getSelection();
+  if (!selection || !selection.hasSelection()) {
+    clearAgentSelection();
+    return;
+  }
+  let range: AgentPanelSelection | null = null;
+  try {
+    range = selectionViewportRange(selection.getSnapshot());
+  } catch {
+    range = null;
+  }
+  if (!range) {
+    clearAgentSelection();
+    return;
+  }
+  const sequence = ++agentSelectionSeq;
+  let quote = "";
+  try {
+    quote = (await selection.readText()).trim();
+  } catch {
+    quote = "";
+  }
+  if (sequence !== agentSelectionSeq || !selection.hasSelection()) return;
+  agentSelection.value = {
+    ...range,
+    ...(quote ? { quote } : {}),
+  };
+}
+
+function scheduleAgentContextSync(): void {
+  if (agentContextFrame !== null) return;
+  agentContextFrame = window.requestAnimationFrame(() => {
+    agentContextFrame = null;
+    viewerContextTick.value += 1;
+  });
+}
+
+function syncAgentContextAndPage(): void {
+  refreshDocState();
+  scheduleAgentContextSync();
+}
+
+function unbindStageListeners(): void {
+  for (const unsubscribe of stageUnsubscribers) unsubscribe();
+  stageUnsubscribers = [];
+  boundStage = null;
+}
+
+function unbindSelectionListeners(): void {
+  for (const unsubscribe of selectionUnsubscribers) unsubscribe();
+  selectionUnsubscribers = [];
+  boundSelection = null;
+}
+
+function unbindViewerCapabilities(): void {
+  unbindStageListeners();
+  unbindSelectionListeners();
+}
+
+function ensureViewerCapabilities(): void {
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return;
+  let stage: StageCapability | null = null;
+  let selection: SelectionCapability | null = null;
+  try {
+    stage = kernel.tryCapability(StageToken, documentId.value);
+  } catch {
+    stage = null;
+  }
+  if (stage && stage !== boundStage) {
+    unbindStageListeners();
+    boundStage = stage;
+    stageUnsubscribers = [
+      stage.onPageChanged(syncAgentContextAndPage),
+      stage.onZoomChanged(syncAgentContextAndPage),
+      stage.onCameraChanged(scheduleAgentContextSync),
+      stage.onViewportChanged(scheduleAgentContextSync),
+      stage.onSettingsChanged(scheduleAgentContextSync),
+    ];
+  }
+  try {
+    selection = kernel.tryCapability(SelectionToken, documentId.value);
+  } catch {
+    selection = null;
+  }
+  if (selection && selection !== boundSelection) {
+    unbindSelectionListeners();
+    boundSelection = selection;
+    selectionUnsubscribers = [
+      selection.onChanged(() => { void refreshAgentSelection(); }),
+      selection.onCleared(clearAgentSelection),
+    ];
+    void refreshAgentSelection();
+  }
+}
+
+function abortAgentSnapshots(): void {
+  for (const controller of agentSnapshotControllers) controller.abort();
+  agentSnapshotControllers.clear();
+}
+
+function snapshotScale(width: number, height: number, preferred: number): number {
+  const longest = Math.max(width, height);
+  if (!Number.isFinite(longest) || longest <= 0) return preferred;
+  return Math.max(0.05, Math.min(preferred, AGENT_SNAPSHOT_MAX_EDGE / longest));
+}
+
+function clampSnapshotRect(rect: AgentSnapshotRect, pageWidth: number, pageHeight: number): AgentSnapshotRect {
+  if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) {
+    throw new Error("Invalid snapshot rectangle");
+  }
+  const left = Math.max(0, Math.min(pageWidth, rect.x));
+  const top = Math.max(0, Math.min(pageHeight, rect.y));
+  const right = Math.max(0, Math.min(pageWidth, rect.x + rect.width));
+  const bottom = Math.max(0, Math.min(pageHeight, rect.y + rect.height));
+  if (right <= left || bottom <= top) {
+    throw new Error("Snapshot rectangle is outside the page");
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const chunkSize = 0x4000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
+  }
+  return btoa(chunks.join(""));
+}
+
+async function renderedImageBytes(image: RenderedPageImage): Promise<Uint8Array> {
+  if (image.source.kind === "bytes") return image.source.bytes;
+  const blob = await image.blob();
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function captureAgentSnapshot(
+  request: AgentTauriSnapshotRequestChunk,
+): Promise<AgentTauriSnapshotCapture | null> {
+  if (!overlayVisible.value || !agentOpen.value || !toolbar.ready) return null;
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return null;
+  const pageIndex = Number.isFinite(request.pageIndex) ? Math.floor(request.pageIndex) : -1;
+  if (pageIndex < 0 || pageIndex >= toolbar.pageCount) {
+    throw new Error("Snapshot page index is out of range");
+  }
+  const pageInfo = kernel.documents.getPage(pageIndex, documentId.value);
+  if (!pageInfo) throw new Error("Snapshot page is unavailable");
+  let renderCap: RenderCapability | null = null;
+  try {
+    renderCap = kernel.tryCapability(RenderToken, documentId.value);
+  } catch {
+    renderCap = null;
+  }
+  if (!renderCap) throw new Error("PDF renderer is unavailable");
+
+  const controller = new AbortController();
+  agentSnapshotControllers.add(controller);
+  try {
+    let cropRect: AgentSnapshotRect | undefined;
+    let image: RenderedPageImage;
+    let rotation = normalizeRotation(pageInfo.rotation);
+    try {
+      rotation = normalizeRotation(pageInfo.rotation + (getStage()?.getViewRotation() ?? 0));
+    } catch {
+      rotation = normalizeRotation(pageInfo.rotation);
+    }
+    if (request.rect) {
+      cropRect = clampSnapshotRect(request.rect, pageInfo.size.width, pageInfo.size.height);
+      image = await renderCap.renderPage(pageIndex, {
+        rect: cropRect,
+        rotation,
+        scale: snapshotScale(cropRect.width, cropRect.height, AGENT_SNAPSHOT_CROP_SCALE),
+        format: "png",
+        signal: controller.signal,
+      });
+    } else {
+      try {
+        if (renderCap.canRender()) {
+          image = await renderCap.renderPage(pageIndex, {
+            rotation,
+            scale: snapshotScale(pageInfo.size.width, pageInfo.size.height, AGENT_SNAPSHOT_PAGE_SCALE),
+            format: "png",
+            signal: controller.signal,
+          });
+        } else {
+          image = await renderCap.renderThumbnail(pageIndex, {
+            format: "png",
+            signal: controller.signal,
+          });
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return null;
+        if (!renderCap.canRenderThumbnail()) throw error;
+        image = await renderCap.renderThumbnail(pageIndex, {
+          format: "png",
+          signal: controller.signal,
+        });
+      }
+    }
+    if (controller.signal.aborted) return null;
+    const bytes = await renderedImageBytes(image);
+    if (controller.signal.aborted) return null;
+    const capture: AgentTauriSnapshotCapture = {
+      data: bytesToBase64(bytes),
+      mediaType: image.mimeType || "image/png",
+      width: image.width,
+      height: image.height,
+    };
+    if (cropRect) capture.rect = cropRect;
+    if (request.reason) capture.reason = request.reason;
+    return capture;
+  } catch (error) {
+    if (controller.signal.aborted) return null;
+    throw error;
+  } finally {
+    agentSnapshotControllers.delete(controller);
+  }
+}
+
+function validAgentFocusRect(rect: AgentSnapshotRect | undefined): AgentSnapshotRect | null {
+  if (!rect) return null;
+  if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null;
+  if (rect.width < 0 || rect.height < 0) return null;
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+function handleAgentFocusPdf(payload: AgentFocusPdfPayload): void {
+  if (!Number.isFinite(payload.pageIndex)) return;
+  const stage = getStage();
+  if (!stage) return;
+  const maxPage = Math.max(0, toolbar.pageCount - 1);
+  const pageIndex = Math.max(0, Math.min(maxPage, Math.floor(payload.pageIndex)));
+  const rect = validAgentFocusRect(payload.rect);
+  const zoom = typeof payload.zoom === "number" && Number.isFinite(payload.zoom) && payload.zoom > 0
+    ? Math.min(4, Math.max(0.25, payload.zoom))
+    : undefined;
+  if (rect || zoom !== undefined) {
+    stage.reveal(pageIndex, {
+      ...(rect ? { rect } : {}),
+      align: { x: "center", y: "center" },
+      zoom: zoom !== undefined ? { level: zoom } : "keep",
+      behavior: "smooth",
+    });
+  } else {
+    stage.goToPage(pageIndex, { behavior: "smooth" });
+  }
+  scheduleAgentContextSync();
+}
 
 const zoomPercent = computed(() => Math.round((typeof zoom.value === "number" ? zoom.value : toolbar.zoomLevel) * 100));
 
@@ -418,11 +869,19 @@ async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
 }
 
 function teardownViewerBinding(): void {
+  unbindViewerCapabilities();
+  abortAgentSnapshots();
+  clearAgentSelection();
+  if (agentContextFrame !== null) {
+    window.cancelAnimationFrame(agentContextFrame);
+    agentContextFrame = null;
+  }
   if (unsubscribeKernel) {
     unsubscribeKernel();
     unsubscribeKernel = null;
   }
   kernelRef.value = null;
+  viewerContextTick.value += 1;
 }
 
 function noteDraftValue(annotation: PdfAnnotation): string {
@@ -597,6 +1056,7 @@ function refreshDocState(): void {
     const currentPage = stage.getCurrentPageIndex();
     if (page.value !== currentPage) page.value = currentPage;
   }
+  ensureViewerCapabilities();
   applyPendingView();
 }
 
@@ -970,6 +1430,7 @@ async function markSelection(action: MarkAction): Promise<void> {
     if (!target) return;
     const kind: PdfAnnotationKind = action === "note" ? "highlight" : action;
     const created = await pdf.createAnnotation(target, {
+      ...(attachmentId.value ? { attachmentId: attachmentId.value } : {}),
       pages: payload.pages,
       kind,
       color: markColor.value,
@@ -1015,12 +1476,15 @@ const toolbarControlBindings = computed(() => ({
   active: overlayVisible.value,
   notesOpen: notesOpen.value,
   infoOpen: infoOpen.value,
+  agentOpen: agentOpen.value,
+  agentEnabled: true,
   movingWindow: movingPdfWindow.value,
   windowStandalone: props.standalone,
   canToggleWindow: Boolean(activePaperId.value),
   onToggleNotes: toggleNotes,
   onToggleInfo: toggleMetadata,
   onToggleWindow: togglePdfWindow,
+  onToggleAgent: toggleAgent,
 }));
 
 watch(
@@ -1224,10 +1688,15 @@ watch(overlayVisible, (visible) => {
     void refreshFullscreenState();
     return;
   }
+  abortAgentSnapshots();
   flushAllNotes();
   colorPaletteOpen.value = false;
   infoOpen.value = false;
   if (!props.standalone && fullscreen.value) void exitFullscreenIfNeeded();
+});
+
+watch(agentOpen, (open) => {
+  if (!open) abortAgentSnapshots();
 });
 
 onMounted(async () => {
@@ -1270,6 +1739,11 @@ onBeforeUnmount(() => {
     document.documentElement.classList.remove("pdf-titlebar-visible");
   }
   if (thumbnailResizeDragging) stopThumbnailResize();
+  if (agentResizeDragging) stopAgentResize();
+  if (agentContextFrame !== null) {
+    window.cancelAnimationFrame(agentContextFrame);
+    agentContextFrame = null;
+  }
   clearThumbnails();
   flushAllNotes();
   teardownViewerBinding();
@@ -1465,8 +1939,13 @@ onBeforeUnmount(() => {
                       v-for="mark in annotationsForPage(paperAnnotations, pageContext.pageIndex)"
                       :key="`${mark.annotation.id}-${pageContext.pageIndex}`"
                       class="pdf-mark"
-                      :class="{ 'is-selected': selectedId === mark.annotation.id }"
+                      :class="{
+                        'is-selected': selectedId === mark.annotation.id,
+                        'is-pending': mark.annotation.status === 'pending',
+                      }"
                       :data-annotation-id="mark.annotation.id"
+                      :data-annotation-status="mark.annotation.status || 'confirmed'"
+                      :data-annotation-source="mark.annotation.source || 'user'"
                       @click.stop="openAnnotationNote(mark.annotation, pageContext.pageIndex)"
                     >
                       <template v-if="mark.annotation.kind === 'highlight'">
@@ -1500,7 +1979,22 @@ onBeforeUnmount(() => {
                         />
                       </template>
                       <g
-                        v-if="mark.showNoteBadge"
+                        v-if="mark.annotation.status === 'pending'"
+                        class="pdf-mark-pending-badge"
+                        :transform="annotationNoteBadgeTransform(mark.quads, pageContext)"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="t('agent.ui.toolPendingHighlight')"
+                        @pointerdown.stop
+                        @click.stop="focusAnnotation(mark.annotation, false, pageContext.pageIndex)"
+                        @keydown.enter.prevent="focusAnnotation(mark.annotation, false, pageContext.pageIndex)"
+                      >
+                        <title>{{ t("agent.ui.toolPendingHighlight") }}</title>
+                        <circle r="7.5" />
+                        <text text-anchor="middle" dominant-baseline="central" y="0.5">!</text>
+                      </g>
+                      <g
+                        v-else-if="mark.showNoteBadge"
                         class="pdf-mark-note-badge"
                         :transform="annotationNoteBadgeTransform(mark.quads, pageContext)"
                         role="button"
@@ -1645,12 +2139,22 @@ onBeforeUnmount(() => {
                 v-for="annotation in paperAnnotations"
                 :key="annotation.id"
                 class="pdf-note-card"
-                :class="{ 'is-selected': selectedId === annotation.id }"
+                :class="{
+                  'is-selected': selectedId === annotation.id,
+                  'is-pending': annotation.status === 'pending',
+                }"
                 :data-annotation-id="annotation.id"
+                :data-annotation-status="annotation.status || 'confirmed'"
+                :data-annotation-source="annotation.source || 'user'"
               >
                 <button type="button" class="pdf-note-card-head" @click="focusAnnotation(annotation)">
-                  <span class="pdf-note-page">{{ annotationPageLabel(annotation) }}</span>
-                  <span class="pdf-note-kind">{{ pdfKindLabel(annotation.kind) }}</span>
+                  <span class="pdf-note-card-meta">
+                    <span class="pdf-note-page">{{ annotationPageLabel(annotation) }}</span>
+                    <span class="pdf-note-kind">{{ pdfKindLabel(annotation.kind) }}</span>
+                  </span>
+                  <span v-if="annotation.status === 'pending'" class="pdf-note-pending">
+                    {{ t("agent.ui.toolPendingHighlight") }}
+                  </span>
                 </button>
                 <p class="pdf-note-quote">{{ annotationQuoteLabel(annotation) }}</p>
                 <textarea
@@ -1693,6 +2197,37 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </div>
+        </aside>
+        <aside
+          v-if="agentOpen"
+          class="pdf-agent-panel"
+          :id="domId('pdf-agent-panel')"
+          :style="{ '--pdf-agent-width': `${agentWidth}px` }"
+          :aria-label="t('agent.ui.sidebarLabel')"
+        >
+          <div
+            class="pdf-agent-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            :aria-label="t('agent.ui.sidebarResize')"
+            @pointerdown="startAgentResize"
+            @dblclick="resetAgentWidth"
+          ></div>
+          <AgentPanel
+            :key="`${agentPaperId}:${attachmentId || 'local'}`"
+            :paper-id="agentPaperId"
+            :attachment-id="attachmentId"
+            :page-index="page"
+            :page-size="agentPageSize"
+            :rotation="agentRotation"
+            :viewport="agentViewport"
+            :selection="agentSelection"
+            :focus="agentFocus"
+            :capture-snapshot="captureAgentSnapshot"
+            @close="agentOpen = false"
+            @annotations-changed="reloadAnnotations"
+            @focus-pdf="handleAgentFocusPdf"
+          />
         </aside>
       </div>
     </div>
