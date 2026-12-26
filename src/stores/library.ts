@@ -10,6 +10,7 @@ import {
   deleteLibraryCollectionApi,
   deleteLibraryPaperApi,
   deleteLibraryTagApi,
+  downloadLibraryPdfApi,
   fetchLibraryPageApi,
   getLibraryTrashApi,
   importLibraryPdfApi,
@@ -29,6 +30,7 @@ import type {
   LibraryDoiResponse,
   LibraryPageResponse,
   LibraryPaperItem,
+  LibraryPdfDownloadResponse,
   LibraryPdfImportResponse,
   LibrarySendResponse,
   LibrarySort,
@@ -57,6 +59,7 @@ export const useLibraryStore = defineStore("library", () => {
   const importingFor = ref<string | "new" | null>(null);
   const addingDoi = ref(false);
   const metadataRefreshingIds = reactive(new Set<string>());
+  const pdfDownloadingIds = reactive(new Set<string>());
   let queryTimer: number | undefined;
 
   const importing = computed(() => importingFor.value !== null);
@@ -254,6 +257,18 @@ export const useLibraryStore = defineStore("library", () => {
     }
   }
 
+  async function downloadPdf(paperId: string): Promise<LibraryPdfDownloadResponse | null> {
+    if (pdfDownloadingIds.has(paperId)) return null;
+    pdfDownloadingIds.add(paperId);
+    try {
+      const result = await downloadLibraryPdfApi(paperId);
+      if (loaded.value) await load();
+      return result;
+    } finally {
+      pdfDownloadingIds.delete(paperId);
+    }
+  }
+
   async function importPdf(
     filePath: string,
     paperId: string | null = null,
@@ -317,6 +332,7 @@ export const useLibraryStore = defineStore("library", () => {
     trashLoaded,
     trashLoading,
     metadataRefreshingIds,
+    pdfDownloadingIds,
     page,
     total,
     totalPages,
@@ -354,6 +370,7 @@ export const useLibraryStore = defineStore("library", () => {
     restorePaper,
     purgePaper,
     refreshMetadata,
+    downloadPdf,
     importPdf,
     locatePaper,
     sendPaper,

@@ -61,4 +61,4 @@
 | [DP-044](DP-044-library-sidebar-collapse.md) | Library 分组/标签筛选标题与侧栏拖拽折叠 | P1 | done |
 | [DP-045](DP-045-pdf-oxide-auto-crossref.md) | PDF 解析切换 pdf_oxide 与 Library 入库自动 CrossRef 刷新 | P1 | done |
 | [DP-046](DP-046-release-v0.5.1.md) | 准备并发布 v0.5.1 | P1 | done |
-| [DP-047](DP-047-pdf-library-ui-fixes.md) | PDF 预览滚动条、Library 自动下载、论文池边界与 PDF 标记修复 | P1 | done |
+| [DP-047](DP-047-pdf-library-ui-fixes.md) | PDF 预览滚动条、Library 自动/右键下载、论文池边界与 PDF 标记修复 | P1 | done |

@@ -45,13 +45,14 @@ pub use feedback::{
 };
 pub use library::{
     LibraryCollectionResponse, LibraryDoiResponse, LibraryOkResponse, LibraryPageResponse,
-    LibraryPaperRelationsResponse, LibraryPdfImportDecision, LibraryPdfImportResponse,
-    LibraryRefreshMetadataResponse, LibrarySendResponse, LibraryTagResponse, LibraryTrashItem,
-    LibraryTrashResponse, import_library_pdf_with_service,
+    LibraryPaperRelationsResponse, LibraryPdfDownloadResponse, LibraryPdfImportDecision,
+    LibraryPdfImportResponse, LibraryRefreshMetadataResponse, LibrarySendResponse,
+    LibraryTagResponse, LibraryTrashItem, LibraryTrashResponse, import_library_pdf_with_service,
     import_library_pdf_with_service_and_lookup, library_add_by_doi,
     library_add_by_doi_with_service_and_lookup, library_attachment_metadata,
     library_create_collection, library_delete_attachment, library_delete_collection,
-    library_delete_paper, library_delete_tag, library_get_page, library_get_trash,
+    library_delete_paper, library_delete_tag, library_download_pdf,
+    library_download_pdf_with_service_and_lookup, library_get_page, library_get_trash,
     library_import_pdf, library_purge_paper, library_read_attachment, library_refresh_metadata,
     library_rename_collection, library_rename_tag, library_restore_paper, library_send_paper,
     library_send_paper_with_service_and_lookup, library_set_collection_icon,

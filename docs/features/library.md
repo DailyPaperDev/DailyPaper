@@ -31,6 +31,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   2. 校验 URL 安全策略后经动态代理下载到 `pdfs/library/`；候选列表最多按 3 轮重试（每轮间隔约 300ms），轮询同一组 OA/固定来源候选；
   3. 下载成功创建 `downloaded` 附件并写入论文 PDF 缓存；所有轮次及候选失败时保留已入库论文并在响应中返回 `downloadError`，前端提示“已添加论文但自动下载 PDF 失败”。
 - 发送论文到 Library 同样自动执行 CrossRef 元信息刷新；若 Library 尚无附件且论文存在 DOI/本地 PDF 信息，会按同一自动重试链尝试下载附件，成功写入 `attachment`，失败保留已加入论文并在响应中返回 `attachmentError`。
+- 对已入库但没有附件的论文，行右键菜单提供“下载 PDF”操作（有附件时隐藏，改为“打开 PDF”）：调用 `library_download_pdf`，复用开放获取查找、来源固定 URL、论文缓存链接与最多 3 轮重试的下载链；空 DOI 或 `local:` 合成 DOI 跳过 OpenAlex/Unpaywall 查询，直接尝试固定/缓存候选，已有附件时拒绝重复下载。请求期间前端显示加载提示并防重入，成功后刷新当前页并提示“PDF 已下载”，失败提示具体原因。
 - 同一论文支持多个 PDF 附件；附件显示显示名、来源（本地上传/自动下载）、页数与大小，可分别打开或删除（删除前弹出应用内确认弹窗）。附件列表随分页返回在 `LibraryPaperItem.attachments`。
 
 ## 去重与重复提醒
@@ -57,7 +58,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
   - 支持点击列头切换排序方向（URL `sort` 同步）；右键表头弹出可复用 `ContextMenu`，以复选菜单项切换显示列并可“恢复默认”，点击菜单项保持菜单打开、点击外部或 Escape 关闭；鼠标拖动列边界调整相邻列宽并持久化到 `localStorage`（`dailypaper.library.columnWidths.v1`），超过可用宽度时出现横向滚动条；双击列边界基于克隆表头与单元格测量自然宽度自动适配最佳宽度，再次双击恢复原始宽度；
   - 仅鼠标左键单击行选中并在右侧打开详情面板（右键/中键不打开详情）；双击行直接打开详情中第一个 PDF 附件进入 PDF 阅读器；点击 Library 详情与交互控件之外的空白区域自动收起详情面板；行不显示 hover 完整字段 tooltip；附件列/行内 PDF 按钮可直接打开首个附件；
   - 列表分页：默认每页 50 篇（`LIBRARY_PAGE_SIZE = 50`），当前列表文献数不超过 50 时一次显示全部且不渲染分页栏；超过 50 篇时才显示简洁分页栏（总数/页码与上一页/下一页，不显示每页数量选择器）。
-  - 右键行弹出可复用 `ContextMenu`：打开 PDF、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签，并展示当前论文尚未分配的已有标签建议，点击直接添加）、添加 PDF、更新元信息（按 DOI 优先、标题回退查询 Crossref/OpenAlex 并刷新标题/作者与 ORCID 链接/期刊/ISSN/出版商/文献类型/语言/发表日期与在线/印刷日期/摘要/关键词/卷期页码/DOI/参考文献与来源元信息，失败 toast 提示）、删除记录（经 `ConfirmDialog` 确认后移入回收站）。
+  - 右键行弹出可复用 `ContextMenu`：存在附件时显示打开 PDF，无附件时显示下载 PDF（复用自动下载候选链并防重入）、添加到分组（列出已有分组并标记已加入）、添加标签（内联输入，支持一次以分隔符输入多个标签，并展示当前论文尚未分配的已有标签建议，点击直接添加）、添加 PDF、更新元信息（按 DOI 优先、标题回退查询 Crossref/OpenAlex 并刷新标题/作者与 ORCID 链接/期刊/ISSN/出版商/文献类型/语言/发表日期与在线/印刷日期/摘要/关键词/卷期页码/DOI/参考文献与来源元信息，失败 toast 提示）、删除记录（经 `ConfirmDialog` 确认后移入回收站）。
   - 右键菜单、表头列菜单与导入菜单等浮层经 `Teleport` 挂载到 `body` 或绝对定位，支持视口夹取/边界保护、点击外部与 Escape 关闭。
 - 右侧详情面板：
   - 右上角提供详细信息开关与关闭按钮；作者行中有个人主页/ORCID 链接的作者渲染为可点击外链；
@@ -74,7 +75,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 
 ## IPC 与前端边界
 
-- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_create_collection`、`library_rename_collection`、`library_set_collection_icon`（校验图标 ID 并更新分组图标）、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_rename_tag`、`library_delete_tag`、`library_delete_paper`、`library_restore_paper`、`library_purge_paper`、`library_get_trash`、`library_refresh_metadata`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
+- `dailypaper-api/src/library.rs` 暴露命令：`library_get_page`、`library_create_collection`、`library_rename_collection`、`library_set_collection_icon`（校验图标 ID 并更新分组图标）、`library_delete_collection`、`library_set_paper_collections`、`library_set_paper_tags`、`library_rename_tag`、`library_delete_tag`、`library_delete_paper`、`library_restore_paper`、`library_purge_paper`、`library_get_trash`、`library_refresh_metadata`、`library_import_pdf`（支持可选 `collectionId` 自动归入当前分组；支持 `decision` 重复处理决策 `new`/`addToPaper`/`replaceAttachment`、复用的已解析 `metadata` 与 `metadataMatched`；无决策且检测到 Library 重复候选时返回 `needsConfirmation` 而不落盘）、`library_send_paper`（库成员/分组加入与已有本地 PDF 复制，返回 `LibrarySendResponse`）、`library_download_pdf`（为无附件活跃库成员手动尝试下载 PDF，返回 `LibraryPdfDownloadResponse`）、`library_add_by_doi`、`library_read_attachment`、`library_attachment_metadata`、`library_delete_attachment`；均校验 ID/路径/长度并注册到 `src-tauri/src/lib.rs`。
 - 前端：`services/desktop.ts` 统一 `invoke`，`services/library.ts` 提供功能封装，`services/system.ts` 提供 `pickPdfFile`（`dialog:allow-open`）；`stores/library.ts` 管理筛选/分页/导入状态、集合懒加载、变更后重载与 `locatePaper`（按标题定位并打开详情）；`pages/LibraryPage.vue` + `components/library/LibraryDetailsPanel.vue` + `LibraryDuplicateDialog.vue` + `components/ui/ContextMenu.vue`/`ConfirmDialog.vue` + `styles/library.css` 实现布局、重复检测决策与交互；`i18n/modules/library.ts` 提供中英文文案。
 - 回收站与 Crossref 更新后端：`library_delete_paper` 移入 `library_trash`；`library_restore_paper` 按原 `added_at` 恢复；`library_get_trash` 返回带 `deletedAt` 的 `LibraryTrashItem`（复用 `LibraryPaperItem` 关系装配与附件/标签/分组信息）；`library_purge_paper` 经 `purge_library_paper_with_service` 删除回收站记录关联数据与合法 PDF 文件；`library_refresh_metadata` 通过可测试的 `refresh_library_paper_metadata_with_lookup` 注入 Crossref DOI/标题查询，找到后用 `refresh_library_paper_metadata`（`source=crossref`）更新主表与来源元数据（作者/卷期页码等），仅允许活跃 Library 论文。
 - 标题栏关闭：`DesktopTitleBar.close()` 在采集任务进行中先经 `ConfirmDialog` 确认；启用“关闭时最小化到托盘”且托盘可用、非独立 PDF 窗口时调用 `currentWindow.hide()`，后端 `on_window_event` 同时拦截主窗口 `CloseRequested` 并在托盘启用时 `prevent_close()` + `hide()`；无托盘宿主或托盘创建失败时不隐藏窗口，关闭降级为普通最小化并提示。标题栏最小化按钮始终调用 `window.minimize()` 最小化到任务栏。
@@ -133,3 +134,9 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - `LibraryDetailsPanel.vue`：作者行按 `authorLinks` 渲染可点击外链；详细信息开关展开卷、期、页码、ISSN、出版商、文献类型、语言、在线/印刷发表日期、关键词与添加日期；参考文献无需打开详细信息即默认展示，每条前为从 `1.` 开始的顺序编号，仅显示题目与期刊，题目带 DOI/URL 时本身作为可点击跳转链接（不单独显示 DOI/链接文本），默认前三篇并支持“展开其余 N 篇/收起”；旧记录缺少 `title` 时前端从 `unstructured` 解析题目，无题目可解析的裸链接引用不展示；右侧详情面板左边界新增拖拽 resizer，260–640px 调宽并持久化 `dailypaper.libraryDetailsWidth`，双击恢复响应式默认宽度。
 - 分组交互与列表分页：侧栏分组/标签移除三点按钮，改为右键 `ContextMenu`（分组右键“更换图标”/重命名/删除，标签右键重命名/删除）；分组支持选择彩色图标（`CollectionIconPicker` 网格点击保存，含原子/DNA/望远镜/试管等科研图标，初始文件夹图标；重命名保留图标）；分组保持单层，不支持嵌套或拖拽分组；Library 列表固定每页 50 篇且仅在列表总数超过 50 时显示分页栏（无每页数量选择器），旧 URL `pageSize` 参数被忽略并清理。
 - 右键菜单文案改为“更新元信息”/“Update metadata”，toast 仍提示刷新结果。
+
+## DP-047：Library 无 PDF 行右键手动下载
+
+- `dailypaper-api/src/library.rs` 新增 `library_download_pdf` 与可注入 OA 查询的 `library_download_pdf_with_service_and_lookup`：只允许活跃 Library 成员且无任何附件时下载，成功后写入 `downloaded` 附件并返回 `LibraryPdfDownloadResponse`；复用 `auto_download_attachment` 的 OpenAlex/Unpaywall、来源固定 URL、论文缓存 URL 候选与最多 3 轮重试。`auto_download_attachment` 对空 DOI 与 `local:` 合成 DOI 跳过 OA 查询，避免把本地合成标识当作真实 DOI 请求。
+- 前端 `types/api.ts`、`services/desktop.ts`、`services/library.ts` 增加 `LibraryPdfDownloadResponse` 与 `downloadLibraryPdfApi`；`stores/library.ts` 新增 `pdfDownloadingIds` 防重入集合与 `downloadPdf`（成功后按需重载当前页）；`LibraryPage.vue` 行右键菜单仅在无附件时显示“下载 PDF”，请求期间禁用并显示旋转加载图标，成功/失败均 toast；`i18n/modules/library.ts` 增加中英文文案。
+- 测试：`dailypaper-api/tests/library.rs` 新增手动下载 3 轮重试、已存在附件拒绝与 `local:` 缓存 PDF 跳过 OA 查询测试；前端 store 测试覆盖防重入/重载/失败清理，页面测试覆盖无附件显示下载、有附件隐藏、成功调用与失败提示。

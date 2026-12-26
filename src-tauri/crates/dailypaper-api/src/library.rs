@@ -131,6 +131,14 @@ pub struct LibrarySendResponse {
     pub attachment_error: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPdfDownloadResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub attachment: LibraryAttachment,
+}
+
 fn clean_library_id(value: &str, label: &str) -> Result<String, String> {
     let cleaned = value.trim();
     if cleaned.is_empty() || cleaned.len() > 120 {
@@ -616,7 +624,19 @@ where
     O: FnOnce(String) -> OFut,
     OFut: std::future::Future<Output = OpenAccessLookup>,
 {
-    let oa = lookup_oa(doi.to_owned()).await;
+    let trimmed_doi = doi.trim();
+    let oa = if trimmed_doi.is_empty() || trimmed_doi.starts_with("local:") {
+        OpenAccessLookup {
+            ok: false,
+            is_oa: false,
+            pdf_url: None,
+            oa_url: None,
+            source: None,
+            error: None,
+        }
+    } else {
+        lookup_oa(trimmed_doi.to_owned()).await
+    };
     let info = service.storage().paper_pdf_info(paper_id).await.ok();
     let sources = service
         .storage()
@@ -1510,6 +1530,61 @@ pub async fn library_send_paper(
         collection_id,
         |doi| async move { lookup_metadata_by_doi(&doi).await },
         |query| async move { lookup_metadata_by_query(&query).await },
+        |doi| async move { lookup_open_access(&doi).await },
+    )
+    .await
+}
+
+/// Try downloading a PDF attachment for an active Library paper that has no
+/// attachment yet. Lookup is injected so offline tests can exercise the chain.
+#[doc(hidden)]
+pub async fn library_download_pdf_with_service_and_lookup<O, OFut>(
+    service: &PdfService,
+    paper_id: String,
+    lookup_oa: O,
+) -> Result<LibraryPdfDownloadResponse, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    let paper_id = clean_paper_id(&paper_id)?;
+    let target = service
+        .storage()
+        .library_refresh_target(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "论文不在文献库中".to_owned())?;
+    let attachments = service
+        .storage()
+        .library_attachments_for_paper(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !attachments.is_empty() {
+        return Err("该论文已有 PDF 附件".to_owned());
+    }
+    let attachment = auto_download_attachment(
+        service,
+        &paper_id,
+        target.doi.trim(),
+        &target.title,
+        lookup_oa,
+    )
+    .await?;
+    Ok(LibraryPdfDownloadResponse {
+        ok: true,
+        paper_id,
+        attachment,
+    })
+}
+
+#[tauri::command]
+pub async fn library_download_pdf(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+) -> Result<LibraryPdfDownloadResponse, String> {
+    library_download_pdf_with_service_and_lookup(
+        service.inner().as_ref(),
+        paper_id,
         |doi| async move { lookup_open_access(&doi).await },
     )
     .await

@@ -616,6 +616,12 @@ export interface LibrarySendResponse {
   attachmentError: string | null;
 }
 
+export interface LibraryPdfDownloadResponse {
+  ok: boolean;
+  paperId: string;
+  attachment: LibraryAttachment;
+}
+
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;
   items: Paper[];

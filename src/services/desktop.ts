@@ -24,6 +24,7 @@ import type {
   LibraryDoiResponse,
   LibraryOkResponse,
   LibraryPageResponse,
+  LibraryPdfDownloadResponse,
   LibraryPdfImportDecision,
   LibraryPdfImportResponse,
   LibraryPaperMetadata,
@@ -408,6 +409,10 @@ export function sendDesktopLibraryPaper(
   collectionId: string | null = null,
 ): Promise<LibrarySendResponse> {
   return invoke<LibrarySendResponse>("library_send_paper", { paperId, collectionId });
+}
+
+export function downloadDesktopLibraryPdf(paperId: string): Promise<LibraryPdfDownloadResponse> {
+  return invoke<LibraryPdfDownloadResponse>("library_download_pdf", { paperId });
 }
 
 export function addDesktopLibraryByDoi(

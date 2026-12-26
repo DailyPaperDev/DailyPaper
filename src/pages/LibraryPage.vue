@@ -464,6 +464,18 @@ function addRowMenuPdf(paper: LibraryPaperItem): void {
   void addPdfToPaper(paper);
 }
 
+async function downloadRowMenuPdf(paper: LibraryPaperItem): Promise<void> {
+  closeRowMenu();
+  if (library.pdfDownloadingIds.has(paper.id)) return;
+  ui.showToast(t("library.pdfDownloading"));
+  const downloaded = await fetchAction(
+    () => library.downloadPdf(paper.id),
+    "library.pdfDownloadFailed",
+  );
+  if (!downloaded) return;
+  ui.showToast(t("library.pdfDownloaded"));
+}
+
 async function refreshRowMenuMetadata(paper: LibraryPaperItem): Promise<void> {
   closeRowMenu();
   const updated = await fetchAction(
@@ -1649,6 +1661,20 @@ function paperRating(paper: LibraryPaperItem): number | null {
         >
           <AppIcon name="paperclip" />
           <span>{{ t("library.contextAddPdf") }}</span>
+        </button>
+        <button
+          v-if="!rowMenuPaper.attachments?.length"
+          type="button"
+          class="library-row-menu-item"
+          role="menuitem"
+          :disabled="library.pdfDownloadingIds.has(rowMenuPaper.id)"
+          @click="downloadRowMenuPdf(rowMenuPaper)"
+        >
+          <AppIcon
+            :name="library.pdfDownloadingIds.has(rowMenuPaper.id) ? 'loader-circle' : 'download'"
+            :spinning="library.pdfDownloadingIds.has(rowMenuPaper.id)"
+          />
+          <span>{{ t("library.contextDownloadPdf") }}</span>
         </button>
         <div class="library-row-menu-separator"></div>
         <button

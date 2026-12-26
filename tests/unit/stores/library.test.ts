@@ -9,6 +9,7 @@ const hoisted = vi.hoisted(() => ({
   deleteCollection: null as any,
   deletePaper: null as any,
   deleteTag: null as any,
+  downloadPdf: null as any,
   fetchPage: null as any,
   getTrash: null as any,
   importPdf: null as any,
@@ -30,6 +31,7 @@ vi.mock("../../../src/services/library", () => ({
   deleteLibraryCollectionApi: (...args: unknown[]) => hoisted.deleteCollection(...args),
   deleteLibraryPaperApi: (...args: unknown[]) => hoisted.deletePaper(...args),
   deleteLibraryTagApi: (...args: unknown[]) => hoisted.deleteTag(...args),
+  downloadLibraryPdfApi: (...args: unknown[]) => hoisted.downloadPdf(...args),
   fetchLibraryPageApi: (...args: unknown[]) => hoisted.fetchPage(...args),
   getLibraryTrashApi: (...args: unknown[]) => hoisted.getTrash(...args),
   importLibraryPdfApi: (...args: unknown[]) => hoisted.importPdf(...args),
@@ -83,6 +85,7 @@ beforeEach(() => {
   hoisted.deleteCollection = vi.fn();
   hoisted.deletePaper = vi.fn().mockResolvedValue({ ok: true });
   hoisted.deleteTag = vi.fn();
+  hoisted.downloadPdf = vi.fn();
   hoisted.fetchPage = vi.fn().mockResolvedValue(makeLibraryPageResponse());
   hoisted.getTrash = vi.fn().mockResolvedValue({ ok: true, items: [] });
   hoisted.importPdf = vi.fn();
@@ -568,6 +571,44 @@ describe("useLibraryStore trash, tags and metadata refresh", () => {
     await expect(library.renameTag("t1", "Renamed")).resolves.toEqual(tag);
     expect(hoisted.renameTag).toHaveBeenCalledWith("t1", "Renamed");
     expect(hoisted.fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads a missing PDF with a reentry guard and reloads", async () => {
+    const response = {
+      ok: true,
+      paperId: "p2",
+      attachment: {
+        id: "att-downloaded",
+        kind: "downloaded",
+        displayName: "paper.pdf",
+        sizeBytes: 1024,
+        pageCount: 8,
+      },
+    };
+    const pending = deferred<typeof response>();
+    hoisted.downloadPdf.mockReturnValueOnce(pending.promise);
+    const { library } = setup();
+    await library.refresh();
+    hoisted.fetchPage.mockClear();
+    hoisted.downloadPdf.mockClear();
+
+    const first = library.downloadPdf("p2");
+    expect(library.pdfDownloadingIds.has("p2")).toBe(true);
+    await expect(library.downloadPdf("p2")).resolves.toBeNull();
+    expect(hoisted.downloadPdf).toHaveBeenCalledTimes(1);
+
+    pending.resolve(response);
+    await expect(first).resolves.toEqual(response);
+    expect(library.pdfDownloadingIds.has("p2")).toBe(false);
+    expect(hoisted.fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the PDF downloading guard when the request fails", async () => {
+    hoisted.downloadPdf.mockRejectedValueOnce(new Error("no open access PDF"));
+    const { library } = setup();
+    await expect(library.downloadPdf("p2")).rejects.toThrow("no open access PDF");
+    expect(library.pdfDownloadingIds.has("p2")).toBe(false);
+    expect(hoisted.fetchPage).not.toHaveBeenCalled();
   });
 });
 });

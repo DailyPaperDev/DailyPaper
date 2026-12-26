@@ -144,5 +144,6 @@
 - `styles/base.css` 定义 `--scrollbar-size: 8px`、浅/深主题半透明 `--scrollbar-thumb`/`--scrollbar-thumb-hover`，统一 `scrollbar-width: thin` 与 WebKit 滚动条；`onboarding.css`/`ui-kit.css` 移除局部覆盖；`styles/pdf.css` 缩略图列表默认透明并在 hover/focus-within 显示 6px 半透明 thumb，EmbedPDF 自定义滚动条按 `data-axis="y"` 的 `left/right` 与 `data-axis="x"` 的 `top/bottom` 分别定位。
 - `PaperCard.vue` 用 `sentToLibrary`、`paper.libraryMember` 与 `content.paperById(...).libraryMember` 计算已加入状态：显示 `check` 图标、`aria-disabled="true"`、禁用点击但仍保留 tooltip；原生 `disabled` 仅用于发送中；发送成功调用 `content.markLibraryMember` 并关闭菜单。
 - `domain/library.ts` 新增 `libraryAvailableTags(tags, assignedTags)`，大小写不敏感排除当前已分配标签并去重；`LibraryPage.vue` 行右键标签表单与 `LibraryDetailsPanel.vue` 标签区渲染 `library-tag-suggestions`，点击直接 emit 添加标签，相关样式位于 `styles/library.css`。
+- `LibraryPage.vue` 行右键菜单在 `attachments` 为空时显示“下载 PDF”（有附件时保持“打开 PDF”），触发时先提示下载中并调用 `library.downloadPdf`，请求期间菜单项禁用/旋转加载，成功后重载页面并提示；`stores/library.ts` 新增 `pdfDownloadingIds` 防重入集合与 `downloadPdf`，`services/desktop.ts`/`services/library.ts` 暴露 `library_download_pdf` 封装。
 - `PdfViewer.vue` 选区菜单使用 `@pointerdown.stop` 防止动作点击清空选区；`domain/pdfAnnotations.ts` 的 `quadNumbers` 将非有限值归零并把负坐标夹取到 0。
-- 测试覆盖：PaperCard 已加入/多分组/无分组、content store 保留与标记 `libraryMember`、Library 标签建议 domain/组件/页面/CSS、滚动条 CSS 与 EmbedPDF 轴定位、PDF 标记几何与 Library 附件标注。
+- 测试覆盖：PaperCard 已加入/多分组/无分组、content store 保留与标记 `libraryMember`、Library 标签建议 domain/组件/页面/CSS、Library 无附件右键下载/有附件隐藏/store 防重入、滚动条 CSS 与 EmbedPDF 轴定位、PDF 标记几何与 Library 附件标注。

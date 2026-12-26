@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use dailypaper_api::{
     LibraryPdfImportDecision, LibraryPdfImportResponse, create_annotation_with_service,
     import_library_pdf_with_service, import_library_pdf_with_service_and_lookup,
-    library_add_by_doi_with_service_and_lookup, library_send_paper_with_service_and_lookup,
-    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
-    resolve_pdf_metadata_with_lookup,
+    library_add_by_doi_with_service_and_lookup, library_download_pdf_with_service_and_lookup,
+    library_send_paper_with_service_and_lookup, purge_library_paper_with_service,
+    refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
 };
 use dailypaper_pdf::{MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService};
 use dailypaper_storage::{
@@ -1017,6 +1017,90 @@ async fn send_to_library_downloads_pdf_when_no_local_pdf_exists() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn manual_library_download_retries_and_rejects_existing_attachment() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-manual-download";
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(doi, "Manual PDF download", "Nature"),
+            source: "pdf".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let server = support::MockServer::start(vec![
+        support::MockResponse::text(500, "text/plain", b"first failure".to_vec()),
+        support::MockResponse::text(500, "text/plain", b"second failure".to_vec()),
+        support::MockResponse::pdf(200, PDF_BODY.to_vec()),
+    ])
+    .await;
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let downloaded =
+        library_download_pdf_with_service_and_lookup(&service, paper_id.clone(), move |_| {
+            let url = pdf_url.clone();
+            async move { open_access_found(&url) }
+        })
+        .await
+        .unwrap();
+    assert!(downloaded.ok);
+    assert_eq!(downloaded.paper_id, paper_id);
+    assert_eq!(downloaded.attachment.paper_id, paper_id);
+    assert_eq!(server.hits(), 3);
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let error =
+        library_download_pdf_with_service_and_lookup(&service, paper_id.clone(), |_| async {
+            open_access_not_found()
+        })
+        .await
+        .unwrap_err();
+    assert!(error.contains("已有 PDF"));
+}
+
+#[tokio::test]
+async fn manual_library_download_skips_oa_lookup_for_local_doi_cached_pdf() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata("", "Local cached PDF paper", "Nature"),
+            source: "pdf".to_owned(),
+            source_id: "local-manual-download".to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    storage
+        .set_paper_pdf_cache(&paper_id, Some(&pdf_url), None)
+        .await
+        .unwrap();
+
+    let downloaded = library_download_pdf_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        |doi| async move { panic!("local DOI must not trigger OA lookup: {doi}") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(downloaded.attachment.paper_id, paper_id);
+    assert_eq!(server.hits(), 1);
 }
 
 #[tokio::test]

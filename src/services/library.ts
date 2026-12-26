@@ -5,6 +5,7 @@ export {
   deleteDesktopLibraryCollection as deleteLibraryCollectionApi,
   deleteDesktopLibraryPaper as deleteLibraryPaperApi,
   deleteDesktopLibraryTag as deleteLibraryTagApi,
+  downloadDesktopLibraryPdf as downloadLibraryPdfApi,
   getDesktopLibraryAttachmentMetadata as getLibraryAttachmentMetadata,
   getDesktopLibraryPage as fetchLibraryPageApi,
   getDesktopLibraryTrash as getLibraryTrashApi,

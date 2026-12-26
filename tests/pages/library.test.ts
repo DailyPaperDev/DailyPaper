@@ -99,6 +99,17 @@ function setupLibraryHandlers(
       paperId: args.paperId,
       updated: true,
     }),
+    library_download_pdf: (args: Record<string, unknown>) => ({
+      ok: true,
+      paperId: args.paperId,
+      attachment: {
+        id: "att-downloaded",
+        kind: "downloaded",
+        displayName: "downloaded-paper.pdf",
+        sizeBytes: 1024,
+        pageCount: 8,
+      },
+    }),
     library_add_by_doi: () => ({
       ok: true,
       paperId: "doi-1",
@@ -1085,6 +1096,83 @@ describe("LibraryPage", () => {
     expect(useUiStore(pinia).toast).toMatchObject({
       message: t("library.metadataUpdated"),
       isError: false,
+    });
+  });
+
+  it("shows the PDF download action only for rows without attachments", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-1"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    let labels = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .map((button) => button.textContent?.trim());
+    expect(labels).toContain(t("library.contextOpenPdf"));
+    expect(labels).not.toContain(t("library.contextDownloadPdf"));
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-2"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    labels = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .map((button) => button.textContent?.trim());
+    expect(labels).not.toContain(t("library.contextOpenPdf"));
+    expect(labels).toContain(t("library.contextDownloadPdf"));
+  });
+
+  it("downloads a missing PDF from the row context menu", async () => {
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-2"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const downloadButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextDownloadPdf")));
+    expect(downloadButton).toBeDefined();
+    downloadButton!.click();
+    await settle(8);
+
+    expect(invocationsOf("library_download_pdf").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-2",
+    });
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.pdfDownloaded"),
+      isError: false,
+    });
+  });
+
+  it("reports a missing-PDF download failure from the row context menu", async () => {
+    setInvokeHandler("library_download_pdf", () => Promise.reject(new Error("no OA PDF")));
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-2"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const downloadButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextDownloadPdf")));
+    expect(downloadButton).toBeDefined();
+    downloadButton!.click();
+    await settle(8);
+
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.pdfDownloadFailed", { error: "no OA PDF" }),
+      isError: true,
     });
   });
 
