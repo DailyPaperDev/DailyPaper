@@ -17,6 +17,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use crate::{
     PdfError, PdfErrorCategory,
     download::download_pdf_with_policy,
+    index::{PDF_INDEX_DIRNAME, PdfIndexManifest, PdfIndexStore},
     is_safe_url,
     local::{resolve_pdf_path, safe_file_name},
     lookup::{OpenAccessEndpoints, lookup_open_access_with_endpoints},
@@ -161,6 +162,7 @@ where
 pub struct PdfService {
     storage: Arc<Storage>,
     pdf_dir: RwLock<PathBuf>,
+    index_dir: RwLock<PathBuf>,
     enforce_url_policy: bool,
     page_discovery: bool,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
@@ -177,9 +179,12 @@ impl PdfService {
         pdf_dir: impl Into<PathBuf>,
         enforce_url_policy: bool,
     ) -> Self {
+        let pdf_dir = pdf_dir.into();
+        let index_dir = pdf_dir.parent().unwrap_or(&pdf_dir).join(PDF_INDEX_DIRNAME);
         Self {
             storage,
-            pdf_dir: RwLock::new(pdf_dir.into()),
+            pdf_dir: RwLock::new(pdf_dir),
+            index_dir: RwLock::new(index_dir),
             enforce_url_policy,
             page_discovery: false,
             locks: Mutex::new(HashMap::new()),
@@ -214,10 +219,34 @@ impl PdfService {
     }
 
     pub fn set_pdf_dir(&self, directory: PathBuf) {
+        let index_dir = directory
+            .parent()
+            .unwrap_or(&directory)
+            .join(PDF_INDEX_DIRNAME);
         *self
             .pdf_dir
             .write()
             .unwrap_or_else(|error| error.into_inner()) = directory;
+        *self
+            .index_dir
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = index_dir;
+    }
+
+    pub fn with_index_dir(mut self, directory: PathBuf) -> Self {
+        self.index_dir = RwLock::new(directory);
+        self
+    }
+
+    pub fn index_dir(&self) -> PathBuf {
+        self.index_dir
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn index_store(&self) -> PdfIndexStore {
+        PdfIndexStore::new(self.index_dir())
     }
 
     pub(crate) fn allows_url(&self, url: &str) -> bool {
@@ -415,6 +444,62 @@ impl PdfService {
         tokio::fs::read(path)
             .await
             .map_err(|_| PdfServiceError::NotFound("本地 PDF 无法读取".to_owned()))
+    }
+
+    pub async fn ensure_index_for_paper(
+        &self,
+        paper_id: &str,
+    ) -> Result<PdfIndexManifest, PdfServiceError> {
+        let path = self.verified_local_pdf_path(paper_id).await?;
+        let source_id = paper_id.to_owned();
+        let _guard = self.paper_lock(&format!("pdf-index:{source_id}")).await;
+        self.ensure_index_blocking(source_id, path).await
+    }
+
+    pub async fn ensure_index_for_attachment(
+        &self,
+        attachment_id: &str,
+    ) -> Result<PdfIndexManifest, PdfServiceError> {
+        use tokio::io::AsyncReadExt;
+
+        let Some(file) = self.storage.library_attachment_file(attachment_id).await? else {
+            return Err(PdfServiceError::NotFound("PDF 附件不存在".to_owned()));
+        };
+        let library_dir = self.pdf_dir().join("library");
+        let path = resolve_pdf_path(&library_dir, &file.file_name)
+            .map_err(|error| PdfServiceError::Validation(error.message))?;
+        let mut pdf_file = match tokio::fs::File::open(&path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(PdfServiceError::NotFound("PDF 附件文件不存在".to_owned()));
+            }
+            Err(_) => return Err(PdfServiceError::NotFound("PDF 附件无法读取".to_owned())),
+        };
+        let mut header = [0u8; 5];
+        if pdf_file.read_exact(&mut header).await.is_err() || !crate::validate_pdf_header(&header) {
+            return Err(PdfServiceError::Validation("附件不是有效 PDF".to_owned()));
+        }
+        let source_id = format!("attachment:{attachment_id}");
+        let _guard = self.paper_lock(&format!("pdf-index:{source_id}")).await;
+        self.ensure_index_blocking(source_id, path).await
+    }
+
+    async fn ensure_index_blocking(
+        &self,
+        source_id: String,
+        pdf_path: PathBuf,
+    ) -> Result<PdfIndexManifest, PdfServiceError> {
+        let store = self.index_store();
+        tokio::task::spawn_blocking(move || store.ensure_index(&source_id, &pdf_path))
+            .await
+            .map_err(|_| PdfServiceError::Unavailable("PDF 索引构建失败".to_owned()))?
+            .map_err(|error| match error.category {
+                PdfErrorCategory::NotFound => PdfServiceError::NotFound(error.message),
+                PdfErrorCategory::Content | PdfErrorCategory::Path => {
+                    PdfServiceError::Validation(error.message)
+                }
+                _ => PdfServiceError::Unavailable(error.message),
+            })
     }
 
     pub async fn pdf_file_metadata(
