@@ -5,6 +5,7 @@
 mod download;
 mod fulltext;
 mod fulltext_service;
+mod index;
 mod jats;
 mod local;
 mod lookup;
@@ -23,6 +24,11 @@ pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
 pub use fulltext_service::{
     CachedMarkdown, EuropePmcEndpoints, FULL_TEXT_UNAVAILABLE_MESSAGE, FullTextError,
     FullTextResult, FullTextService, MIN_FULL_TEXT_CHARS,
+};
+pub use index::{
+    PDF_INDEX_DIRNAME, PdfImageRef, PdfIndexManifest, PdfIndexStore, PdfPageDocument, PdfPageIndex,
+    PdfPassageMatch, PdfRegionContext, PdfSearchHit, PdfTextSpan, element_quads, page_v1_quad,
+    page_v1_quads_for_region, pdf_rect_to_page_v1,
 };
 pub use jats::extract_jats_text;
 pub use local::{

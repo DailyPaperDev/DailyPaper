@@ -1,0 +1,154 @@
+use std::sync::Arc;
+
+use dailypaper_agent::{
+    AgentConversationDetail, AgentConversationSummary, AgentRunRequest, AgentService,
+    AgentSnapshotSubmission, AgentStreamChunk,
+};
+use dailypaper_storage::{AgentSearchHit, PdfAnnotation};
+use serde::{Deserialize, Serialize};
+use tauri::{State, ipc::Channel};
+
+use crate::validation::clean_paper_id;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationsResponse {
+    pub ok: bool,
+    pub conversations: Vec<AgentConversationSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationResponse {
+    pub ok: bool,
+    pub conversation: AgentConversationDetail,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSearchResponse {
+    pub ok: bool,
+    pub hits: Vec<AgentSearchHit>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentResolveAnnotationsResponse {
+    pub ok: bool,
+    pub annotations: Vec<PdfAnnotation>,
+}
+
+#[tauri::command]
+pub async fn start_agent_run(
+    service: State<'_, Arc<AgentService>>,
+    request: AgentRunRequest,
+    on_event: Channel<AgentStreamChunk>,
+) -> Result<(), String> {
+    let emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync> = Arc::new(move |chunk| {
+        if let Err(error) = on_event.send(chunk) {
+            eprintln!("failed to forward agent stream event: {error}");
+        }
+    });
+    service
+        .inner()
+        .run(request, emit)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_agent_run(
+    service: State<'_, Arc<AgentService>>,
+    run_id: String,
+) -> Result<(), String> {
+    service
+        .inner()
+        .cancel_run(&run_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn submit_agent_snapshot(
+    service: State<'_, Arc<AgentService>>,
+    snapshot: AgentSnapshotSubmission,
+) -> Result<(), String> {
+    service
+        .inner()
+        .submit_snapshot(snapshot)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn list_agent_conversations(
+    service: State<'_, Arc<AgentService>>,
+) -> Result<AgentConversationsResponse, String> {
+    let conversations = service
+        .inner()
+        .list_conversations()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentConversationsResponse {
+        ok: true,
+        conversations,
+    })
+}
+
+#[tauri::command]
+pub async fn get_agent_conversation(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+) -> Result<AgentConversationResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let conversation = service
+        .inner()
+        .get_conversation(conversation_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentConversationResponse {
+        ok: true,
+        conversation,
+    })
+}
+
+#[tauri::command]
+pub async fn search_agent_conversations(
+    service: State<'_, Arc<AgentService>>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<AgentSearchResponse, String> {
+    let hits = service
+        .inner()
+        .search_conversations(&query, limit)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentSearchResponse { ok: true, hits })
+}
+
+#[tauri::command]
+pub async fn resolve_agent_annotations(
+    service: State<'_, Arc<AgentService>>,
+    paper_id: String,
+    action: String,
+    annotation_ids: Option<Vec<String>>,
+    conversation_id: Option<String>,
+) -> Result<AgentResolveAnnotationsResponse, String> {
+    let paper_id = clean_paper_id(&paper_id)?;
+    let annotations = service
+        .inner()
+        .resolve_annotations(
+            &paper_id,
+            &action,
+            annotation_ids.as_deref(),
+            conversation_id.as_deref(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentResolveAnnotationsResponse {
+        ok: true,
+        annotations,
+    })
+}

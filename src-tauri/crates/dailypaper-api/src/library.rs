@@ -26,7 +26,9 @@ use tauri::State;
 use tokio::fs::{self, File};
 use tokio::io::AsyncReadExt;
 
-use crate::pdf::PdfMetadataResponse;
+use crate::pdf::{
+    PdfMetadataResponse, spawn_pdf_index_for_attachment, spawn_pdf_index_for_attachment_detached,
+};
 use crate::validation::clean_paper_id;
 
 const MAX_FILE_PATH_CHARS: usize = 4096;
@@ -847,7 +849,10 @@ where
                 )
                 .await
                 {
-                    Ok(attachment) => return Ok(attachment),
+                    Ok(attachment) => {
+                        spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
+                        return Ok(attachment);
+                    }
                     Err(error) => {
                         last_error = error;
                         if service.page_discovery_enabled()
@@ -1293,6 +1298,7 @@ pub async fn import_library_pdf_with_service(
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
         return Ok(LibraryPdfImportResponse {
             ok: true,
             paper_id: existing_id,
@@ -1354,6 +1360,7 @@ pub async fn import_library_pdf_with_service(
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
             Ok(LibraryPdfImportResponse {
                 ok: true,
                 paper_id: upsert.paper.id,
@@ -1398,6 +1405,7 @@ pub async fn import_library_pdf_with_service(
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
             Ok(LibraryPdfImportResponse {
                 ok: true,
                 paper_id: upsert.paper.id,
@@ -1425,6 +1433,7 @@ pub async fn import_library_pdf_with_service(
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
             Ok(LibraryPdfImportResponse {
                 ok: true,
                 paper_id: target_id,
@@ -1493,6 +1502,7 @@ pub async fn import_library_pdf_with_service(
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            spawn_pdf_index_for_attachment_detached(service, attachment.id.clone());
             Ok(LibraryPdfImportResponse {
                 ok: true,
                 paper_id: target_id,
@@ -1937,7 +1947,10 @@ async fn send_paper_to_library(
                     )
                     .await
                     {
-                        Ok(stored) => attachment = Some(stored),
+                        Ok(stored) => {
+                            spawn_pdf_index_for_attachment_detached(service, stored.id.clone());
+                            attachment = Some(stored);
+                        }
                         Err(error) => attachment_error = Some(error),
                     }
                 }
@@ -1985,6 +1998,7 @@ pub async fn library_read_attachment(
     let bytes = fs::read(&path)
         .await
         .map_err(|_| "PDF 附件无法读取".to_owned())?;
+    spawn_pdf_index_for_attachment(service.inner(), attachment_id);
     Ok(tauri::ipc::Response::new(bytes))
 }
 

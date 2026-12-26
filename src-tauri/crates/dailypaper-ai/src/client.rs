@@ -150,14 +150,14 @@ pub async fn complete_with_http_client(
     Ok(trimmed)
 }
 
-fn shared_http_client() -> SharedClient {
+pub(crate) fn shared_http_client() -> SharedClient {
     static CLIENT: OnceLock<SharedClient> = OnceLock::new();
     CLIENT
         .get_or_init(|| SharedClient::new(|builder| builder))
         .clone()
 }
 
-fn build_transport(base_url: &str, shared: SharedClient) -> DynHttpClient {
+pub(crate) fn build_transport(base_url: &str, shared: SharedClient) -> DynHttpClient {
     let transport = DynHttpClient::new(DynamicReqwestClient { shared });
     if is_opencode_base_url(base_url) {
         transport.with_middleware(OpenCodeSessionHeader)
@@ -233,7 +233,7 @@ impl HttpMiddleware for OpenCodeSessionHeader {
     }
 }
 
-fn map_rig_error(error: &ProviderError, service: &str) -> AiError {
+pub(crate) fn map_rig_error(error: &ProviderError, service: &str) -> AiError {
     match error {
         ProviderError::InvalidAuthentication(_) => {
             classify_provider_error("InvalidAuthentication", "401", service)

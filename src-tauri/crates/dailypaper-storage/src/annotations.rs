@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{Row, SqliteConnection};
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
 use crate::sql::{paper_exists, sqlite_utc_now};
 use crate::{Storage, StorageError};
@@ -12,6 +12,8 @@ const MAX_COORD: f64 = 1_000_000.0;
 const MAX_QUOTE: usize = 4000;
 const MAX_NOTE: usize = 10000;
 const MAX_CONTEXT: usize = 256;
+const MAX_ID: usize = 128;
+const ANNOTATION_STATUSES: [&str; 3] = ["pending", "confirmed", "discarded"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +38,28 @@ pub struct PdfAnnotation {
     pub note: String,
     pub created_at: String,
     pub updated_at: String,
+    pub attachment_id: Option<String>,
+    pub source: String,
+    pub status: String,
+    pub conversation_id: Option<String>,
+    pub run_id: Option<String>,
+    pub tool_call_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAnnotationInput {
+    pub attachment_id: Option<String>,
+    pub page_index: i64,
+    pub kind: String,
+    pub color: String,
+    pub quads: Vec<Vec<f64>>,
+    pub pages: Option<Vec<AnnotationPage>>,
+    pub quote: String,
+    pub note: String,
+    pub conversation_id: Option<String>,
+    pub run_id: Option<String>,
+    pub tool_call_id: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,16 +89,56 @@ fn clean_text(
     limit: usize,
     strip: bool,
 ) -> Result<String, AnnotationError> {
-    let text = match value {
-        None => default_text.to_owned(),
-        Some(Value::String(text)) => text.clone(),
-        Some(_) => return Err(validation(format!("{name} 必须是字符串"))),
+    match value {
+        None => clean_text_string(default_text, name, limit, strip),
+        Some(Value::String(text)) => clean_text_string(text, name, limit, strip),
+        Some(_) => Err(validation(format!("{name} 必须是字符串"))),
+    }
+}
+
+fn clean_text_string(
+    text: &str,
+    name: &str,
+    limit: usize,
+    strip: bool,
+) -> Result<String, AnnotationError> {
+    let text = if strip {
+        text.trim().to_owned()
+    } else {
+        text.to_owned()
     };
-    let text = if strip { text.trim().to_owned() } else { text };
     if text.chars().count() > limit {
         return Err(validation(format!("{name} 不能超过 {limit} 个字符")));
     }
     Ok(text)
+}
+
+fn clean_quad_coordinates(numbers: &[f64]) -> Result<Vec<f64>, AnnotationError> {
+    if numbers.len() != 8 {
+        return Err(validation("每个 quad 必须包含 8 个坐标值"));
+    }
+    let mut values = Vec::with_capacity(8);
+    for &number in numbers {
+        if !number.is_finite() || number < 0.0 || number > MAX_COORD {
+            return Err(validation("quad 坐标超出有效范围"));
+        }
+        let rounded = (number * 10_000.0).round() / 10_000.0;
+        values.push(if rounded == 0.0 { 0.0 } else { rounded });
+    }
+    Ok(values)
+}
+
+fn clean_quads_vec(quads: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, AnnotationError> {
+    if quads.is_empty() {
+        return Err(validation("quads 必须是非空数组"));
+    }
+    if quads.len() > MAX_QUADS {
+        return Err(validation(format!("quads 最多允许 {MAX_QUADS} 个选区")));
+    }
+    quads
+        .iter()
+        .map(|quad| clean_quad_coordinates(quad))
+        .collect()
 }
 
 fn clean_quads(value: Option<&Value>) -> Result<Vec<Vec<f64>>, AnnotationError> {
@@ -100,21 +164,14 @@ fn clean_quads(value: Option<&Value>) -> Result<Vec<Vec<f64>>, AnnotationError> 
             let Some(number) = raw.as_f64() else {
                 return Err(validation("quad 坐标必须是数字"));
             };
-            if !number.is_finite() || number < 0.0 || number > MAX_COORD {
-                return Err(validation("quad 坐标超出有效范围"));
-            }
-            let rounded = (number * 10_000.0).round() / 10_000.0;
-            values.push(if rounded == 0.0 { 0.0 } else { rounded });
+            values.push(number);
         }
-        cleaned.push(values);
+        cleaned.push(clean_quad_coordinates(&values)?);
     }
     Ok(cleaned)
 }
 
-fn clean_color(value: Option<&Value>) -> Result<String, AnnotationError> {
-    let Some(Value::String(text)) = value else {
-        return Err(validation("颜色必须是 #RRGGBB 格式"));
-    };
+fn clean_color_text(text: &str) -> Result<String, AnnotationError> {
     let bytes = text.as_bytes();
     if bytes.len() != 7
         || bytes[0] != b'#'
@@ -125,6 +182,20 @@ fn clean_color(value: Option<&Value>) -> Result<String, AnnotationError> {
     Ok(text.to_ascii_lowercase())
 }
 
+fn clean_color(value: Option<&Value>) -> Result<String, AnnotationError> {
+    let Some(Value::String(text)) = value else {
+        return Err(validation("颜色必须是 #RRGGBB 格式"));
+    };
+    clean_color_text(text)
+}
+
+fn validate_page_index(index: i64) -> Result<i64, AnnotationError> {
+    if !(0..=100_000).contains(&index) {
+        return Err(validation("pageIndex 必须是非负整数"));
+    }
+    Ok(index)
+}
+
 fn clean_page_index(value: Option<&Value>) -> Result<i64, AnnotationError> {
     let Some(Value::Number(number)) = value else {
         return Err(validation("pageIndex 必须是非负整数"));
@@ -132,10 +203,7 @@ fn clean_page_index(value: Option<&Value>) -> Result<i64, AnnotationError> {
     let Some(index) = number.as_i64() else {
         return Err(validation("pageIndex 必须是非负整数"));
     };
-    if !(0..=100_000).contains(&index) {
-        return Err(validation("pageIndex 必须是非负整数"));
-    }
-    Ok(index)
+    validate_page_index(index)
 }
 
 fn clean_pages(value: Option<&Value>) -> Result<Vec<AnnotationPage>, AnnotationError> {
@@ -160,6 +228,32 @@ fn clean_pages(value: Option<&Value>) -> Result<Vec<AnnotationPage>, AnnotationE
             return Err(validation("pages 不能包含重复页码"));
         }
         let quads = clean_quads(object.get("quads"))?;
+        total_quads += quads.len();
+        if total_quads > MAX_QUADS {
+            return Err(validation(format!("quads 总共最多允许 {MAX_QUADS} 个选区")));
+        }
+        pages.push(AnnotationPage { page_index, quads });
+    }
+    pages.sort_by_key(|page| page.page_index);
+    Ok(pages)
+}
+
+fn clean_pages_vec(entries: &[AnnotationPage]) -> Result<Vec<AnnotationPage>, AnnotationError> {
+    if entries.is_empty() {
+        return Err(validation("pages 必须是非空数组"));
+    }
+    if entries.len() > MAX_PAGES {
+        return Err(validation(format!("pages 最多允许 {MAX_PAGES} 页")));
+    }
+    let mut pages = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total_quads = 0usize;
+    for entry in entries {
+        let page_index = validate_page_index(entry.page_index)?;
+        if !seen.insert(page_index) {
+            return Err(validation("pages 不能包含重复页码"));
+        }
+        let quads = clean_quads_vec(&entry.quads)?;
         total_quads += quads.len();
         if total_quads > MAX_QUADS {
             return Err(validation(format!("quads 总共最多允许 {MAX_QUADS} 个选区")));
@@ -198,6 +292,69 @@ fn resolve_pages(
         page_index: clean_page_index(Some(raw_page_index))?,
         quads: clean_quads(Some(raw_quads))?,
     }])
+}
+
+fn resolve_agent_pages(
+    input: &AgentAnnotationInput,
+) -> Result<Vec<AnnotationPage>, AnnotationError> {
+    if let Some(raw_pages) = &input.pages {
+        let pages = clean_pages_vec(raw_pages)?;
+        let page_index = validate_page_index(input.page_index)?;
+        let quads = clean_quads_vec(&input.quads)?;
+        let first = &pages[0];
+        if first.page_index != page_index || first.quads != quads {
+            return Err(validation("pages 首页必须与 pageIndex/quads 一致"));
+        }
+        return Ok(pages);
+    }
+    Ok(vec![AnnotationPage {
+        page_index: validate_page_index(input.page_index)?,
+        quads: clean_quads_vec(&input.quads)?,
+    }])
+}
+
+fn clean_optional_id(value: Option<&str>, name: &str) -> Result<Option<String>, AnnotationError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let cleaned = value.trim();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    if cleaned.chars().count() > MAX_ID {
+        return Err(validation(format!("{name} 不能超过 {MAX_ID} 个字符")));
+    }
+    Ok(Some(cleaned.to_owned()))
+}
+
+fn clean_attachment_id_value(value: Option<&Value>) -> Result<Option<String>, AnnotationError> {
+    match value.filter(|value| !value.is_null()) {
+        None => Ok(None),
+        Some(Value::String(text)) => clean_optional_id(Some(text), "attachmentId"),
+        Some(_) => Err(validation("attachmentId 必须是字符串")),
+    }
+}
+
+fn validate_kind(kind: &str) -> Result<(), AnnotationError> {
+    if !ANNOTATION_KINDS.contains(&kind) {
+        return Err(validation("kind 必须是 highlight、underline 或 strikeout"));
+    }
+    Ok(())
+}
+
+fn clean_status(status: &str) -> Result<&str, AnnotationError> {
+    if !ANNOTATION_STATUSES.contains(&status) {
+        return Err(validation("status 必须是 pending、confirmed 或 discarded"));
+    }
+    Ok(status)
+}
+
+fn resolve_action_status(action: &str) -> Result<&'static str, AnnotationError> {
+    match action {
+        "keep" => Ok("confirmed"),
+        "discard" => Ok("discarded"),
+        _ => Err(validation("action 必须是 keep 或 discard")),
+    }
 }
 
 fn encode_pages(pages: &[AnnotationPage]) -> Result<String, StorageError> {
@@ -276,6 +433,12 @@ struct AnnotationRow {
     note: String,
     created_at: String,
     updated_at: String,
+    attachment_id: Option<String>,
+    source: String,
+    status: String,
+    conversation_id: Option<String>,
+    run_id: Option<String>,
+    tool_call_id: Option<String>,
 }
 
 impl AnnotationRow {
@@ -293,6 +456,12 @@ impl AnnotationRow {
             note: row.try_get("note")?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
+            attachment_id: row.try_get("attachment_id")?,
+            source: row.try_get("source")?,
+            status: row.try_get("status")?,
+            conversation_id: row.try_get("conversation_id")?,
+            run_id: row.try_get("run_id")?,
+            tool_call_id: row.try_get("tool_call_id")?,
         })
     }
 
@@ -313,6 +482,12 @@ impl AnnotationRow {
             note: self.note.clone(),
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
+            attachment_id: self.attachment_id.clone(),
+            source: self.source.clone(),
+            status: self.status.clone(),
+            conversation_id: self.conversation_id.clone(),
+            run_id: self.run_id.clone(),
+            tool_call_id: self.tool_call_id.clone(),
         }
     }
 }
@@ -332,17 +507,65 @@ impl Storage {
         &self,
         paper_id: &str,
     ) -> Result<Vec<PdfAnnotation>, AnnotationError> {
+        self.list_annotations_filtered(paper_id, None, false).await
+    }
+
+    pub async fn list_annotations_filtered(
+        &self,
+        paper_id: &str,
+        attachment_id: Option<&str>,
+        include_discarded: bool,
+    ) -> Result<Vec<PdfAnnotation>, AnnotationError> {
         let pool = self.pool();
         let mut connection = pool.acquire().await?;
         ensure_paper(&mut connection, paper_id).await?;
-        let rows = sqlx::query(
+        let mut builder = QueryBuilder::<Sqlite>::new(
             "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
-             note, created_at, updated_at FROM pdf_annotations WHERE paper_id = ? \
-             ORDER BY page_index ASC, created_at ASC, id ASC",
-        )
-        .bind(paper_id)
-        .fetch_all(&mut *connection)
-        .await?;
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE paper_id = ",
+        );
+        builder.push_bind(paper_id);
+        if !include_discarded {
+            builder.push(" AND status != 'discarded'");
+        }
+        if let Some(attachment_id) = attachment_id {
+            builder.push(" AND attachment_id = ");
+            builder.push_bind(attachment_id);
+        }
+        builder.push(" ORDER BY page_index ASC, created_at ASC, id ASC");
+        let rows = builder.build().fetch_all(&mut *connection).await?;
+        rows.iter()
+            .map(AnnotationRow::from_row)
+            .map(|row| Ok(row?.public()))
+            .collect::<Result<Vec<_>, StorageError>>()
+            .map_err(AnnotationError::from)
+    }
+
+    pub async fn list_agent_pending_annotations(
+        &self,
+        paper_id: &str,
+        conversation_id: Option<&str>,
+    ) -> Result<Vec<PdfAnnotation>, AnnotationError> {
+        let pool = self.pool();
+        let mut connection = pool.acquire().await?;
+        ensure_paper(&mut connection, paper_id).await?;
+        let sql = if conversation_id.is_some() {
+            "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE paper_id = ? AND source = 'agent' \
+             AND status = 'pending' AND conversation_id = ? \
+             ORDER BY page_index ASC, created_at ASC, id ASC"
+        } else {
+            "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE paper_id = ? AND source = 'agent' \
+             AND status = 'pending' ORDER BY page_index ASC, created_at ASC, id ASC"
+        };
+        let mut query = sqlx::query(sql).bind(paper_id);
+        if let Some(conversation_id) = conversation_id {
+            query = query.bind(conversation_id);
+        }
+        let rows = query.fetch_all(&mut *connection).await?;
         rows.iter()
             .map(AnnotationRow::from_row)
             .map(|row| Ok(row?.public()))
@@ -362,15 +585,14 @@ impl Storage {
         let Some(kind) = object.get("kind").and_then(Value::as_str) else {
             return Err(validation("kind 必须是 highlight、underline 或 strikeout"));
         };
-        if !ANNOTATION_KINDS.contains(&kind) {
-            return Err(validation("kind 必须是 highlight、underline 或 strikeout"));
-        }
+        validate_kind(kind)?;
         let color = clean_color(object.get("color"))?;
         let pages = resolve_pages(object)?;
         let quote = clean_text(object.get("quote"), "", "quote", MAX_QUOTE, true)?;
         let prefix = clean_text(object.get("prefix"), "", "prefix", MAX_CONTEXT, false)?;
         let suffix = clean_text(object.get("suffix"), "", "suffix", MAX_CONTEXT, false)?;
         let note = clean_text(object.get("note"), "", "note", MAX_NOTE, true)?;
+        let attachment_id = clean_attachment_id_value(object.get("attachmentId"))?;
         let quads_json = encode_pages(&pages)?;
 
         let mut transaction = pool.begin().await?;
@@ -382,7 +604,9 @@ impl Storage {
         sqlx::query(
             "INSERT INTO pdf_annotations \
              (id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, note, \
-              created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              created_at, updated_at, attachment_id, source, status, conversation_id, run_id, \
+              tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user', 'confirmed', \
+              NULL, NULL, NULL)",
         )
         .bind(&id)
         .bind(paper_id)
@@ -396,6 +620,7 @@ impl Storage {
         .bind(&note)
         .bind(&now)
         .bind(&now)
+        .bind(&attachment_id)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -413,6 +638,83 @@ impl Storage {
             note,
             created_at: now.clone(),
             updated_at: now,
+            attachment_id,
+            source: "user".to_owned(),
+            status: "confirmed".to_owned(),
+            conversation_id: None,
+            run_id: None,
+            tool_call_id: None,
+        })
+    }
+
+    pub async fn create_agent_annotation(
+        &self,
+        paper_id: &str,
+        input: &AgentAnnotationInput,
+    ) -> Result<PdfAnnotation, AnnotationError> {
+        validate_kind(&input.kind)?;
+        let color = clean_color_text(&input.color)?;
+        let pages = resolve_agent_pages(input)?;
+        let quote = clean_text_string(&input.quote, "quote", MAX_QUOTE, true)?;
+        let note = clean_text_string(&input.note, "note", MAX_NOTE, true)?;
+        let attachment_id = clean_optional_id(input.attachment_id.as_deref(), "attachmentId")?;
+        let conversation_id =
+            clean_optional_id(input.conversation_id.as_deref(), "conversationId")?;
+        let run_id = clean_optional_id(input.run_id.as_deref(), "runId")?;
+        let tool_call_id = clean_optional_id(input.tool_call_id.as_deref(), "toolCallId")?;
+        let quads_json = encode_pages(&pages)?;
+
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        ensure_paper(&mut transaction, paper_id).await?;
+        let now = sqlite_utc_now(&mut transaction).await?;
+        let id: String = sqlx::query_scalar("SELECT lower(hex(randomblob(16)))")
+            .fetch_one(&mut *transaction)
+            .await?;
+        sqlx::query(
+            "INSERT INTO pdf_annotations \
+             (id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, note, \
+              created_at, updated_at, attachment_id, source, status, conversation_id, run_id, \
+              tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, 'agent', 'pending', \
+              ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(paper_id)
+        .bind(pages[0].page_index)
+        .bind(&input.kind)
+        .bind(&color)
+        .bind(&quads_json)
+        .bind(&quote)
+        .bind(&note)
+        .bind(&now)
+        .bind(&now)
+        .bind(&attachment_id)
+        .bind(&conversation_id)
+        .bind(&run_id)
+        .bind(&tool_call_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(PdfAnnotation {
+            id,
+            paper_id: paper_id.to_owned(),
+            page_index: pages[0].page_index,
+            kind: input.kind.clone(),
+            color,
+            quads: pages[0].quads.clone(),
+            pages,
+            quote,
+            prefix: String::new(),
+            suffix: String::new(),
+            note,
+            created_at: now.clone(),
+            updated_at: now,
+            attachment_id,
+            source: "agent".to_owned(),
+            status: "pending".to_owned(),
+            conversation_id,
+            run_id,
+            tool_call_id,
         })
     }
 
@@ -429,7 +731,8 @@ impl Storage {
         let mut transaction = pool.begin().await?;
         let row = sqlx::query(
             "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
-             note, created_at, updated_at FROM pdf_annotations WHERE id = ? AND paper_id = ?",
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE id = ? AND paper_id = ?",
         )
         .bind(annotation_id)
         .bind(paper_id)
@@ -455,6 +758,105 @@ impl Storage {
             .await?;
         transaction.commit().await?;
         Ok(annotation.public())
+    }
+
+    pub async fn set_annotation_status(
+        &self,
+        paper_id: &str,
+        annotation_id: &str,
+        status: &str,
+    ) -> Result<PdfAnnotation, AnnotationError> {
+        let status = clean_status(status)?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE id = ? AND paper_id = ?",
+        )
+        .bind(annotation_id)
+        .bind(paper_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(row) = row else {
+            return Err(AnnotationError::NotFound("标注不存在".to_owned()));
+        };
+        let mut annotation = AnnotationRow::from_row(&row)?;
+        annotation.status = status.to_owned();
+        annotation.updated_at = sqlite_utc_now(&mut transaction).await?;
+        sqlx::query(
+            "UPDATE pdf_annotations SET status = ?, updated_at = ? WHERE id = ? AND paper_id = ?",
+        )
+        .bind(&annotation.status)
+        .bind(&annotation.updated_at)
+        .bind(&annotation.id)
+        .bind(paper_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(annotation.public())
+    }
+
+    pub async fn resolve_agent_annotations(
+        &self,
+        paper_id: &str,
+        action: &str,
+        annotation_ids: Option<&[String]>,
+        conversation_id: Option<&str>,
+    ) -> Result<Vec<PdfAnnotation>, AnnotationError> {
+        let target_status = resolve_action_status(action)?;
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        ensure_paper(&mut transaction, paper_id).await?;
+        if matches!(annotation_ids, Some(ids) if ids.is_empty()) {
+            transaction.commit().await?;
+            return Ok(Vec::new());
+        }
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT id, paper_id, page_index, kind, color, quads_json, quote, prefix, suffix, \
+             note, created_at, updated_at, attachment_id, source, status, conversation_id, \
+             run_id, tool_call_id FROM pdf_annotations WHERE paper_id = ",
+        );
+        builder.push_bind(paper_id);
+        builder.push(" AND source = 'agent' AND status = 'pending'");
+        if let Some(conversation_id) = conversation_id {
+            builder.push(" AND conversation_id = ");
+            builder.push_bind(conversation_id);
+        }
+        builder.push(" ORDER BY page_index ASC, created_at ASC, id ASC");
+        let rows = builder.build().fetch_all(&mut *transaction).await?;
+        let selected_ids = annotation_ids.map(|ids| {
+            ids.iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        let now = sqlite_utc_now(&mut transaction).await?;
+        let mut resolved = Vec::new();
+        for row in rows {
+            let mut annotation = AnnotationRow::from_row(&row)?;
+            if let Some(ids) = &selected_ids
+                && !ids.contains(annotation.id.as_str())
+            {
+                continue;
+            }
+            let result = sqlx::query(
+                "UPDATE pdf_annotations SET status = ?, updated_at = ? \
+                 WHERE id = ? AND paper_id = ? AND source = 'agent' AND status = 'pending'",
+            )
+            .bind(target_status)
+            .bind(&now)
+            .bind(&annotation.id)
+            .bind(paper_id)
+            .execute(&mut *transaction)
+            .await?;
+            if result.rows_affected() > 0 {
+                annotation.status = target_status.to_owned();
+                annotation.updated_at = now.clone();
+                resolved.push(annotation.public());
+            }
+        }
+        transaction.commit().await?;
+        Ok(resolved)
     }
 
     pub async fn delete_annotation(

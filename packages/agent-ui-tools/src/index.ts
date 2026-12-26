@@ -1,0 +1,310 @@
+export type AgentToolCategory = "read" | "search" | "vision" | "citation" | "annotate" | "navigation";
+
+export interface AgentToolDescriptor {
+  name: string;
+  labelKey: string;
+  descriptionKey: string;
+  icon: string;
+  category: AgentToolCategory;
+  requiresApproval?: boolean;
+  summarizeInput?: (input: unknown) => string | undefined;
+  summarizeOutput?: (output: unknown) => string | undefined;
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function truncate(text: string, maxLength = 64): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxLength) return compact;
+  return `${compact.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+function quoted(text: string, maxLength = 48): string {
+  return `“${truncate(text, maxLength)}”`;
+}
+
+function pageNumberFromRecord(record: UnknownRecord): number | undefined {
+  const pageNumber = asFiniteNumber(record.pageNumber);
+  if (pageNumber !== undefined) return Math.max(1, Math.floor(pageNumber));
+  const page = asFiniteNumber(record.page);
+  if (page !== undefined) return Math.max(1, Math.floor(page));
+  const pageIndex = asFiniteNumber(record.pageIndex);
+  if (pageIndex !== undefined) return Math.max(1, Math.floor(pageIndex) + 1);
+  return undefined;
+}
+
+function pageFromInput(input: unknown): string | undefined {
+  if (typeof input === "number" && Number.isFinite(input)) return `Page ${Math.max(1, Math.floor(input))}`;
+  if (!isRecord(input)) return undefined;
+  const page = pageNumberFromRecord(input);
+  return page === undefined ? undefined : `Page ${page}`;
+}
+
+function rectSummary(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const width = asFiniteNumber(value.width);
+  const height = asFiniteNumber(value.height);
+  if (width === undefined || height === undefined) return undefined;
+  return `${Math.round(width)}×${Math.round(height)}`;
+}
+
+function countOf(value: unknown, keys: readonly string[]): number | undefined {
+  if (Array.isArray(value)) return value.length;
+  if (!isRecord(value)) return undefined;
+  for (const key of keys) {
+    const candidate = value[key];
+    if (Array.isArray(candidate)) return candidate.length;
+    const number = asFiniteNumber(candidate);
+    if (number !== undefined) return Math.max(0, Math.round(number));
+  }
+  return undefined;
+}
+
+function outputText(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (!isRecord(value)) return undefined;
+  return asString(value.text) ?? asString(value.markdown) ?? asString(value.summary) ?? asString(value.caption);
+}
+
+function genericSummary(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") return truncate(value, 72);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return `${value.length} items`;
+  if (isRecord(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 0) return undefined;
+    return truncate(JSON.stringify(value), 72);
+  }
+  return undefined;
+}
+
+function referenceIdentity(input: unknown): string | undefined {
+  if (!isRecord(input)) return genericSummary(input);
+  const doi = asString(input.doi);
+  if (doi) return `doi:${doi}`;
+  const title = asString(input.title);
+  if (title) return quoted(title, 48);
+  const query = asString(input.query);
+  if (query) return quoted(query, 48);
+  const referenceIndex = asFiniteNumber(input.referenceIndex);
+  if (referenceIndex !== undefined) return `Ref ${Math.floor(referenceIndex) + 1}`;
+  const index = asFiniteNumber(input.index);
+  if (index !== undefined) return `Ref ${Math.floor(index) + 1}`;
+  const paperId = asString(input.paperId);
+  if (paperId) return paperId;
+  return undefined;
+}
+
+const DESCRIPTORS: readonly AgentToolDescriptor[] = [
+  {
+    name: "read_page",
+    labelKey: "agentUi.tools.readPage.label",
+    descriptionKey: "agentUi.tools.readPage.description",
+    icon: "book-open",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: (input) => pageFromInput(input),
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["elements", "blocks", "spans", "items"]);
+      if (count !== undefined) return `${count} elements`;
+      const text = outputText(output);
+      return text ? `${text.length} chars` : undefined;
+    },
+  },
+  {
+    name: "search_paper",
+    labelKey: "agentUi.tools.searchPaper.label",
+    descriptionKey: "agentUi.tools.searchPaper.description",
+    icon: "search",
+    category: "search",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return genericSummary(input);
+      const query = asString(input.query) ?? asString(input.text);
+      return query ? quoted(query, 48) : undefined;
+    },
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["matches", "results", "hits", "items"]);
+      return count === undefined ? genericSummary(output) : `${count} matches`;
+    },
+  },
+  {
+    name: "get_figure",
+    labelKey: "agentUi.tools.getFigure.label",
+    descriptionKey: "agentUi.tools.getFigure.description",
+    icon: "picture-in-picture-2",
+    category: "vision",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      const page = pageFromInput(input);
+      if (!isRecord(input)) return page;
+      const label = asString(input.caption) ?? asString(input.imageId) ?? asString(input.figureId);
+      return [page, label ? truncate(label, 40) : undefined].filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      const caption = outputText(output);
+      if (caption) return quoted(caption, 56);
+      if (isRecord(output)) return asString(output.artifactId) ?? asString(output.imageId);
+      return undefined;
+    },
+  },
+  {
+    name: "locate_region",
+    labelKey: "agentUi.tools.locateRegion.label",
+    descriptionKey: "agentUi.tools.locateRegion.description",
+    icon: "compass",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      const page = pageFromInput(input);
+      const rect = isRecord(input) ? rectSummary(input.rect ?? input) : undefined;
+      return [page, rect ? `region ${rect}` : undefined].filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["elements", "matches", "items", "blocks"]);
+      return count === undefined ? genericSummary(output) : `${count} elements`;
+    },
+  },
+  {
+    name: "get_references",
+    labelKey: "agentUi.tools.getReferences.label",
+    descriptionKey: "agentUi.tools.getReferences.description",
+    icon: "link",
+    category: "citation",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return undefined;
+      const limit = asFiniteNumber(input.limit);
+      return limit === undefined ? undefined : `limit ${Math.floor(limit)}`;
+    },
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["references", "items", "entries"]);
+      return count === undefined ? genericSummary(output) : `${count} references`;
+    },
+  },
+  {
+    name: "lookup_reference",
+    labelKey: "agentUi.tools.lookupReference.label",
+    descriptionKey: "agentUi.tools.lookupReference.description",
+    icon: "search",
+    category: "citation",
+    requiresApproval: false,
+    summarizeInput: referenceIdentity,
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      const title = asString(output.title);
+      const year = asFiniteNumber(output.year) ?? asFiniteNumber(output.publishedYear);
+      if (title) return [quoted(title, 48), year ? String(year) : undefined].filter(Boolean).join(" · ");
+      return asString(output.doi) ?? asString(output.status) ?? genericSummary(output);
+    },
+  },
+  {
+    name: "highlight_passage",
+    labelKey: "agentUi.tools.highlightPassage.label",
+    descriptionKey: "agentUi.tools.highlightPassage.description",
+    icon: "highlighter",
+    category: "annotate",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return pageFromInput(input);
+      const page = pageFromInput(input);
+      const quote = asString(input.quote) ?? asString(input.text);
+      const color = asString(input.color);
+      return [page, quote ? quoted(quote, 44) : color].filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      const status = asString(output.status);
+      const annotationId = asString(output.annotationId);
+      if (status && annotationId) return `${status} · ${truncate(annotationId, 24)}`;
+      return status ?? annotationId ?? genericSummary(output);
+    },
+  },
+  {
+    name: "focus_pdf",
+    labelKey: "agentUi.tools.focusPdf.label",
+    descriptionKey: "agentUi.tools.focusPdf.description",
+    icon: "compass",
+    category: "navigation",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return pageFromInput(input);
+      const page = pageFromInput(input);
+      const zoom = asFiniteNumber(input.zoom);
+      const rect = rectSummary(input.rect);
+      return [
+        page,
+        zoom !== undefined ? `${Math.round(zoom * 100)}%` : undefined,
+        rect ? `region ${rect}` : undefined,
+      ].filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      return pageFromInput(output) ?? asString(output.status) ?? "focused";
+    },
+  },
+  {
+    name: "open_cited_paper",
+    labelKey: "agentUi.tools.openCitedPaper.label",
+    descriptionKey: "agentUi.tools.openCitedPaper.description",
+    icon: "external-link",
+    category: "citation",
+    requiresApproval: false,
+    summarizeInput: referenceIdentity,
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      return asString(output.title) ?? asString(output.status) ?? asString(output.doi) ?? genericSummary(output);
+    },
+  },
+  {
+    name: "request_snapshot",
+    labelKey: "agentUi.tools.requestSnapshot.label",
+    descriptionKey: "agentUi.tools.requestSnapshot.description",
+    icon: "picture-in-picture-2",
+    category: "vision",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      const page = pageFromInput(input);
+      const rect = isRecord(input) ? rectSummary(input.rect) : undefined;
+      return [page, rect ? `region ${rect}` : undefined].filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      const artifactId = asString(output.artifactId);
+      return artifactId ? `artifact ${truncate(artifactId, 32)}` : genericSummary(output);
+    },
+  },
+];
+
+export const AGENT_TOOL_DESCRIPTORS: Readonly<Record<string, AgentToolDescriptor>> = Object.freeze(
+  Object.fromEntries(DESCRIPTORS.map((descriptor) => [descriptor.name, descriptor])),
+);
+
+export const AGENT_TOOL_DESCRIPTOR_LIST: readonly AgentToolDescriptor[] = Object.freeze([...DESCRIPTORS]);
+
+export function getAgentToolDescriptor(name: string): AgentToolDescriptor | undefined {
+  return AGENT_TOOL_DESCRIPTORS[name];
+}
+
+export function summarizeAgentToolCall(name: string, input: unknown, output?: unknown): string {
+  const descriptor = getAgentToolDescriptor(name);
+  const inputSummary = descriptor?.summarizeInput?.(input) ?? genericSummary(input);
+  const outputSummary = output === undefined
+    ? undefined
+    : descriptor?.summarizeOutput?.(output) ?? genericSummary(output);
+  if (inputSummary && outputSummary) return `${inputSummary} → ${outputSummary}`;
+  return outputSummary ?? inputSummary ?? descriptor?.name ?? name;
+}

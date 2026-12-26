@@ -40,8 +40,15 @@ export const usePdfStore = defineStore("pdf", () => {
     return annotationCache[paperId];
   }
 
-  function annotationsFor(paperId: string | null | undefined): PdfAnnotation[] {
-    return paperId ? annotationCache[paperId]?.items ?? [] : [];
+  function annotationsFor(
+    paperId: string | null | undefined,
+    attachmentId?: string | null,
+  ): PdfAnnotation[] {
+    if (!paperId) return [];
+    const items = annotationCache[paperId]?.items ?? [];
+    if (attachmentId === undefined) return items;
+    if (attachmentId === null) return items.filter((item) => !item.attachmentId);
+    return items.filter((item) => !item.attachmentId || item.attachmentId === attachmentId);
   }
 
   function annotationsLoadingFor(paperId: string | null | undefined): boolean {

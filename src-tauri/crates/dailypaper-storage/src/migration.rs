@@ -17,6 +17,7 @@ use crate::fs_util::vacuum_into;
 
 const DATABASE_FILE: &str = "radar.db";
 const PDF_DIRECTORY: &str = "pdfs";
+const AGENT_DIRECTORY: &str = "agent";
 const PATHS_CONFIG_FILE: &str = "paths.json";
 const OPTIONAL_CONFIG_FILES: [&str; 2] = ["collector-journals.json", "collector-state.json"];
 const COLLECTOR_CONFIG_FILE: &str = "config/collector.json";
@@ -293,6 +294,46 @@ async fn copy_file_verified(source: &Path, destination: &Path) -> Result<u64, Mi
     Ok(data.len() as u64)
 }
 
+async fn copy_directory_verified(source: &Path, target: &Path) -> Result<u64, MigrationError> {
+    let metadata = tokio::fs::symlink_metadata(source)
+        .await
+        .map_err(|error| MigrationError::new(format!("无法读取 Agent 数据目录：{error}")))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(MigrationError::new("Agent 数据路径不是有效目录"));
+    }
+    let mut pending = vec![(source.to_path_buf(), target.to_path_buf())];
+    let mut files = 0u64;
+    while let Some((source_dir, target_dir)) = pending.pop() {
+        tokio::fs::create_dir_all(&target_dir)
+            .await
+            .map_err(|error| MigrationError::new(format!("无法创建 Agent 目录：{error}")))?;
+        let mut entries = tokio::fs::read_dir(&source_dir)
+            .await
+            .map_err(|error| MigrationError::new(format!("无法读取 Agent 数据目录：{error}")))?;
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| MigrationError::new(format!("无法读取 Agent 数据目录：{error}")))?
+        {
+            let file_type = entry.file_type().await.map_err(|error| {
+                MigrationError::new(format!("无法读取 Agent 数据目录：{error}"))
+            })?;
+            let from = entry.path();
+            let to = target_dir.join(entry.file_name());
+            if file_type.is_symlink() {
+                return Err(MigrationError::new("Agent 数据目录中不支持符号链接"));
+            }
+            if file_type.is_dir() {
+                pending.push((from, to));
+            } else if file_type.is_file() {
+                copy_file_verified(&from, &to).await?;
+                files += 1;
+            }
+        }
+    }
+    Ok(files)
+}
+
 async fn migrate_database(
     source: &Path,
     target: &Path,
@@ -331,31 +372,41 @@ async fn migrate_pdfs(
         .map_err(|error| MigrationError::new(format!("无法创建目标目录：{error}")))?;
     let mut files = Vec::new();
     if source.is_dir() {
-        let mut entries = tokio::fs::read_dir(source)
-            .await
-            .map_err(|error| MigrationError::new(format!("无法读取 PDF 目录：{error}")))?;
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|error| MigrationError::new(format!("无法读取 PDF 目录：{error}")))?
-        {
-            let file_type = entry
-                .file_type()
+        let mut pending = vec![source.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            let mut entries = tokio::fs::read_dir(&directory)
                 .await
                 .map_err(|error| MigrationError::new(format!("无法读取 PDF 目录：{error}")))?;
-            if file_type.is_file() {
-                files.push(entry.path());
+            while let Some(entry) = entries
+                .next_entry()
+                .await
+                .map_err(|error| MigrationError::new(format!("无法读取 PDF 目录：{error}")))?
+            {
+                let file_type = entry
+                    .file_type()
+                    .await
+                    .map_err(|error| MigrationError::new(format!("无法读取 PDF 目录：{error}")))?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                if file_type.is_file() {
+                    files.push(entry.path());
+                } else if file_type.is_dir() {
+                    pending.push(entry.path());
+                }
             }
         }
     }
-    files.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
+    files.sort_by(|left, right| {
+        left.strip_prefix(source)
+            .unwrap_or(left.as_path())
+            .cmp(right.strip_prefix(source).unwrap_or(right.as_path()))
+    });
     let total = files.len();
     let mut total_bytes = 0u64;
     for (index, file) in files.iter().enumerate() {
-        let name = file
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let relative = file.strip_prefix(source).unwrap_or(file.as_path());
+        let name = relative.to_string_lossy().into_owned();
         let data = tokio::fs::read(file)
             .await
             .map_err(|error| MigrationError::new(format!("读取 PDF 失败：{error}")))?;
@@ -364,7 +415,12 @@ async fn migrate_pdfs(
                 "源目录中存在非 PDF 文件：{name}"
             )));
         }
-        let destination = staging_pdfs.join(&name);
+        let destination = staging_pdfs.join(relative);
+        if let Some(parent) = destination.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| MigrationError::new(format!("无法创建 PDF 子目录：{error}")))?;
+        }
         let mut output = tokio::fs::File::create(&destination)
             .await
             .map_err(|error| MigrationError::new(format!("写入 PDF 失败：{error}")))?;
@@ -489,6 +545,11 @@ pub async fn migrate_data_dir_with_progress(
         if source_app_config.is_file() {
             copy_file_verified(&source_app_config, &staging.join(APP_CONFIG_FILE)).await?;
             copied.push(APP_CONFIG_FILE.to_owned());
+        }
+        let source_agent_dir = source_dir.join(AGENT_DIRECTORY);
+        if source_agent_dir.is_dir() {
+            copy_directory_verified(&source_agent_dir, &staging.join(AGENT_DIRECTORY)).await?;
+            copied.push(AGENT_DIRECTORY.to_owned());
         }
         let staged_paths = staging.join(PATHS_CONFIG_FILE);
         let target_config = PathConfig::for_paths(

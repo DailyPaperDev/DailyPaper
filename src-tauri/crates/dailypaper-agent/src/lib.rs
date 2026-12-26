@@ -1,0 +1,26 @@
+//! Local-first PDF reading agent: pre-parsed PDF context, streaming model
+//! tools, JSONL conversation persistence, snapshots and pending annotations.
+
+mod artifacts;
+mod conversation;
+mod error;
+mod pdf_context;
+mod prompt;
+mod protocol;
+mod runner;
+mod service;
+mod tools;
+mod util;
+
+pub use conversation::{
+    AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
+    AgentStoredMessage,
+};
+pub use error::AgentError;
+pub use pdf_context::{IndexedPdf, paper_references, resolve_active_pdf};
+pub use protocol::{
+    AgentContextSnapshot, AgentPageSize, AgentRect, AgentRunContext, AgentRunRequest,
+    AgentSnapshotSubmission, AgentStreamChunk,
+};
+pub use service::AgentService;
+pub use tools::SnapshotHub;

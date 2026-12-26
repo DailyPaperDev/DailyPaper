@@ -76,8 +76,11 @@ export async function readLocalPdfBytes(
   return new Uint8Array(buffer);
 }
 
-export function listAnnotationsApi(paperId: string): Promise<PdfAnnotationsResponse> {
-  return listDesktopAnnotations(paperId);
+export function listAnnotationsApi(
+  paperId: string,
+  attachmentId?: string | null,
+): Promise<PdfAnnotationsResponse> {
+  return listDesktopAnnotations(paperId, attachmentId);
 }
 
 export function createAnnotationApi(

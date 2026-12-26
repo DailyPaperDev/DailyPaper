@@ -1,0 +1,914 @@
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use dailypaper_ai::{AgentPromptImage, AiProviderConfig, AiProviderType, build_prompt_message};
+use dailypaper_pdf::PdfService;
+use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::{
+    artifacts::ArtifactStore,
+    conversation::{
+        AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
+        AgentStoredMessage, ConversationStore, ensure_search_index_ready, message_text,
+        sanitize_parts, sync_conversation_index,
+    },
+    error::AgentError,
+    pdf_context::{paper_references, resolve_active_pdf},
+    prompt::{build_system_prompt, build_user_prompt, history_messages},
+    protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
+    runner::{RunEventSink, execute_agent_run},
+    tools::{SnapshotHub, ToolRuntime, build_tools},
+    util::{decode_base64_image, encode_base64, truncate_chars, unique_id, utc_now_rfc3339},
+};
+
+const MAX_SEARCH_LIMIT: usize = 100;
+const AUTOMATIC_COMPACT_AFTER: usize = 24;
+const COMPACT_KEEP_RECENT: usize = 8;
+const COMPACT_MIN_NEW_MESSAGES: usize = 16;
+
+pub struct AgentService {
+    storage: Arc<Storage>,
+    pdf: Arc<PdfService>,
+    snapshots: Arc<SnapshotHub>,
+    runs: Mutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+struct RunGuard<'a> {
+    runs: &'a Mutex<HashMap<String, watch::Sender<bool>>>,
+    snapshots: &'a SnapshotHub,
+    run_id: String,
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        self.runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.run_id);
+        self.snapshots.clear_run(&self.run_id);
+    }
+}
+
+impl AgentService {
+    pub fn new(storage: Arc<Storage>, pdf: Arc<PdfService>) -> Self {
+        Self {
+            storage,
+            pdf,
+            snapshots: Arc::new(SnapshotHub::new()),
+            runs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn agent_root(&self) -> PathBuf {
+        let pdf_dir = self.pdf.pdf_dir();
+        pdf_dir.parent().unwrap_or(&pdf_dir).join("agent")
+    }
+
+    fn conversation_store(&self) -> ConversationStore {
+        ConversationStore::new(self.agent_root().join("conversations"))
+    }
+
+    fn artifact_store(&self) -> ArtifactStore {
+        ArtifactStore::new(self.agent_root().join("artifacts"))
+    }
+
+    pub fn cancel_run(&self, run_id: &str) -> Result<(), AgentError> {
+        let trimmed = run_id.trim();
+        if trimmed.is_empty() {
+            return Err(AgentError::validation("runId 不能为空"));
+        }
+        if let Some(sender) = self
+            .runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(trimmed)
+        {
+            let _ = sender.send(true);
+        }
+        Ok(())
+    }
+
+    pub async fn submit_snapshot(
+        &self,
+        submission: AgentSnapshotSubmission,
+    ) -> Result<(), AgentError> {
+        if submission.request_id.trim().is_empty() {
+            return Err(AgentError::validation("requestId 不能为空"));
+        }
+        if submission.data.trim().is_empty() {
+            return Err(AgentError::validation("快照数据不能为空"));
+        }
+        self.snapshots.submit(submission)
+    }
+
+    pub async fn list_conversations(&self) -> Result<Vec<AgentConversationSummary>, AgentError> {
+        let store = self.conversation_store();
+        ensure_search_index_ready(&self.storage, &store).await?;
+        store.list().await
+    }
+
+    pub async fn get_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<AgentConversationDetail, AgentError> {
+        self.conversation_store().load(conversation_id).await
+    }
+
+    pub async fn search_conversations(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<AgentSearchHit>, AgentError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = self.conversation_store();
+        ensure_search_index_ready(&self.storage, &store).await?;
+        let limit = limit.unwrap_or(30).clamp(1, MAX_SEARCH_LIMIT);
+        Ok(self.storage.agent_search_messages(query, limit).await?)
+    }
+
+    pub async fn resolve_annotations(
+        &self,
+        paper_id: &str,
+        action: &str,
+        annotation_ids: Option<&[String]>,
+        conversation_id: Option<&str>,
+    ) -> Result<Vec<PdfAnnotation>, AgentError> {
+        let fallback_conversation_id = conversation_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let resolved = self
+            .storage
+            .resolve_agent_annotations(paper_id, action, annotation_ids, fallback_conversation_id)
+            .await?;
+        let Some(status) = resolved.first().map(|annotation| annotation.status.clone()) else {
+            return Ok(resolved);
+        };
+        let mut ids_by_conversation: HashMap<String, HashSet<String>> = HashMap::new();
+        for annotation in &resolved {
+            let target_conversation = annotation
+                .conversation_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or(fallback_conversation_id);
+            if let Some(target_conversation) = target_conversation {
+                ids_by_conversation
+                    .entry(target_conversation.to_owned())
+                    .or_default()
+                    .insert(annotation.id.clone());
+            }
+        }
+        for (target_conversation, annotation_ids) in ids_by_conversation {
+            if let Err(error) = self
+                .persist_annotation_resolution(&target_conversation, &annotation_ids, &status)
+                .await
+            {
+                tracing::warn!(
+                    "agent annotation resolution was not written to conversation {target_conversation}: {error}"
+                );
+            }
+        }
+        Ok(resolved)
+    }
+
+    async fn persist_annotation_resolution(
+        &self,
+        conversation_id: &str,
+        annotation_ids: &HashSet<String>,
+        status: &str,
+    ) -> Result<(), AgentError> {
+        let store = self.conversation_store();
+        let mut detail = match store.load(conversation_id).await {
+            Ok(detail) => detail,
+            Err(AgentError::NotFound(_)) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut updated_messages = Vec::new();
+        for message in &mut detail.messages {
+            let mut changed = false;
+            for part in &mut message.parts {
+                let Some(part) = part.as_object_mut() else {
+                    continue;
+                };
+                if part.get("type").and_then(Value::as_str) != Some("dynamic-tool")
+                    || part.get("toolName").and_then(Value::as_str) != Some("highlight_passage")
+                {
+                    continue;
+                }
+                let Some(output) = part.get_mut("output").and_then(Value::as_object_mut) else {
+                    continue;
+                };
+                let Some(annotation) = output.get_mut("annotation").and_then(Value::as_object_mut)
+                else {
+                    continue;
+                };
+                let Some(annotation_id) = annotation
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+                else {
+                    continue;
+                };
+                if !annotation_ids.contains(&annotation_id) {
+                    continue;
+                }
+                if annotation.get("status").and_then(Value::as_str) != Some(status) {
+                    annotation.insert("status".to_owned(), Value::String(status.to_owned()));
+                    changed = true;
+                }
+                if output.get("status").and_then(Value::as_str) != Some(status) {
+                    output.insert("status".to_owned(), Value::String(status.to_owned()));
+                    changed = true;
+                }
+            }
+            if changed {
+                updated_messages.push(message.clone());
+            }
+        }
+        if updated_messages.is_empty() {
+            return Ok(());
+        }
+        for message in &updated_messages {
+            store.append_message(conversation_id, message).await?;
+        }
+        detail.meta.updated_at = utc_now_rfc3339();
+        store.append_meta(&detail.meta).await?;
+        sync_conversation_index(&self.storage, &detail).await?;
+        Ok(())
+    }
+
+    fn emit_error(emit: &Arc<dyn Fn(AgentStreamChunk) + Send + Sync>, error: &AgentError) {
+        emit(AgentStreamChunk::Error {
+            error_text: error.to_string(),
+            category: Some(error.category().to_owned()),
+        });
+    }
+
+    async fn active_provider(&self) -> Result<AiProviderConfig, AgentError> {
+        let secret = self
+            .storage
+            .get_active_ai_provider()
+            .await?
+            .ok_or_else(|| AgentError::validation("请先在“设置”中配置 AI Provider"))?;
+        let provider_type = AiProviderType::parse(&secret.provider_type)
+            .map_err(|error| AgentError::validation(error.message))?;
+        let config =
+            AiProviderConfig::new(provider_type, secret.base_url, secret.model, secret.api_key);
+        config.validate()?;
+        Ok(config)
+    }
+
+    async fn collect_prompt_images(
+        &self,
+        conversation_id: &str,
+        message: &mut AgentStoredMessage,
+        context: &AgentRunContext,
+        artifacts: &ArtifactStore,
+    ) -> Result<Vec<AgentPromptImage>, AgentError> {
+        let mut images = Vec::new();
+        let mut snapshot_artifact_id: Option<String> = None;
+        if let Some(snapshot) = context
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| !snapshot.data.trim().is_empty())
+        {
+            let (bytes, detected_media_type) =
+                decode_base64_image(&snapshot.data).map_err(AgentError::Validation)?;
+            let media_type = snapshot
+                .media_type
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .or(detected_media_type.as_deref())
+                .unwrap_or("image/png");
+            let artifact = artifacts
+                .save_bytes(
+                    conversation_id,
+                    &bytes,
+                    media_type,
+                    snapshot.width,
+                    snapshot.height,
+                )
+                .await?;
+            snapshot_artifact_id = Some(artifact.artifact_id.clone());
+            images.push(AgentPromptImage {
+                data_base64: encode_base64(&bytes),
+                media_type: artifact.media_type.clone(),
+                label: snapshot
+                    .page_index
+                    .map(|page| format!("Page {} snapshot", page + 1)),
+            });
+            let file_part = json!({
+                "type": "file",
+                "mediaType": artifact.media_type,
+                "filename": artifact.file_name,
+                "artifactId": artifact.artifact_id,
+            });
+            let exists = message.parts.iter().any(|part| {
+                part.get("type").and_then(Value::as_str) == Some("file")
+                    && part.get("artifactId").and_then(Value::as_str)
+                        == Some(artifact.artifact_id.as_str())
+            });
+            if !exists {
+                message.parts.push(file_part);
+            }
+        }
+
+        let mut cleaned_parts = Vec::with_capacity(message.parts.len());
+        for part in std::mem::take(&mut message.parts) {
+            if part.get("type").and_then(Value::as_str) == Some("file") {
+                if let Some(artifact_id) = part
+                    .get("artifactId")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+                {
+                    let hint = part.get("filename").and_then(Value::as_str);
+                    if snapshot_artifact_id.as_deref() != Some(artifact_id.as_str())
+                        && let Ok((bytes, media_type)) =
+                            artifacts.read(conversation_id, &artifact_id, hint).await
+                    {
+                        images.push(AgentPromptImage {
+                            data_base64: encode_base64(&bytes),
+                            media_type,
+                            label: hint.map(ToOwned::to_owned),
+                        });
+                    }
+                    cleaned_parts.push(json!({
+                        "type": "file",
+                        "mediaType": part.get("mediaType").and_then(Value::as_str).unwrap_or("image/png"),
+                        "filename": part.get("filename").and_then(Value::as_str),
+                        "artifactId": artifact_id,
+                    }));
+                    continue;
+                }
+                let inline = part
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .filter(|value| value.starts_with("data:"))
+                    .or_else(|| {
+                        part.get("data")
+                            .and_then(Value::as_str)
+                            .filter(|value| !value.trim().is_empty())
+                    })
+                    .map(ToOwned::to_owned);
+                if let Some(raw) = inline
+                    && let Ok((bytes, detected_media_type)) = decode_base64_image(&raw)
+                {
+                    let media_type = part
+                        .get("mediaType")
+                        .and_then(Value::as_str)
+                        .or(detected_media_type.as_deref())
+                        .unwrap_or("image/png");
+                    if let Ok(artifact) = artifacts
+                        .save_bytes(conversation_id, &bytes, media_type, None, None)
+                        .await
+                    {
+                        images.push(AgentPromptImage {
+                            data_base64: encode_base64(&bytes),
+                            media_type: artifact.media_type.clone(),
+                            label: part
+                                .get("filename")
+                                .and_then(Value::as_str)
+                                .map(ToOwned::to_owned),
+                        });
+                        cleaned_parts.push(json!({
+                            "type": "file",
+                            "mediaType": artifact.media_type,
+                            "filename": artifact.file_name,
+                            "artifactId": artifact.artifact_id,
+                        }));
+                        continue;
+                    }
+                }
+            }
+            cleaned_parts.push(part);
+        }
+        message.parts = sanitize_parts(&cleaned_parts);
+        Ok(images)
+    }
+
+    async fn maybe_compact(
+        &self,
+        store: &ConversationStore,
+        detail: &mut AgentConversationDetail,
+        model: &str,
+    ) -> Result<(), AgentError> {
+        if detail.messages.len() < AUTOMATIC_COMPACT_AFTER {
+            return Ok(());
+        }
+        let last_compaction = detail.compactions.last().cloned();
+        let already_covered = last_compaction
+            .as_ref()
+            .map(|compaction| compaction.up_to_index)
+            .unwrap_or(0);
+        if detail.messages.len().saturating_sub(already_covered) < COMPACT_MIN_NEW_MESSAGES {
+            return Ok(());
+        }
+        let cutoff = detail.messages.len().saturating_sub(COMPACT_KEEP_RECENT);
+        if cutoff <= already_covered {
+            return Ok(());
+        }
+        let mut summary = last_compaction
+            .as_ref()
+            .map(|compaction| truncate_chars(&compaction.summary, 3000))
+            .unwrap_or_default();
+        let fresh = summarize_messages(&detail.messages[already_covered..cutoff]);
+        if !summary.is_empty() && !fresh.is_empty() {
+            summary.push('\n');
+        }
+        summary.push_str(&fresh);
+        if summary.trim().is_empty() {
+            return Ok(());
+        }
+        let now = utc_now_rfc3339();
+        let compaction = AgentCompaction {
+            id: unique_id("compact"),
+            summary: truncate_chars(&summary, 8000),
+            up_to_index: cutoff,
+            created_at: now.clone(),
+            model: Some(model.to_owned()),
+        };
+        store
+            .append_compaction(&detail.meta.conversation_id, &compaction)
+            .await?;
+        detail.compactions.push(compaction);
+        if now > detail.meta.updated_at {
+            detail.meta.updated_at = now.clone();
+        }
+        detail.meta.compacted_at = Some(now);
+        Ok(())
+    }
+
+    pub async fn run(
+        &self,
+        request: AgentRunRequest,
+        emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
+    ) -> Result<(), AgentError> {
+        let mut user_message = request
+            .message
+            .clone()
+            .or_else(|| {
+                request
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role == "user")
+                    .cloned()
+            })
+            .ok_or_else(|| AgentError::validation("缺少用户消息"))?;
+        let question = user_question_text(&user_message);
+        if question.trim().is_empty() {
+            return Err(AgentError::validation("用户问题不能为空"));
+        }
+        if user_message.id.trim().is_empty() {
+            user_message.id = unique_id("user");
+        }
+        if user_message.role.trim().is_empty() {
+            user_message.role = "user".to_owned();
+        }
+        if user_message.created_at.as_deref().is_none_or(str::is_empty) {
+            user_message.created_at = Some(utc_now_rfc3339());
+        }
+
+        let store = self.conversation_store();
+        let artifacts = self.artifact_store();
+        let existing_detail = if let Some(conversation_id) = request
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(store.load(conversation_id).await?)
+        } else {
+            None
+        };
+        let conversation_id = existing_detail
+            .as_ref()
+            .map(|detail| detail.meta.conversation_id.clone())
+            .unwrap_or_else(|| unique_id("conversation"));
+        let run_id = unique_id("run");
+        let (cancel_sender, cancel_receiver) = watch::channel(false);
+        self.runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(run_id.clone(), cancel_sender);
+        let _guard = RunGuard {
+            runs: &self.runs,
+            snapshots: &self.snapshots,
+            run_id: run_id.clone(),
+        };
+
+        emit(AgentStreamChunk::RunStart {
+            run_id: run_id.clone(),
+            conversation_id: conversation_id.clone(),
+        });
+
+        let active_pdf = match resolve_active_pdf(&self.pdf, &self.storage, &request.context).await
+        {
+            Ok(active) => active,
+            Err(error) => {
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+        };
+        let paper_id = active_pdf
+            .paper_id
+            .clone()
+            .or_else(|| request.context.paper_id.clone());
+        let attachment_id = active_pdf
+            .attachment_id
+            .clone()
+            .or_else(|| request.context.attachment_id.clone());
+
+        if let Some(detail) = existing_detail.as_ref()
+            && let (Some(existing_paper), Some(current_paper)) =
+                (detail.meta.paper_id.as_deref(), paper_id.as_deref())
+            && !existing_paper.trim().is_empty()
+            && existing_paper != current_paper
+        {
+            let error = AgentError::validation("该对话属于另一篇论文，请新建对话");
+            Self::emit_error(&emit, &error);
+            return Ok(());
+        }
+        if let Some(detail) = existing_detail.as_ref() {
+            let existing_attachment = detail
+                .meta
+                .attachment_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            let current_attachment = attachment_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            if existing_attachment != current_attachment {
+                let error = AgentError::validation("该对话属于当前论文的另一份 PDF，请新建对话");
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+        }
+
+        let config = match self.active_provider().await {
+            Ok(config) => config,
+            Err(error) => {
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+        };
+        let references = match paper_references(&self.storage, paper_id.as_deref()).await {
+            Ok(references) => references,
+            Err(error) => {
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+        };
+        let prompt_images = match self
+            .collect_prompt_images(
+                &conversation_id,
+                &mut user_message,
+                &request.context,
+                &artifacts,
+            )
+            .await
+        {
+            Ok(images) => images,
+            Err(error) => {
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+        };
+
+        let now = utc_now_rfc3339();
+        let is_new_conversation = existing_detail.is_none();
+        let mut detail = existing_detail.unwrap_or_else(|| AgentConversationDetail {
+            meta: AgentConversationMeta {
+                conversation_id: conversation_id.clone(),
+                paper_id: paper_id.clone(),
+                attachment_id: attachment_id.clone(),
+                title: truncate_chars(question.trim(), 48),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                message_count: 0,
+                compacted_at: None,
+            },
+            messages: Vec::new(),
+            compactions: Vec::new(),
+        });
+        if detail.meta.paper_id.is_none() {
+            detail.meta.paper_id = paper_id.clone();
+        }
+        if detail.meta.attachment_id.is_none() {
+            detail.meta.attachment_id = attachment_id.clone();
+        }
+        if detail.meta.title.trim().is_empty() {
+            detail.meta.title = truncate_chars(question.trim(), 48);
+        }
+        if is_new_conversation {
+            store.create(&detail.meta).await?;
+        }
+
+        if !detail
+            .messages
+            .iter()
+            .any(|message| message.id == user_message.id)
+        {
+            if let Err(error) = store.append_message(&conversation_id, &user_message).await {
+                if is_new_conversation && let Ok(path) = store.conversation_path(&conversation_id) {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+            detail.messages.push(user_message.clone());
+        }
+        detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
+        detail.meta.updated_at = utc_now_rfc3339();
+
+        let preamble = build_system_prompt(&active_pdf, &request.context, references.len());
+        let user_prompt =
+            build_user_prompt(&question, &request.context, &active_pdf, &prompt_images);
+        let prompt = build_prompt_message(&user_prompt, &prompt_images);
+        let history = history_messages(&detail, Some(&user_message.id));
+        let reasoning = request.reasoning;
+        let sink = Arc::new(RunEventSink::new(Arc::clone(&emit)));
+        let default_page_index = request
+            .context
+            .page_index
+            .unwrap_or(0)
+            .min(active_pdf.page_count().saturating_sub(1));
+        let runtime = Arc::new(ToolRuntime {
+            storage: Arc::clone(&self.storage),
+            pdf: Arc::clone(&self.pdf),
+            artifacts,
+            active_pdf: active_pdf.clone(),
+            references,
+            conversation_id: conversation_id.clone(),
+            run_id: run_id.clone(),
+            default_page_index,
+            context: request.context.clone(),
+            emit: sink.emitter(),
+            snapshots: Arc::clone(&self.snapshots),
+            cancel: cancel_receiver.clone(),
+        });
+        let tools = build_tools(runtime);
+        let output = execute_agent_run(
+            &config,
+            &preamble,
+            history,
+            prompt,
+            tools,
+            reasoning,
+            &run_id,
+            Arc::clone(&sink),
+            cancel_receiver,
+        )
+        .await;
+
+        if let Some(assistant_message) = output.message.as_ref() {
+            if let Err(error) = store
+                .append_message(&conversation_id, assistant_message)
+                .await
+            {
+                Self::emit_error(&emit, &error);
+                return Ok(());
+            }
+            detail.messages.push(assistant_message.clone());
+        }
+        detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
+        detail.meta.updated_at = utc_now_rfc3339();
+        if let Err(error) = self.maybe_compact(&store, &mut detail, &config.model).await {
+            tracing::warn!("agent conversation compaction failed: {error}");
+        }
+        if let Err(error) = store.append_meta(&detail.meta).await {
+            Self::emit_error(&emit, &error);
+            return Ok(());
+        }
+        if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
+            tracing::warn!("agent conversation search index sync failed: {error}");
+        }
+
+        if let Some(error) = output.error {
+            if output.finish_reason == "cancelled" {
+                emit(AgentStreamChunk::Finish {
+                    message_id: output.message.map(|message| message.id),
+                    finish_reason: Some("cancelled".to_owned()),
+                    usage: Some(output.usage),
+                });
+            } else {
+                Self::emit_error(&emit, &error);
+            }
+            return Ok(());
+        }
+        emit(AgentStreamChunk::Finish {
+            message_id: output.message.map(|message| message.id),
+            finish_reason: Some("stop".to_owned()),
+            usage: Some(output.usage),
+        });
+        Ok(())
+    }
+}
+
+fn user_question_text(message: &AgentStoredMessage) -> String {
+    message
+        .parts
+        .iter()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
+    let mut lines = Vec::new();
+    for message in messages {
+        let text = message_text(message, false, false);
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let role = if message.role == "user" {
+            "User"
+        } else {
+            "Assistant"
+        };
+        lines.push(format!("{role}: {}", truncate_chars(text, 600)));
+        if lines.len() >= 24 {
+            break;
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::AgentContextSnapshot;
+
+    async fn test_service() -> (tempfile::TempDir, AgentService) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(
+            Storage::open(temp.path().join("radar.db"))
+                .await
+                .expect("storage"),
+        );
+        let pdf = Arc::new(PdfService::new(
+            Arc::clone(&storage),
+            temp.path().join("pdfs"),
+        ));
+        (temp, AgentService::new(storage, pdf))
+    }
+
+    fn stored_message(id: &str, role: &str, text: &str) -> AgentStoredMessage {
+        AgentStoredMessage {
+            id: id.to_owned(),
+            role: role.to_owned(),
+            parts: vec![json!({"type": "text", "text": text})],
+            metadata: None,
+            created_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
+        }
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_appends_compaction_and_advances_updated_at() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = AgentConversationDetail {
+            meta: AgentConversationMeta {
+                conversation_id: "conv-compact".to_owned(),
+                paper_id: Some("paper-1".to_owned()),
+                attachment_id: None,
+                title: "Compaction".to_owned(),
+                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                message_count: 24,
+                compacted_at: None,
+            },
+            messages: (0..24)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(&format!("m{index}"), role, &format!("message {index}"))
+                })
+                .collect(),
+            compactions: Vec::new(),
+        };
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-compact", message)
+                .await
+                .expect("append message");
+        }
+
+        service
+            .maybe_compact(&store, &mut detail, "test-model")
+            .await
+            .expect("compact");
+        assert_eq!(detail.compactions.len(), 1);
+        assert_eq!(detail.compactions[0].up_to_index, 16);
+        assert_eq!(detail.compactions[0].model.as_deref(), Some("test-model"));
+        let compacted_at = detail.meta.compacted_at.clone().expect("compacted_at");
+        assert_eq!(detail.meta.updated_at, compacted_at);
+        assert!(detail.meta.updated_at.as_str() > "2026-01-01T00:00:00.000Z");
+
+        let loaded = store.load("conv-compact").await.expect("load");
+        assert_eq!(loaded.compactions.len(), 1);
+        assert!(loaded.compactions[0].summary.contains("message 0"));
+        assert!(loaded.compactions[0].summary.contains("message 15"));
+        assert!(!loaded.compactions[0].summary.contains("message 16"));
+
+        service
+            .maybe_compact(&store, &mut detail, "test-model")
+            .await
+            .expect("no-op compaction");
+        assert_eq!(detail.compactions.len(), 1);
+
+        for index in 24..32 {
+            let role = if index % 2 == 0 { "user" } else { "assistant" };
+            detail.messages.push(stored_message(
+                &format!("m{index}"),
+                role,
+                &format!("message {index}"),
+            ));
+        }
+        service
+            .maybe_compact(&store, &mut detail, "test-model")
+            .await
+            .expect("second compaction");
+        assert_eq!(detail.compactions.len(), 2);
+        assert_eq!(detail.compactions[1].up_to_index, 24);
+        assert!(detail.compactions[1].summary.contains("message 16"));
+        assert!(detail.compactions[1].summary.contains("message 23"));
+    }
+
+    #[tokio::test]
+    async fn collect_prompt_images_does_not_duplicate_snapshot_images() {
+        let (temp, service) = test_service().await;
+        let artifacts = ArtifactStore::new(temp.path().join("artifacts"));
+        let encoded = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            [137_u8, 80, 78, 71],
+        );
+        let context = AgentRunContext {
+            snapshot: Some(AgentContextSnapshot {
+                page_index: Some(2),
+                data: format!("data:image/png;base64,{encoded}"),
+                media_type: Some("image/png".to_owned()),
+                width: Some(100),
+                height: Some(200),
+                rect: None,
+                reason: None,
+            }),
+            ..AgentRunContext::default()
+        };
+        let mut message = AgentStoredMessage {
+            id: "user-1".to_owned(),
+            role: "user".to_owned(),
+            parts: vec![json!({"type": "text", "text": "What is this?"})],
+            metadata: None,
+            created_at: None,
+        };
+
+        let images = service
+            .collect_prompt_images("conv-1", &mut message, &context, &artifacts)
+            .await
+            .expect("collect");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].label.as_deref(), Some("Page 3 snapshot"));
+        let file_parts = message
+            .parts
+            .iter()
+            .filter(|part| part.get("type").and_then(Value::as_str) == Some("file"))
+            .collect::<Vec<_>>();
+        assert_eq!(file_parts.len(), 1);
+        assert!(
+            file_parts[0]
+                .get("artifactId")
+                .and_then(Value::as_str)
+                .is_some()
+        );
+
+        let images = service
+            .collect_prompt_images("conv-1", &mut message, &context, &artifacts)
+            .await
+            .expect("collect again");
+        assert_eq!(images.len(), 1);
+        let file_parts = message
+            .parts
+            .iter()
+            .filter(|part| part.get("type").and_then(Value::as_str) == Some("file"))
+            .collect::<Vec<_>>();
+        assert_eq!(file_parts.len(), 1);
+    }
+}

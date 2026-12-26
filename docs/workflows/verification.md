@@ -45,14 +45,16 @@ git diff --check
 
 - Rust 依赖集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员通过 `workspace = true` 引用；依赖变化提交根 `Cargo.toml` 与 `Cargo.lock`。
 - crate 级集成测试位于各 `src-tauri/crates/<crate>/tests/`，按模块拆分文件；共享 mock HTTP/临时数据库支持放 `tests/support/mod.rs`。可单独运行 `cargo test -p <crate>` 快速迭代，合并前运行 `cargo test --workspace`。
+- `dailypaper-api` 集成测试共享临时 SQLite 连接池，必须单线程运行，避免并发打开数据库触发 `PoolTimedOut`：`env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u all_proxy cargo test -p dailypaper-api --offline -- --test-threads=1`。其它 crate 可并行运行。
 - 核心测试覆盖：
-  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序（`tests/library.rs`、`tests/collection.rs`）。
+  - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站/0011 Agent 标注字段）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注（含 Agent pending 生命周期、旧标注 `attachment_id=NULL` 兼容）、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序、Agent 会话 SQLite 镜像/FTS/LIKE 搜索与原子重建（`tests/library.rs`、`tests/collection.rs`、`tests/annotations.rs`、`tests/agent.rs`、`tests/migration.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
   - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
-  - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输。
-  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）。
-  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label。
+  - `dailypaper-ai`：provider 校验/脱敏/错误分类、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输、Agent 流式工具调用/思考强度/图片输入/取消（`tests/agent.rs`）。
+  - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）、按 PDF SHA-1 隔离的逐页预解析索引与 `page-v1` 几何（`tests/pdf_index.rs`）。
+  - `dailypaper-agent`：JSONL 回放/去重/compact、artifacts 内容寻址、快照 hub 与超时、工具参数校验、多附件选择与跨论文/同论文跨附件拒绝、pending 标注确认状态回写 JSONL、未配置 provider/无 PDF 不残留空会话、取消与流式 reducer（`tests/conversation.rs`、`tests/pdf_context.rs`、`tests/service.rs` 与 crate 单元测试）。
+  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label、7 个 Agent 命令/会话读取与搜索/pending 标注保留丢弃与旧附件标注兼容（`tests/agent.rs`，须 `--test-threads=1`）。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
@@ -60,6 +62,8 @@ git diff --check
   - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、PaperCard、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
   - `tests/pages/**`：真实 router/Pinia/i18n + 内存 mock Tauri IPC 覆盖 App 壳层、AppTabs/DesktopTitleBar、Recommend/Favorites/Library/Settings/Onboarding/PdfWindow 页面主流程、URL 同步与布局结构。
   - `tests/unit/**`：domain、composables、stores 的纯逻辑/异步状态/防抖/竞态/失败回滚测试（mock services/IPC）。
+  - `tests/agent-ui/**`：Agent UI Kit 四包的 `UIMessage` 规范化/chunk reducer、Vue 组件与 labels、工具描述/摘要与 Tauri transport/Channel。
+  - `tests/agent/**`：`AgentPanel` 交互/跨论文与跨附件只读与 pending 标注、Agent typed IPC 与 store、PDF 工具栏/侧栏/快照与 `pdf.css` 契约、PDF 标注服务/store 兼容。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
 
 ## 发布 CI 与自动更新验证
@@ -213,3 +217,11 @@ git diff --check
 - 前端：`npm run typecheck`、`npx vitest run --testTimeout=15000`（62 文件 / 881 项）、`npm run test:css`（8 文件 / 135 项）、`npm run build`、`git diff --check` 通过。新增/更新测试覆盖全局滚动条与 PDF 缩略图/EmbedPDF 轴滚动条 CSS、PaperCard 已加入 Library/多分组/无分组发送、content store `libraryMember` 保留与标记、Library 已有标签建议 domain/页面与详情页分组/标签 `+` 按需就地编辑组件/CSS、Library 无附件右键下载/有附件隐藏/store 防重入与失败提示、PDF 选区标记几何与 Library 附件标注接口、PDF 来源去重键（协议/`www.`/fragment/追踪参数/版本/PMC/PMID/出版商 PDF 与文章页/DOI 落地页）、详情面板来源区默认隐藏/详情开关展开收起、等价来源折叠、默认选中与候选 URL 复制（不改变选中项、toast 提示与 Clipboard API/`execCommand` 兜底）。
 - Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo test --workspace --offline --exclude dailypaper-api` 全部通过；`cargo test -p dailypaper-api --offline -- --test-threads=1`（`library` 21 项 + `pdf_window` 6 项）通过。注意 `dailypaper-api` 的 Library 测试并发运行时会出现 SQLite 连接池 `PoolTimedOut`，应按本文件约定单线程执行。后端测试覆盖 PDF 来源发现/排序/去重（bioRxiv 版本、arXiv、PMC/PubMed、Springer/Wiley/T&F/SAGE/ScienceDirect/MDPI/IEEE 的 PDF 与落地页、DOI 落地页）、OpenAlex/Unpaywall 合并去重、期刊优先于预印本、落地页解析与 `Referer`、`library_pdf_sources` 等价 URL 变体去重、指定来源追加附件、自动下载 3 轮重试、发送论文自动刷新/下载、手动下载重试/已有附件拒绝/`local:` 缓存 PDF 跳过 OA 查询、附件 PDF 标注校验。
 - 真实桌面：建议手动确认缩略图滚动条仅在 hover/focus 时显示、页签/表格/设置页滚动条样式统一；Library 添加 PDF/DOI 后无 PDF 时可重试下载，并可在无附件论文行右键点击“下载 PDF”手动启动并使用 3 轮重试，成功刷新附件、失败提示原因；详情面板进入时“PDF 来源”区域默认隐藏，点击右上角“详细信息”后才显示、再次点击收起；展开后列表仅显示去重后的来源且期刊版本排在预印本之前，点击每条候选右侧复制按钮可复制完整 URL 并提示成功且不改变选中来源，可切换来源下载为新增附件、已有附件不被覆盖；详情面板分组/标签区默认只显示 chips 与末尾 `+`，点击 `+` 后在对应区域就地出现输入框与已有项下拉（无候选时不显示下拉），添加或取消后收起，不出现长下拉列表与旧空态文案；发送到 Library 后 PaperCard 变为已加入且无重复发送；多分组时弹出分组选择、单/无分组直达；行右键仍可点击已有标签建议；Library 附件 PDF 可正常划线与添加备注。
+
+## DP-048 验证补充
+
+- Rust 静态检查：`cargo fmt --all -- --check`、清除代理后 `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过。
+- Rust 相关 crate 测试：清除代理后 `cargo test -p dailypaper-pdf -p dailypaper-storage -p dailypaper-ai -p dailypaper-agent --offline --locked` 全部通过（其中 `dailypaper-pdf` 的 `pdf_index` 6 项、`dailypaper-storage` 的 `agent` 5 项与 `annotations` 9 项、`dailypaper-ai` 的 `agent` 3 项、`dailypaper-agent` 39 项均通过；新增回归覆盖图文交错阅读顺序、同论文跨附件续问隔离与 pending 标注确认状态回写 JSONL）。
+- `dailypaper-api` 测试：`env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u all_proxy cargo test -p dailypaper-api --offline --locked -- --test-threads=1` 通过（`tests/agent.rs` 1 项、`tests/library.rs` 21 项、`tests/pdf_window.rs` 6 项）。必须保留 `--test-threads=1`，否则并发测试共享 SQLite 连接池可能报 `PoolTimedOut`。
+- 前端：`npm run typecheck`、`npm test`（73 个文件 / 979 项）、`npm run test:css`（8 个文件 / 135 项）、`npm run build`、`git diff --check` 全部通过。新增/更新测试覆盖 `packages/agent-ui-*` 四包 reducer/组件/工具/transport（`tests/agent-ui/**`）、`AgentPanel` 历史搜索/跨论文与跨附件只读/快照/pending 标注（`tests/agent/*`）、PDF 工具栏 Agent 开关与侧栏 CSS 契约、PDF 标注 `attachmentId` 过滤与旧标注兼容、`dailypaper-pdf` 预解析索引与图文交错顺序、storage Agent 会话/FTS 镜像与待确认标注迁移、`dailypaper-agent` 对话/compact/快照/工具/附件隔离服务/标注状态回写、`dailypaper-ai` 流式 Agent 与 `dailypaper-api` Agent 命令集成。
+- 真实桌面手动验收（待完成）：本任务尚未运行 `npm run tauri:dev` 做真实窗口验收。合并前需手动确认：PDF 工具栏 Agent 按钮可展开/折叠右侧侧栏，拖拽调宽与 `dailypaper.pdfAgentWidth` 持久化、双击重置及窄屏覆盖式正常；当前页/选区 chip、`focus-pdf` 定位与 EmbedPDF 页面快照采集正常；思考强度、流式文本/reasoning/工具卡片、停止/取消与错误提示正常；历史会话列表、220ms 跨对话搜索、消息定位与续问正常，跨论文或同论文跨附件历史只读、显示对应提示并禁用 composer；pending 标注在 PDF 中以琥珀色虚线/`!` 徽标区分，可保留/丢弃且不影响用户标注，历史工具输出同步更新；Library 多附件可分别打开并隔离索引，同论文不同附件会话互不续问，升级前 `attachment_id IS NULL` 标注仍可见；主窗口与独立 PDF 窗口行为一致。

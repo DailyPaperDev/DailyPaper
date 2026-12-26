@@ -20,11 +20,12 @@
 | `docs/architecture.md` | 旧架构文档链接的兼容跳转页 |
 | `docs/features/recommendations.md` | 推荐算法、每日快照、多维解释、自定义偏好、AI 辅助与评分归档 |
 | `docs/features/paper-reading.md` | 统一论文卡片、按需翻译、AI 解读、补充材料、收藏/笔记与 PDF 阅读器 |
+| `docs/features/reading-agent.md` | PDF 预解析索引、本地阅读 Agent、前端快照、自动待确认标记、JSONL 对话与 Agent UI Kit |
 | `docs/features/library.md` | Zotero 风格 Library：分组/标签、多 PDF 附件、PDF 导入与 Crossref 元信息、DOI 添加自动下载 PDF 与附件阅读器适配 |
 | `docs/features/collection.md` | 公开来源采集（Europe PMC/PubMed/bioRxiv）、并发重试、来源隔离、进度与定时调度 |
 | `docs/features/onboarding-settings.md` | 首次启动引导、精简设置、AI provider、采集配置与在线数据目录迁移 |
 | `docs/features/data-management.md` | 本地数据模型、显式迁移、私有文件与环境变量 |
-| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-047` 等任务文件记录范围、状态与验证结果） |
+| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-048` 等任务文件记录范围、状态与验证结果） |
 
 ## 项目根文件
 
@@ -39,6 +40,7 @@
 | `runtime/` | 本地默认运行时数据目录（数据库、PDF、配置、采集状态；不提交 Git） |
 | `src/` | 仅桌面端 Vue 3 + TypeScript + Pinia 前端 |
 | `src-tauri/` | Tauri 2 应用壳与 Rust Cargo workspace（根目录配置） |
+| `packages/` | 仓库内部 npm workspaces 私有前端库（源码 `src/index.ts`）：`@dailypaper/agent-ui-core`（`UIMessage` 类型、消息规范化/存储序列化、chunk reducer 与工具状态，无 Vue/DOM/Tauri 依赖）、`@dailypaper/agent-ui-vue`（`AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar` 与 labels/custom renderer）、`@dailypaper/agent-ui-tools`（10 个工具描述、图标/分类、输入输出摘要与审批元数据）、`@dailypaper/agent-ui-tauri`（Tauri Channel/invoke transport、run/cancel/快照提交/会话读取搜索/标注确认） |
 | `docs/` | 流程、架构与功能文档 |
 
 ## Tauri 壳与 Rust workspace（`src-tauri/`）
@@ -48,8 +50,9 @@
 | `Cargo.toml` | workspace 成员与 `[workspace.dependencies]` 集中依赖版本/特性；所有成员通过 `workspace = true` 引用；Linux 目标额外依赖 `dbus` 用于托盘宿主检测 |
 | `Cargo.lock`, `build.rs`, `tauri.conf.json`, `capabilities/default.json` | 依赖锁定、Tauri 构建脚本、无原生边框无阴影主窗口（label `main`）与独立首次引导窗口（label `onboarding`，816×540 固定居中无边框/无阴影）、`bundle.createUpdaterArtifacts`、macOS ad-hoc 签名、GitHub Release updater 公钥/端点与最小权限能力（`onboarding` 加入默认能力窗口列表，含 `updater:default`/`process:default`、`dialog:allow-open`/`allow-confirm`/`allow-message`） |
 | `icons/` | 由 `public/favicon.svg` 生成的应用图标集（PNG/ICO/ICNS 与 Windows Store 标志） |
-| `src/main.rs`, `src/lib.rs` | 应用入口（WSLg 默认 `GDK_BACKEND=x11`）：注册 `tauri-plugin-updater`/`tauri-plugin-process`/`tauri-plugin-dialog`/`tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`（Linux DBus 检测 `StatusNotifierWatcher` 托盘宿主，仅托盘创建成功后启用、失败回滚并返回错误；窗口创建/独立 PDF 窗口在 release 构建 `.devtools(false)`，开发构建保留检查器）；在异步后台任务中初始化 runtime/storage/paths/配置中心/迁移、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService` 与调度轮询后，按 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口（`open_onboarding_window`/`finish_onboarding_window` 与销毁事件恢复主窗口、Wayland CSD 边距补偿），并注册全部异步 `dailypaper-api` 命令；`on_window_event` 在主窗口 `CloseRequested` 且托盘启用时阻止关闭并隐藏窗口 |
+| `src/main.rs`, `src/lib.rs` | 应用入口（WSLg 默认 `GDK_BACKEND=x11`）：注册 `tauri-plugin-updater`/`tauri-plugin-process`/`tauri-plugin-dialog`/`tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`（Linux DBus 检测 `StatusNotifierWatcher` 托盘宿主，仅托盘创建成功后启用、失败回滚并返回错误；窗口创建/独立 PDF 窗口在 release 构建 `.devtools(false)`，开发构建保留检查器）；在异步后台任务中初始化 runtime/storage/paths/配置中心/迁移、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService`、`AgentService` 与调度轮询后，按 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口（`open_onboarding_window`/`finish_onboarding_window` 与销毁事件恢复主窗口、Wayland CSD 边距补偿），并注册全部异步 `dailypaper-api` 命令（含 `start_agent_run`、`cancel_agent_run`、`submit_agent_snapshot`、`list_agent_conversations`、`get_agent_conversation`、`search_agent_conversations`、`resolve_agent_annotations` 7 个 Agent 命令）；`on_window_event` 在主窗口 `CloseRequested` 且托盘启用时阻止关闭并隐藏窗口 |
 | `crates/dailypaper-core/` | workspace 共享错误、核心领域类型与配置中心（`config.rs`：`AppConfig` general/appearance/collector、默认值、校验与线程安全 `ConfigCenter`） |
+| `crates/dailypaper-agent/` | 本地 PDF 阅读 Agent（`conversation`/`artifacts`/`pdf_context`/`tools`/`runner`/`service`/`protocol`）：预解析索引工具循环、前端快照请求、JSONL 对话与 compact、artifacts 内容寻址、被引论文隔离缓存、pending 标注与 10 个工具 |
 | `crates/dailypaper-net/` | 共享网络层：环境变量/Windows 注册表/macOS `scutil`/Linux `gsettings` 代理自动检测、2 秒后台刷新与 TTL、`SharedClient` 代理变化重建、loopback `NO_PROXY`、SOCKS 支持；单元测试与伪代理动态切换集成测试 |
 | `crates/dailypaper-runtime/` | 桌面运行时初始化、数据/日志目录解析与创建、tracing、`RuntimeInfo` API；`ExternalUrl` 安全校验与 `open_external_url` 系统浏览器启动 |
 | `crates/dailypaper-paths/` | 本地数据目录解析（环境变量 > `paths.json` > app-data `data-location.json` > 默认值）、`PathsDescription`、资源级路径覆盖与可热更新的 `RuntimePaths` |
@@ -66,7 +69,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `App.vue` | 应用初始化（全局挂载 `ToastHost` 与 `ConfirmDialog`）、全局主题与 URL 状态同步、HTTP(S) 外链捕获并调用 `open_external_url` IPC、主窗口/独立 `onboarding` 窗口（label 判断）渲染、页签壳、全局进度、`<router-view>` + `<keep-alive>` 页面缓存、按 `ui.pdfTabIds` 为每个 PDF 标签常驻挂载独立 `PdfViewer` 实例（`active` 控制可见性，切换不卸载/不重载）、PDF 覆盖层与背景滚动锁、收藏 PDF 进度事件监听与启动恢复、回到顶部按钮 |
-| `src/i18n/` | `vue-i18n` 初始化、`zh-CN`/`en-US` 基础消息与按功能拆分模块（paper/pdf/settings/onboarding/stores/domain/poolPages/collector/library），`setAppLocale` 同步 `documentElement.lang`/`data-language`；全站 UI 文案、状态、错误与 aria/tooltip 中英文切换 |
+| `src/i18n/` | `vue-i18n` 初始化、`zh-CN`/`en-US` 基础消息与按功能拆分模块（paper/pdf/settings/onboarding/stores/domain/poolPages/collector/library/agent），`setAppLocale` 同步 `documentElement.lang`/`data-language`；全站 UI 文案、状态、错误与 aria/tooltip 中英文切换 |
 | `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、splash 后并行预加载 runtime/配置/bootstrap/引导状态与初始路由 chunk、Tauri runtime 检查、release 模式全局右键/调试快捷键拦截、类型声明 |
 | `router/index.ts` | 桌面 hash history 路由表、旧日期链接重定向、当前页签同步 |
 | `pages/OnboardingPage.vue` | 独立引导窗口 Apple 风格扁平单层引导页（816×540 居中无边框/阴影，无卡片背景直接置于窗口，整页非交互区拖动、禁选中/右键，主题/语言切换与关闭，只读数据目录+文件夹选择器、期刊复选框、AI provider `AppSelect`、来源复选框 + `CollectRangePicker` 时间范围（默认最近 30 天，可快捷/自定义）手动开始采集/跳过，URL 步骤同步） |
@@ -82,17 +85,18 @@
 | `components/paper/PaperCard.vue` | 统一论文卡片（底部纯图标“发送到 Library”按钮，保留 aria-label/tooltip，无/单分组直接发送、多分组弹出选择菜单，已有本地 PDF 一并发送；已加入 Library 后显示 check 图标、`aria-disabled="true"` 并禁止重复发送，hover 提示已添加）（推荐维度/理由、多行字段、关键词/期刊/发表日期点击聚合到论文池筛选、英文标签 `Abs.`/`Meth.`/`Contrib.` 简写并在 hover 时以 tooltip 显示完整英文、图标 tooltip/按类型高亮/同类型链接分组面板经 `useResourceGroupPopover`、顶部最左侧 1–5 朵小红花折叠/展开图形化评分、收藏、中文翻译与 AI 解读；空字段显示 `—`） |
 | `components/paper/FavoriteTools.vue` | 收藏夹工具（仅保留 PDF 自动获取中进度提示、自动 3 次失败后的逐次重试按钮、直接下载/查找兼容；已移除复制提示词与笔记保存，收藏页卡片与推荐页一致） |
 | `components/preferences/RecommendationSettings.vue` | 推荐设置组件（评分偏好统计、推荐偏好关键词/描述与 AI 辅助自动保存、评分档案；设置页推荐分区复用） |
-| `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（标注与备注、分离/还原切换、最右 info 元信息查看按钮；已移除上一页/下一页、缩放组与适应宽度按钮），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
+| `components/paper/PdfToolbarControls.vue` | 精简 PDF 控件集群（标注与备注、分离/还原切换、最右 info 元信息查看按钮、`agentEnabled` 时显示 `#pdf-agent-toggle` Agent 开关；已移除上一页/下一页、缩放组与适应宽度按钮），供主覆盖层工具栏与独立窗口自绘标题栏复用；无全屏/下载/主题重复按钮 |
 | `components/paper/PdfPageInput.vue` | PDF 页码输入胶囊（输入数字 + `/ 总页数`，Enter/失焦夹取跳转、非法恢复、Escape 恢复且不冒泡），主覆盖层与独立窗口共用 |
 | `components/paper/PdfMetadataDialog.vue` | PDF 元信息弹窗（按需渲染 loading/error+重试/空态/字段列表，`pdf-metadata-panel`/`pdf-metadata-close` id，供 `PdfViewer` 复用） |
 | `components/settings/ProviderForm.vue` | AI provider 表单（设置页与首次引导共用，variant 控制布局，API Key 保存按钮与校验） |
 | `components/settings/JournalPicker.vue` | 期刊选择器（设置页与首次引导共用，复用 `CollectRangePicker` 风格控件） |
 | `components/settings/sources.ts` | 公开采集来源选项常量 `COLLECT_SOURCE_OPTIONS` |
-| `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器（支持 `paperId`/`active` 多实例常驻，隐藏实例保留 DOM/滚动/缩放状态且隔离快捷键、全屏、URL 与 DOM ID）：EmbedPDF/PDFium WASM 渲染、左侧页面缩略图侧栏（`RenderCapability.renderThumbnail` 2 worker 并发生成/URL revoke、按自然比例无黑边显示、点击跳页、仅框选预览图、当前页高亮、右边缘拖拽调宽 96–360px、低于阈值自动隐藏、最左细条拖出、宽度持久化、滚动条默认隐藏且 hover/focus 显示 6px 半透明）、`PdfPageInput` 扁平页码输入跳转、左下角半透明缩放胶囊（hover/focus 不透明、点击百分比恢复 100%）、最右 info 元信息弹窗（按需经 `get_pdf_metadata` 后端提取并展示 loading/失败重试/空态/字段列表）、跨页文本选区标记与四色调色板/选区预览（选区工具条阻止 `pointerdown` 冒泡）、标记点击定位备注卡片、无备注仅显示引文+右下角铅笔按需编辑、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条（EmbedPDF 横纵轴分开定位）与 Library 附件标注、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页码输入放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 或 `library_read_attachment`（按 `ui.pdfAttachmentByPaper` 选择附件）获取字节并生成/回收 Blob URL；元信息弹窗按是否有附件调用 `get_pdf_metadata`/`library_attachment_metadata`；分离/还原视图携带 `attachmentId` |
+| `components/paper/PdfViewer.vue` | 本地 PDF 覆盖层/独立窗口查看器（支持 `paperId`/`active` 多实例常驻，隐藏实例保留 DOM/滚动/缩放状态且隔离快捷键、全屏、URL 与 DOM ID）：EmbedPDF/PDFium WASM 渲染、左侧页面缩略图侧栏（`RenderCapability.renderThumbnail` 2 worker 并发生成/URL revoke、按自然比例无黑边显示、点击跳页、仅框选预览图、当前页高亮、右边缘拖拽调宽 96–360px、低于阈值自动隐藏、最左细条拖出、宽度持久化、滚动条默认隐藏且 hover/focus 显示 6px 半透明）、`PdfPageInput` 扁平页码输入跳转、左下角半透明缩放胶囊（hover/focus 不透明、点击百分比恢复 100%）、最右 info 元信息弹窗（按需经 `get_pdf_metadata` 后端提取并展示 loading/失败重试/空态/字段列表）、跨页文本选区标记与四色调色板/选区预览（选区工具条阻止 `pointerdown` 冒泡）、标记点击定位备注卡片、无备注仅显示引文+右下角铅笔按需编辑、备注自动保存与切换/分离/还原/关闭前完整 flush（经 `usePdfMarkColor`/`usePdfNotes` 与 `domain/pdfAnnotations` 几何函数）、缩放瓦片/自定义滚动条（EmbedPDF 横纵轴分开定位）与 Library 附件标注、锁定 PDF iframe 降级、light/dark、URL 视图恢复；分离/还原复用同一按钮并携带页码/缩放/阅读锚点/备注面板/选中标注；独立窗口经 `Teleport` 将页码输入放入标题栏文件名后、将精简控件集群放入标题栏（页面本身无工具栏）；快捷键 PageUp/← 上一页、PageDown/→ 下一页、↑/↓ 平滑滚动、+/- 缩放、0 适应宽度、F11 全屏、Escape 退出全屏/返回；全屏沉浸隐藏标题栏/侧栏，独立/主窗口工具栏自动隐藏并可在顶部唤起；桌面下经 `read_local_pdf` 或 `library_read_attachment`（按 `ui.pdfAttachmentByPaper` 选择附件）获取字节并生成/回收 Blob URL；元信息弹窗按是否有附件调用 `get_pdf_metadata`/`library_attachment_metadata`；分离/还原视图携带 `attachmentId`；右侧 `.pdf-agent-panel` 可调宽 Agent 侧栏（`#pdf-agent-toggle`、`dailypaper.pdfAgentWidth` 默认 380px/300–640px、拖拽 `.pdf-agent-resizer`、双击重置、≤900px 覆盖式），向 `AgentPanel` 传递当前页/尺寸/rotation/viewport/选区/焦点，经 EmbedPDF `renderPage`/`renderThumbnail` 采集整页/裁剪 PNG 快照（失败不提交），响应 `focus-pdf`/`annotations-changed` 并以 `paperId:attachmentId` 重置上下文 |
 | `components/library/LibraryDuplicateDialog.vue` | 上传 PDF 重复确认弹窗（重复候选与 DOI/标题/相似匹配原因、已有附件列表、打开详情跳转、替换目标选择/作为新附件/仍然新增、Tab 焦点循环与 Escape/遮罩关闭） |
 | `components/library/CollectionIconPicker.vue` | 分组彩色图标选择弹窗（`AppModal` + 无说明文字的 5 列紧凑 `listbox` 图标网格（38px 按钮/16px 图标），含原子/DNA/望远镜/试管等 20 种图标与选中对勾，点击立即提交图标并通过 `busy` 防重复） |
 | `components/library/LibraryDetailsPanel.vue` | Library 详情面板（标题/作者/摘要/链接 5 行折叠与 icon 展开/折叠、有个人主页/ORCID 链接的作者渲染为可点击外链、摘要后彩色翻译 icon、PaperCard 风格彩色资源链接图标（hover 显示对应资源色背景）与分组浮层、元信息默认简洁显示 + 右上角详细信息开关展开卷/期/页码/ISSN/出版商/文献类型/语言/在线与印刷发表日期/关键词/添加日期、参考文献无需详细信息默认显示前三篇并可展开全部（从 1 开始编号，仅显示题目与期刊，题目本身带链接时点击跳转，旧记录缺题目时从引文解析）、附件列表与添加、PDF 来源单选列表（默认随详细信息开关隐藏，点击右上角详细信息后才显示；经 `dedupeLibraryPdfSources` 防御性去重、默认选中期刊优先项、类型 badge/来源站点/每条候选复制 URL 按钮/刷新/下载为新增附件，含加载/空/错误/下载中状态）、分组/标签 chips 后置 `+` 按钮，点击后仅在对应区域就地展开输入框与未分配已有项下拉（无候选项时省略下拉），支持新建分组、一次输入多个标签与选择已有项后自动收起） |
 | `components/ui/ContextMenu.vue` | 可复用右键菜单（Teleport 到 body、fixed 定位、视口夹取/ResizeObserver 重定位、外部点击/Escape/滚动/resize 关闭，slot 自定义菜单项） |
+| `components/agent/AgentPanel.vue` | PDF 阅读 Agent 侧栏面板：新对话、历史对话/跨对话搜索与消息定位、续问、跨论文或同论文跨附件历史只读并显示对应提示/禁用 composer、思考强度、当前页/选区上下文 chip、流式文本/reasoning/工具卡片、页面快照采集与错误、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed` 事件；组合 `@dailypaper/agent-ui-vue` 组件 |
 | `components/ui/ConfirmDialog.vue` | 全局二次确认弹窗（Teleport、danger 样式、Escape/遮罩取消、Tab 焦点循环，配合 `stores/confirm.ts`） |
 | `components/ui/AppSelect.vue` | 统一自定义下拉组件（Teleport 到 body 的 fixed 菜单、视口/翻转定位、light/dark 选项与蓝色选中对勾、点击外部/Escape/方向键/Home/End/Enter 键盘操作与 ARIA，替换全站原生 `<select>`） |
 | `components/ui/FlowerIcon.vue` | 小红花五瓣 SVG 图标（描边无填充默认态、`.is-filled` 红色花瓣与黄色花蕊填充态），供论文卡片评分使用 |
@@ -121,8 +125,10 @@
 | `stores/settings.ts` | AI provider 设置、待续操作恢复与功能开关联动 |
 | `stores/theme.ts` | 全局 light/dark（system/light/dark）主题偏好、系统监听与持久化 |
 | `stores/ui.ts` | toast、页面大小、隐藏/显示、当前页、PDF 覆盖层可见性与多标签状态、每论文当前 Library 附件 `pdfAttachmentByPaper`（`setPdfAttachment`/`pdfAttachmentFor`）；暂存待还原的 PDF 阅读视图（页码/缩放/锚点/备注面板/选中标注/附件） |
+| `stores/agent.ts` | 阅读 Agent 会话列表/加载/跨对话搜索/pending 标注确认 API 状态与错误处理 |
 | `services/desktop.ts` | 统一 Tauri IPC invoke/listen 封装（含 `library_set_collection_icon`，runtime、bootstrap、Library 页面/元信息/分组标签/标签重命名/回收站删除恢复彻底删除与读取/CrossRef 更新元信息/导入（可选分组、重复决策、已解析元信息）/发送论文到 Library/DOI/附件读取元信息删除/PDF 来源列表 `library_pdf_sources` 与支持可选 `sourceUrl` 的下载、配置中心 `get_app_config`/`save_app_config`/`set_minimize_to_tray`、页面读模型、收藏、收藏 PDF 恢复与 `favorite-pdf-progress` 事件常量、反馈、PDF/`get_pdf_metadata`、独立 PDF 窗口/还原与 `pdf-restore-to-main` 事件、标注、采集状态/触发与 `collector-progress` 事件、AI、paths、setup、首次引导窗口 `open_onboarding_window`/`finish_onboarding_window` 与每日推荐变更） |
 | `services/system.ts` | 系统集成封装：`@tauri-apps/plugin-dialog` 文件夹选择（`pickDirectory`）与 PDF 文件选择（`pickPdfFile`）、`@tauri-apps/plugin-autostart` 查询/开关 |
+| `services/agent.ts` | 阅读 Agent 7 个 typed IPC（流式 run Channel、取消、快照提交、会话列表/读取/搜索、标注保留/丢弃） |
 | `services/*.ts` | 按功能划分的薄 IPC 服务封装：`content`, `pool`, `library`, `recommendation`, `daily`, `preferences`, `favorites`, `feedback`, `pdf`（支持可选 `attachmentId` 读取/元信息）, `insights`, `translation`, `aiproviders`, `settings`, `collector`（`triggerCollectApi` 支持可选范围）, `paths`, `setup` |
 | `composables/useDocumentTitle.ts` | 页面标题同步 |
 | `composables/usePagedRequest.ts` | 服务端分页状态共享逻辑（竞态保护、`cancelPending` 取消在途响应、页码收敛、翻页、每页数量与可选固定 `pageSize`） |
@@ -137,7 +143,7 @@
 | `domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、ISO 日期有效性、推荐 `view`/论文池 `poolDate`、Library `q/collection/tag/sort`、卡片展开/译文、PDF 视图/阅读锚点/附件 `pdfAttachment`、引导与设置面板） |
 | `domain/*.ts` | 纯逻辑与 DOM 辅助：`libraryIcons`（20 种彩色分组图标调色板与默认回退）、`library`（作者/期刊/DOI/日期规范化、`libraryAvailableTags` 已有标签建议去重与 `libraryPdfSourceKey`/`dedupeLibraryPdfSources` PDF 来源防御性去重）、`fit`、`format`（含 `formatBytes`）、`dom`（主滚动容器、论文锚点与 `copyTextToClipboard` 剪贴板写入/execCommand 兜底）、`constants`、`errors`（统一 `errorMessage`）、`storage`（安全 localStorage 读写）、`prompt`、`providers`、`insights`、`pdfAnnotations`（含选区/标记几何函数，坐标非有限值归零并夹取到 0）、`collectRange`（最近天数/自定义日期范围校验、预览与请求构造）、`changelog`（读取根目录 `changelog.json`）、`icons`（含 Library `folder`/`tag`/`paperclip`/`upload`/`link`）、`tooltip`（全局 data-tooltip 浮层，hover 1000ms 延迟，键盘 focus 即时）、`index` |
 | `types/api.ts` | IPC 数据模型 TypeScript 类型 |
-| `styles.css` | 按顺序 `@import` 各样式分片；样式源码集中在 `src/styles/*.css`（base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/collect-range/insights/utilities/library/ui-kit），`base.css` 定义全站统一窄/半透明滚动条变量与 WebKit/Firefox 样式，`ui-kit.css` 最后导入维护统一扁平控件、暖纸张浅色/冷调中性深色主色板、侧栏/PDF 细节与自定义下拉；`pdf.css` 提供缩略图隐藏/悬停滚动条与 EmbedPDF 分轴滚动条；`library.css` 提供推荐/论文池视图开关、Library 变量化网格布局/隐藏态/侧栏 resizer 与 reveal 把手/卡片/侧栏/附件/标签建议与详情页关系编辑器/窄屏响应式；桌面窗口/侧栏/标题栏/PDF 基线 |
+| `styles.css` | 按顺序 `@import` 各样式分片；样式源码集中在 `src/styles/*.css`（base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/collect-range/insights/utilities/library/ui-kit），`base.css` 定义全站统一窄/半透明滚动条变量与 WebKit/Firefox 样式，`ui-kit.css` 最后导入维护统一扁平控件、暖纸张浅色/冷调中性深色主色板、侧栏/PDF 细节与自定义下拉；`pdf.css` 提供缩略图隐藏/悬停滚动条、EmbedPDF 分轴滚动条、Agent 右侧侧栏/resizer/窄屏覆盖式与 pending 标注（琥珀色虚线/`!` 徽标）样式；`library.css` 提供推荐/论文池视图开关、Library 变量化网格布局/隐藏态/侧栏 resizer 与 reveal 把手/卡片/侧栏/附件/标签建议与详情页关系编辑器/窄屏响应式；桌面窗口/侧栏/标题栏/PDF 基线 |
 
 ## 文档与测试索引
 
@@ -149,4 +155,4 @@
 | `docs/features/*.md` | 推荐、论文阅读、采集、引导设置与数据管理功能说明 |
 | `.agent/tasks/README.md`, `.agent/tasks/DP-*.md` | 任务索引与任务记录（含 `DP-028-tauri-rust-migration.md`） |
 | `src-tauri/crates/*/tests/` | Rust crate 集成测试（离线、合成数据）；新增/修改行为同步添加对应测试 |
-| `tests/**` | 前端 Vitest 测试（`vitest.config.ts` + `tests/setup.ts`）：`css/`（PostCSS + Vite CSS 管线、specificity 级联与全站样式布局契约）、`components/`（Vue Test Utils UI/功能组件）、`pages/`（App 壳层与各页面集成，mock IPC）、`unit/`（domain/composables/stores） |
+| `tests/**` | 前端 Vitest 测试（`vitest.config.ts` + `tests/setup.ts`）：`css/`（PostCSS + Vite CSS 管线、specificity 级联与全站样式布局契约）、`components/`（Vue Test Utils UI/功能组件）、`pages/`（App 壳层与各页面集成，mock IPC）、`unit/`（domain/composables/stores）、`agent-ui/`（Agent UI Kit 四包 reducer/组件/工具/transport）、`agent/`（AgentPanel、Agent IPC/service/store、PDF 工具栏/侧栏/快照/pending 标注与 CSS 契约） |

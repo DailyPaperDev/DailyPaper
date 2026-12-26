@@ -14,6 +14,7 @@ pub enum AiErrorCategory {
     Format,
     Empty,
     Input,
+    Cancelled,
     Unknown,
 }
 
