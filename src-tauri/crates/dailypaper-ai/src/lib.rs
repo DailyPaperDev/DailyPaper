@@ -2,6 +2,7 @@
 //! classification, `rig`-backed completions and the translation / full-text
 //! insight / recommendation-profile AI tasks.
 
+mod agent;
 mod client;
 mod errors;
 mod prompts;
@@ -9,6 +10,10 @@ mod provider;
 mod recommendation;
 mod tasks;
 
+pub use agent::{
+    AgentAiEvent, AgentPromptImage, AgentReasoningLevel, AgentRunResult, build_prompt_message,
+    run_agent_stream,
+};
 #[doc(hidden)]
 pub use client::complete_with_http_client;
 pub use client::{AiProviderConfig, complete};
