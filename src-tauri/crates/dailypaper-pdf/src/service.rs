@@ -162,12 +162,13 @@ pub struct PdfService {
     storage: Arc<Storage>,
     pdf_dir: RwLock<PathBuf>,
     enforce_url_policy: bool,
+    page_discovery: bool,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
 
 impl PdfService {
     pub fn new(storage: Arc<Storage>, pdf_dir: impl Into<PathBuf>) -> Self {
-        Self::new_with_policy(storage, pdf_dir, true)
+        Self::new_with_policy(storage, pdf_dir, true).with_page_discovery(true)
     }
 
     #[doc(hidden)]
@@ -180,8 +181,20 @@ impl PdfService {
             storage,
             pdf_dir: RwLock::new(pdf_dir.into()),
             enforce_url_policy,
+            page_discovery: false,
             locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[doc(hidden)]
+    pub fn with_page_discovery(mut self, enabled: bool) -> Self {
+        self.page_discovery = enabled;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn page_discovery_enabled(&self) -> bool {
+        self.page_discovery
     }
 
     #[doc(hidden)]

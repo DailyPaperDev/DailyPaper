@@ -10,13 +10,15 @@ mod local;
 mod lookup;
 pub(crate) mod metadata;
 mod paper_metadata;
+mod resolver;
 mod service;
 mod sources;
 mod url_policy;
 
+pub use download::redirect_allowed;
 pub use download::{DOWNLOAD_TIMEOUT_SECONDS, DownloadedPdf, download_pdf};
 #[doc(hidden)]
-pub use download::{download_pdf_with_policy, redirect_allowed};
+pub use download::{download_pdf_with_policy, download_pdf_with_policy_and_referrer};
 pub use fulltext::{ParsedPdf, PdfParseOptions, parse_pdf_to_markdown};
 pub use fulltext_service::{
     CachedMarkdown, EuropePmcEndpoints, FULL_TEXT_UNAVAILABLE_MESSAGE, FullTextError,
@@ -36,12 +38,16 @@ pub use paper_metadata::{
     lookup_metadata_by_doi_with_endpoints, lookup_metadata_by_query,
     lookup_metadata_by_query_with_endpoints,
 };
+pub use resolver::{LandingPageResolution, looks_like_pdf_url, resolve_landing_page};
 pub use service::{
     DownloadResponse, EnsureDownloadResult, FavoritePdfAutoOutcome, FavoritePdfProgress,
     FavoritePdfResponse, PdfService, PdfServiceError,
 };
 #[doc(hidden)]
 pub use sources::deterministic_pdf_urls;
+pub use sources::{
+    PdfSourceCandidate, collect_auto_pdf_candidates, collect_pdf_candidates, dedupe_pdf_candidates,
+};
 pub use url_policy::{MAX_REDIRECTS, MAX_URL_LENGTH, is_safe_url};
 
 use std::fmt;

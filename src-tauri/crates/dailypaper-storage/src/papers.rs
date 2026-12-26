@@ -79,7 +79,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|text| !text.is_empty())
 }
 
-fn parse_links(raw: &str) -> Vec<PaperLink> {
+pub(crate) fn parse_links(raw: &str) -> Vec<PaperLink> {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) else {
         return Vec::new();
     };

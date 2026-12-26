@@ -133,6 +133,93 @@ async fn falls_back_to_unpaywall_when_openalex_has_no_links_or_404s() {
 }
 
 #[tokio::test]
+async fn merges_all_locations_and_prefers_publisher_pdf_over_preprints() {
+    let openalex = MockServer::start(vec![MockResponse::json(
+        200,
+        json!({
+            "open_access": {"is_oa": true},
+            "best_oa_location": {
+                "pdf_url": "https://www.biorxiv.org/content/10.1101/2026.01.01.1.full.pdf",
+                "landing_page_url": "https://www.biorxiv.org/content/10.1101/2026.01.01.1",
+                "version": "submittedVersion",
+                "source": {"display_name": "bioRxiv", "type": "repository"}
+            },
+            "locations": [
+                {
+                    "pdf_url": "https://arxiv.org/pdf/2601.00001",
+                    "landing_page_url": "https://arxiv.org/abs/2601.00001",
+                    "version": "submittedVersion",
+                    "source": {"display_name": "arXiv", "type": "repository"}
+                }
+            ]
+        })
+        .to_string(),
+    )])
+    .await;
+    let unpaywall = MockServer::start(vec![MockResponse::json(
+        200,
+        json!({
+            "is_oa": true,
+            "best_oa_location": {
+                "url_for_pdf": "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+                "url_for_landing_page": "https://www.nature.com/articles/s41586-026-0001-1",
+                "journal_name": "Nature",
+                "host_type": "publisher",
+                "version": "publishedVersion"
+            },
+            "oa_locations": [
+                {
+                    "url_for_pdf": "https://repository.example.edu/accepted.pdf",
+                    "url_for_landing_page": "https://repository.example.edu/items/1",
+                    "journal_name": "Nature",
+                    "host_type": "repository",
+                    "version": "acceptedVersion"
+                }
+            ]
+        })
+        .to_string(),
+    )])
+    .await;
+    let targets = endpoints(&openalex.base_url, &unpaywall.base_url);
+
+    let result = lookup_open_access_with_endpoints("10.1038/s41586-026-0001-1", &targets).await;
+    assert!(result.ok);
+    assert!(result.is_oa);
+    assert_eq!(
+        result.pdf_url.as_deref(),
+        Some("https://www.nature.com/articles/s41586-026-0001-1.pdf")
+    );
+    assert_eq!(
+        result.oa_url.as_deref(),
+        Some("https://www.nature.com/articles/s41586-026-0001-1")
+    );
+    assert_eq!(result.source.as_deref(), Some("Unpaywall"));
+    assert_eq!(result.candidates.len(), 4);
+    assert_eq!(
+        result.candidates[0].url,
+        "https://www.nature.com/articles/s41586-026-0001-1.pdf"
+    );
+    assert!(!result.candidates[0].is_preprint);
+    assert!(
+        result
+            .candidates
+            .iter()
+            .any(|candidate| { candidate.url == "https://repository.example.edu/accepted.pdf" })
+    );
+    let preprint_index = result
+        .candidates
+        .iter()
+        .position(|candidate| candidate.is_preprint)
+        .expect("preprint candidate");
+    let repository_index = result
+        .candidates
+        .iter()
+        .position(|candidate| candidate.url == "https://repository.example.edu/accepted.pdf")
+        .expect("repository candidate");
+    assert!(preprint_index > repository_index);
+}
+
+#[tokio::test]
 async fn returns_safe_unavailable_and_non_oa_results() {
     let unavailable_openalex = MockServer::start(vec![
         MockResponse::text(500, "text/plain", "upstream error"),
