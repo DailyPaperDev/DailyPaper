@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dailypaper_pdf::{
-    MetadataLookup, PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
-    extract_pdf_metadata, lookup_metadata_by_doi, lookup_metadata_by_query, lookup_open_access,
-    resolve_pdf_path, safe_file_name, validate_pdf_header,
+    MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService, deterministic_pdf_urls,
+    download_pdf_with_policy, extract_doi, extract_pdf_metadata, lookup_metadata_by_doi,
+    lookup_metadata_by_query, lookup_open_access, resolve_pdf_path, safe_file_name,
+    validate_pdf_header,
 };
 pub use dailypaper_storage::LibraryTrashItem;
 use dailypaper_storage::{
@@ -29,6 +30,8 @@ use crate::validation::clean_paper_id;
 
 const MAX_FILE_PATH_CHARS: usize = 4096;
 const LIBRARY_DIR_NAME: &str = "library";
+const LIBRARY_PDF_AUTO_ATTEMPTS: usize = 3;
+const LIBRARY_PDF_RETRY_DELAY: Duration = Duration::from_millis(300);
 static ATTACHMENT_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -544,7 +547,7 @@ async fn download_attachment(
     let attachment_id = new_attachment_id();
     let file_name = safe_file_name(&attachment_id);
     let destination = dir.join(&file_name);
-    let downloaded = download_pdf(url, &destination)
+    let downloaded = download_pdf_with_policy(url, &destination, service.enforces_url_policy())
         .await
         .map_err(|error| error.message)?;
     let page_count = extract_pdf_file_metadata(&destination)
@@ -570,17 +573,27 @@ async fn download_attachment(
     }
 }
 
-async fn auto_download_attachment(
+async fn auto_download_attachment<O, OFut>(
     service: &PdfService,
     paper_id: &str,
     doi: &str,
     title: &str,
-) -> Result<LibraryAttachment, String> {
-    let oa = lookup_open_access(doi).await;
+    lookup_oa: O,
+) -> Result<LibraryAttachment, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    let oa = lookup_oa(doi.to_owned()).await;
     let info = service.storage().paper_pdf_info(paper_id).await.ok();
+    let sources = service
+        .storage()
+        .paper_sources(paper_id)
+        .await
+        .unwrap_or_default();
     let candidates = info
         .as_ref()
-        .map(|info| deterministic_pdf_urls(info, &[]))
+        .map(|info| deterministic_pdf_urls(info, &sources))
         .unwrap_or_default();
     let mut urls: Vec<String> = Vec::new();
     if let Some(pdf_url) = oa.pdf_url.as_ref() {
@@ -610,10 +623,15 @@ async fn auto_download_attachment(
             .unwrap_or_else(|| "未找到可自动下载的开放获取 PDF".to_owned()));
     }
     let mut last_error = String::new();
-    for url in urls {
-        match download_attachment(service, paper_id, &url, title).await {
-            Ok(attachment) => return Ok(attachment),
-            Err(error) => last_error = error,
+    for attempt in 0..LIBRARY_PDF_AUTO_ATTEMPTS {
+        for url in &urls {
+            match download_attachment(service, paper_id, url, title).await {
+                Ok(attachment) => return Ok(attachment),
+                Err(error) => last_error = error,
+            }
+        }
+        if attempt + 1 < LIBRARY_PDF_AUTO_ATTEMPTS {
+            tokio::time::sleep(LIBRARY_PDF_RETRY_DELAY).await;
         }
     }
     Err(if last_error.is_empty() {
@@ -1302,15 +1320,18 @@ pub async fn library_import_pdf(
 /// Add a paper by DOI and force-refresh all Library fields from the resolved
 /// Crossref metadata. Lookup is injected for offline tests.
 #[doc(hidden)]
-pub async fn library_add_by_doi_with_service_and_lookup<D, DFut>(
+pub async fn library_add_by_doi_with_service_and_lookup<D, DFut, O, OFut>(
     service: &PdfService,
     doi: String,
     auto_download_pdf: Option<bool>,
     lookup_doi: D,
+    lookup_oa: O,
 ) -> Result<LibraryDoiResponse, String>
 where
     D: FnOnce(String) -> DFut,
     DFut: std::future::Future<Output = MetadataLookup>,
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
 {
     let normalized = normalize_library_doi(&doi).map_err(|error| error.to_string())?;
     if normalized.is_empty() {
@@ -1351,7 +1372,7 @@ where
     let mut attachment = None;
     let mut download_error = None;
     if auto_download_pdf.unwrap_or(true) && existing_attachments.is_empty() {
-        match auto_download_attachment(service, &paper_id, &normalized, &title).await {
+        match auto_download_attachment(service, &paper_id, &normalized, &title, lookup_oa).await {
             Ok(downloaded) => attachment = Some(downloaded),
             Err(error) => download_error = Some(error),
         }
@@ -1376,6 +1397,7 @@ pub async fn library_add_by_doi(
         doi,
         auto_download_pdf,
         |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |doi| async move { lookup_open_access(&doi).await },
     )
     .await
 }
@@ -1383,20 +1405,23 @@ pub async fn library_add_by_doi(
 /// Send an existing paper to Library and refresh its fields from Crossref.
 /// Lookups are injected so tests can verify the automatic refresh offline.
 #[doc(hidden)]
-pub async fn library_send_paper_with_service_and_lookup<D, DFut, Q, QFut>(
+pub async fn library_send_paper_with_service_and_lookup<D, DFut, Q, QFut, O, OFut>(
     service: &PdfService,
     paper_id: String,
     collection_id: Option<String>,
     lookup_doi: D,
     lookup_query: Q,
+    lookup_oa: O,
 ) -> Result<LibrarySendResponse, String>
 where
     D: FnOnce(String) -> DFut,
     DFut: std::future::Future<Output = MetadataLookup>,
     Q: FnOnce(String) -> QFut,
     QFut: std::future::Future<Output = MetadataLookup>,
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
 {
-    let response = send_paper_to_library(service, paper_id, collection_id).await?;
+    let mut response = send_paper_to_library(service, paper_id, collection_id).await?;
     let _ = refresh_library_paper_metadata_with_lookup(
         service.storage(),
         &response.paper_id,
@@ -1404,6 +1429,40 @@ where
         lookup_query,
     )
     .await;
+    if response.attachment.is_none() {
+        let existing_attachments = service
+            .storage()
+            .library_attachments_for_paper(&response.paper_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        if existing_attachments.is_empty()
+            && let Ok(info) = service.storage().paper_pdf_info(&response.paper_id).await
+            && !info.doi.trim().is_empty()
+        {
+            match auto_download_attachment(
+                service,
+                &response.paper_id,
+                info.doi.trim(),
+                &info.title,
+                lookup_oa,
+            )
+            .await
+            {
+                Ok(downloaded) => {
+                    response.attachment = Some(downloaded);
+                    response.attachment_error = None;
+                }
+                Err(error) => {
+                    response.attachment_error = Some(match response.attachment_error {
+                        Some(previous) if !previous.is_empty() && previous != error => {
+                            format!("{previous}；{error}")
+                        }
+                        _ => error,
+                    });
+                }
+            }
+        }
+    }
     Ok(response)
 }
 
@@ -1419,6 +1478,7 @@ pub async fn library_send_paper(
         collection_id,
         |doi| async move { lookup_metadata_by_doi(&doi).await },
         |query| async move { lookup_metadata_by_query(&query).await },
+        |doi| async move { lookup_open_access(&doi).await },
     )
     .await
 }

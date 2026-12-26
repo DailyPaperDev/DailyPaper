@@ -184,6 +184,11 @@ impl PdfService {
         }
     }
 
+    #[doc(hidden)]
+    pub fn enforces_url_policy(&self) -> bool {
+        self.enforce_url_policy
+    }
+
     pub fn storage(&self) -> &Arc<Storage> {
         &self.storage
     }
