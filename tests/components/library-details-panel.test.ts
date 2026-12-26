@@ -383,4 +383,33 @@ describe("LibraryDetailsPanel expandable sections", () => {
     await settle();
     expect(infoButton.attributes("aria-pressed")).toBe("false");
   });
+
+  it("shows existing Library tags that are not yet assigned and emits add-tags on click", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({
+      userTags: [{ id: "tag-1", name: "reading", paperCount: 1 }],
+    });
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: {
+        paper,
+        collections: [],
+        availableTags: [
+          { id: "tag-1", name: "reading", paperCount: 1 },
+          { id: "tag-2", name: "important", paperCount: 2 },
+          { id: "tag-3", name: "methods", paperCount: 1 },
+        ],
+      },
+      global: { plugins: [pinia] },
+    });
+
+    expect(wrapper.find(".library-tag-suggestions").text()).toContain(t("library.existingTags"));
+    const suggestions = wrapper.findAll(".library-tag-suggestion");
+    expect(suggestions.map((item) => item.text())).toEqual(["#important", "#methods"]);
+    expect(suggestions[0].attributes("aria-label")).toBe(
+      t("library.addExistingTag", { name: "important" }),
+    );
+
+    await suggestions[0].trigger("click");
+    expect(wrapper.emitted("add-tags")).toEqual([[paper, ["important"]]]);
+  });
 });

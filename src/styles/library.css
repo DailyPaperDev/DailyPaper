@@ -1659,6 +1659,71 @@ html:not(.onboarding-window-mode) .library-tag-input {
   font-size: 12px;
 }
 
+html:not(.onboarding-window-mode) .library-tag-suggestions,
+html:not(.onboarding-window-mode) .library-row-menu-tag-suggestions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestions-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+html:not(.onboarding-window-mode) .library-row-menu-tag-suggestions .library-row-menu-label {
+  margin-left: 2px;
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--body);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestion:hover,
+html:not(.onboarding-window-mode) .library-tag-suggestion:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestion .icon-svg {
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+html:not(.onboarding-window-mode) .library-tag-suggestion span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 html:not(.onboarding-window-mode) .library-collection-select {
   flex: 1 1 100%;
   width: 100%;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   libraryAddedDate,
+  libraryAvailableTags,
   libraryAuthorsText,
   libraryDoiText,
   libraryDoiUrl,
@@ -65,6 +66,24 @@ describe("libraryAddedDate", () => {
       collectedDate: "2026-01-01T00:00:00Z",
     }))).toBe("2026-01-01");
     expect(libraryAddedDate(makeLibraryPaper({ poolAddedAt: "", collectedDate: "" }))).toBe("");
+  });
+});
+
+describe("libraryAvailableTags", () => {
+  it("excludes assigned tags case-insensitively and deduplicates suggestions", () => {
+    const available = libraryAvailableTags(
+      [
+        { id: "t1", name: "Reading", paperCount: 2 },
+        { id: "t2", name: " important ", paperCount: 1 },
+        { id: "t3", name: "Important", paperCount: 1 },
+        { id: "t4", name: "methods", paperCount: 3 },
+      ],
+      [{ id: "a1", name: "reading", paperCount: 1 }],
+    );
+    expect(available).toEqual([
+      { id: "t2", name: "important", paperCount: 1 },
+      { id: "t4", name: "methods", paperCount: 3 },
+    ]);
   });
 });
 

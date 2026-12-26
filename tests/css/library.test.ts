@@ -1237,6 +1237,51 @@ describe("Library 详情面板与附件", () => {
       "border-color": "var(--accent)",
       outline: "2px solid var(--focus-ring)",
     });
+    expectDecls(main(".library-tag-suggestions"), {
+      display: "flex",
+      flex: "1 1 100%",
+      "flex-direction": "column",
+      gap: "4px",
+      "min-width": "0",
+      "padding-top": "2px",
+    });
+    expectDecls(main(".library-tag-suggestions-label"), {
+      color: "var(--muted)",
+      "font-size": "11px",
+      "font-weight": "600",
+      "line-height": "1.4",
+    });
+    expectDecls(main(".library-tag-suggestion-list"), {
+      display: "flex",
+      "flex-wrap": "wrap",
+      gap: "4px",
+      "min-width": "0",
+    });
+    expectDecls(main(".library-tag-suggestion"), {
+      display: "inline-flex",
+      "align-items": "center",
+      gap: "2px",
+      "max-width": "100%",
+      "min-height": "22px",
+      padding: "0 7px",
+      border: "1px solid var(--line-soft)",
+      "border-radius": "999px",
+      background: "var(--surface-subtle)",
+      color: "var(--body)",
+      "font-size": "11px",
+      "line-height": "1.4",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-tag-suggestion:hover"), {
+      "border-color": "var(--accent)",
+      background: "var(--accent-soft)",
+      color: "var(--accent-dark)",
+    });
+    expectDecls(main(".library-tag-suggestion .icon-svg"), {
+      flex: "none",
+      width: "10px",
+      height: "10px",
+    });
     expectDecls(main(".library-collection-select"), {
       flex: "1 1 100%",
       width: "100%",
@@ -1319,6 +1364,17 @@ describe("Library 详情面板与附件", () => {
       color: "var(--ink)",
       outline: "none",
       "font-size": "12px",
+    });
+    expectDecls(main(".library-row-menu-tag-suggestions"), {
+      display: "flex",
+      flex: "1 1 100%",
+      "flex-direction": "column",
+      gap: "4px",
+      "min-width": "0",
+      "padding-top": "2px",
+    });
+    expectDecls(main(".library-row-menu-tag-suggestions .library-row-menu-label"), {
+      "margin-left": "2px",
     });
   });
 

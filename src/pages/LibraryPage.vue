@@ -7,6 +7,7 @@ import { errorMessage, readStorage, removeStorage, writeStorage } from "../domai
 import {
   libraryAddedDate,
   libraryAuthorsText,
+  libraryAvailableTags,
   libraryDoiText,
   libraryDoiUrl,
   libraryJournalText,
@@ -166,6 +167,10 @@ const selectedPaper = computed<LibraryPaperItem | null>(() => (
 ));
 const rowMenuPaper = computed<LibraryPaperItem | null>(() => (
   library.visibleItems.find((paper) => paper.id === rowMenu.value?.paperId) || null
+));
+const rowMenuAvailableTags = computed(() => libraryAvailableTags(
+  library.tags,
+  rowMenuPaper.value?.userTags || [],
 ));
 const activeFilters = computed(() => {
   const query = library.query.trim();
@@ -435,6 +440,12 @@ function submitRowMenuTags(): void {
     .filter(Boolean);
   closeRowMenu();
   if (names.length) void addTags(paper, names);
+}
+
+function addRowMenuTag(tag: LibraryTag): void {
+  const paper = rowMenuPaper.value;
+  closeRowMenu();
+  if (paper) void addTags(paper, [tag.name]);
 }
 
 function openRowMenuPdf(): void {
@@ -1470,6 +1481,7 @@ function paperRating(paper: LibraryPaperItem): number | null {
         :key="selectedPaper.id"
         :paper="selectedPaper"
         :collections="library.collections"
+        :available-tags="library.tags"
         :deleting-ids="deletingIds"
         :adding-pdf="library.importingFor === selectedPaper.id"
         @close="selectedPaperId = null"
@@ -1676,6 +1688,24 @@ function paperRating(paper: LibraryPaperItem): number | null {
             :aria-label="t('library.contextTagPlaceholder')"
             @keydown.escape.prevent="closeRowMenu"
           >
+        </div>
+        <div v-if="rowMenuAvailableTags.length" class="library-row-menu-tag-suggestions">
+          <p class="library-row-menu-label">{{ t("library.existingTags") }}</p>
+          <div class="library-tag-suggestion-list">
+            <button
+              v-for="tag in rowMenuAvailableTags"
+              :key="tag.id"
+              type="button"
+              class="library-tag-suggestion"
+              role="menuitem"
+              :data-tooltip="t('library.addExistingTag', { name: tag.name })"
+              :aria-label="t('library.addExistingTag', { name: tag.name })"
+              @click="addRowMenuTag(tag)"
+            >
+              <AppIcon name="plus" />
+              <span>#{{ tag.name }}</span>
+            </button>
+          </div>
         </div>
       </form>
       </template>

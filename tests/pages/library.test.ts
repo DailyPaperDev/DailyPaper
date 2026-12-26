@@ -623,6 +623,34 @@ describe("LibraryPage", () => {
     });
   });
 
+  it("shows existing tags in the row tag picker and adds a selected suggestion", async () => {
+    const { wrapper } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-2"]').trigger("contextmenu", {
+      clientX: 40,
+      clientY: 60,
+    });
+    await settle();
+    const addTagsButton = [...document.querySelectorAll<HTMLButtonElement>(".library-row-menu-item")]
+      .find((button) => button.textContent?.includes(t("library.contextAddTags")));
+    addTagsButton?.click();
+    await settle();
+
+    const suggestions = [...document.querySelectorAll<HTMLButtonElement>(".library-tag-suggestion")];
+    expect(suggestions.map((button) => button.textContent?.trim())).toEqual(["#reading", "#important"]);
+    suggestions[1]?.click();
+    await settle(6);
+
+    expect(invocationsOf("library_set_paper_tags").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-2",
+      tags: ["important"],
+    });
+    expect(document.body.querySelector(".context-menu")).toBeNull();
+  });
+
   it("changes a collection icon from the sidebar context menu picker", async () => {
     const { wrapper, pinia } = await mountPage(LibraryPage, {
       route: { name: "library" },

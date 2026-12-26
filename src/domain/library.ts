@@ -1,4 +1,4 @@
-import type { LibraryPaperItem } from "../types/api";
+import type { LibraryPaperItem, LibraryTag } from "../types/api";
 
 export function libraryAuthorsText(paper: Pick<LibraryPaperItem, "authors">): string {
   return (paper.authors || [])
@@ -26,6 +26,26 @@ export function libraryDoiUrl(doi: string): string {
 
 export function libraryAddedDate(paper: Pick<LibraryPaperItem, "poolAddedAt" | "collectedDate">): string {
   return (paper.poolAddedAt || paper.collectedDate || "").slice(0, 10);
+}
+
+export function libraryAvailableTags(
+  tags: LibraryTag[],
+  assignedTags: LibraryTag[] = [],
+): LibraryTag[] {
+  const seen = new Set(
+    (assignedTags || [])
+      .map((tag) => String(tag.name || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const available: LibraryTag[] = [];
+  for (const tag of tags || []) {
+    const name = String(tag.name || "").trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    available.push({ ...tag, name });
+  }
+  return available;
 }
 
 export function normalizeDoi(raw: string | null | undefined): string {

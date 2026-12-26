@@ -6,6 +6,7 @@ import { formatBytes } from "../../domain";
 import {
   libraryAddedDate,
   libraryAuthorsText,
+  libraryAvailableTags,
   libraryDoiText,
   libraryDoiUrl,
   libraryJournalText,
@@ -29,9 +30,11 @@ const { t } = useI18n();
 const props = withDefaults(defineProps<{
   paper: LibraryPaperItem;
   collections: LibraryCollection[];
+  availableTags?: LibraryTag[];
   deletingIds?: Set<string>;
   addingPdf?: boolean;
 }>(), {
+  availableTags: () => [],
   deletingIds: () => new Set<string>(),
   addingPdf: false,
 });
@@ -242,6 +245,7 @@ const metaRows = computed(() => {
 });
 const attachments = computed(() => props.paper.attachments || []);
 const userTags = computed(() => props.paper.userTags || []);
+const availableTagSuggestions = computed(() => libraryAvailableTags(props.availableTags, userTags.value));
 const collectionIds = computed(() => props.paper.collectionIds || []);
 const assignedCollections = computed(() => props.collections.filter((collection) => (
   collectionIds.value.includes(collection.id)
@@ -294,6 +298,10 @@ function submitTags(): void {
   tagDraft.value = "";
   if (!names.length) return;
   emit("add-tags", props.paper, names);
+}
+
+function addSuggestedTag(tag: LibraryTag): void {
+  emit("add-tags", props.paper, [tag.name]);
 }
 
 function expandable(element: Ref<HTMLElement | null>) {
@@ -743,6 +751,23 @@ onBeforeUnmount(() => {
               <AppIcon name="x" />
             </button>
           </span>
+          <div v-if="availableTagSuggestions.length" class="library-tag-suggestions">
+            <span class="library-tag-suggestions-label">{{ t("library.existingTags") }}</span>
+            <div class="library-tag-suggestion-list">
+              <button
+                v-for="tag in availableTagSuggestions"
+                :key="tag.id"
+                type="button"
+                class="library-tag-suggestion"
+                :data-tooltip="t('library.addExistingTag', { name: tag.name })"
+                :aria-label="t('library.addExistingTag', { name: tag.name })"
+                @click="addSuggestedTag(tag)"
+              >
+                <AppIcon name="plus" />
+                <span>#{{ tag.name }}</span>
+              </button>
+            </div>
+          </div>
           <input
             v-model="tagDraft"
             type="text"
