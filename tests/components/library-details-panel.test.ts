@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
+import { flushPromises } from "@vue/test-utils";
 import LibraryDetailsPanel from "../../src/components/library/LibraryDetailsPanel.vue";
 import { translate as t } from "../../src/i18n";
+import { useUiStore } from "../../src/stores/ui";
+import type { LibraryPdfSource } from "../../src/types/api";
 import { sampleLibraryPaper } from "../pages/fixtures";
 import { createTestPinia, mountWithI18n } from "./helpers";
 
@@ -44,6 +47,11 @@ function defineHeights(
 async function settle(): Promise<void> {
   await nextTick();
   await nextTick();
+}
+
+async function openDetailedInfo(wrapper: ReturnType<typeof mountWithI18n>): Promise<void> {
+  await wrapper.find(".library-details-info-btn").trigger("click");
+  await settle();
 }
 
 describe("LibraryDetailsPanel expandable sections", () => {
@@ -411,5 +419,220 @@ describe("LibraryDetailsPanel expandable sections", () => {
 
     await suggestions[0].trigger("click");
     expect(wrapper.emitted("add-tags")).toEqual([[paper, ["important"]]]);
+  });
+
+  it("lists ranked PDF sources, defaults to the journal version and emits the chosen source", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({ attachments: [] });
+    const sources: LibraryPdfSource[] = [
+      {
+        url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+        label: "Nature",
+        kind: "publisher",
+        isPreprint: false,
+        version: "publishedVersion",
+      },
+      {
+        url: "https://www.biorxiv.org/content/10.1101/2026.01.01.1.full.pdf",
+        label: "bioRxiv",
+        kind: "preprint",
+        isPreprint: true,
+        version: "submittedVersion",
+      },
+    ];
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSources: sources },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(wrapper);
+
+    expect(wrapper.find(".library-pdf-sources-heading h5").text()).toBe(t("library.pdfSourcesTitle"));
+    expect(wrapper.find(".library-pdf-sources-hint").text()).toBe(t("library.pdfSourcesHint"));
+    const items = wrapper.findAll(".library-pdf-source-item");
+    expect(items).toHaveLength(2);
+    expect(items[0].classes()).toContain("is-selected");
+    expect(items[0].text()).toContain(t("library.pdfSourcePublisher"));
+    expect(items[0].text()).toContain("Nature");
+    expect(items[0].text()).toContain("nature.com");
+    expect(items[0].text()).toContain(t("library.pdfSourcePreferred"));
+    expect(items[1].classes()).toContain("is-preprint");
+    expect(items[1].text()).toContain(t("library.pdfSourcePreprint"));
+    expect(items[1].text()).toContain("bioRxiv");
+
+    const radios = wrapper.findAll<HTMLInputElement>(".library-pdf-source-radio");
+    expect(radios.map((radio) => radio.element.checked)).toEqual([true, false]);
+    await radios[1].setValue(true);
+    await settle();
+    expect(wrapper.findAll(".library-pdf-source-item")[1].classes()).toContain("is-selected");
+
+    const downloadButton = wrapper.find(".library-pdf-source-download");
+    expect(downloadButton.text()).toBe(t("library.downloadSelectedPdf"));
+    expect(downloadButton.attributes("disabled")).toBeUndefined();
+    await downloadButton.trigger("click");
+    expect(wrapper.emitted("download-pdf-source")).toEqual([[paper, sources[1]]]);
+  });
+
+  it("deduplicates equivalent PDF sources before rendering the selection list", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({ attachments: [] });
+    const nature: LibraryPdfSource = {
+      url: "https://www.nature.com/articles/s41586-026-0001-1.pdf?utm_source=openalex",
+      label: "Nature",
+      kind: "publisher",
+      isPreprint: false,
+    };
+    const preprint: LibraryPdfSource = {
+      url: "https://www.biorxiv.org/content/10.1101/26.01.01.1.full.pdf",
+      label: "bioRxiv",
+      kind: "preprint",
+      isPreprint: true,
+    };
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: {
+        paper,
+        collections: [],
+        pdfSources: [
+          nature,
+          { ...nature, url: "http://nature.com/articles/s41586-026-0001-1.pdf" },
+          { ...nature, url: "https://www.nature.com/articles/s41586-026-0001-1", kind: "landing" },
+          preprint,
+          { ...preprint, url: "https://www.biorxiv.org/content/10.1101/26.01.01.1v2.full.pdf" },
+        ],
+      },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(wrapper);
+
+    const items = wrapper.findAll(".library-pdf-source-item");
+    expect(items).toHaveLength(2);
+    expect(items[0].classes()).toContain("is-selected");
+    expect(items[0].text()).toContain("Nature");
+    expect(items[1].text()).toContain("bioRxiv");
+    await wrapper.find(".library-pdf-source-download").trigger("click");
+    expect(wrapper.emitted("download-pdf-source")).toEqual([[paper, nature]]);
+  });
+
+  it("copies candidate PDF source URLs without changing the selected source", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({ attachments: [] });
+    const nature: LibraryPdfSource = {
+      url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+      label: "Nature",
+      kind: "publisher",
+      isPreprint: false,
+    };
+    const preprint: LibraryPdfSource = {
+      url: "https://www.biorxiv.org/content/10.1101/26.01.01.1.full.pdf",
+      label: "bioRxiv",
+      kind: "preprint",
+      isPreprint: true,
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSources: [nature, preprint] },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(wrapper);
+
+    const copyButtons = wrapper.findAll(".library-pdf-source-copy");
+    expect(copyButtons).toHaveLength(2);
+    expect(copyButtons[0].attributes("aria-label")).toBe(t("library.pdfSourceCopy"));
+    expect(copyButtons[0].attributes("data-tooltip")).toBe(t("library.pdfSourceCopy"));
+
+    await copyButtons[1].trigger("click");
+    await flushPromises();
+
+    expect(writeText).toHaveBeenCalledWith(preprint.url);
+    expect(useUiStore(pinia).toast).toMatchObject({
+      isError: false,
+      message: t("library.pdfSourceCopied"),
+      visible: true,
+    });
+    const radios = wrapper.findAll<HTMLInputElement>(".library-pdf-source-radio");
+    expect(radios.map((radio) => radio.element.checked)).toEqual([true, false]);
+  });
+
+  it("handles loading, empty, error and downloading states for PDF sources", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper();
+    const source: LibraryPdfSource = {
+      url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+      label: "Nature",
+      kind: "publisher",
+      isPreprint: false,
+    };
+
+    const loading = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSourcesLoading: true },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(loading);
+    expect(loading.find(".library-pdf-sources-message").text()).toBe(t("library.pdfSourcesLoading"));
+    expect(loading.find(".library-pdf-source-download").exists()).toBe(false);
+
+    const empty = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSources: [] },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(empty);
+    expect(empty.find(".library-pdf-sources-message").text()).toBe(t("library.pdfSourcesEmpty"));
+
+    const failed = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSourcesError: "lookup offline" },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(failed);
+    expect(failed.find(".library-pdf-sources-message").text()).toBe(
+      t("library.pdfSourceLoadFailed", { error: "lookup offline" }),
+    );
+    expect(failed.find(".library-pdf-source-download").exists()).toBe(false);
+
+    const single = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSources: [source], downloadingPdf: true },
+      global: { plugins: [pinia] },
+    });
+    await openDetailedInfo(single);
+    expect(single.find(".library-pdf-sources-hint").text()).toBe(t("library.pdfSourcesAppendHint"));
+    expect(single.findAll(".library-pdf-source-item")).toHaveLength(1);
+    expect(single.find(".library-pdf-source-preferred").exists()).toBe(false);
+    const downloadButton = single.find(".library-pdf-source-download");
+    expect(downloadButton.text()).toBe(t("library.downloadingSelectedPdf"));
+    expect(downloadButton.attributes("disabled")).toBeDefined();
+    expect(downloadButton.find(".icon-svg").classes()).toContain("is-spinning");
+
+    await single.find(".library-pdf-sources-refresh").trigger("click");
+    expect(single.emitted("refresh-pdf-sources")).toEqual([[paper]]);
+  });
+
+  it("shows PDF sources only after detailed information is opened", async () => {
+    const pinia = createTestPinia();
+    const paper = makePaper({ attachments: [] });
+    const source: LibraryPdfSource = {
+      url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+      label: "Nature",
+      kind: "publisher",
+      isPreprint: false,
+    };
+    const wrapper = mountWithI18n(LibraryDetailsPanel, {
+      props: { paper, collections: [], pdfSources: [source] },
+      global: { plugins: [pinia] },
+    });
+
+    const infoButton = wrapper.find(".library-details-info-btn");
+    expect(infoButton.attributes("aria-pressed")).toBe("false");
+    expect(wrapper.find(".library-pdf-sources").exists()).toBe(false);
+
+    await openDetailedInfo(wrapper);
+    expect(wrapper.find(".library-details-info-btn").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.find(".library-pdf-sources").exists()).toBe(true);
+    expect(wrapper.findAll(".library-pdf-source-item")).toHaveLength(1);
+
+    await openDetailedInfo(wrapper);
+    expect(wrapper.find(".library-details-info-btn").attributes("aria-pressed")).toBe("false");
+    expect(wrapper.find(".library-pdf-sources").exists()).toBe(false);
   });
 });

@@ -622,6 +622,22 @@ export interface LibraryPdfDownloadResponse {
   attachment: LibraryAttachment;
 }
 
+export interface LibraryPdfSource {
+  url: string;
+  label: string;
+  kind: string;
+  isPreprint: boolean;
+  landingPageUrl?: string | null;
+  version?: string | null;
+}
+
+export interface LibraryPdfSourcesResponse {
+  ok: boolean;
+  paperId: string;
+  sources: LibraryPdfSource[];
+  error?: string | null;
+}
+
 export interface FavoritesPageResponse extends PageInfo {
   ok: boolean;
   items: Paper[];

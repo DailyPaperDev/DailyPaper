@@ -1181,6 +1181,137 @@ describe("Library 详情面板与附件", () => {
     });
   });
 
+  it("详情页 PDF 来源选择器与下载按钮", () => {
+    expectDecls(main(".library-pdf-sources"), {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "7px",
+      "margin-top": "4px",
+      "padding-top": "10px",
+      "border-top": "1px dashed var(--line-soft)",
+    });
+    expectDecls(main(".library-pdf-sources-head"), {
+      display: "flex",
+      "align-items": "flex-start",
+      "justify-content": "space-between",
+      gap: "8px",
+    });
+    expectDecls(main(".library-pdf-sources-heading h5"), {
+      margin: "0",
+      color: "var(--muted)",
+      "font-size": "11px",
+      "font-weight": "600",
+      "line-height": "1.4",
+    });
+    expectDecls(main(".library-pdf-sources-hint"), {
+      margin: "0",
+      color: "var(--faint)",
+      "font-size": "10.5px",
+      "line-height": "1.45",
+    });
+    expectDecls(main(".library-pdf-sources-message.is-error"), { color: "var(--red)" });
+    expectDecls(main(".library-pdf-source-list"), {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "5px",
+      "max-height": "240px",
+      "overflow-y": "auto",
+      "padding-right": "2px",
+    });
+    expectDecls(main(".library-pdf-source-item"), {
+      position: "relative",
+      display: "flex",
+      "align-items": "flex-start",
+      gap: "7px",
+      "min-width": "0",
+      padding: "6px 7px",
+      border: "1px solid var(--line-soft)",
+      "border-radius": "8px",
+      background: "var(--surface-subtle)",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-pdf-source-item.is-selected"), {
+      "border-color": "var(--accent)",
+      background: "color-mix(in srgb, var(--accent) 6%, var(--paper))",
+    });
+    expectDecls(main(".library-pdf-source-item.is-preprint"), { "border-style": "dashed" });
+    expectDecls(main(".library-pdf-source-choice"), {
+      display: "flex",
+      flex: "1 1 auto",
+      "align-items": "flex-start",
+      gap: "7px",
+      "min-width": "0",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-pdf-source-radio"), {
+      position: "absolute",
+      width: "1px",
+      height: "1px",
+      margin: "0",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(main(".library-pdf-source-radio:checked + .library-pdf-source-marker"), {
+      "border-color": "var(--blue)",
+    });
+    expectDecls(main(".library-pdf-source-radio:checked + .library-pdf-source-marker::after"), {
+      width: "6px",
+      height: "6px",
+      "border-radius": "50%",
+      background: "var(--blue)",
+      content: '""',
+    });
+    expectDecls(main(".library-pdf-source-badge.is-publisher"), {
+      color: "var(--accent)",
+    });
+    expectDecls(main(".library-pdf-source-badge.is-oa"), {
+      color: "var(--blue)",
+    });
+    expectDecls(main(".library-pdf-source-badge.is-preprint"), {
+      color: "var(--amber)",
+    });
+    expectDecls(main(".library-pdf-source-copy"), {
+      display: "inline-flex",
+      flex: "none",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "24px",
+      height: "24px",
+      padding: "0",
+      border: "0",
+      "border-radius": "6px",
+      background: "transparent",
+      color: "var(--muted)",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-pdf-source-copy:hover"), {
+      background: "color-mix(in srgb, var(--ink) 9%, transparent)",
+      color: "var(--ink)",
+    });
+    expectDecls(main(".library-pdf-source-copy .icon-svg"), {
+      width: "13px",
+      height: "13px",
+    });
+    expectDecls(main(".library-pdf-source-download"), {
+      display: "inline-flex",
+      "align-items": "center",
+      "justify-content": "center",
+      gap: "5px",
+      "min-height": "30px",
+      padding: "0 10px",
+      "border-radius": "7px",
+      background: "var(--ink)",
+      color: "var(--paper)",
+      "font-size": "11.5px",
+      "font-weight": "600",
+      cursor: "pointer",
+    });
+    expectDecls(main(".library-pdf-source-download:disabled"), {
+      opacity: "0.45",
+      cursor: "not-allowed",
+    });
+  });
+
   it("标签 chips、标签输入与分组下拉", () => {
     expectDecls(main(".library-chip-list"), {
       display: "flex",

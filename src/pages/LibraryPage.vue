@@ -24,6 +24,7 @@ import type {
   LibraryAttachment,
   LibraryCollection,
   LibraryPaperItem,
+  LibraryPdfSource,
   LibraryTag,
 } from "../types/api";
 import CollectionIconPicker from "../components/library/CollectionIconPicker.vue";
@@ -327,6 +328,14 @@ watch(() => library.visibleItems, (items) => {
     closeRowMenu();
   }
 });
+watch(
+  () => [selectedPaperId.value, showTrash.value] as const,
+  ([paperId, trashVisible]) => {
+    if (!paperId || trashVisible) return;
+    void library.loadPdfSources(paperId).catch(() => {});
+  },
+  { immediate: true },
+);
 
 function onDocumentPointerDown(event: PointerEvent): void {
   const element = event.target instanceof Element ? event.target : null;
@@ -476,6 +485,24 @@ async function downloadRowMenuPdf(paper: LibraryPaperItem): Promise<void> {
   ui.showToast(t("library.pdfDownloaded"));
 }
 
+async function downloadSelectedPdf(
+  paper: LibraryPaperItem,
+  source: LibraryPdfSource,
+): Promise<void> {
+  if (library.pdfDownloadingIds.has(paper.id)) return;
+  ui.showToast(t("library.pdfDownloading"));
+  const downloaded = await fetchAction(
+    () => library.downloadPdf(paper.id, source.url),
+    "library.pdfDownloadFailed",
+  );
+  if (!downloaded) return;
+  ui.showToast(t("library.pdfDownloaded"));
+}
+
+function refreshSelectedPdfSources(paper: LibraryPaperItem): void {
+  void library.loadPdfSources(paper.id, true).catch(() => {});
+}
+
 async function refreshRowMenuMetadata(paper: LibraryPaperItem): Promise<void> {
   closeRowMenu();
   const updated = await fetchAction(
@@ -483,6 +510,9 @@ async function refreshRowMenuMetadata(paper: LibraryPaperItem): Promise<void> {
     "library.metadataUpdateFailed",
   );
   if (updated === null) return;
+  if (selectedPaperId.value === paper.id) {
+    void library.loadPdfSources(paper.id, true).catch(() => {});
+  }
   if (updated) ui.showToast(t("library.metadataUpdated"));
   else ui.showToast(t("library.metadataUpdateFailed", { error: t("library.metadataNotFound") }), true);
 }
@@ -1496,10 +1526,16 @@ function paperRating(paper: LibraryPaperItem): number | null {
         :available-tags="library.tags"
         :deleting-ids="deletingIds"
         :adding-pdf="library.importingFor === selectedPaper.id"
+        :pdf-sources="library.pdfSourcesByPaper[selectedPaper.id] || []"
+        :pdf-sources-loading="library.pdfSourcesLoadingIds.has(selectedPaper.id)"
+        :pdf-sources-error="library.pdfSourcesErrors[selectedPaper.id] || ''"
+        :downloading-pdf="library.pdfDownloadingIds.has(selectedPaper.id)"
         @close="selectedPaperId = null"
         @open-attachment="openAttachment"
         @delete-attachment="deleteAttachment"
         @add-pdf="addPdfToPaper"
+        @download-pdf-source="downloadSelectedPdf"
+        @refresh-pdf-sources="refreshSelectedPdfSources"
         @create-collection="createCollectionForPaper"
         @add-collection="addCollection"
         @remove-collection="removeCollectionFromPaper"

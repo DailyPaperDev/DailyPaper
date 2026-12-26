@@ -15,3 +15,31 @@ export function restorePaperAnchor(paperId: string, anchorTop: number | null): v
     appScroller().scrollBy({ top: entry.getBoundingClientRect().top - anchorTop, left: 0, behavior: "instant" });
   }
 }
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to the legacy copy command when the Clipboard API is unavailable or denied.
+  }
+
+  let helper: HTMLTextAreaElement | null = null;
+  try {
+    helper = document.createElement("textarea");
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.opacity = "0";
+    helper.style.pointerEvents = "none";
+    document.body.appendChild(helper);
+    helper.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    helper?.remove();
+  }
+}

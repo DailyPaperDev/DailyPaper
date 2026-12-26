@@ -2,8 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import AppIcon from "../ui/AppIcon.vue";
 import { useI18n } from "vue-i18n";
-import { formatBytes } from "../../domain";
+import { copyTextToClipboard, formatBytes } from "../../domain";
 import {
+  dedupeLibraryPdfSources,
   libraryAddedDate,
   libraryAuthorsText,
   libraryAvailableTags,
@@ -14,11 +15,13 @@ import {
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { useContentStore } from "../../stores/content";
 import { useReadingStore } from "../../stores/reading";
+import { useUiStore } from "../../stores/ui";
 import type {
   LibraryAttachment,
   LibraryAuthorLink,
   LibraryCollection,
   LibraryPaperItem,
+  LibraryPdfSource,
   LibraryReference,
   LibraryTag,
 } from "../../types/api";
@@ -33,10 +36,18 @@ const props = withDefaults(defineProps<{
   availableTags?: LibraryTag[];
   deletingIds?: Set<string>;
   addingPdf?: boolean;
+  pdfSources?: LibraryPdfSource[];
+  pdfSourcesLoading?: boolean;
+  pdfSourcesError?: string;
+  downloadingPdf?: boolean;
 }>(), {
   availableTags: () => [],
   deletingIds: () => new Set<string>(),
   addingPdf: false,
+  pdfSources: () => [],
+  pdfSourcesLoading: false,
+  pdfSourcesError: "",
+  downloadingPdf: false,
 });
 
 const emit = defineEmits<{
@@ -44,6 +55,8 @@ const emit = defineEmits<{
   (event: "open-attachment", paper: LibraryPaperItem, attachment: LibraryAttachment): void;
   (event: "delete-attachment", paper: LibraryPaperItem, attachment: LibraryAttachment): void;
   (event: "add-pdf", paper: LibraryPaperItem): void;
+  (event: "download-pdf-source", paper: LibraryPaperItem, source: LibraryPdfSource): void;
+  (event: "refresh-pdf-sources", paper: LibraryPaperItem): void;
   (event: "create-collection", paper: LibraryPaperItem, name: string): void;
   (event: "add-collection", paper: LibraryPaperItem, collectionId: string): void;
   (event: "remove-collection", paper: LibraryPaperItem, collectionId: string): void;
@@ -53,6 +66,7 @@ const emit = defineEmits<{
 
 const content = useContentStore();
 const reading = useReadingStore();
+const ui = useUiStore();
 const tagDraft = ref("");
 const newCollectionOpen = ref(false);
 const newCollectionName = ref("");
@@ -244,6 +258,13 @@ const metaRows = computed(() => {
   return rows;
 });
 const attachments = computed(() => props.paper.attachments || []);
+const uniquePdfSources = computed(() => dedupeLibraryPdfSources(props.pdfSources));
+const selectedPdfSourceUrl = ref("");
+const selectedPdfSource = computed<LibraryPdfSource | null>(() => (
+  uniquePdfSources.value.find((source) => source.url === selectedPdfSourceUrl.value)
+  || uniquePdfSources.value[0]
+  || null
+));
 const userTags = computed(() => props.paper.userTags || []);
 const availableTagSuggestions = computed(() => libraryAvailableTags(props.availableTags, userTags.value));
 const collectionIds = computed(() => props.paper.collectionIds || []);
@@ -270,6 +291,43 @@ function attachmentMeta(attachment: LibraryAttachment): string {
   }
   if (attachment.sizeBytes > 0) parts.push(formatBytes(attachment.sizeBytes));
   return parts.join(" · ");
+}
+
+function pdfSourceHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
+  }
+}
+
+function pdfSourceKindLabel(kind: string, isPreprint: boolean): string {
+  if (isPreprint || kind === "preprint") return t("library.pdfSourcePreprint");
+  switch (kind) {
+    case "publisher":
+      return t("library.pdfSourcePublisher");
+    case "oa":
+      return t("library.pdfSourceOa");
+    case "cached":
+      return t("library.pdfSourceCached");
+    case "landing":
+      return t("library.pdfSourceLanding");
+    default:
+      return t("library.pdfSourceOther");
+  }
+}
+
+function submitSelectedPdfSource(): void {
+  if (!selectedPdfSource.value || props.downloadingPdf || props.pdfSourcesLoading) return;
+  emit("download-pdf-source", props.paper, selectedPdfSource.value);
+}
+
+async function copyPdfSourceUrl(source: LibraryPdfSource): Promise<void> {
+  const copied = await copyTextToClipboard(source.url);
+  ui.showToast(
+    copied ? t("library.pdfSourceCopied") : t("library.pdfSourceCopyFailed"),
+    !copied,
+  );
 }
 
 function onCollectionSelect(value: string): void {
@@ -341,7 +399,17 @@ watch(() => [props.paper.title, authorsText.value, hasLinks.value], () => {
 });
 watch(() => props.paper.id, () => {
   referencesExpanded.value = false;
+  selectedPdfSourceUrl.value = uniquePdfSources.value[0]?.url || "";
 });
+watch(uniquePdfSources, (sources) => {
+  if (!sources.length) {
+    selectedPdfSourceUrl.value = "";
+    return;
+  }
+  if (!sources.some((source) => source.url === selectedPdfSourceUrl.value)) {
+    selectedPdfSourceUrl.value = sources[0].url;
+  }
+}, { immediate: true });
 
 onMounted(() => {
   void nextTick(measureOverflows);
@@ -668,6 +736,127 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p v-else class="library-details-empty">{{ t("library.noAttachments") }}</p>
+
+        <div v-if="showDetailedInfo" class="library-pdf-sources">
+          <div class="library-pdf-sources-head">
+            <div class="library-pdf-sources-heading">
+              <h5>{{ t("library.pdfSourcesTitle") }}</h5>
+              <p class="library-pdf-sources-hint">
+                {{ attachments.length ? t("library.pdfSourcesAppendHint") : t("library.pdfSourcesHint") }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="library-pdf-sources-refresh"
+              :disabled="pdfSourcesLoading"
+              :aria-label="t('library.pdfSourcesRefresh')"
+              :data-tooltip="t('library.pdfSourcesRefresh')"
+              @click="emit('refresh-pdf-sources', paper)"
+            >
+              <AppIcon name="refresh-cw" :spinning="pdfSourcesLoading" />
+            </button>
+          </div>
+
+          <p
+            v-if="pdfSourcesError && !uniquePdfSources.length"
+            class="library-pdf-sources-message is-error"
+          >
+            {{ t("library.pdfSourceLoadFailed", { error: pdfSourcesError }) }}
+          </p>
+          <p
+            v-else-if="pdfSourcesLoading && !uniquePdfSources.length"
+            class="library-pdf-sources-message"
+          >
+            {{ t("library.pdfSourcesLoading") }}
+          </p>
+          <p v-else-if="!uniquePdfSources.length" class="library-pdf-sources-message">
+            {{ t("library.pdfSourcesEmpty") }}
+          </p>
+          <template v-else>
+            <div
+              class="library-pdf-source-list"
+              role="radiogroup"
+              :aria-label="t('library.pdfSourcesTitle')"
+            >
+              <div
+                v-for="(source, index) in uniquePdfSources"
+                :key="source.url"
+                class="library-pdf-source-item"
+                :class="{
+                  'is-selected': selectedPdfSource?.url === source.url,
+                  'is-preprint': source.isPreprint || source.kind === 'preprint',
+                }"
+              >
+                <label class="library-pdf-source-choice">
+                  <input
+                    v-model="selectedPdfSourceUrl"
+                    type="radio"
+                    class="library-pdf-source-radio"
+                    :name="`library-pdf-source-${paper.id}`"
+                    :value="source.url"
+                  >
+                  <span class="library-pdf-source-marker" aria-hidden="true"></span>
+                  <span class="library-pdf-source-body">
+                    <span class="library-pdf-source-line">
+                      <span
+                        class="library-pdf-source-badge"
+                        :class="{
+                          'is-publisher': source.kind === 'publisher' && !source.isPreprint,
+                          'is-preprint': source.isPreprint || source.kind === 'preprint',
+                          'is-oa': source.kind === 'oa' && !source.isPreprint,
+                          'is-landing': source.kind === 'landing',
+                        }"
+                      >{{ pdfSourceKindLabel(source.kind, source.isPreprint) }}</span>
+                      <span class="library-pdf-source-label">
+                        {{ source.label || pdfSourceHost(source.url) }}
+                      </span>
+                      <span
+                        v-if="index === 0 && uniquePdfSources.length > 1"
+                        class="library-pdf-source-preferred"
+                      >{{ t("library.pdfSourcePreferred") }}</span>
+                    </span>
+                    <span
+                      v-if="!source.label || source.label.toLowerCase() !== pdfSourceHost(source.url).toLowerCase()"
+                      class="library-pdf-source-url"
+                      :title="source.url"
+                    >{{ pdfSourceHost(source.url) }}</span>
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  class="library-pdf-source-copy"
+                  :aria-label="t('library.pdfSourceCopy')"
+                  :data-tooltip="t('library.pdfSourceCopy')"
+                  @click.stop="copyPdfSourceUrl(source)"
+                >
+                  <AppIcon name="copy" />
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="library-pdf-source-download"
+              :disabled="!selectedPdfSource || downloadingPdf || pdfSourcesLoading"
+              @click="submitSelectedPdfSource"
+            >
+              <AppIcon
+                :name="downloadingPdf ? 'loader-circle' : 'download'"
+                :spinning="downloadingPdf"
+              />
+              <span>
+                {{ downloadingPdf
+                  ? t("library.downloadingSelectedPdf")
+                  : t("library.downloadSelectedPdf") }}
+              </span>
+            </button>
+            <p
+              v-if="pdfSourcesError"
+              class="library-pdf-sources-message is-error"
+            >
+              {{ t("library.pdfSourceLoadFailed", { error: pdfSourcesError }) }}
+            </p>
+          </template>
+        </div>
       </section>
 
       <section class="library-details-section">

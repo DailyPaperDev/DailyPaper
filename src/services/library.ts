@@ -8,6 +8,7 @@ export {
   downloadDesktopLibraryPdf as downloadLibraryPdfApi,
   getDesktopLibraryAttachmentMetadata as getLibraryAttachmentMetadata,
   getDesktopLibraryPage as fetchLibraryPageApi,
+  getDesktopLibraryPdfSources as getLibraryPdfSourcesApi,
   getDesktopLibraryTrash as getLibraryTrashApi,
   importDesktopLibraryPdf as importLibraryPdfApi,
   readDesktopLibraryAttachment as readLibraryAttachmentBytes,

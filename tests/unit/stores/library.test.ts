@@ -11,6 +11,7 @@ const hoisted = vi.hoisted(() => ({
   deleteTag: null as any,
   downloadPdf: null as any,
   fetchPage: null as any,
+  getPdfSources: null as any,
   getTrash: null as any,
   importPdf: null as any,
   refreshMetadata: null as any,
@@ -33,6 +34,7 @@ vi.mock("../../../src/services/library", () => ({
   deleteLibraryTagApi: (...args: unknown[]) => hoisted.deleteTag(...args),
   downloadLibraryPdfApi: (...args: unknown[]) => hoisted.downloadPdf(...args),
   fetchLibraryPageApi: (...args: unknown[]) => hoisted.fetchPage(...args),
+  getLibraryPdfSourcesApi: (...args: unknown[]) => hoisted.getPdfSources(...args),
   getLibraryTrashApi: (...args: unknown[]) => hoisted.getTrash(...args),
   importLibraryPdfApi: (...args: unknown[]) => hoisted.importPdf(...args),
   purgeLibraryPaperApi: (...args: unknown[]) => hoisted.purgePaper(...args),
@@ -87,6 +89,7 @@ beforeEach(() => {
   hoisted.deleteTag = vi.fn();
   hoisted.downloadPdf = vi.fn();
   hoisted.fetchPage = vi.fn().mockResolvedValue(makeLibraryPageResponse());
+  hoisted.getPdfSources = vi.fn().mockResolvedValue({ ok: true, paperId: "p1", sources: [] });
   hoisted.getTrash = vi.fn().mockResolvedValue({ ok: true, items: [] });
   hoisted.importPdf = vi.fn();
   hoisted.purgePaper = vi.fn().mockResolvedValue({ ok: true });
@@ -611,4 +614,89 @@ describe("useLibraryStore trash, tags and metadata refresh", () => {
     expect(hoisted.fetchPage).not.toHaveBeenCalled();
   });
 });
+});
+
+describe("useLibraryStore PDF sources", () => {
+  const sources = [
+    {
+      url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+      label: "Nature",
+      kind: "publisher",
+      isPreprint: false,
+    },
+    {
+      url: "https://www.biorxiv.org/content/10.1101/2026.01.01.1.full.pdf",
+      label: "bioRxiv",
+      kind: "preprint",
+      isPreprint: true,
+    },
+  ];
+
+  it("loads PDF sources once, guards concurrent requests and caches results", async () => {
+    const pending = deferred<{ ok: boolean; paperId: string; sources: typeof sources }>();
+    hoisted.getPdfSources.mockReturnValueOnce(pending.promise);
+    const { library } = setup();
+
+    const first = library.loadPdfSources("p1");
+    expect(library.pdfSourcesLoadingIds.has("p1")).toBe(true);
+    await expect(library.loadPdfSources("p1")).resolves.toEqual([]);
+    expect(hoisted.getPdfSources).toHaveBeenCalledTimes(1);
+    expect(hoisted.getPdfSources).toHaveBeenCalledWith("p1");
+
+    pending.resolve({ ok: true, paperId: "p1", sources });
+    await expect(first).resolves.toEqual(sources);
+    expect(library.pdfSourcesByPaper.p1).toEqual(sources);
+    expect(library.pdfSourcesLoadedIds.has("p1")).toBe(true);
+    expect(library.pdfSourcesLoadingIds.has("p1")).toBe(false);
+
+    await expect(library.loadPdfSources("p1")).resolves.toEqual(sources);
+    expect(hoisted.getPdfSources).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes lookup errors and invalidates cached PDF sources", async () => {
+    const { library } = setup();
+    hoisted.getPdfSources.mockResolvedValueOnce({
+      ok: true,
+      paperId: "p1",
+      sources: [],
+      error: "OA lookup down",
+    });
+    await library.loadPdfSources("p1");
+    expect(library.pdfSourcesErrors.p1).toBe("OA lookup down");
+    expect(library.pdfSourcesByPaper.p1).toEqual([]);
+
+    hoisted.getPdfSources.mockRejectedValueOnce(new Error("network down"));
+    await expect(library.loadPdfSources("p1", true)).rejects.toThrow("network down");
+    expect(library.pdfSourcesErrors.p1).toBe("network down");
+    expect(library.pdfSourcesLoadingIds.has("p1")).toBe(false);
+
+    hoisted.getPdfSources.mockResolvedValueOnce({ ok: true, paperId: "p1", sources });
+    await library.loadPdfSources("p1", true);
+    expect(library.pdfSourcesErrors.p1).toBeUndefined();
+    expect(library.pdfSourcesByPaper.p1).toEqual(sources);
+
+    library.invalidatePdfSources("p1");
+    expect(library.pdfSourcesByPaper.p1).toBeUndefined();
+    expect(library.pdfSourcesLoadedIds.has("p1")).toBe(false);
+  });
+
+  it("forwards an explicit PDF source URL when downloading", async () => {
+    const response = {
+      ok: true,
+      paperId: "p2",
+      attachment: {
+        id: "att-source",
+        kind: "downloaded",
+        displayName: "paper.pdf",
+        sizeBytes: 1024,
+        pageCount: 8,
+      },
+    };
+    hoisted.downloadPdf.mockResolvedValueOnce(response);
+    const { library } = setup();
+    const sourceUrl = sources[1].url;
+
+    await expect(library.downloadPdf("p2", sourceUrl)).resolves.toEqual(response);
+    expect(hoisted.downloadPdf).toHaveBeenCalledWith("p2", sourceUrl);
+  });
 });

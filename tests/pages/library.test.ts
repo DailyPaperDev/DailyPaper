@@ -110,6 +110,11 @@ function setupLibraryHandlers(
         pageCount: 8,
       },
     }),
+    library_pdf_sources: (args: Record<string, unknown>) => ({
+      ok: true,
+      paperId: args.paperId,
+      sources: [],
+    }),
     library_add_by_doi: () => ({
       ok: true,
       paperId: "doi-1",
@@ -1145,6 +1150,7 @@ describe("LibraryPage", () => {
 
     expect(invocationsOf("library_download_pdf").at(-1)?.args).toMatchObject({
       paperId: "lib-paper-2",
+      sourceUrl: null,
     });
     expect(useUiStore(pinia).toast).toMatchObject({
       message: t("library.pdfDownloaded"),
@@ -1173,6 +1179,65 @@ describe("LibraryPage", () => {
     expect(useUiStore(pinia).toast).toMatchObject({
       message: t("library.pdfDownloadFailed", { error: "no OA PDF" }),
       isError: true,
+    });
+  });
+
+  it("lists PDF sources in details and downloads the selected source", async () => {
+    const preprintUrl = "https://www.biorxiv.org/content/10.1101/2026.01.01.1.full.pdf";
+    setInvokeHandler("library_pdf_sources", (args: Record<string, unknown>) => ({
+      ok: true,
+      paperId: args.paperId,
+      sources: [
+        {
+          url: "https://www.nature.com/articles/s41586-026-0001-1.pdf",
+          label: "Nature",
+          kind: "publisher",
+          isPreprint: false,
+          version: "publishedVersion",
+        },
+        {
+          url: preprintUrl,
+          label: "bioRxiv",
+          kind: "preprint",
+          isPreprint: true,
+          version: "submittedVersion",
+        },
+      ],
+    }));
+    const { wrapper, pinia } = await mountPage(LibraryPage, {
+      route: { name: "library" },
+      settleRounds: 6,
+    });
+
+    await wrapper.find('.library-row[data-paper-id="lib-paper-2"]').trigger("click");
+    await settle(6);
+
+    expect(invocationsOf("library_pdf_sources").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-2",
+    });
+    const details = wrapper.find("aside.library-details");
+    expect(details.find(".library-pdf-sources").exists()).toBe(false);
+    await details.find(".library-details-info-btn").trigger("click");
+    await settle();
+
+    const items = details.findAll(".library-pdf-source-item");
+    expect(items).toHaveLength(2);
+    expect(items[0].classes()).toContain("is-selected");
+    expect(items[0].text()).toContain("Nature");
+    expect(items[1].text()).toContain("bioRxiv");
+
+    await details.findAll<HTMLInputElement>(".library-pdf-source-radio")[1].setValue(true);
+    await settle();
+    await details.find(".library-pdf-source-download").trigger("click");
+    await settle(8);
+
+    expect(invocationsOf("library_download_pdf").at(-1)?.args).toMatchObject({
+      paperId: "lib-paper-2",
+      sourceUrl: preprintUrl,
+    });
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("library.pdfDownloaded"),
+      isError: false,
     });
   });
 

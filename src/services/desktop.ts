@@ -27,6 +27,7 @@ import type {
   LibraryPdfDownloadResponse,
   LibraryPdfImportDecision,
   LibraryPdfImportResponse,
+  LibraryPdfSourcesResponse,
   LibraryPaperMetadata,
   LibrarySendResponse,
   LibrarySort,
@@ -411,8 +412,17 @@ export function sendDesktopLibraryPaper(
   return invoke<LibrarySendResponse>("library_send_paper", { paperId, collectionId });
 }
 
-export function downloadDesktopLibraryPdf(paperId: string): Promise<LibraryPdfDownloadResponse> {
-  return invoke<LibraryPdfDownloadResponse>("library_download_pdf", { paperId });
+export function downloadDesktopLibraryPdf(
+  paperId: string,
+  sourceUrl: string | null = null,
+): Promise<LibraryPdfDownloadResponse> {
+  return invoke<LibraryPdfDownloadResponse>("library_download_pdf", { paperId, sourceUrl });
+}
+
+export function getDesktopLibraryPdfSources(
+  paperId: string,
+): Promise<LibraryPdfSourcesResponse> {
+  return invoke<LibraryPdfSourcesResponse>("library_pdf_sources", { paperId });
 }
 
 export function addDesktopLibraryByDoi(
