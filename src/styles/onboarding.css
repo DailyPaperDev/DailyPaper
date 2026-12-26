@@ -585,8 +585,6 @@ html[data-theme="dark"] .onboarding-page {
   width: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ob-border-soft) transparent;
 }
 
 .onboarding-journals {
@@ -676,19 +674,6 @@ html[data-theme="dark"] .onboarding-page {
   width: 4.5px;
   height: 8.5px;
   border-width: 0 1.6px 1.6px 0;
-}
-
-.onboarding-journals::-webkit-scrollbar,
-.onboarding-provider::-webkit-scrollbar,
-.onboarding-step-collect::-webkit-scrollbar {
-  width: 5px;
-}
-
-.onboarding-journals::-webkit-scrollbar-thumb,
-.onboarding-provider::-webkit-scrollbar-thumb,
-.onboarding-step-collect::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--ob-border-soft);
 }
 
 /* 步骤三：AI 配置 */

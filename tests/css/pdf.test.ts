@@ -787,6 +787,16 @@ describe("PDF 元信息弹窗与缩略图侧栏", () => {
       padding: "10px 10px 14px",
       "overflow-y": "auto",
       "overscroll-behavior": "contain",
+      "scrollbar-width": "thin",
+      "scrollbar-color": "transparent transparent",
+    });
+    expectDecls(".pdf-thumbnails-list:hover", {
+      "scrollbar-color": "var(--scrollbar-thumb) transparent",
+    });
+    expectDecls(".pdf-thumbnails-list::-webkit-scrollbar", { width: "6px" });
+    expectDecls(".pdf-thumbnails-list::-webkit-scrollbar-thumb", { background: "transparent" });
+    expectDecls(".pdf-thumbnails-list:hover::-webkit-scrollbar-thumb", {
+      background: "var(--scrollbar-thumb)",
     });
     expectDecls(".pdf-thumbnail-item", {
       display: "flex",

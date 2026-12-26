@@ -154,6 +154,17 @@ describe("CSS 样式回归约束", () => {
     expect(declaration("html:not(.onboarding-window-mode) .library-attachment-item .library-attachment-delete", "width")).toBe("26px");
     expect(declaration(".pagination-size", "color")).toBe("var(--muted)");
   });
+
+  it("全局滚动条使用统一窄宽、半透明圆角样式", () => {
+    expect(declaration(":root", "--scrollbar-size")).toBe("8px");
+    expect(declaration(":root", "--scrollbar-thumb")).toBe("rgba(31, 28, 24, 0.24)");
+    expect(declaration(":root[data-theme=\"dark\"]", "--scrollbar-thumb")).toBe("rgba(255, 255, 255, 0.22)");
+    expect(declaration("*", "scrollbar-width")).toBe("thin");
+    expect(declaration("*", "scrollbar-color")).toBe("var(--scrollbar-thumb) var(--scrollbar-track)");
+    expect(declaration("*::-webkit-scrollbar", "width")).toBe("var(--scrollbar-size)");
+    expect(declaration("*::-webkit-scrollbar-thumb", "border-radius")).toBe("999px");
+    expect(declaration("*::-webkit-scrollbar-thumb", "background")).toBe("var(--scrollbar-thumb)");
+  });
 });
 
 describe("Vite CSS 管线", () => {

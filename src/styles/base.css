@@ -47,6 +47,10 @@
   --app-state-bg: #f3ede2;
   --app-state-ink: #544a3b;
   --progress-track: #e7e1d6;
+  --scrollbar-size: 8px;
+  --scrollbar-thumb: rgba(31, 28, 24, 0.24);
+  --scrollbar-thumb-hover: rgba(31, 28, 24, 0.4);
+  --scrollbar-track: transparent;
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
@@ -97,11 +101,37 @@
   --app-state-bg: #232324;
   --app-state-ink: #d7d9de;
   --progress-track: #2c2c2e;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
   color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 html,
