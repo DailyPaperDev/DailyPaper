@@ -158,3 +158,10 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 - `LibraryDetailsPanel.vue` 将分组/标签编辑从常驻长下拉与建议列表改为按需就地编辑：已有 chips 后显示 `.library-chip-add` `+`，点击后在对应 chip 列表内展开 `.library-relation-editor`，横向排列 `.library-relation-input` 与（存在未分配已有项时才渲染的）`.library-relation-select` `AppSelect`；分组输入回车创建，选择已有分组加入；标签输入支持逗号/分号/顿号/换行批量添加，选择已有标签直接加入；添加成功、再次点击 `+`、输入框 Escape 或切换论文都会关闭并清空草稿。
 - 无已有项且未展开时不显示旧空态文案，无未分配候选项时不渲染下拉；`i18n/modules/library.ts` 新增中英文 `addCollection`/`selectCollection`/`newCollectionPlaceholder`/`addTag`/`selectTag`；`styles/library.css` 移除旧 `.library-details-add-collection`/`.library-tag-input`/`.library-tag-suggestions`/`.library-collection-select`，新增 chips 末尾 `+` 与就地编辑器样式。
 - 测试：`tests/components/library-details-panel.test.ts` 覆盖分组/标签 `+` 展开、选择已有项、创建新项、无候选时不渲染下拉与收起；CSS 契约测试同步更新。行右键菜单的已有标签建议保持不变。
+
+## DP-048：Library 附件与阅读 Agent 兼容
+
+- **附件级索引**：每个 Library 附件以 `attachment:<attachmentId>` 作为独立 source 构建预解析索引（`<dataDir>/pdf-index/attachment:<attachmentId>/<pdfSha1>/`），与论文本地 PDF（`paper_id`）及被引论文缓存（`citation:<sha1>`）隔离；Library 导入 PDF、追加/替换附件、DOI 添加自动下载与复制已有本地 PDF 完成后均异步触发附件索引，重复打开复用已有索引。
+- **附件上下文解析**：Agent 打开 Library 附件时优先使用显式 `attachmentId`（后端校验附件属于当前论文），切换论文或附件会重置 PDF 侧栏上下文；未显式指定附件时先尝试论文本地 PDF，再依次尝试该论文的 Library 附件，多附件不会互相覆盖索引或标注。
+- **会话附件隔离**：Agent 会话元数据同时记录 `paperId` 与 `attachmentId`，同论文不同附件之间的历史会话不能互相续问或修改；切换附件后加载旧会话时只读展示、显示附件不匹配提示并禁用 composer，点击“新建对话”后恢复，后端 `AgentService::run` 同样拒绝同论文跨附件续问。
+- **标注兼容与生命周期**：`pdf_annotations` 经 `0011_agent.sql` 增加 `attachment_id`/`source`/`status`/`conversation_id`/`run_id`/`tool_call_id`；读取某篇论文的附件标注时，指定 `attachmentId` 返回该附件标注并同时保留 `attachment_id IS NULL` 的升级前论文级旧标注，不混入其它附件标注；不指定附件时返回论文全部未丢弃标注。旧标注默认 `source=user`、`status=confirmed`；Agent 标注初始 `source=agent`、`status=pending`，保留后为 `confirmed`、丢弃后为 `discarded` 且默认读取隐藏。后端创建/读取附件标注时校验附件归属与安全文件，Library 详情与附件打开路径保持兼容。
