@@ -91,8 +91,17 @@ async fn seeded_source() -> (tempfile::TempDir, Storage, std::path::PathBuf) {
 #[tokio::test]
 async fn migrates_database_pdfs_and_config_atomically_with_progress() {
     let (temp, storage, source_dir) = seeded_source().await;
+    let source_agent_dir = source_dir.join("agent/conversations");
+    fs::create_dir_all(&source_agent_dir).unwrap();
+    fs::write(
+        source_agent_dir.join("conversation-1.jsonl"),
+        "{\"type\":\"meta\"}\n",
+    )
+    .unwrap();
     let source_db = source_dir.join("radar.db");
     let source_pdfs = source_dir.join("pdfs");
+    fs::create_dir_all(source_pdfs.join("library")).unwrap();
+    fs::write(source_pdfs.join("library/attachment.pdf"), PDF_BODY).unwrap();
     let active_config = temp.path().join("active-paths.json");
     let target = temp.path().join("target-data");
 
@@ -118,14 +127,15 @@ async fn migrates_database_pdfs_and_config_atomically_with_progress() {
     assert_eq!(report.pdf_dir, target.join("pdfs").to_string_lossy());
     assert_eq!(report.db.counts["papers"], 1);
     assert_eq!(report.db.counts["local_pdfs"], 1);
-    assert_eq!(report.pdfs.files, 2);
-    assert_eq!(report.pdfs.bytes, (PDF_BODY.len() * 2 + 7) as u64);
+    assert_eq!(report.pdfs.files, 3);
+    assert_eq!(report.pdfs.bytes, (PDF_BODY.len() * 3 + 7) as u64);
     assert_eq!(
         report.copied,
         vec![
             "config/collector.json",
             "collector-journals.json",
-            "collector-state.json"
+            "collector-state.json",
+            "agent"
         ]
     );
     assert!(target.join("radar.db").is_file());
@@ -133,7 +143,15 @@ async fn migrates_database_pdfs_and_config_atomically_with_progress() {
     assert!(target.join("config/collector.json").is_file());
     assert!(target.join("collector-journals.json").is_file());
     assert!(target.join("collector-state.json").is_file());
+    assert_eq!(
+        fs::read(target.join("agent/conversations/conversation-1.jsonl")).unwrap(),
+        b"{\"type\":\"meta\"}\n"
+    );
     assert_eq!(fs::read(target.join("pdfs/first.pdf")).unwrap(), PDF_BODY);
+    assert_eq!(
+        fs::read(target.join("pdfs/library/attachment.pdf")).unwrap(),
+        PDF_BODY
+    );
     assert_eq!(
         read_path_config(&active_config).unwrap(),
         PathConfig::for_paths(&target, &target.join("radar.db"), &target.join("pdfs"),)
