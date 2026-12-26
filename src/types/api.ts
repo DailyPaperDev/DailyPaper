@@ -27,6 +27,7 @@ export interface Paper {
   poolOnly?: boolean;
   poolAddedAt?: string;
   collectedDate?: string;
+  libraryMember?: boolean;
   pdfUrl?: string | null;
   oaUrl?: string | null;
   pdfCheckedAt?: string | null;
@@ -613,6 +614,28 @@ export interface LibrarySendResponse {
   collectionId: string | null;
   attachment: LibraryAttachment | null;
   attachmentError: string | null;
+}
+
+export interface LibraryPdfDownloadResponse {
+  ok: boolean;
+  paperId: string;
+  attachment: LibraryAttachment;
+}
+
+export interface LibraryPdfSource {
+  url: string;
+  label: string;
+  kind: string;
+  isPreprint: boolean;
+  landingPageUrl?: string | null;
+  version?: string | null;
+}
+
+export interface LibraryPdfSourcesResponse {
+  ok: boolean;
+  paperId: string;
+  sources: LibraryPdfSource[];
+  error?: string | null;
 }
 
 export interface FavoritesPageResponse extends PageInfo {

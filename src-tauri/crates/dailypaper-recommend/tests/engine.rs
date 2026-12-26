@@ -40,6 +40,7 @@ fn paper(
         pool_only: false,
         pool_added_at: None,
         collected_date: "2026-12-20".to_owned(),
+        library_member: false,
     }
 }
 

@@ -5,7 +5,8 @@ use std::fs;
 use tempfile::tempdir;
 
 use dailypaper_pdf::{
-    DOWNLOAD_TIMEOUT_SECONDS, download_pdf, download_pdf_with_policy, redirect_allowed,
+    DOWNLOAD_TIMEOUT_SECONDS, download_pdf, download_pdf_with_policy,
+    download_pdf_with_policy_and_referrer, redirect_allowed,
 };
 use dailypaper_pdf::{MAX_REDIRECTS, PdfErrorCategory};
 use support::{MockResponse, MockServer};
@@ -84,6 +85,25 @@ async fn downloads_valid_pdf_atomically_without_size_cap() {
     .unwrap();
     assert_eq!(result.size, large_body.len() as u64);
     assert_eq!(fs::read(&large_destination).unwrap(), large_body);
+}
+
+#[tokio::test]
+async fn sends_referrer_when_downloading_resolved_pdf() {
+    let temp = tempdir().unwrap();
+    let destination = temp.path().join("resolved.pdf");
+    let server = MockServer::start(vec![MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let referrer = format!("{}/landing", server.base_url);
+
+    download_pdf_with_policy_and_referrer(&pdf_url, &destination, false, Some(&referrer))
+        .await
+        .unwrap();
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/paper.pdf");
+    assert_eq!(requests[0].header("referer"), Some(referrer.as_str()));
+    assert_eq!(fs::read(&destination).unwrap(), PDF_BODY);
 }
 
 #[tokio::test]

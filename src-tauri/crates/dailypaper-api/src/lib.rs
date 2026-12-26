@@ -45,14 +45,18 @@ pub use feedback::{
 };
 pub use library::{
     LibraryCollectionResponse, LibraryDoiResponse, LibraryOkResponse, LibraryPageResponse,
-    LibraryPaperRelationsResponse, LibraryPdfImportDecision, LibraryPdfImportResponse,
+    LibraryPaperRelationsResponse, LibraryPdfDownloadResponse, LibraryPdfImportDecision,
+    LibraryPdfImportResponse, LibraryPdfSource, LibraryPdfSourcesResponse,
     LibraryRefreshMetadataResponse, LibrarySendResponse, LibraryTagResponse, LibraryTrashItem,
     LibraryTrashResponse, import_library_pdf_with_service,
     import_library_pdf_with_service_and_lookup, library_add_by_doi,
     library_add_by_doi_with_service_and_lookup, library_attachment_metadata,
     library_create_collection, library_delete_attachment, library_delete_collection,
-    library_delete_paper, library_delete_tag, library_get_page, library_get_trash,
-    library_import_pdf, library_purge_paper, library_read_attachment, library_refresh_metadata,
+    library_delete_paper, library_delete_tag, library_download_pdf,
+    library_download_pdf_source_with_service_and_lookup,
+    library_download_pdf_with_service_and_lookup, library_get_page, library_get_trash,
+    library_import_pdf, library_pdf_sources, library_pdf_sources_with_service_and_lookup,
+    library_purge_paper, library_read_attachment, library_refresh_metadata,
     library_rename_collection, library_rename_tag, library_restore_paper, library_send_paper,
     library_send_paper_with_service_and_lookup, library_set_collection_icon,
     library_set_paper_collections, library_set_paper_tags, purge_library_paper_with_service,
@@ -68,9 +72,9 @@ pub use paths::{
     migrate_data_dir,
 };
 pub use pdf::{
-    PdfMetadataResponse, create_annotation, delete_annotation, download_paper_pdf,
-    find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations, read_local_pdf,
-    save_pdf_settings, update_annotation,
+    PdfMetadataResponse, create_annotation, create_annotation_with_service, delete_annotation,
+    download_paper_pdf, find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations,
+    read_local_pdf, save_pdf_settings, update_annotation,
 };
 pub use pdf_window::{
     PDF_RESTORE_EVENT, PdfRestorePayload, PdfWindowResponse, PdfWindowView, build_pdf_window_route,

@@ -2,10 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import AppIcon from "../ui/AppIcon.vue";
 import { useI18n } from "vue-i18n";
-import { formatBytes } from "../../domain";
+import { copyTextToClipboard, formatBytes } from "../../domain";
 import {
+  dedupeLibraryPdfSources,
   libraryAddedDate,
   libraryAuthorsText,
+  libraryAvailableTags,
   libraryDoiText,
   libraryDoiUrl,
   libraryJournalText,
@@ -13,11 +15,13 @@ import {
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { useContentStore } from "../../stores/content";
 import { useReadingStore } from "../../stores/reading";
+import { useUiStore } from "../../stores/ui";
 import type {
   LibraryAttachment,
   LibraryAuthorLink,
   LibraryCollection,
   LibraryPaperItem,
+  LibraryPdfSource,
   LibraryReference,
   LibraryTag,
 } from "../../types/api";
@@ -29,11 +33,21 @@ const { t } = useI18n();
 const props = withDefaults(defineProps<{
   paper: LibraryPaperItem;
   collections: LibraryCollection[];
+  availableTags?: LibraryTag[];
   deletingIds?: Set<string>;
   addingPdf?: boolean;
+  pdfSources?: LibraryPdfSource[];
+  pdfSourcesLoading?: boolean;
+  pdfSourcesError?: string;
+  downloadingPdf?: boolean;
 }>(), {
+  availableTags: () => [],
   deletingIds: () => new Set<string>(),
   addingPdf: false,
+  pdfSources: () => [],
+  pdfSourcesLoading: false,
+  pdfSourcesError: "",
+  downloadingPdf: false,
 });
 
 const emit = defineEmits<{
@@ -41,6 +55,8 @@ const emit = defineEmits<{
   (event: "open-attachment", paper: LibraryPaperItem, attachment: LibraryAttachment): void;
   (event: "delete-attachment", paper: LibraryPaperItem, attachment: LibraryAttachment): void;
   (event: "add-pdf", paper: LibraryPaperItem): void;
+  (event: "download-pdf-source", paper: LibraryPaperItem, source: LibraryPdfSource): void;
+  (event: "refresh-pdf-sources", paper: LibraryPaperItem): void;
   (event: "create-collection", paper: LibraryPaperItem, name: string): void;
   (event: "add-collection", paper: LibraryPaperItem, collectionId: string): void;
   (event: "remove-collection", paper: LibraryPaperItem, collectionId: string): void;
@@ -50,9 +66,13 @@ const emit = defineEmits<{
 
 const content = useContentStore();
 const reading = useReadingStore();
+const ui = useUiStore();
 const tagDraft = ref("");
-const newCollectionOpen = ref(false);
-const newCollectionName = ref("");
+const collectionComposerOpen = ref(false);
+const collectionNameDraft = ref("");
+const tagComposerOpen = ref(false);
+const collectionNameInputRef = ref<HTMLInputElement | null>(null);
+const tagInputRef = ref<HTMLInputElement | null>(null);
 const showDetailedInfo = ref(false);
 
 const titleRef = ref<HTMLElement | null>(null);
@@ -241,19 +261,26 @@ const metaRows = computed(() => {
   return rows;
 });
 const attachments = computed(() => props.paper.attachments || []);
+const uniquePdfSources = computed(() => dedupeLibraryPdfSources(props.pdfSources));
+const selectedPdfSourceUrl = ref("");
+const selectedPdfSource = computed<LibraryPdfSource | null>(() => (
+  uniquePdfSources.value.find((source) => source.url === selectedPdfSourceUrl.value)
+  || uniquePdfSources.value[0]
+  || null
+));
 const userTags = computed(() => props.paper.userTags || []);
+const availableTagSuggestions = computed(() => libraryAvailableTags(props.availableTags, userTags.value));
 const collectionIds = computed(() => props.paper.collectionIds || []);
 const assignedCollections = computed(() => props.collections.filter((collection) => (
   collectionIds.value.includes(collection.id)
 )));
-const collectionOptions = computed(() => {
-  const options = [{ value: "", label: t("library.addToCollection") }];
-  for (const collection of props.collections) {
-    if (collectionIds.value.includes(collection.id)) continue;
-    options.push({ value: collection.id, label: collection.name });
-  }
-  return options;
-});
+const collectionOptions = computed(() => props.collections
+  .filter((collection) => !collectionIds.value.includes(collection.id))
+  .map((collection) => ({ value: collection.id, label: collection.name })));
+const tagOptions = computed(() => availableTagSuggestions.value.map((tag) => ({
+  value: tag.id,
+  label: `#${tag.name}`,
+})));
 const hasLinks = computed(() => resourceGroups.value.length > 0 || Boolean(props.paper.supplementaryUrl));
 
 function attachmentMeta(attachment: LibraryAttachment): string {
@@ -268,22 +295,84 @@ function attachmentMeta(attachment: LibraryAttachment): string {
   return parts.join(" · ");
 }
 
+function pdfSourceHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url.replace(/^https?:\/\//, "").split(/[/?#]/)[0] || url;
+  }
+}
+
+function pdfSourceKindLabel(kind: string, isPreprint: boolean): string {
+  if (isPreprint || kind === "preprint") return t("library.pdfSourcePreprint");
+  switch (kind) {
+    case "publisher":
+      return t("library.pdfSourcePublisher");
+    case "oa":
+      return t("library.pdfSourceOa");
+    case "cached":
+      return t("library.pdfSourceCached");
+    case "landing":
+      return t("library.pdfSourceLanding");
+    default:
+      return t("library.pdfSourceOther");
+  }
+}
+
+function submitSelectedPdfSource(): void {
+  if (!selectedPdfSource.value || props.downloadingPdf || props.pdfSourcesLoading) return;
+  emit("download-pdf-source", props.paper, selectedPdfSource.value);
+}
+
+async function copyPdfSourceUrl(source: LibraryPdfSource): Promise<void> {
+  const copied = await copyTextToClipboard(source.url);
+  ui.showToast(
+    copied ? t("library.pdfSourceCopied") : t("library.pdfSourceCopyFailed"),
+    !copied,
+  );
+}
+
+function closeCollectionComposer(): void {
+  collectionComposerOpen.value = false;
+  collectionNameDraft.value = "";
+}
+
+function toggleCollectionComposer(): void {
+  if (collectionComposerOpen.value) {
+    closeCollectionComposer();
+    return;
+  }
+  collectionComposerOpen.value = true;
+  collectionNameDraft.value = "";
+  void nextTick(() => collectionNameInputRef.value?.focus());
+}
+
 function onCollectionSelect(value: string): void {
   if (!value) return;
+  closeCollectionComposer();
   emit("add-collection", props.paper, value);
 }
 
-function toggleNewCollection(): void {
-  newCollectionOpen.value = !newCollectionOpen.value;
-  newCollectionName.value = "";
+function submitNewCollection(): void {
+  const name = collectionNameDraft.value.trim();
+  if (!name) return;
+  closeCollectionComposer();
+  emit("create-collection", props.paper, name);
 }
 
-function submitNewCollection(): void {
-  const name = newCollectionName.value.trim();
-  if (!name) return;
-  newCollectionOpen.value = false;
-  newCollectionName.value = "";
-  emit("create-collection", props.paper, name);
+function closeTagComposer(): void {
+  tagComposerOpen.value = false;
+  tagDraft.value = "";
+}
+
+function toggleTagComposer(): void {
+  if (tagComposerOpen.value) {
+    closeTagComposer();
+    return;
+  }
+  tagComposerOpen.value = true;
+  tagDraft.value = "";
+  void nextTick(() => tagInputRef.value?.focus());
 }
 
 function submitTags(): void {
@@ -291,9 +380,16 @@ function submitTags(): void {
     .split(/[,，;；、\n]+/)
     .map((name) => name.trim())
     .filter(Boolean);
-  tagDraft.value = "";
   if (!names.length) return;
+  closeTagComposer();
   emit("add-tags", props.paper, names);
+}
+
+function onTagSelect(tagId: string): void {
+  const tag = availableTagSuggestions.value.find((item) => item.id === tagId);
+  if (!tag) return;
+  closeTagComposer();
+  emit("add-tags", props.paper, [tag.name]);
 }
 
 function expandable(element: Ref<HTMLElement | null>) {
@@ -333,7 +429,19 @@ watch(() => [props.paper.title, authorsText.value, hasLinks.value], () => {
 });
 watch(() => props.paper.id, () => {
   referencesExpanded.value = false;
+  closeCollectionComposer();
+  closeTagComposer();
+  selectedPdfSourceUrl.value = uniquePdfSources.value[0]?.url || "";
 });
+watch(uniquePdfSources, (sources) => {
+  if (!sources.length) {
+    selectedPdfSourceUrl.value = "";
+    return;
+  }
+  if (!sources.some((source) => source.url === selectedPdfSourceUrl.value)) {
+    selectedPdfSourceUrl.value = sources[0].url;
+  }
+}, { immediate: true });
 
 onMounted(() => {
   void nextTick(measureOverflows);
@@ -660,48 +768,134 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p v-else class="library-details-empty">{{ t("library.noAttachments") }}</p>
+
+        <div v-if="showDetailedInfo" class="library-pdf-sources">
+          <div class="library-pdf-sources-head">
+            <div class="library-pdf-sources-heading">
+              <h5>{{ t("library.pdfSourcesTitle") }}</h5>
+              <p class="library-pdf-sources-hint">
+                {{ attachments.length ? t("library.pdfSourcesAppendHint") : t("library.pdfSourcesHint") }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="library-pdf-sources-refresh"
+              :disabled="pdfSourcesLoading"
+              :aria-label="t('library.pdfSourcesRefresh')"
+              :data-tooltip="t('library.pdfSourcesRefresh')"
+              @click="emit('refresh-pdf-sources', paper)"
+            >
+              <AppIcon name="refresh-cw" :spinning="pdfSourcesLoading" />
+            </button>
+          </div>
+
+          <p
+            v-if="pdfSourcesError && !uniquePdfSources.length"
+            class="library-pdf-sources-message is-error"
+          >
+            {{ t("library.pdfSourceLoadFailed", { error: pdfSourcesError }) }}
+          </p>
+          <p
+            v-else-if="pdfSourcesLoading && !uniquePdfSources.length"
+            class="library-pdf-sources-message"
+          >
+            {{ t("library.pdfSourcesLoading") }}
+          </p>
+          <p v-else-if="!uniquePdfSources.length" class="library-pdf-sources-message">
+            {{ t("library.pdfSourcesEmpty") }}
+          </p>
+          <template v-else>
+            <div
+              class="library-pdf-source-list"
+              role="radiogroup"
+              :aria-label="t('library.pdfSourcesTitle')"
+            >
+              <div
+                v-for="(source, index) in uniquePdfSources"
+                :key="source.url"
+                class="library-pdf-source-item"
+                :class="{
+                  'is-selected': selectedPdfSource?.url === source.url,
+                  'is-preprint': source.isPreprint || source.kind === 'preprint',
+                }"
+              >
+                <label class="library-pdf-source-choice">
+                  <input
+                    v-model="selectedPdfSourceUrl"
+                    type="radio"
+                    class="library-pdf-source-radio"
+                    :name="`library-pdf-source-${paper.id}`"
+                    :value="source.url"
+                  >
+                  <span class="library-pdf-source-marker" aria-hidden="true"></span>
+                  <span class="library-pdf-source-body">
+                    <span class="library-pdf-source-line">
+                      <span
+                        class="library-pdf-source-badge"
+                        :class="{
+                          'is-publisher': source.kind === 'publisher' && !source.isPreprint,
+                          'is-preprint': source.isPreprint || source.kind === 'preprint',
+                          'is-oa': source.kind === 'oa' && !source.isPreprint,
+                          'is-landing': source.kind === 'landing',
+                        }"
+                      >{{ pdfSourceKindLabel(source.kind, source.isPreprint) }}</span>
+                      <span class="library-pdf-source-label">
+                        {{ source.label || pdfSourceHost(source.url) }}
+                      </span>
+                      <span
+                        v-if="index === 0 && uniquePdfSources.length > 1"
+                        class="library-pdf-source-preferred"
+                      >{{ t("library.pdfSourcePreferred") }}</span>
+                    </span>
+                    <span
+                      v-if="!source.label || source.label.toLowerCase() !== pdfSourceHost(source.url).toLowerCase()"
+                      class="library-pdf-source-url"
+                      :title="source.url"
+                    >{{ pdfSourceHost(source.url) }}</span>
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  class="library-pdf-source-copy"
+                  :aria-label="t('library.pdfSourceCopy')"
+                  :data-tooltip="t('library.pdfSourceCopy')"
+                  @click.stop="copyPdfSourceUrl(source)"
+                >
+                  <AppIcon name="copy" />
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="library-pdf-source-download"
+              :disabled="!selectedPdfSource || downloadingPdf || pdfSourcesLoading"
+              @click="submitSelectedPdfSource"
+            >
+              <AppIcon
+                :name="downloadingPdf ? 'loader-circle' : 'download'"
+                :spinning="downloadingPdf"
+              />
+              <span>
+                {{ downloadingPdf
+                  ? t("library.downloadingSelectedPdf")
+                  : t("library.downloadSelectedPdf") }}
+              </span>
+            </button>
+            <p
+              v-if="pdfSourcesError"
+              class="library-pdf-sources-message is-error"
+            >
+              {{ t("library.pdfSourceLoadFailed", { error: pdfSourcesError }) }}
+            </p>
+          </template>
+        </div>
       </section>
 
       <section class="library-details-section">
         <div class="library-details-section-head">
           <h4>{{ t("library.sectionCollections") }}</h4>
-          <button
-            type="button"
-            class="text-btn library-details-add-collection"
-            :aria-expanded="newCollectionOpen ? 'true' : 'false'"
-            @click="toggleNewCollection"
-          >
-            <AppIcon :name="newCollectionOpen ? 'x' : 'plus'" />
-            {{ t("library.newCollection") }}
-          </button>
         </div>
-        <form
-          v-if="newCollectionOpen"
-          class="library-inline-form"
-          @submit.prevent="submitNewCollection"
-        >
-          <input
-            v-model="newCollectionName"
-            type="text"
-            maxlength="80"
-            autocomplete="off"
-            :placeholder="t('library.collectionNamePlaceholder')"
-            :aria-label="t('library.collectionNamePlaceholder')"
-            @keydown.escape.prevent="toggleNewCollection"
-          >
-          <IconButton
-            type="submit"
-            icon="check"
-            :disabled="!newCollectionName.trim()"
-            :label="t('common.confirm')"
-          />
-          <IconButton
-            icon="x"
-            :label="t('common.cancel')"
-            @click="toggleNewCollection"
-          />
-        </form>
-        <div v-if="assignedCollections.length || collectionOptions.length > 1" class="library-chip-list">
+        <div class="library-chip-list">
           <span v-for="collection in assignedCollections" :key="collection.id" class="library-chip is-collection">
             <span class="library-chip-text">{{ collection.name }}</span>
             <button
@@ -714,16 +908,46 @@ onBeforeUnmount(() => {
               <AppIcon name="x" />
             </button>
           </span>
-          <AppSelect
-            v-if="collectionOptions.length > 1"
-            class="library-collection-select"
-            :model-value="''"
-            :options="collectionOptions"
-            :aria-label="t('library.addToCollection')"
-            @update:model-value="onCollectionSelect"
-          />
+          <button
+            type="button"
+            class="library-chip-add"
+            :class="{ 'is-active': collectionComposerOpen }"
+            :aria-label="collectionComposerOpen ? t('common.cancel') : t('library.addCollection')"
+            :data-tooltip="collectionComposerOpen ? t('common.cancel') : t('library.addCollection')"
+            :aria-expanded="collectionComposerOpen ? 'true' : 'false'"
+            :aria-controls="collectionComposerOpen ? 'library-details-collection-composer' : undefined"
+            @click="toggleCollectionComposer"
+          >
+            <AppIcon :name="collectionComposerOpen ? 'x' : 'plus'" />
+          </button>
+          <form
+            v-if="collectionComposerOpen"
+            id="library-details-collection-composer"
+            class="library-relation-editor"
+            @submit.prevent="submitNewCollection"
+          >
+            <input
+              ref="collectionNameInputRef"
+              v-model="collectionNameDraft"
+              type="text"
+              class="library-relation-input"
+              maxlength="80"
+              autocomplete="off"
+              :placeholder="t('library.newCollectionPlaceholder')"
+              :aria-label="t('library.newCollectionPlaceholder')"
+              @keydown.escape.prevent="toggleCollectionComposer"
+            >
+            <AppSelect
+              v-if="collectionOptions.length"
+              class="library-relation-select"
+              :model-value="''"
+              :options="collectionOptions"
+              :placeholder="t('library.selectCollection')"
+              :aria-label="t('library.selectCollection')"
+              @update:model-value="onCollectionSelect"
+            />
+          </form>
         </div>
-        <p v-else-if="!newCollectionOpen" class="library-details-empty">{{ t("library.noCollections") }}</p>
       </section>
 
       <section class="library-details-section">
@@ -743,17 +967,46 @@ onBeforeUnmount(() => {
               <AppIcon name="x" />
             </button>
           </span>
-          <input
-            v-model="tagDraft"
-            type="text"
-            class="library-tag-input"
-            autocomplete="off"
-            spellcheck="false"
-            maxlength="256"
-            :placeholder="t('library.tagPlaceholder')"
-            :aria-label="t('library.tagInputAria', { title: paper.title })"
-            @keydown.enter.prevent="submitTags"
+          <button
+            type="button"
+            class="library-chip-add"
+            :class="{ 'is-active': tagComposerOpen }"
+            :aria-label="tagComposerOpen ? t('common.cancel') : t('library.addTag')"
+            :data-tooltip="tagComposerOpen ? t('common.cancel') : t('library.addTag')"
+            :aria-expanded="tagComposerOpen ? 'true' : 'false'"
+            :aria-controls="tagComposerOpen ? 'library-details-tag-composer' : undefined"
+            @click="toggleTagComposer"
           >
+            <AppIcon :name="tagComposerOpen ? 'x' : 'plus'" />
+          </button>
+          <form
+            v-if="tagComposerOpen"
+            id="library-details-tag-composer"
+            class="library-relation-editor"
+            @submit.prevent="submitTags"
+          >
+            <input
+              ref="tagInputRef"
+              v-model="tagDraft"
+              type="text"
+              class="library-relation-input"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="256"
+              :placeholder="t('library.tagPlaceholder')"
+              :aria-label="t('library.tagInputAria', { title: paper.title })"
+              @keydown.escape.prevent="toggleTagComposer"
+            >
+            <AppSelect
+              v-if="tagOptions.length"
+              class="library-relation-select"
+              :model-value="''"
+              :options="tagOptions"
+              :placeholder="t('library.selectTag')"
+              :aria-label="t('library.selectTag')"
+              @update:model-value="onTagSelect"
+            />
+          </form>
         </div>
       </section>
     </div>

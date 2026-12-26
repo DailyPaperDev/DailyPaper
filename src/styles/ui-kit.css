@@ -2021,7 +2021,6 @@ html:not(.onboarding-window-mode) .pdf-mark-note-badge {
   background: var(--paper);
   color: var(--body);
   box-sizing: border-box;
-  scrollbar-width: thin;
 }
 
 .app-select-option {

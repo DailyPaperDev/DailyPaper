@@ -1,4 +1,4 @@
-import { errorMessage } from "../domain";
+import { copyTextToClipboard, errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, nextTick, reactive, ref } from "vue";
 import { usePagedRequest } from "../composables/usePagedRequest";
@@ -254,29 +254,7 @@ export const useFavoritesStore = defineStore("favorites", () => {
     const paper = content.paperById(paperId);
     if (!paper) return;
     const text = buildAiPrompt(paper);
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      }
-    } catch {
-      copied = false;
-    }
-    if (!copied) {
-      try {
-        const helper = document.createElement("textarea");
-        helper.value = text;
-        helper.style.position = "fixed";
-        helper.style.opacity = "0";
-        document.body.appendChild(helper);
-        helper.select();
-        copied = document.execCommand("copy");
-        helper.remove();
-      } catch {
-        copied = false;
-      }
-    }
+    const copied = await copyTextToClipboard(text);
     ui.showToast(copied ? t("favorites.promptCopied") : t("favorites.copyFailed"), !copied);
   }
 

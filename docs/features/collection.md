@@ -7,6 +7,7 @@
 - 支持 Europe PMC、PubMed 与 bioRxiv 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），启动时确保复制到数据目录 `config/collector.json` 供本地修改（`version` 当前为 2，含 `concurrency: 16`）；旧 `version < 2` 配置在启动/加载时补齐默认 `sources.biorxiv`（保留用户 keywords、journals、已有来源配置与未知字段）。`DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
 - 配置解析校验来源、期刊分组（`core`/`extended`/`flagship`）、调度时间（Asia/Shanghai，多时间点）与抓取参数；提供 `CollectorConfig::all_journals()`、各来源 base URL 读取（含 `biorxiv_base_url()`）与期刊选择校验（最多 200 本、拒绝未知期刊、去空白/去重）。bioRxiv 无期刊筛选语义：其论文 `journal` 固定为 `bioRxiv`、`journal_group` 为 `extended`，不依赖配置期刊列表。
 - 状态/历史/去重键与暂存写入数据目录私有文件（`collector-state.json`、`collector-journals.json` 等），通过 storage 受控相对路径 API 原子写入。
+- 论文池来源隔离：`Storage::list_pool_papers()` 仅返回存在 `europepmc`/`pubmed`/`biorxiv` 来源的论文，或无 `paper_sources` 记录的兼容旧数据；仅由 Library 入库（如 `pdf`/`crossref` 来源）的论文不进入论文池/每日推荐。
 
 ## 采集管线
 

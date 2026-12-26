@@ -1,13 +1,20 @@
+mod support;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dailypaper_api::{
-    LibraryPdfImportDecision, LibraryPdfImportResponse, import_library_pdf_with_service,
-    import_library_pdf_with_service_and_lookup, library_add_by_doi_with_service_and_lookup,
+    LibraryPdfImportDecision, LibraryPdfImportResponse, create_annotation_with_service,
+    import_library_pdf_with_service, import_library_pdf_with_service_and_lookup,
+    library_add_by_doi_with_service_and_lookup,
+    library_download_pdf_source_with_service_and_lookup,
+    library_download_pdf_with_service_and_lookup, library_pdf_sources_with_service_and_lookup,
     library_send_paper_with_service_and_lookup, purge_library_paper_with_service,
     refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
 };
-use dailypaper_pdf::{MetadataLookup, PdfFileMetadata, PdfService};
+use dailypaper_pdf::{
+    MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService, PdfSourceCandidate,
+};
 use dailypaper_storage::{
     CheckedJournalRecord, CollectionBatch, CollectionCandidate, CollectionSourceStatus,
     LibraryAttachmentInput, LibraryAuthorLink, LibraryPaperInput, LibraryPaperMetadata,
@@ -19,6 +26,7 @@ use tokio::fs;
 
 const PDF_BODY: &[u8] = b"%PDF-1.4\nsynthetic library import fixture\n%%EOF\n";
 const OLD_PDF_FILE: &str = "aaaaaaaaaaaaaaaaaaaaaaaa.pdf";
+const ANNOTATION_PDF_FILE: &str = "bbbbbbbbbbbbbbbbbbbbbbbb.pdf";
 
 fn metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetadata {
     LibraryPaperMetadata {
@@ -452,6 +460,65 @@ fn lookup_failed(message: &str) -> MetadataLookup {
     }
 }
 
+fn open_access_found(pdf_url: &str) -> OpenAccessLookup {
+    OpenAccessLookup {
+        ok: true,
+        is_oa: true,
+        pdf_url: Some(pdf_url.to_owned()),
+        oa_url: Some(pdf_url.to_owned()),
+        source: Some("OpenAlex".to_owned()),
+        candidates: Vec::new(),
+        error: None,
+    }
+}
+
+fn open_access_not_found() -> OpenAccessLookup {
+    OpenAccessLookup {
+        ok: true,
+        is_oa: false,
+        pdf_url: None,
+        oa_url: None,
+        source: Some("OpenAlex".to_owned()),
+        candidates: Vec::new(),
+        error: None,
+    }
+}
+
+fn pdf_candidate(
+    url: &str,
+    label: &str,
+    kind: &str,
+    is_preprint: bool,
+    landing_page_url: Option<&str>,
+    version: Option<&str>,
+) -> PdfSourceCandidate {
+    PdfSourceCandidate {
+        url: url.to_owned(),
+        label: label.to_owned(),
+        kind: kind.to_owned(),
+        is_preprint,
+        landing_page_url: landing_page_url.map(ToOwned::to_owned),
+        version: version.map(ToOwned::to_owned),
+        host_type: None,
+    }
+}
+
+fn open_access_with_candidates(
+    pdf_url: Option<&str>,
+    oa_url: Option<&str>,
+    candidates: Vec<PdfSourceCandidate>,
+) -> OpenAccessLookup {
+    OpenAccessLookup {
+        ok: true,
+        is_oa: true,
+        pdf_url: pdf_url.map(ToOwned::to_owned),
+        oa_url: oa_url.map(ToOwned::to_owned),
+        source: Some("OpenAlex".to_owned()),
+        candidates,
+        error: None,
+    }
+}
+
 async fn storage_with_biorxiv_paper(
     doi: &str,
     title: &str,
@@ -818,6 +885,7 @@ async fn add_by_doi_auto_refreshes_existing_collected_paper_fields() {
             assert_eq!(requested, doi);
             async move { lookup_found(resolved) }
         },
+        |_doi| async { open_access_not_found() },
     )
     .await
     .unwrap();
@@ -846,6 +914,7 @@ async fn send_to_library_auto_refreshes_collected_paper_and_ignores_lookup_failu
             async move { lookup_found(resolved) }
         },
         |_query| async { lookup_not_found() },
+        |_doi| async { open_access_not_found() },
     )
     .await
     .unwrap();
@@ -860,6 +929,7 @@ async fn send_to_library_auto_refreshes_collected_paper_and_ignores_lookup_failu
         None,
         |_doi| async { lookup_failed("元信息查询超时或网络不可用") },
         |_query| async { lookup_not_found() },
+        |_doi| async { open_access_not_found() },
     )
     .await
     .unwrap();
@@ -869,6 +939,560 @@ async fn send_to_library_auto_refreshes_collected_paper_and_ignores_lookup_failu
         .await
         .unwrap();
     assert!(page.items.iter().any(|item| item.paper.id == failed_id));
+}
+
+#[tokio::test]
+async fn add_by_doi_retries_pdf_download_and_stores_attachment() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let server = support::MockServer::start(vec![
+        support::MockResponse::text(500, "text/plain", b"first failure".to_vec()),
+        support::MockResponse::text(500, "text/plain", b"second failure".to_vec()),
+        support::MockResponse::pdf(200, PDF_BODY.to_vec()),
+    ])
+    .await;
+    let doi = "10.1000/library-retry-success";
+    let resolved = crossref_metadata(doi, "Retried PDF paper", "Nature");
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let response = library_add_by_doi_with_service_and_lookup(
+        &service,
+        doi.to_owned(),
+        Some(true),
+        |_| async move { lookup_found(resolved) },
+        move |_| {
+            let url = pdf_url.clone();
+            async move { open_access_found(&url) }
+        },
+    )
+    .await
+    .unwrap();
+    let attachment = response.attachment.expect("downloaded library PDF");
+    assert!(response.download_error.is_none());
+    assert_eq!(server.hits(), 3);
+    assert_eq!(attachment.paper_id, response.paper_id);
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&response.paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn library_pdf_auto_download_stops_after_three_failed_attempts() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let server = support::MockServer::start(vec![
+        support::MockResponse::text(500, "text/plain", b"failure one".to_vec()),
+        support::MockResponse::text(500, "text/plain", b"failure two".to_vec()),
+        support::MockResponse::text(500, "text/plain", b"failure three".to_vec()),
+        support::MockResponse::pdf(200, PDF_BODY.to_vec()),
+    ])
+    .await;
+    let doi = "10.1000/library-retry-failure";
+    let resolved = crossref_metadata(doi, "Exhausted PDF paper", "Nature");
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let response = library_add_by_doi_with_service_and_lookup(
+        &service,
+        doi.to_owned(),
+        Some(true),
+        |_| async move { lookup_found(resolved) },
+        move |_| {
+            let url = pdf_url.clone();
+            async move { open_access_found(&url) }
+        },
+    )
+    .await
+    .unwrap();
+    assert!(response.attachment.is_none());
+    assert!(
+        response
+            .download_error
+            .as_deref()
+            .is_some_and(|error| error.contains("下载失败"))
+    );
+    assert_eq!(server.hits(), 3);
+    assert!(
+        storage
+            .library_attachments_for_paper(&response.paper_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn send_to_library_downloads_pdf_when_no_local_pdf_exists() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-send-download";
+    let paper_id = create_collected_paper(&storage, doi, "Tracked paper without PDF").await;
+    let server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let resolved = crossref_metadata(doi, "Tracked paper with downloaded PDF", "Nature");
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let sent = library_send_paper_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        None,
+        |_| async move { lookup_found(resolved) },
+        |_| async { lookup_not_found() },
+        move |_| {
+            let url = pdf_url.clone();
+            async move { open_access_found(&url) }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent.paper_id, paper_id);
+    assert!(sent.attachment_error.is_none());
+    assert!(sent.attachment.is_some());
+    assert_eq!(server.hits(), 1);
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&sent.paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn manual_library_download_retries_and_rejects_existing_attachment() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-manual-download";
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(doi, "Manual PDF download", "Nature"),
+            source: "pdf".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let server = support::MockServer::start(vec![
+        support::MockResponse::text(500, "text/plain", b"first failure".to_vec()),
+        support::MockResponse::text(500, "text/plain", b"second failure".to_vec()),
+        support::MockResponse::pdf(200, PDF_BODY.to_vec()),
+    ])
+    .await;
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    let downloaded =
+        library_download_pdf_with_service_and_lookup(&service, paper_id.clone(), move |_| {
+            let url = pdf_url.clone();
+            async move { open_access_found(&url) }
+        })
+        .await
+        .unwrap();
+    assert!(downloaded.ok);
+    assert_eq!(downloaded.paper_id, paper_id);
+    assert_eq!(downloaded.attachment.paper_id, paper_id);
+    assert_eq!(server.hits(), 3);
+    assert_eq!(
+        storage
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let error =
+        library_download_pdf_with_service_and_lookup(&service, paper_id.clone(), |_| async {
+            open_access_not_found()
+        })
+        .await
+        .unwrap_err();
+    assert!(error.contains("已有 PDF"));
+}
+
+#[tokio::test]
+async fn manual_library_download_skips_oa_lookup_for_local_doi_cached_pdf() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata("", "Local cached PDF paper", "Nature"),
+            source: "pdf".to_owned(),
+            source_id: "local-manual-download".to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let pdf_url = format!("{}/paper.pdf", server.base_url);
+    storage
+        .set_paper_pdf_cache(&paper_id, Some(&pdf_url), None)
+        .await
+        .unwrap();
+
+    let downloaded = library_download_pdf_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        |doi| async move { panic!("local DOI must not trigger OA lookup: {doi}") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(downloaded.attachment.paper_id, paper_id);
+    assert_eq!(server.hits(), 1);
+}
+
+#[tokio::test]
+async fn library_pdf_sources_are_deduplicated_and_rank_journal_before_preprint() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-source-list";
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(doi, "Source list paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let publisher_url = "https://www.nature.com/articles/s41586-026-0001-1.pdf";
+    let preprint_url = "https://www.biorxiv.org/content/10.1101/2026.01.01.1.full.pdf";
+    let lookup = open_access_with_candidates(
+        Some(preprint_url),
+        Some("https://www.biorxiv.org/content/10.1101/2026.01.01.1"),
+        vec![
+            pdf_candidate(
+                preprint_url,
+                "bioRxiv",
+                "preprint",
+                true,
+                Some("https://www.biorxiv.org/content/10.1101/2026.01.01.1"),
+                Some("submittedVersion"),
+            ),
+            pdf_candidate(
+                publisher_url,
+                "Nature",
+                "publisher",
+                false,
+                Some("https://www.nature.com/articles/s41586-026-0001-1"),
+                Some("publishedVersion"),
+            ),
+            pdf_candidate(
+                publisher_url,
+                "Nature",
+                "publisher",
+                false,
+                Some("https://www.nature.com/articles/s41586-026-0001-1"),
+                Some("publishedVersion"),
+            ),
+            pdf_candidate(
+                "http://biorxiv.org/content/10.1101/2026.01.01.1v2.full.pdf?download=true",
+                "bioRxiv",
+                "preprint",
+                true,
+                Some("https://www.biorxiv.org/content/10.1101/2026.01.01.1v2"),
+                Some("submittedVersion"),
+            ),
+            pdf_candidate(
+                "https://nature.com/articles/s41586-026-0001-1.pdf?utm_source=openalex",
+                "Nature",
+                "publisher",
+                false,
+                Some("https://nature.com/articles/s41586-026-0001-1"),
+                Some("publishedVersion"),
+            ),
+        ],
+    );
+
+    let response =
+        library_pdf_sources_with_service_and_lookup(&service, paper_id.clone(), |_| async {
+            lookup.clone()
+        })
+        .await
+        .unwrap();
+    assert!(response.ok);
+    assert_eq!(response.paper_id, paper_id);
+    assert_eq!(response.error, None);
+    assert_eq!(response.sources[0].url, publisher_url);
+    assert_eq!(response.sources[0].kind, "publisher");
+    assert!(!response.sources[0].is_preprint);
+    let preprint_index = response
+        .sources
+        .iter()
+        .position(|source| source.url == preprint_url)
+        .expect("preprint source");
+    assert!(preprint_index > 0);
+    assert_eq!(
+        response
+            .sources
+            .iter()
+            .filter(|source| source.url == publisher_url)
+            .count(),
+        1
+    );
+    assert_eq!(
+        response
+            .sources
+            .iter()
+            .filter(|source| source.url == preprint_url)
+            .count(),
+        1
+    );
+
+    let missing = library_pdf_sources_with_service_and_lookup(
+        &service,
+        "missing-paper".to_owned(),
+        |_| async { open_access_not_found() },
+    )
+    .await
+    .unwrap_err();
+    assert!(missing.contains("不在文献库"));
+}
+
+#[tokio::test]
+async fn manual_library_download_uses_selected_source_and_appends_attachment() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-selected-source";
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(doi, "Selected PDF source paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-existing".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: "existing.pdf".to_owned(),
+            display_name: "Existing.pdf".to_owned(),
+            source_url: "https://example.org/existing.pdf".to_owned(),
+            kind: "uploaded".to_owned(),
+            size_bytes: PDF_BODY.len() as i64,
+            page_count: Some(1),
+        })
+        .await
+        .unwrap();
+    let journal_server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let preprint_server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let journal_url = format!("{}/journal.pdf", journal_server.base_url);
+    let preprint_url = format!("{}/preprint.pdf", preprint_server.base_url);
+    let lookup = open_access_with_candidates(
+        Some(&journal_url),
+        Some(&journal_url),
+        vec![
+            pdf_candidate(&preprint_url, "bioRxiv", "preprint", true, None, None),
+            pdf_candidate(&journal_url, "Nature", "publisher", false, None, None),
+        ],
+    );
+
+    let unknown = library_download_pdf_source_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        Some("https://unknown.example/paper.pdf".to_owned()),
+        |_| async { lookup.clone() },
+    )
+    .await
+    .unwrap_err();
+    assert!(unknown.contains("未找到指定的 PDF 来源"));
+    assert_eq!(journal_server.hits(), 0);
+    assert_eq!(preprint_server.hits(), 0);
+
+    let downloaded = library_download_pdf_source_with_service_and_lookup(
+        &service,
+        paper_id.clone(),
+        Some(preprint_url.clone()),
+        |_| async { lookup.clone() },
+    )
+    .await
+    .unwrap();
+    assert_eq!(downloaded.attachment.source_url, preprint_url);
+    assert_eq!(journal_server.hits(), 0);
+    assert_eq!(preprint_server.hits(), 1);
+    let attachments = storage
+        .library_attachments_for_paper(&paper_id)
+        .await
+        .unwrap();
+    assert_eq!(attachments.len(), 2);
+    assert!(attachments.iter().any(|item| item.id == "att-existing"));
+    assert!(
+        attachments
+            .iter()
+            .any(|item| item.source_url == preprint_url)
+    );
+}
+
+#[tokio::test]
+async fn auto_library_download_prefers_journal_candidate_over_preprint() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false);
+    let doi = "10.1000/library-journal-priority";
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(doi, "Journal priority paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let journal_server =
+        support::MockServer::start(vec![support::MockResponse::pdf(200, PDF_BODY.to_vec())]).await;
+    let preprint_server = support::MockServer::start(Vec::new()).await;
+    let journal_url = format!("{}/journal.pdf", journal_server.base_url);
+    let preprint_url = format!("{}/preprint.pdf", preprint_server.base_url);
+    let lookup = open_access_with_candidates(
+        Some(&preprint_url),
+        Some(&journal_url),
+        vec![
+            pdf_candidate(&preprint_url, "bioRxiv", "preprint", true, None, None),
+            pdf_candidate(&journal_url, "Nature", "publisher", false, None, None),
+        ],
+    );
+
+    let downloaded = library_download_pdf_with_service_and_lookup(&service, paper_id, |_| async {
+        lookup.clone()
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(downloaded.attachment.source_url, journal_url);
+    assert_eq!(journal_server.hits(), 1);
+    assert_eq!(preprint_server.hits(), 0);
+}
+
+#[tokio::test]
+async fn auto_library_download_resolves_landing_page_with_referrer() {
+    let (temp, storage, _default_service, _source_pdf) = setup().await;
+    let service = PdfService::new_with_policy(storage.clone(), temp.path().join("pdfs"), false)
+        .with_page_discovery(true);
+    let doi = "10.1000/library-landing-resolver";
+    let mut paper_metadata = metadata(doi, "Landing resolver paper", "Nature");
+    paper_metadata.url = None;
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: paper_metadata,
+            source: "crossref".to_owned(),
+            source_id: doi.to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    let server = support::MockServer::start(vec![
+        support::MockResponse::html(
+            200,
+            "<html><head><meta name=\"citation_pdf_url\" content=\"/pdf/paper.pdf\"></head></html>",
+        ),
+        support::MockResponse::pdf(200, PDF_BODY.to_vec()),
+    ])
+    .await;
+    let landing_url = format!("{}/landing", server.base_url);
+    let pdf_url = format!("{}/pdf/paper.pdf", server.base_url);
+    let lookup = open_access_with_candidates(
+        None,
+        Some(&landing_url),
+        vec![pdf_candidate(
+            &landing_url,
+            "Nature",
+            "landing",
+            false,
+            None,
+            None,
+        )],
+    );
+
+    let downloaded = library_download_pdf_with_service_and_lookup(&service, paper_id, |_| async {
+        lookup.clone()
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(downloaded.attachment.source_url, pdf_url);
+    assert_eq!(server.hits(), 2);
+    let requests = server.requests();
+    assert_eq!(requests[0].path, "/landing");
+    assert_eq!(requests[1].path, "/pdf/paper.pdf");
+    assert_eq!(requests[1].header("referer"), Some(landing_url.as_str()));
+}
+
+#[tokio::test]
+async fn create_annotation_accepts_library_attachment_pdf() {
+    let (temp, storage, service, _source_pdf) = setup().await;
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(
+                "10.1000/annotated-library",
+                "Annotated library paper",
+                "Nature",
+            ),
+            source: "pdf".to_owned(),
+            source_id: "10.1000/annotated-library".to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-annotation".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: ANNOTATION_PDF_FILE.to_owned(),
+            display_name: "Annotated library paper.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: PDF_BODY.len() as i64,
+            page_count: Some(1),
+        })
+        .await
+        .unwrap();
+    fs::write(
+        temp.path().join("pdfs/library").join(ANNOTATION_PDF_FILE),
+        PDF_BODY,
+    )
+    .await
+    .unwrap();
+    let payload = json!({
+        "pages": [{
+            "pageIndex": 0,
+            "quads": [[0.1, 0.2, 0.4, 0.2, 0.4, 0.3, 0.1, 0.3]],
+        }],
+        "kind": "highlight",
+        "color": "#ffd84d",
+        "quote": "selected text",
+        "note": "",
+    });
+    let response = create_annotation_with_service(&service, paper_id.clone(), payload.clone())
+        .await
+        .unwrap();
+    assert_eq!(response.annotation.paper_id, paper_id);
+    assert_eq!(response.annotation.kind, "highlight");
+    assert_eq!(storage.list_annotations(&paper_id).await.unwrap().len(), 1);
+
+    let missing = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata("10.1000/no-pdf", "No PDF paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: "10.1000/no-pdf".to_owned(),
+            source_url: "https://example.org/no-pdf".to_owned(),
+        })
+        .await
+        .unwrap();
+    let error = create_annotation_with_service(&service, missing.paper.id, payload)
+        .await
+        .unwrap_err();
+    assert!(error.contains("本地还没有这篇论文的 PDF"));
 }
 
 #[tokio::test]

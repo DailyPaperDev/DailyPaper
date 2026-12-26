@@ -196,6 +196,57 @@ async fn interest_sort_places_unrated_between_four_and_three() {
 }
 
 #[tokio::test]
+async fn pool_page_only_shows_collector_papers_and_exposes_library_state() {
+    let seeded = support::seeded_storage().await;
+    for (paper_id, source) in [
+        ("p1", "crossref"),
+        ("p1", "europepmc"),
+        ("p2", "crossref"),
+        ("p3", "pdf"),
+        ("p5", "biorxiv"),
+    ] {
+        sqlx::query(
+            "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) VALUES (?, ?, ?, '2026-12-20T00:00:00Z')",
+        )
+        .bind(paper_id)
+        .bind(source)
+        .bind(format!("{paper_id}-{source}"))
+        .execute(&seeded.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO library_papers (paper_id, added_at) VALUES ('p1', '2026-12-20T01:00:00Z')",
+    )
+    .execute(&seeded.pool)
+    .await
+    .unwrap();
+
+    let page = get_pool_page(
+        &seeded.storage,
+        &BTreeMap::new(),
+        None,
+        "",
+        "",
+        "all",
+        "published",
+        1,
+        10,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|paper| (paper.id.as_str(), paper.library_member))
+            .collect::<Vec<_>>(),
+        vec![("p1", true), ("p4", false), ("p5", false)]
+    );
+    assert_eq!(page.base_total, 3);
+}
+
+#[tokio::test]
 async fn supports_query_keyword_journal_and_reset_rules() {
     let seeded = support::seeded_storage().await;
     let empty: BTreeMap<String, LocalPdfRecord> = BTreeMap::new();

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setAppLocale, translate as t } from "../../../src/i18n";
-import { appScroller, paperAnchorTop, restorePaperAnchor } from "../../../src/domain/dom";
+import {
+  appScroller,
+  copyTextToClipboard,
+  paperAnchorTop,
+  restorePaperAnchor,
+} from "../../../src/domain/dom";
 import { errorMessage } from "../../../src/domain/errors";
 import { computeFit } from "../../../src/domain/fit";
 import { compactUrl, iconSvg, resolveResourceIcon } from "../../../src/domain/icons";
@@ -63,6 +68,49 @@ describe("storage helpers", () => {
     getItem.mockRestore();
     setItem.mockRestore();
     removeItem.mockRestore();
+  });
+});
+
+describe("copyTextToClipboard", () => {
+  it("uses the Clipboard API when available", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    await expect(copyTextToClipboard("https://example.org/paper.pdf")).resolves.toBe(true);
+    expect(writeText).toHaveBeenCalledWith("https://example.org/paper.pdf");
+  });
+
+  it("falls back to execCommand and removes the temporary textarea", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const execCommand = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: execCommand,
+    });
+
+    await expect(copyTextToClipboard("https://example.org/fallback.pdf")).resolves.toBe(true);
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("reports failure when both clipboard paths fail", async () => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn().mockReturnValue(false),
+    });
+
+    await expect(copyTextToClipboard("https://example.org/fail.pdf")).resolves.toBe(false);
   });
 });
 

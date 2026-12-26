@@ -10,7 +10,9 @@ import {
   deleteLibraryCollectionApi,
   deleteLibraryPaperApi,
   deleteLibraryTagApi,
+  downloadLibraryPdfApi,
   fetchLibraryPageApi,
+  getLibraryPdfSourcesApi,
   getLibraryTrashApi,
   importLibraryPdfApi,
   purgeLibraryPaperApi,
@@ -29,7 +31,9 @@ import type {
   LibraryDoiResponse,
   LibraryPageResponse,
   LibraryPaperItem,
+  LibraryPdfDownloadResponse,
   LibraryPdfImportResponse,
+  LibraryPdfSource,
   LibrarySendResponse,
   LibrarySort,
   LibraryTag,
@@ -57,6 +61,11 @@ export const useLibraryStore = defineStore("library", () => {
   const importingFor = ref<string | "new" | null>(null);
   const addingDoi = ref(false);
   const metadataRefreshingIds = reactive(new Set<string>());
+  const pdfDownloadingIds = reactive(new Set<string>());
+  const pdfSourcesByPaper = reactive<Record<string, LibraryPdfSource[]>>({});
+  const pdfSourcesErrors = reactive<Record<string, string>>({});
+  const pdfSourcesLoadingIds = reactive(new Set<string>());
+  const pdfSourcesLoadedIds = reactive(new Set<string>());
   let queryTimer: number | undefined;
 
   const importing = computed(() => importingFor.value !== null);
@@ -227,6 +236,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   async function deletePaper(paperId: string): Promise<void> {
     await deleteLibraryPaperApi(paperId);
+    invalidatePdfSources(paperId);
     await load();
     await loadTrash();
   }
@@ -239,6 +249,7 @@ export const useLibraryStore = defineStore("library", () => {
 
   async function purgePaper(paperId: string): Promise<void> {
     await purgeLibraryPaperApi(paperId);
+    invalidatePdfSources(paperId);
     await loadTrash();
   }
 
@@ -247,10 +258,61 @@ export const useLibraryStore = defineStore("library", () => {
     metadataRefreshingIds.add(paperId);
     try {
       const result = await refreshLibraryMetadataApi(paperId);
+      if (result.updated) invalidatePdfSources(paperId);
       await load();
       return result.updated;
     } finally {
       metadataRefreshingIds.delete(paperId);
+    }
+  }
+
+  function invalidatePdfSources(paperId?: string): void {
+    if (paperId) {
+      delete pdfSourcesByPaper[paperId];
+      delete pdfSourcesErrors[paperId];
+      pdfSourcesLoadedIds.delete(paperId);
+      return;
+    }
+    for (const key of Object.keys(pdfSourcesByPaper)) delete pdfSourcesByPaper[key];
+    for (const key of Object.keys(pdfSourcesErrors)) delete pdfSourcesErrors[key];
+    pdfSourcesLoadedIds.clear();
+  }
+
+  async function loadPdfSources(
+    paperId: string,
+    force = false,
+  ): Promise<LibraryPdfSource[]> {
+    if (pdfSourcesLoadingIds.has(paperId)) return pdfSourcesByPaper[paperId] ?? [];
+    if (!force && pdfSourcesLoadedIds.has(paperId)) return pdfSourcesByPaper[paperId] ?? [];
+    pdfSourcesLoadingIds.add(paperId);
+    delete pdfSourcesErrors[paperId];
+    try {
+      const response = await getLibraryPdfSourcesApi(paperId);
+      const sources = Array.isArray(response?.sources) ? response.sources : [];
+      pdfSourcesByPaper[paperId] = sources;
+      if (response?.error) pdfSourcesErrors[paperId] = response.error;
+      pdfSourcesLoadedIds.add(paperId);
+      return sources;
+    } catch (error) {
+      pdfSourcesErrors[paperId] = errorMessage(error);
+      throw error;
+    } finally {
+      pdfSourcesLoadingIds.delete(paperId);
+    }
+  }
+
+  async function downloadPdf(
+    paperId: string,
+    sourceUrl: string | null = null,
+  ): Promise<LibraryPdfDownloadResponse | null> {
+    if (pdfDownloadingIds.has(paperId)) return null;
+    pdfDownloadingIds.add(paperId);
+    try {
+      const result = await downloadLibraryPdfApi(paperId, sourceUrl);
+      if (loaded.value) await load();
+      return result;
+    } finally {
+      pdfDownloadingIds.delete(paperId);
     }
   }
 
@@ -317,6 +379,11 @@ export const useLibraryStore = defineStore("library", () => {
     trashLoaded,
     trashLoading,
     metadataRefreshingIds,
+    pdfDownloadingIds,
+    pdfSourcesByPaper,
+    pdfSourcesErrors,
+    pdfSourcesLoadingIds,
+    pdfSourcesLoadedIds,
     page,
     total,
     totalPages,
@@ -354,6 +421,9 @@ export const useLibraryStore = defineStore("library", () => {
     restorePaper,
     purgePaper,
     refreshMetadata,
+    invalidatePdfSources,
+    loadPdfSources,
+    downloadPdf,
     importPdf,
     locatePaper,
     sendPaper,

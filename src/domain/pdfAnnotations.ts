@@ -34,7 +34,10 @@ export function quadNumbers(quad: TextQuadLike): number[] {
     quad.lowerRight.y,
     quad.lowerLeft.x,
     quad.lowerLeft.y,
-  ].map((value) => Math.round(value * 10000) / 10000);
+  ].map((value) => {
+    const safe = Number.isFinite(value) ? value : 0;
+    return Math.max(0, Math.round(safe * 10000) / 10000);
+  });
 }
 
 function quadCorners(quad: number[]): Array<[number, number]> {

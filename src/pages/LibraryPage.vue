@@ -7,6 +7,7 @@ import { errorMessage, readStorage, removeStorage, writeStorage } from "../domai
 import {
   libraryAddedDate,
   libraryAuthorsText,
+  libraryAvailableTags,
   libraryDoiText,
   libraryDoiUrl,
   libraryJournalText,
@@ -23,6 +24,7 @@ import type {
   LibraryAttachment,
   LibraryCollection,
   LibraryPaperItem,
+  LibraryPdfSource,
   LibraryTag,
 } from "../types/api";
 import CollectionIconPicker from "../components/library/CollectionIconPicker.vue";
@@ -166,6 +168,10 @@ const selectedPaper = computed<LibraryPaperItem | null>(() => (
 ));
 const rowMenuPaper = computed<LibraryPaperItem | null>(() => (
   library.visibleItems.find((paper) => paper.id === rowMenu.value?.paperId) || null
+));
+const rowMenuAvailableTags = computed(() => libraryAvailableTags(
+  library.tags,
+  rowMenuPaper.value?.userTags || [],
 ));
 const activeFilters = computed(() => {
   const query = library.query.trim();
@@ -322,6 +328,14 @@ watch(() => library.visibleItems, (items) => {
     closeRowMenu();
   }
 });
+watch(
+  () => [selectedPaperId.value, showTrash.value] as const,
+  ([paperId, trashVisible]) => {
+    if (!paperId || trashVisible) return;
+    void library.loadPdfSources(paperId).catch(() => {});
+  },
+  { immediate: true },
+);
 
 function onDocumentPointerDown(event: PointerEvent): void {
   const element = event.target instanceof Element ? event.target : null;
@@ -437,6 +451,12 @@ function submitRowMenuTags(): void {
   if (names.length) void addTags(paper, names);
 }
 
+function addRowMenuTag(tag: LibraryTag): void {
+  const paper = rowMenuPaper.value;
+  closeRowMenu();
+  if (paper) void addTags(paper, [tag.name]);
+}
+
 function openRowMenuPdf(): void {
   const paper = rowMenuPaper.value;
   closeRowMenu();
@@ -453,6 +473,36 @@ function addRowMenuPdf(paper: LibraryPaperItem): void {
   void addPdfToPaper(paper);
 }
 
+async function downloadRowMenuPdf(paper: LibraryPaperItem): Promise<void> {
+  closeRowMenu();
+  if (library.pdfDownloadingIds.has(paper.id)) return;
+  ui.showToast(t("library.pdfDownloading"));
+  const downloaded = await fetchAction(
+    () => library.downloadPdf(paper.id),
+    "library.pdfDownloadFailed",
+  );
+  if (!downloaded) return;
+  ui.showToast(t("library.pdfDownloaded"));
+}
+
+async function downloadSelectedPdf(
+  paper: LibraryPaperItem,
+  source: LibraryPdfSource,
+): Promise<void> {
+  if (library.pdfDownloadingIds.has(paper.id)) return;
+  ui.showToast(t("library.pdfDownloading"));
+  const downloaded = await fetchAction(
+    () => library.downloadPdf(paper.id, source.url),
+    "library.pdfDownloadFailed",
+  );
+  if (!downloaded) return;
+  ui.showToast(t("library.pdfDownloaded"));
+}
+
+function refreshSelectedPdfSources(paper: LibraryPaperItem): void {
+  void library.loadPdfSources(paper.id, true).catch(() => {});
+}
+
 async function refreshRowMenuMetadata(paper: LibraryPaperItem): Promise<void> {
   closeRowMenu();
   const updated = await fetchAction(
@@ -460,6 +510,9 @@ async function refreshRowMenuMetadata(paper: LibraryPaperItem): Promise<void> {
     "library.metadataUpdateFailed",
   );
   if (updated === null) return;
+  if (selectedPaperId.value === paper.id) {
+    void library.loadPdfSources(paper.id, true).catch(() => {});
+  }
   if (updated) ui.showToast(t("library.metadataUpdated"));
   else ui.showToast(t("library.metadataUpdateFailed", { error: t("library.metadataNotFound") }), true);
 }
@@ -1470,12 +1523,19 @@ function paperRating(paper: LibraryPaperItem): number | null {
         :key="selectedPaper.id"
         :paper="selectedPaper"
         :collections="library.collections"
+        :available-tags="library.tags"
         :deleting-ids="deletingIds"
         :adding-pdf="library.importingFor === selectedPaper.id"
+        :pdf-sources="library.pdfSourcesByPaper[selectedPaper.id] || []"
+        :pdf-sources-loading="library.pdfSourcesLoadingIds.has(selectedPaper.id)"
+        :pdf-sources-error="library.pdfSourcesErrors[selectedPaper.id] || ''"
+        :downloading-pdf="library.pdfDownloadingIds.has(selectedPaper.id)"
         @close="selectedPaperId = null"
         @open-attachment="openAttachment"
         @delete-attachment="deleteAttachment"
         @add-pdf="addPdfToPaper"
+        @download-pdf-source="downloadSelectedPdf"
+        @refresh-pdf-sources="refreshSelectedPdfSources"
         @create-collection="createCollectionForPaper"
         @add-collection="addCollection"
         @remove-collection="removeCollectionFromPaper"
@@ -1638,6 +1698,20 @@ function paperRating(paper: LibraryPaperItem): number | null {
           <AppIcon name="paperclip" />
           <span>{{ t("library.contextAddPdf") }}</span>
         </button>
+        <button
+          v-if="!rowMenuPaper.attachments?.length"
+          type="button"
+          class="library-row-menu-item"
+          role="menuitem"
+          :disabled="library.pdfDownloadingIds.has(rowMenuPaper.id)"
+          @click="downloadRowMenuPdf(rowMenuPaper)"
+        >
+          <AppIcon
+            :name="library.pdfDownloadingIds.has(rowMenuPaper.id) ? 'loader-circle' : 'download'"
+            :spinning="library.pdfDownloadingIds.has(rowMenuPaper.id)"
+          />
+          <span>{{ t("library.contextDownloadPdf") }}</span>
+        </button>
         <div class="library-row-menu-separator"></div>
         <button
           type="button"
@@ -1676,6 +1750,24 @@ function paperRating(paper: LibraryPaperItem): number | null {
             :aria-label="t('library.contextTagPlaceholder')"
             @keydown.escape.prevent="closeRowMenu"
           >
+        </div>
+        <div v-if="rowMenuAvailableTags.length" class="library-row-menu-tag-suggestions">
+          <p class="library-row-menu-label">{{ t("library.existingTags") }}</p>
+          <div class="library-tag-suggestion-list">
+            <button
+              v-for="tag in rowMenuAvailableTags"
+              :key="tag.id"
+              type="button"
+              class="library-tag-suggestion"
+              role="menuitem"
+              :data-tooltip="t('library.addExistingTag', { name: tag.name })"
+              :aria-label="t('library.addExistingTag', { name: tag.name })"
+              @click="addRowMenuTag(tag)"
+            >
+              <AppIcon name="plus" />
+              <span>#{{ tag.name }}</span>
+            </button>
+          </div>
         </div>
       </form>
       </template>

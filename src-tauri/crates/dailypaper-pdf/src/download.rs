@@ -5,7 +5,11 @@ use std::{
 };
 
 use dailypaper_net::SharedClient;
-use reqwest::{Client, header::CONTENT_TYPE, redirect::Policy};
+use reqwest::{
+    Client,
+    header::{CONTENT_TYPE, REFERER},
+    redirect::Policy,
+};
 use tokio::{
     fs::{self, OpenOptions},
     io::AsyncWriteExt,
@@ -43,12 +47,27 @@ pub async fn download_pdf_with_policy(
     destination: &Path,
     enforce_url_policy: bool,
 ) -> Result<DownloadedPdf, PdfError> {
+    download_pdf_with_policy_and_referrer(url, destination, enforce_url_policy, None).await
+}
+
+pub async fn download_pdf_with_policy_and_referrer(
+    url: &str,
+    destination: &Path,
+    enforce_url_policy: bool,
+    referrer: Option<&str>,
+) -> Result<DownloadedPdf, PdfError> {
+    if enforce_url_policy && !is_safe_url(url) {
+        return Err(PdfError::new(
+            "仅支持 http/https 的开放获取链接",
+            PdfErrorCategory::Url,
+        ));
+    }
     let client = build_client(enforce_url_policy)?;
-    let response = client
-        .get(url.trim())
-        .send()
-        .await
-        .map_err(map_request_error)?;
+    let mut request = client.get(url.trim());
+    if let Some(referrer) = safe_referrer(referrer) {
+        request = request.header(REFERER, referrer);
+    }
+    let response = request.send().await.map_err(map_request_error)?;
     if !response.status().is_success() {
         return Err(PdfError::new(
             "下载失败，请稍后重试",
@@ -112,6 +131,18 @@ fn build_client(enforce_url_policy: bool) -> Result<Client, PdfError> {
             .user_agent(USER_AGENT)
     })
     .client())
+}
+
+fn safe_referrer(referrer: Option<&str>) -> Option<String> {
+    let trimmed = referrer?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    Some(parsed.to_string())
 }
 
 pub fn redirect_allowed(previous_len: usize, next_url: &str, enforce_url_policy: bool) -> bool {

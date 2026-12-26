@@ -8,11 +8,11 @@
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。
 - 卡片顶部最左侧为 1–5 朵小红花图形化评分（`components/ui/FlowerIcon.vue`；默认折叠、未选仅红色描边、选中红色填充高亮对应数量，点击展开/外部点击或 Escape 收起）；与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
 - 补充材料仅在存在已验证直达链接时显示 `附` 图标，不显示重复回落入口。
-- 卡片底部左侧提供纯图标“发送到 Library”按钮（保留 aria-label 与 tooltip，不显示文字）：无分组时直接加入 Library，仅有一个分组时直接发送到该分组，多个分组时弹出分组选择菜单；发送时若论文已有本地 PDF 且 Library 尚无附件会一并复制为附件，结果通过 toast 提示。
+- 卡片底部左侧提供纯图标“发送到 Library”按钮（保留 aria-label 与 tooltip，不显示文字）：无分组时直接加入 Library，仅有一个分组时直接发送到该分组，多个分组时弹出分组选择菜单；发送时若论文已有本地 PDF 且 Library 尚无附件会一并复制为附件，结果通过 toast 提示。论文已在 Library 时按钮显示 check 图标、`aria-disabled="true"` 且不可重复点击，hover/aria-label 提示“已添加到 Library”；发送成功后立即更新 content store 的 `libraryMember` 状态。
 
 ## 论文池与分页
 
-- `PaperPoolPage` 展示完整论文池（含 `poolOnly` 与 1 档）；`PoolControls` 提供日期（全部日期或按采集日）、期刊、搜索、关键词聚合与排序（发表时间新→旧/旧→新、收集时间、兴趣程度、精选、期刊）。
+- `PaperPoolPage` 展示完整论文池（含 `poolOnly` 与 1 档），但只包含 Collector 来源（Europe PMC/PubMed/bioRxiv）及无 `paper_sources` 的兼容旧论文；手动通过 PDF 或 DOI 加入 Library 的论文不会进入论文池。`PoolControls` 提供日期（全部日期或按采集日）、期刊、搜索、关键词聚合与排序（发表时间新→旧/旧→新、收集时间、兴趣程度、精选、期刊）。
 - 查询解析支持双引号/中文引号短语与普通词，`get_pool_page` 在服务端完成日期/期刊/关键词/搜索过滤与排序分页；页面返回 `baseTotal`、`poolTotal`、`dateOptions`、`journalOptions` 与运行摘要行。未知期刊自动回退 `all`；未知关键词保留规范化查询并返回空结果。
 - 推荐、论文池与收藏夹顶部均使用 `usePagedRequest` 的服务端分页与每页数量（10/20/50，本地持久化）。搜索输入约 180ms 防抖；查询变化时立即调用 `cancelPending()` 使旧查询的在途响应失效，防抖期间旧结果不会覆盖新输入。论文池路径/URL 中无效日期归一为“全部日期”，不向服务端发送非法日期。所有列表页路由经 `<keep-alive>` 缓存，切换页面保留输入、筛选、分页与滚动状态；日期/筛选/分页写回 URL 并可在刷新/深链/前进后退恢复。
 
@@ -20,7 +20,7 @@
 
 - 收藏切换经 `set_favorite` 写入 SQLite，返回更新后的收藏记录与 `pdfAutoStarted`；收藏夹页使用 `get_favorites_page` 服务端分页（按收藏创建时间倒序、1 档隐藏过滤与 `showHidden`、评分/标签/本地 PDF 合并与 `pdfStates` 尝试状态），并同步收藏总数；收藏夹卡片与推荐页卡片保持一致，`FavoriteTools` 仅保留 PDF 获取/重试/下载/查找图标，不再渲染笔记输入框、保存笔记按钮与复制 AI 解读提示词按钮；已有笔记字段仍经 `save_favorite_note` 持久化并随 `export_favorites_markdown` 导出。
 - 收藏切换后若收藏页已加载则重新拉取当前页，修复旧缓存导致的星标不同步；本地 PDF 状态以 storage 记录 + 文件存在校验为准，页面记录随读模型/启动接口返回并合并。
-- **收藏 PDF 自动获取**：收藏论文且自动下载开启时，后端立即启动后台任务（`FavoritePdfJobs` 去重/可取消），在自动下载关闭、已有本地 PDF 或自动尝试已耗尽时不启动；应用启动/完成引导后调用 `resume_favorite_pdf_downloads` 恢复未完成收藏任务（完成态页面事件全局监听，无需停留在收藏页）。获取链按顺序尝试：bioRxiv `.full.pdf` 固定 URL（优先 `paper_sources.source_url` 带版本路径，补充版本号与最新版本回退，支持 `10.1101`/`10.64898`）→ Nature `10.1038/*` 的 `https://www.nature.com/articles/{suffix}.pdf` → 已有缓存的 `pdf_url` → OpenAlex/Unpaywall 强制刷新查找结果；每个候选下载均校验响应类型与 `%PDF-` 头并原子落盘，成功后缓存 `pdf_url` 并清理尝试状态，取消收藏停止后续尝试。
+- **收藏 PDF 自动获取**：收藏论文且自动下载开启时，后端立即启动后台任务（`FavoritePdfJobs` 去重/可取消），在自动下载关闭、已有本地 PDF 或自动尝试已耗尽时不启动；应用启动/完成引导后调用 `resume_favorite_pdf_downloads` 恢复未完成收藏任务（完成态页面事件全局监听，无需停留在收藏页）。获取链按顺序尝试：bioRxiv `.full.pdf` 固定 URL（优先 `paper_sources.source_url` 带版本路径，补充版本号与最新版本回退，支持 `10.1101`/`10.64898`）→ Nature `10.1038/*` 的 `https://www.nature.com/articles/{suffix}.pdf` → 已有缓存的 `pdf_url` → OpenAlex/Unpaywall 强制刷新并合并去重全部位置的查找结果（期刊/正式版本优先于预印本）；每个候选下载均校验响应类型与 `%PDF-` 头并原子落盘，成功后缓存 `pdf_url` 并清理尝试状态，取消收藏停止后续尝试。
 - 自动最多尝试 3 次（间隔约 2 秒），每次失败写入 `favorite_pdf_attempts`；进度通过 `favorite-pdf-progress` 事件推送 `started/attempting/retrying/ready/failed/cancelled`、轮次、消息、响应与状态。3 次失败后 `autoExhausted=true`，收藏工具行显示可反复点击的刷新重试按钮，每次点击调用 `find_favorite_pdf` 执行完整手动重试（强制刷新旧缓存、失败只更新最后错误而不消耗/绕过自动次数，可无限次重试直到成功）；成功事件与手动重试都会更新论文 PDF 链接与本地 PDF 状态。
 - 自动获取中收藏工具行显示旋转态与进度 tooltip（如“正在自动获取 PDF（第 1/3 次）”），成功/最终失败分别 toast 提示；取消收藏立即取消后台任务并清理前端加载/尝试状态。
 
@@ -35,8 +35,8 @@
 `src/components/paper/PdfViewer.vue` 为覆盖在页面上的懒加载阅读器，保持多标签挂载状态：
 
 - 打开本地 PDF 经 `read_local_pdf` IPC 取原始字节（raw ArrayBuffer），校验 `%PDF-` 头部后创建 Blob URL 供 EmbedPDF/PDFium WASM 渲染；关闭/切换时回收 URL；禁止外部 CDN，PDF 资源全部来自本机。
-- 渲染支持高分屏缩放瓦片（约 512px 深度缩放）、连续滚动、自定义纵向/横向滚动条与拖动；PDF 保持白底原色，界面工具栏随全局 light/dark 主题。
-- 文本选择显示图标式浮动工具条：当前色画笔圆点（hover/点击/触屏展开四色调色板，选区仅预览颜色不创建标注）、高亮/下划线/删除线/备注动作图标。跨页选区以单个标注保存 `pages`（各页 `quads`）；标注 CRUD 经 `list_annotations`/`create_annotation`/`update_annotation`/`delete_annotation`，独立存于 `pdf_annotations` 表，不修改原 PDF。
+- 渲染支持高分屏缩放瓦片（约 512px 深度缩放）、连续滚动、自定义纵向/横向滚动条与拖动；EmbedPDF 滚动条纵向 `left/right`、横向 `top/bottom` 分开定位，宽度复用全局 `--scrollbar-size` 与半透明 thumb；PDF 缩略图侧栏滚动条默认隐藏，hover/focus-within 时显示 6px 半透明滚动条。PDF 保持白底原色，界面工具栏随全局 light/dark 主题。
+- 文本选择显示图标式浮动工具条：当前色画笔圆点（hover/点击/触屏展开四色调色板，选区仅预览颜色不创建标注）、高亮/下划线/删除线/备注动作图标；工具条阻止 `pointerdown` 冒泡，避免选区在点击标记动作前被清空。跨页选区以单个标注保存 `pages`（各页 `quads`）；标注 CRUD 经 `list_annotations`/`create_annotation`/`update_annotation`/`delete_annotation`，独立存于 `pdf_annotations` 表，不修改原 PDF。Library 附件打开 PDF 后同样可创建标注，后端会先校验任一附件的安全文件名、文件存在与 `%PDF-` 头。
 - 备注输入自动保存（约 650ms 防抖或失焦），保留尾随空格输入；切换 PDF 标签/论文前先 `flushAllNotes()` 保存当前防抖草稿，避免切换时丢失未落库备注，仍 dirty 或保存失败的备注会在后续 flush 重试。侧栏卡片点击平滑滚动到对应页并选中标记，跨页标注定位首页；“注”徽标只在最后一页显示并可聚焦备注。
 - 锁定/读取失败时显示兼容模式 iframe 降级；背景页面在 PDF 打开时锁定滚动并在关闭后恢复原位置；隐藏覆盖层保留页码/缩放/选中标注状态，不遮挡其他页面。
 - URL 视图同步：`pdf` 论文 ID、页码、缩放百分比、适合宽度、备注侧栏、选中标注 ID 与分离窗口初始阅读锚点分数 `pdfAnchorX`/`pdfAnchorY`（0–1，仅有效值生效）；刷新/深链恢复，关闭/Escape 清理 `pdf*` 参数并保留底层列表参数。

@@ -197,6 +197,28 @@ describe("PDF 覆盖层基础结构", () => {
       height: "100%",
       background: "var(--pdf-stage-bg)",
     });
+    expectDecls(".pdf-stage [data-embedpdf-scrollbar]", {
+      "z-index": "8",
+      background: "transparent",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="y"]', {
+      width: "var(--scrollbar-size) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="x"]', {
+      height: "var(--scrollbar-size) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="y"] [data-embedpdf-scrollbar-thumb]', {
+      left: "1px !important",
+      right: "1px !important",
+      "border-radius": "999px !important",
+      background: "var(--scrollbar-thumb) !important",
+    });
+    expectDecls('.pdf-stage [data-embedpdf-scrollbar][data-axis="x"] [data-embedpdf-scrollbar-thumb]', {
+      top: "1px !important",
+      bottom: "1px !important",
+      "border-radius": "999px !important",
+      background: "var(--scrollbar-thumb) !important",
+    });
     expectDecls(".pdf-mark-layer", {
       position: "absolute",
       inset: "0",
@@ -787,6 +809,16 @@ describe("PDF 元信息弹窗与缩略图侧栏", () => {
       padding: "10px 10px 14px",
       "overflow-y": "auto",
       "overscroll-behavior": "contain",
+      "scrollbar-width": "thin",
+      "scrollbar-color": "transparent transparent",
+    });
+    expectDecls(".pdf-thumbnails-list:hover", {
+      "scrollbar-color": "var(--scrollbar-thumb) transparent",
+    });
+    expectDecls(".pdf-thumbnails-list::-webkit-scrollbar", { width: "6px" });
+    expectDecls(".pdf-thumbnails-list::-webkit-scrollbar-thumb", { background: "transparent" });
+    expectDecls(".pdf-thumbnails-list:hover::-webkit-scrollbar-thumb", {
+      background: "var(--scrollbar-thumb)",
     });
     expectDecls(".pdf-thumbnail-item", {
       display: "flex",

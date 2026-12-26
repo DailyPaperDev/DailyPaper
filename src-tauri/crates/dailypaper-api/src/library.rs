@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dailypaper_pdf::{
-    MetadataLookup, PdfFileMetadata, PdfService, deterministic_pdf_urls, download_pdf, extract_doi,
-    extract_pdf_metadata, lookup_metadata_by_doi, lookup_metadata_by_query, lookup_open_access,
+    LandingPageResolution, MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService,
+    PdfSourceCandidate, collect_auto_pdf_candidates, collect_pdf_candidates,
+    download_pdf_with_policy_and_referrer, extract_doi, extract_pdf_metadata,
+    lookup_metadata_by_doi, lookup_metadata_by_query, lookup_open_access, resolve_landing_page,
     resolve_pdf_path, safe_file_name, validate_pdf_header,
 };
 pub use dailypaper_storage::LibraryTrashItem;
@@ -29,6 +31,9 @@ use crate::validation::clean_paper_id;
 
 const MAX_FILE_PATH_CHARS: usize = 4096;
 const LIBRARY_DIR_NAME: &str = "library";
+const LIBRARY_PDF_AUTO_ATTEMPTS: usize = 3;
+const LIBRARY_PDF_MAX_RESOLVED_PER_PAGE: usize = 4;
+const LIBRARY_PDF_RETRY_DELAY: Duration = Duration::from_millis(300);
 static ATTACHMENT_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -126,6 +131,37 @@ pub struct LibrarySendResponse {
     pub collection_id: Option<String>,
     pub attachment: Option<LibraryAttachment>,
     pub attachment_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPdfDownloadResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub attachment: LibraryAttachment,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPdfSource {
+    pub url: String,
+    pub label: String,
+    pub kind: String,
+    pub is_preprint: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_page_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryPdfSourcesResponse {
+    pub ok: bool,
+    pub paper_id: String,
+    pub sources: Vec<LibraryPdfSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 fn clean_library_id(value: &str, label: &str) -> Result<String, String> {
@@ -252,6 +288,38 @@ async fn ensure_library_pdf_dir(service: &PdfService) -> Result<PathBuf, String>
         .await
         .map_err(|_| "无法创建文献库 PDF 目录".to_owned())?;
     Ok(dir)
+}
+
+pub(crate) async fn verify_library_pdf_available(
+    service: &PdfService,
+    paper_id: &str,
+) -> Result<(), String> {
+    let attachments = service
+        .storage()
+        .library_attachments_for_paper(paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let dir = library_pdf_dir(service);
+    for attachment in attachments {
+        let Ok(Some(file)) = service
+            .storage()
+            .library_attachment_file(&attachment.id)
+            .await
+        else {
+            continue;
+        };
+        let Ok(path) = resolve_pdf_path(&dir, &file.file_name) else {
+            continue;
+        };
+        let Ok(mut handle) = File::open(&path).await else {
+            continue;
+        };
+        let mut header = [0u8; 5];
+        if handle.read_exact(&mut header).await.is_ok() && validate_pdf_header(&header) {
+            return Ok(());
+        }
+    }
+    Err("本地还没有这篇论文的 PDF".to_owned())
 }
 
 async fn validate_pdf_file(raw_path: &str) -> Result<PathBuf, String> {
@@ -534,19 +602,47 @@ async fn store_uploaded_pdf(
     }
 }
 
+fn normalize_source_url(value: &str) -> String {
+    let trimmed = value.trim();
+    match url::Url::parse(trimmed) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => trimmed.to_owned(),
+    }
+}
+
+fn library_pdf_source(candidate: &PdfSourceCandidate) -> LibraryPdfSource {
+    LibraryPdfSource {
+        url: candidate.url.clone(),
+        label: candidate.label.clone(),
+        kind: candidate.kind.clone(),
+        is_preprint: candidate.is_preprint,
+        landing_page_url: candidate.landing_page_url.clone(),
+        version: candidate.version.clone(),
+    }
+}
+
 async fn download_attachment(
     service: &PdfService,
     paper_id: &str,
     url: &str,
     title: &str,
+    referrer: Option<&str>,
 ) -> Result<LibraryAttachment, String> {
     let dir = ensure_library_pdf_dir(service).await?;
     let attachment_id = new_attachment_id();
     let file_name = safe_file_name(&attachment_id);
     let destination = dir.join(&file_name);
-    let downloaded = download_pdf(url, &destination)
-        .await
-        .map_err(|error| error.message)?;
+    let downloaded = download_pdf_with_policy_and_referrer(
+        url,
+        &destination,
+        service.enforces_url_policy(),
+        referrer,
+    )
+    .await
+    .map_err(|error| error.message)?;
     let page_count = extract_pdf_file_metadata(&destination)
         .await
         .map(|meta| meta.page_count as i64);
@@ -570,51 +666,240 @@ async fn download_attachment(
     }
 }
 
-async fn auto_download_attachment(
+async fn resolve_landing_cached(
+    cache: &mut Vec<(String, Result<LandingPageResolution, String>)>,
+    url: &str,
+    enforce_url_policy: bool,
+) -> Result<LandingPageResolution, String> {
+    if let Some((_, result)) = cache.iter().find(|(key, _)| key == url) {
+        return result.clone();
+    }
+    let result = resolve_landing_page(url, enforce_url_policy)
+        .await
+        .map_err(|error| error.message);
+    cache.push((url.to_owned(), result.clone()));
+    result
+}
+
+fn push_expanded_candidate(
+    expanded: &mut Vec<(PdfSourceCandidate, String)>,
+    candidate: PdfSourceCandidate,
+    referrer: String,
+) -> bool {
+    let key = normalize_source_url(&candidate.url);
+    if expanded
+        .iter()
+        .any(|(existing, _)| normalize_source_url(&existing.url) == key)
+    {
+        return false;
+    }
+    expanded.push((candidate, referrer));
+    true
+}
+
+fn append_resolved_downloads(
+    work: &mut Vec<(PdfSourceCandidate, Option<String>)>,
+    expanded: &mut Vec<(PdfSourceCandidate, String)>,
+    resolution: &LandingPageResolution,
+    parent: &PdfSourceCandidate,
+) {
+    for pdf_url in resolution
+        .pdf_urls
+        .iter()
+        .take(LIBRARY_PDF_MAX_RESOLVED_PER_PAGE)
+    {
+        let discovered = PdfSourceCandidate {
+            url: pdf_url.clone(),
+            label: parent.label.clone(),
+            kind: "other".to_owned(),
+            is_preprint: parent.is_preprint,
+            landing_page_url: None,
+            version: parent.version.clone(),
+            host_type: parent.host_type.clone(),
+        };
+        if push_expanded_candidate(expanded, discovered.clone(), resolution.page_url.clone()) {
+            work.push((discovered, Some(resolution.page_url.clone())));
+        }
+    }
+}
+
+async fn auto_download_attachment<O, OFut>(
     service: &PdfService,
     paper_id: &str,
     doi: &str,
     title: &str,
-) -> Result<LibraryAttachment, String> {
-    let oa = lookup_open_access(doi).await;
+    lookup_oa: O,
+) -> Result<LibraryAttachment, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    auto_download_attachment_with_source(service, paper_id, doi, title, None, lookup_oa).await
+}
+
+async fn auto_download_attachment_with_source<O, OFut>(
+    service: &PdfService,
+    paper_id: &str,
+    doi: &str,
+    title: &str,
+    source_url: Option<&str>,
+    lookup_oa: O,
+) -> Result<LibraryAttachment, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    let trimmed_doi = doi.trim();
+    let oa = if trimmed_doi.is_empty() || trimmed_doi.starts_with("local:") {
+        OpenAccessLookup::default()
+    } else {
+        lookup_oa(trimmed_doi.to_owned()).await
+    };
     let info = service.storage().paper_pdf_info(paper_id).await.ok();
-    let candidates = info
-        .as_ref()
-        .map(|info| deterministic_pdf_urls(info, &[]))
+    let sources = service
+        .storage()
+        .paper_sources(paper_id)
+        .await
         .unwrap_or_default();
-    let mut urls: Vec<String> = Vec::new();
-    if let Some(pdf_url) = oa.pdf_url.as_ref() {
-        urls.push(pdf_url.clone());
-    }
-    for url in candidates {
-        if !urls.iter().any(|existing| existing == &url) {
-            urls.push(url);
+    let all_candidates = info
+        .as_ref()
+        .map(|info| collect_pdf_candidates(info, &sources, &oa))
+        .unwrap_or_default();
+
+    let explicit_source = source_url.map(str::trim).filter(|value| !value.is_empty());
+    let candidates: Vec<PdfSourceCandidate> = match explicit_source {
+        Some(requested) => {
+            let key = normalize_source_url(requested);
+            all_candidates
+                .iter()
+                .find(|candidate| normalize_source_url(&candidate.url) == key)
+                .cloned()
+                .map(|candidate| vec![candidate])
+                .ok_or_else(|| "未找到指定的 PDF 来源".to_owned())?
         }
-    }
-    if let Some(info) = info.as_ref()
-        && let Some(cached) = info.pdf_url.as_ref()
-        && !urls.iter().any(|existing| existing == cached)
-    {
-        urls.push(cached.clone());
-    }
-    if oa.ok {
-        let cached_pdf = oa.pdf_url.clone().or_else(|| urls.first().cloned());
+        None => match info.as_ref() {
+            Some(info) => {
+                let mut candidates = collect_auto_pdf_candidates(info, &sources, &oa);
+                if !service.page_discovery_enabled() {
+                    candidates.retain(|candidate| candidate.kind != "landing");
+                }
+                candidates
+            }
+            None => Vec::new(),
+        },
+    };
+
+    if oa.ok && explicit_source.is_none() {
+        let cached_pdf = oa.pdf_url.clone().or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| candidate.kind != "landing")
+                .map(|candidate| candidate.url.clone())
+        });
         let _ = service
             .storage()
             .set_paper_pdf_cache(paper_id, cached_pdf.as_deref(), oa.oa_url.as_deref())
             .await;
     }
-    if urls.is_empty() {
+    if candidates.is_empty() {
         return Err(oa
             .error
             .unwrap_or_else(|| "未找到可自动下载的开放获取 PDF".to_owned()));
     }
+
     let mut last_error = String::new();
-    for url in urls {
-        match download_attachment(service, paper_id, &url, title).await {
-            Ok(attachment) => return Ok(attachment),
-            Err(error) => last_error = error,
+    let mut any_attempt = false;
+    let mut page_cache: Vec<(String, Result<LandingPageResolution, String>)> = Vec::new();
+    let mut expanded: Vec<(PdfSourceCandidate, String)> = Vec::new();
+
+    for attempt in 0..LIBRARY_PDF_AUTO_ATTEMPTS {
+        let mut tried_this_round: Vec<String> = Vec::new();
+        let mut work: Vec<(PdfSourceCandidate, Option<String>)> = candidates
+            .iter()
+            .cloned()
+            .map(|candidate| (candidate, None))
+            .chain(
+                expanded
+                    .iter()
+                    .cloned()
+                    .map(|(candidate, referrer)| (candidate, Some(referrer))),
+            )
+            .collect();
+        let mut index = 0usize;
+        while index < work.len() {
+            let (candidate, referrer_override) = work[index].clone();
+            index += 1;
+            let key = normalize_source_url(&candidate.url);
+            if tried_this_round.iter().any(|tried| tried == &key) {
+                continue;
+            }
+            tried_this_round.push(key);
+            any_attempt = true;
+
+            if candidate.kind != "landing" {
+                let referrer = referrer_override.or_else(|| candidate.landing_page_url.clone());
+                match download_attachment(
+                    service,
+                    paper_id,
+                    &candidate.url,
+                    title,
+                    referrer.as_deref(),
+                )
+                .await
+                {
+                    Ok(attachment) => return Ok(attachment),
+                    Err(error) => {
+                        last_error = error;
+                        if service.page_discovery_enabled()
+                            && let Some(landing) = candidate.landing_page_url.as_deref()
+                        {
+                            match resolve_landing_cached(
+                                &mut page_cache,
+                                landing,
+                                service.enforces_url_policy(),
+                            )
+                            .await
+                            {
+                                Ok(resolution) => {
+                                    append_resolved_downloads(
+                                        &mut work,
+                                        &mut expanded,
+                                        &resolution,
+                                        &candidate,
+                                    );
+                                }
+                                Err(error) => last_error = error,
+                            }
+                        }
+                    }
+                }
+            } else if service.page_discovery_enabled() {
+                match resolve_landing_cached(
+                    &mut page_cache,
+                    &candidate.url,
+                    service.enforces_url_policy(),
+                )
+                .await
+                {
+                    Ok(resolution) => {
+                        append_resolved_downloads(
+                            &mut work,
+                            &mut expanded,
+                            &resolution,
+                            &candidate,
+                        );
+                    }
+                    Err(error) => last_error = error,
+                }
+            }
         }
+        if attempt + 1 < LIBRARY_PDF_AUTO_ATTEMPTS {
+            tokio::time::sleep(LIBRARY_PDF_RETRY_DELAY).await;
+        }
+    }
+
+    if !any_attempt && last_error.is_empty() {
+        last_error = "开放获取 PDF 下载失败".to_owned();
     }
     Err(if last_error.is_empty() {
         "开放获取 PDF 下载失败".to_owned()
@@ -1302,15 +1587,18 @@ pub async fn library_import_pdf(
 /// Add a paper by DOI and force-refresh all Library fields from the resolved
 /// Crossref metadata. Lookup is injected for offline tests.
 #[doc(hidden)]
-pub async fn library_add_by_doi_with_service_and_lookup<D, DFut>(
+pub async fn library_add_by_doi_with_service_and_lookup<D, DFut, O, OFut>(
     service: &PdfService,
     doi: String,
     auto_download_pdf: Option<bool>,
     lookup_doi: D,
+    lookup_oa: O,
 ) -> Result<LibraryDoiResponse, String>
 where
     D: FnOnce(String) -> DFut,
     DFut: std::future::Future<Output = MetadataLookup>,
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
 {
     let normalized = normalize_library_doi(&doi).map_err(|error| error.to_string())?;
     if normalized.is_empty() {
@@ -1351,7 +1639,7 @@ where
     let mut attachment = None;
     let mut download_error = None;
     if auto_download_pdf.unwrap_or(true) && existing_attachments.is_empty() {
-        match auto_download_attachment(service, &paper_id, &normalized, &title).await {
+        match auto_download_attachment(service, &paper_id, &normalized, &title, lookup_oa).await {
             Ok(downloaded) => attachment = Some(downloaded),
             Err(error) => download_error = Some(error),
         }
@@ -1376,6 +1664,7 @@ pub async fn library_add_by_doi(
         doi,
         auto_download_pdf,
         |doi| async move { lookup_metadata_by_doi(&doi).await },
+        |doi| async move { lookup_open_access(&doi).await },
     )
     .await
 }
@@ -1383,20 +1672,23 @@ pub async fn library_add_by_doi(
 /// Send an existing paper to Library and refresh its fields from Crossref.
 /// Lookups are injected so tests can verify the automatic refresh offline.
 #[doc(hidden)]
-pub async fn library_send_paper_with_service_and_lookup<D, DFut, Q, QFut>(
+pub async fn library_send_paper_with_service_and_lookup<D, DFut, Q, QFut, O, OFut>(
     service: &PdfService,
     paper_id: String,
     collection_id: Option<String>,
     lookup_doi: D,
     lookup_query: Q,
+    lookup_oa: O,
 ) -> Result<LibrarySendResponse, String>
 where
     D: FnOnce(String) -> DFut,
     DFut: std::future::Future<Output = MetadataLookup>,
     Q: FnOnce(String) -> QFut,
     QFut: std::future::Future<Output = MetadataLookup>,
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
 {
-    let response = send_paper_to_library(service, paper_id, collection_id).await?;
+    let mut response = send_paper_to_library(service, paper_id, collection_id).await?;
     let _ = refresh_library_paper_metadata_with_lookup(
         service.storage(),
         &response.paper_id,
@@ -1404,6 +1696,40 @@ where
         lookup_query,
     )
     .await;
+    if response.attachment.is_none() {
+        let existing_attachments = service
+            .storage()
+            .library_attachments_for_paper(&response.paper_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        if existing_attachments.is_empty()
+            && let Ok(info) = service.storage().paper_pdf_info(&response.paper_id).await
+            && !info.doi.trim().is_empty()
+        {
+            match auto_download_attachment(
+                service,
+                &response.paper_id,
+                info.doi.trim(),
+                &info.title,
+                lookup_oa,
+            )
+            .await
+            {
+                Ok(downloaded) => {
+                    response.attachment = Some(downloaded);
+                    response.attachment_error = None;
+                }
+                Err(error) => {
+                    response.attachment_error = Some(match response.attachment_error {
+                        Some(previous) if !previous.is_empty() && previous != error => {
+                            format!("{previous}；{error}")
+                        }
+                        _ => error,
+                    });
+                }
+            }
+        }
+    }
     Ok(response)
 }
 
@@ -1419,6 +1745,145 @@ pub async fn library_send_paper(
         collection_id,
         |doi| async move { lookup_metadata_by_doi(&doi).await },
         |query| async move { lookup_metadata_by_query(&query).await },
+        |doi| async move { lookup_open_access(&doi).await },
+    )
+    .await
+}
+
+/// Try downloading a PDF attachment for an active Library paper that has no
+/// attachment yet. Lookup is injected so offline tests can exercise the chain.
+#[doc(hidden)]
+pub async fn library_download_pdf_with_service_and_lookup<O, OFut>(
+    service: &PdfService,
+    paper_id: String,
+    lookup_oa: O,
+) -> Result<LibraryPdfDownloadResponse, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    library_download_pdf_source_with_service_and_lookup(service, paper_id, None, lookup_oa).await
+}
+
+/// Download either the automatic best source or a specific PDF source chosen
+/// by the user from the Library details panel. Choosing a source is allowed
+/// even when the paper already has attachments, and adds the new PDF as an
+/// additional attachment.
+#[doc(hidden)]
+pub async fn library_download_pdf_source_with_service_and_lookup<O, OFut>(
+    service: &PdfService,
+    paper_id: String,
+    source_url: Option<String>,
+    lookup_oa: O,
+) -> Result<LibraryPdfDownloadResponse, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    let paper_id = clean_paper_id(&paper_id)?;
+    let target = service
+        .storage()
+        .library_refresh_target(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "论文不在文献库中".to_owned())?;
+    let requested_source = source_url
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if requested_source.is_none() {
+        let attachments = service
+            .storage()
+            .library_attachments_for_paper(&paper_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !attachments.is_empty() {
+            return Err("该论文已有 PDF 附件".to_owned());
+        }
+    }
+    let attachment = auto_download_attachment_with_source(
+        service,
+        &paper_id,
+        target.doi.trim(),
+        &target.title,
+        requested_source.as_deref(),
+        lookup_oa,
+    )
+    .await?;
+    Ok(LibraryPdfDownloadResponse {
+        ok: true,
+        paper_id,
+        attachment,
+    })
+}
+
+#[tauri::command]
+pub async fn library_download_pdf(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+    source_url: Option<String>,
+) -> Result<LibraryPdfDownloadResponse, String> {
+    library_download_pdf_source_with_service_and_lookup(
+        service.inner().as_ref(),
+        paper_id,
+        source_url,
+        |doi| async move { lookup_open_access(&doi).await },
+    )
+    .await
+}
+
+#[doc(hidden)]
+pub async fn library_pdf_sources_with_service_and_lookup<O, OFut>(
+    service: &PdfService,
+    paper_id: String,
+    lookup_oa: O,
+) -> Result<LibraryPdfSourcesResponse, String>
+where
+    O: FnOnce(String) -> OFut,
+    OFut: std::future::Future<Output = OpenAccessLookup>,
+{
+    let paper_id = clean_paper_id(&paper_id)?;
+    let target = service
+        .storage()
+        .library_refresh_target(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "论文不在文献库中".to_owned())?;
+    let info = service
+        .storage()
+        .paper_pdf_info(&paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let sources = service
+        .storage()
+        .paper_sources(&paper_id)
+        .await
+        .unwrap_or_default();
+    let trimmed_doi = target.doi.trim();
+    let oa = if trimmed_doi.is_empty() || trimmed_doi.starts_with("local:") {
+        OpenAccessLookup::default()
+    } else {
+        lookup_oa(trimmed_doi.to_owned()).await
+    };
+    let candidates = collect_pdf_candidates(&info, &sources, &oa);
+    let has_candidates = !candidates.is_empty();
+    let sources = candidates.iter().map(library_pdf_source).collect();
+    Ok(LibraryPdfSourcesResponse {
+        ok: true,
+        paper_id,
+        sources,
+        error: if has_candidates { None } else { oa.error },
+    })
+}
+
+#[tauri::command]
+pub async fn library_pdf_sources(
+    service: State<'_, Arc<PdfService>>,
+    paper_id: String,
+) -> Result<LibraryPdfSourcesResponse, String> {
+    library_pdf_sources_with_service_and_lookup(
+        service.inner().as_ref(),
+        paper_id,
+        |doi| async move { lookup_open_access(&doi).await },
     )
     .await
 }

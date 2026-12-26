@@ -71,6 +71,17 @@ describe("useContentStore paper cache", () => {
     expect(first.abstractZh).toBe("翻译");
   });
 
+  it("marks papers as Library members and keeps that state across merges", () => {
+    const store = useContentStore();
+    store.rememberPaper(makePaper({ id: "p1" }));
+    store.markLibraryMember("p1");
+    expect(store.paperById("p1")?.libraryMember).toBe(true);
+
+    store.rememberPaper(makePaper({ id: "p1", title: "Updated from pool" }));
+    expect(store.paperById("p1")?.libraryMember).toBe(true);
+    store.markLibraryMember("missing");
+  });
+
   it("falls back to remembered titles when the paper is absent", () => {
     const store = useContentStore();
     store.rememberPaperTitle("p1", "  Remembered Title  ");

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import PaperCard from "../../src/components/paper/PaperCard.vue";
 import { useContentStore } from "../../src/stores/content";
-import type { BootstrapData, Paper } from "../../src/types/api";
+import { useLibraryStore } from "../../src/stores/library";
+import type { BootstrapData, LibraryCollection, Paper } from "../../src/types/api";
 import { translate as t } from "../../src/i18n";
 import { createTestPinia, mountWithI18n } from "./helpers";
 
@@ -48,11 +50,15 @@ function mountCard(options: {
   rating?: number | null;
   paper?: Paper;
   favoriteTools?: boolean;
+  collections?: LibraryCollection[];
 } = {}) {
   const pinia = createTestPinia();
   const content = useContentStore();
+  const library = useLibraryStore();
   content.applyBootstrap(bootstrap());
   const paper = options.paper ?? makePaper();
+  library.loaded = true;
+  library.collections = options.collections ?? [];
   if (options.rating !== undefined && options.rating !== null) {
     content.setRating(paper.id, options.rating);
   }
@@ -68,7 +74,7 @@ function mountCard(options: {
     props: { paper, favoriteTools: options.favoriteTools ?? false },
     global: { plugins: [pinia, router] },
   });
-  return { wrapper, content, router };
+  return { wrapper, content, library, router };
 }
 
 describe("PaperCard rating display", () => {
@@ -123,6 +129,104 @@ describe("PaperCard send-to-library button", () => {
     expect(button.attributes("data-tooltip")).toBe(t("paperCard.sendToLibrary"));
     expect(button.attributes("aria-expanded")).toBe("false");
     expect(button.attributes("aria-haspopup")).toBeUndefined();
+  });
+
+  it("shows an already-added state without native disabled so hover tooltip still works", async () => {
+    const { wrapper, library } = mountCard({
+      paper: makePaper({ libraryMember: true }),
+      collections: [
+        { id: "c1", name: "Reading", icon: "folder", paperCount: 1 },
+        { id: "c2", name: "Methods", icon: "folder", paperCount: 1 },
+      ],
+    });
+    const send = vi.spyOn(library, "sendPaper");
+    const button = wrapper.find(".paper-send-btn");
+
+    expect(button.attributes("aria-disabled")).toBe("true");
+    expect(button.attributes("disabled")).toBeUndefined();
+    expect(button.attributes("aria-label")).toBe(t("paperCard.alreadyInLibrary"));
+    expect(button.attributes("data-tooltip")).toBe(t("paperCard.alreadyInLibrary"));
+    expect(button.attributes("aria-haspopup")).toBeUndefined();
+    expect(button.find("span.icon-svg").exists()).toBe(true);
+
+    await button.trigger("click");
+    await flushPromises();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(wrapper.find(".paper-send-menu").exists()).toBe(false);
+  });
+
+  it("opens a collection menu when multiple collections exist and sends the chosen collection", async () => {
+    const { wrapper, library } = mountCard({
+      collections: [
+        { id: "c1", name: "Reading", icon: "folder", paperCount: 1 },
+        { id: "c2", name: "Methods", icon: "folder", paperCount: 2 },
+      ],
+    });
+    const send = vi.spyOn(library, "sendPaper").mockResolvedValue({
+      ok: true,
+      paperId: "p1",
+      collectionId: "c2",
+      attachment: null,
+      attachmentError: null,
+    });
+    const button = wrapper.find(".paper-send-btn");
+
+    expect(button.attributes("aria-haspopup")).toBe("menu");
+    await button.trigger("click");
+    await flushPromises();
+
+    const menu = wrapper.find(".paper-send-menu");
+    expect(menu.exists()).toBe(true);
+    const items = menu.findAll(".paper-send-menu-item");
+    expect(items).toHaveLength(2);
+    await items[1].trigger("click");
+    await flushPromises();
+
+    expect(send).toHaveBeenCalledWith("p1", "c2");
+    expect(wrapper.find(".paper-send-menu").exists()).toBe(false);
+    expect(button.attributes("aria-disabled")).toBe("true");
+    expect(button.attributes("aria-label")).toBe(t("paperCard.alreadyInLibrary"));
+  });
+
+  it("sends directly when only one collection exists and marks the card as added", async () => {
+    const { wrapper, library } = mountCard({
+      collections: [{ id: "c1", name: "Reading", icon: "folder", paperCount: 1 }],
+    });
+    const send = vi.spyOn(library, "sendPaper").mockResolvedValue({
+      ok: true,
+      paperId: "p1",
+      collectionId: "c1",
+      attachment: null,
+      attachmentError: "download failed",
+    });
+    const button = wrapper.find(".paper-send-btn");
+
+    expect(button.attributes("aria-haspopup")).toBeUndefined();
+    await button.trigger("click");
+    await flushPromises();
+
+    expect(send).toHaveBeenCalledWith("p1", "c1");
+    expect(wrapper.find(".paper-send-menu").exists()).toBe(false);
+    expect(button.attributes("aria-disabled")).toBe("true");
+    expect(button.attributes("aria-label")).toBe(t("paperCard.alreadyInLibrary"));
+  });
+
+  it("sends directly without a collection when no collections exist", async () => {
+    const { wrapper, library } = mountCard();
+    const send = vi.spyOn(library, "sendPaper").mockResolvedValue({
+      ok: true,
+      paperId: "p1",
+      collectionId: null,
+      attachment: null,
+      attachmentError: null,
+    });
+
+    await wrapper.find(".paper-send-btn").trigger("click");
+    await flushPromises();
+
+    expect(send).toHaveBeenCalledWith("p1", null);
+    expect(wrapper.find(".paper-send-menu").exists()).toBe(false);
   });
 });
 

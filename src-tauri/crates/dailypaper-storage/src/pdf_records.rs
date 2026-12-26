@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 
 use crate::sql::{paper_exists, sqlite_utc_now};
-use crate::{Storage, StorageError};
+use crate::{PaperLink, Storage, StorageError};
 
 const AUTO_DOWNLOAD_SETTING: &str = "pdf_auto_download";
 
@@ -41,6 +41,10 @@ pub struct PaperPdfInfo {
     pub id: String,
     pub title: String,
     pub doi: String,
+    #[serde(default)]
+    pub journal: String,
+    #[serde(default)]
+    pub links: Vec<PaperLink>,
     pub pdf_url: Option<String>,
     pub oa_url: Option<String>,
     pub pdf_checked_at: Option<String>,
@@ -230,7 +234,8 @@ impl Storage {
     pub async fn paper_pdf_info(&self, paper_id: &str) -> Result<PaperPdfInfo, StorageError> {
         let pool = self.pool();
         let row = sqlx::query(
-            "SELECT id, title, doi, pdf_url, oa_url, pdf_checked_at FROM papers WHERE id = ?",
+            "SELECT id, title, doi, journal, links_json, pdf_url, oa_url, pdf_checked_at \
+             FROM papers WHERE id = ?",
         )
         .bind(paper_id)
         .fetch_optional(&pool)
@@ -238,10 +243,13 @@ impl Storage {
         let Some(row) = row else {
             return Err(unknown_paper(paper_id));
         };
+        let links_json: String = row.try_get("links_json")?;
         Ok(PaperPdfInfo {
             id: row.try_get("id")?,
             title: row.try_get("title")?,
             doi: row.try_get("doi")?,
+            journal: row.try_get("journal")?,
+            links: crate::papers::parse_links(&links_json),
             pdf_url: row.try_get("pdf_url")?,
             oa_url: row.try_get("oa_url")?,
             pdf_checked_at: row.try_get("pdf_checked_at")?,

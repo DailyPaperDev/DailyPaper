@@ -262,17 +262,29 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 
 .pdf-stage [data-embedpdf-scrollbar] {
   z-index: 8;
-  background: color-mix(in srgb, var(--pdf-ink) 7%, transparent);
+  background: transparent;
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="y"] {
-  width: 14px !important;
-  border-left: 1px solid var(--pdf-line-soft);
+  width: var(--scrollbar-size) !important;
 }
 
 .pdf-stage [data-embedpdf-scrollbar][data-axis="x"] {
-  height: 14px !important;
-  border-top: 1px solid var(--pdf-line-soft);
+  height: var(--scrollbar-size) !important;
+}
+
+.pdf-stage [data-embedpdf-scrollbar][data-axis="y"] [data-embedpdf-scrollbar-thumb] {
+  left: 1px !important;
+  right: 1px !important;
+  border-radius: 999px !important;
+  background: var(--scrollbar-thumb) !important;
+}
+
+.pdf-stage [data-embedpdf-scrollbar][data-axis="x"] [data-embedpdf-scrollbar-thumb] {
+  top: 1px !important;
+  bottom: 1px !important;
+  border-radius: 999px !important;
+  background: var(--scrollbar-thumb) !important;
 }
 
 .pdf-reader-stage .pdf-overlay-hint {
@@ -961,6 +973,32 @@ html.pdf-window-mode.pdf-immersive.pdf-titlebar-visible .desktop-titlebar {
   padding: 10px 10px 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.pdf-thumbnails-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.pdf-thumbnails-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.pdf-thumbnails-list:hover,
+.pdf-thumbnails-list:focus-within {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.pdf-thumbnails-list:hover::-webkit-scrollbar-thumb,
+.pdf-thumbnails-list:focus-within::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+}
+
+.pdf-thumbnails-list:hover::-webkit-scrollbar-thumb:hover,
+.pdf-thumbnails-list:focus-within::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
 }
 
 .pdf-thumbnail-item {

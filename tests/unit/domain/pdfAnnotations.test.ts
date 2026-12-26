@@ -75,6 +75,15 @@ describe("quadNumbers", () => {
       lowerLeft: { x: 0, y: 5 },
     })).toEqual([1.2346, 2, 10.5679, 0, 10, 4.4444, 0, 5]);
   });
+
+  it("clamps floating-point edge noise to non-negative finite coordinates", () => {
+    expect(quadNumbers({
+      upperLeft: { x: -0.00006, y: Number.NaN },
+      upperRight: { x: 10, y: Number.POSITIVE_INFINITY },
+      lowerRight: { x: 10, y: 5 },
+      lowerLeft: { x: -2, y: 5 },
+    })).toEqual([0, 0, 10, 0, 10, 5, 0, 5]);
+  });
 });
 
 describe("annotationPages", () => {
