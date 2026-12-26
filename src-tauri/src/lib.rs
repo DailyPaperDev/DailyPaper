@@ -425,6 +425,7 @@ pub fn run() {
             dailypaper_api::library_import_pdf,
             dailypaper_api::library_add_by_doi,
             dailypaper_api::library_send_paper,
+            dailypaper_api::library_pdf_sources,
             dailypaper_api::library_download_pdf,
             dailypaper_api::library_read_attachment,
             dailypaper_api::library_attachment_metadata,
