@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use dailypaper_agent::AgentService;
 use dailypaper_collector::{
     BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, SourceConfig, ensure_user_config,
     load_config,
@@ -88,7 +89,8 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
             let _ = event_handle.emit(dailypaper_collector::COLLECTOR_PROGRESS_EVENT, snapshot);
         },
     ));
-    let pdf_service = Arc::new(PdfService::new(shared_storage, pdf_dir));
+    let pdf_service = Arc::new(PdfService::new(Arc::clone(&shared_storage), pdf_dir));
+    let agent_service = Arc::new(AgentService::new(shared_storage, Arc::clone(&pdf_service)));
     let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
     let desktop_paths = dailypaper_api::DesktopPathState::new(
         runtime_paths,
@@ -101,6 +103,7 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     handle.manage(storage);
     handle.manage(collector_manager.clone());
     handle.manage(pdf_service);
+    handle.manage(agent_service);
     handle.manage(Arc::new(dailypaper_api::FavoritePdfJobs::new()));
     handle.manage(fulltext_service);
     handle.manage(desktop_paths);
@@ -408,6 +411,13 @@ pub fn run() {
             dailypaper_api::open_pdf_window,
             dailypaper_api::restore_pdf_window,
             dailypaper_api::list_annotations,
+            dailypaper_api::start_agent_run,
+            dailypaper_api::cancel_agent_run,
+            dailypaper_api::submit_agent_snapshot,
+            dailypaper_api::list_agent_conversations,
+            dailypaper_api::get_agent_conversation,
+            dailypaper_api::search_agent_conversations,
+            dailypaper_api::resolve_agent_annotations,
             dailypaper_api::library_get_page,
             dailypaper_api::library_create_collection,
             dailypaper_api::library_rename_collection,

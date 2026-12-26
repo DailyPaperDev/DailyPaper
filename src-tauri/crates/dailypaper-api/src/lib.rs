@@ -3,6 +3,7 @@
 //! Commands in this crate are thin adapters: they validate/serialize inputs,
 //! call the stable runtime/storage/feature APIs and map errors to safe strings.
 
+mod agent;
 mod ai;
 mod collector;
 mod config;
@@ -20,6 +21,11 @@ mod setup;
 mod storage;
 mod validation;
 
+pub use agent::{
+    AgentConversationResponse, AgentConversationsResponse, AgentResolveAnnotationsResponse,
+    AgentSearchResponse, cancel_agent_run, get_agent_conversation, list_agent_conversations,
+    resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
+};
 pub use ai::{
     AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,
     interpret_paper, save_ai_features, save_ai_settings, set_default_ai_provider, test_ai_provider,
@@ -74,7 +80,7 @@ pub use paths::{
 pub use pdf::{
     PdfMetadataResponse, create_annotation, create_annotation_with_service, delete_annotation,
     download_paper_pdf, find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations,
-    read_local_pdf, save_pdf_settings, update_annotation,
+    list_annotations_with_service, read_local_pdf, save_pdf_settings, update_annotation,
 };
 pub use pdf_window::{
     PDF_RESTORE_EVENT, PdfRestorePayload, PdfWindowResponse, PdfWindowView, build_pdf_window_route,
