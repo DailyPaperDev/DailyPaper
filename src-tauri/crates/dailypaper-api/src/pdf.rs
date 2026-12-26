@@ -190,6 +190,15 @@ pub async fn create_annotation(
     paper_id: String,
     payload: Value,
 ) -> Result<PdfAnnotationMutationResponse, String> {
+    create_annotation_with_service(service.inner().as_ref(), paper_id, payload).await
+}
+
+#[doc(hidden)]
+pub async fn create_annotation_with_service(
+    service: &PdfService,
+    paper_id: String,
+    payload: Value,
+) -> Result<PdfAnnotationMutationResponse, String> {
     let paper_id = clean_paper_id(&paper_id)?;
     ensure_allowed_keys(
         &payload,
@@ -206,10 +215,9 @@ pub async fn create_annotation(
         ],
         "标注",
     )?;
-    service
-        .verified_local_pdf_path(&paper_id)
-        .await
-        .map_err(|error| error.to_string())?;
+    if service.verified_local_pdf_path(&paper_id).await.is_err() {
+        crate::library::verify_library_pdf_available(service, &paper_id).await?;
+    }
     let annotation = service
         .storage()
         .create_annotation(&paper_id, &payload)

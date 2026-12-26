@@ -68,9 +68,9 @@ pub use paths::{
     migrate_data_dir,
 };
 pub use pdf::{
-    PdfMetadataResponse, create_annotation, delete_annotation, download_paper_pdf,
-    find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations, read_local_pdf,
-    save_pdf_settings, update_annotation,
+    PdfMetadataResponse, create_annotation, create_annotation_with_service, delete_annotation,
+    download_paper_pdf, find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations,
+    read_local_pdf, save_pdf_settings, update_annotation,
 };
 pub use pdf_window::{
     PDF_RESTORE_EVENT, PdfRestorePayload, PdfWindowResponse, PdfWindowView, build_pdf_window_route,

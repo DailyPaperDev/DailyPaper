@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dailypaper_api::{
-    LibraryPdfImportDecision, LibraryPdfImportResponse, import_library_pdf_with_service,
-    import_library_pdf_with_service_and_lookup, library_add_by_doi_with_service_and_lookup,
-    library_send_paper_with_service_and_lookup, purge_library_paper_with_service,
-    refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
+    LibraryPdfImportDecision, LibraryPdfImportResponse, create_annotation_with_service,
+    import_library_pdf_with_service, import_library_pdf_with_service_and_lookup,
+    library_add_by_doi_with_service_and_lookup, library_send_paper_with_service_and_lookup,
+    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
+    resolve_pdf_metadata_with_lookup,
 };
 use dailypaper_pdf::{MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService};
 use dailypaper_storage::{
@@ -21,6 +22,7 @@ use tokio::fs;
 
 const PDF_BODY: &[u8] = b"%PDF-1.4\nsynthetic library import fixture\n%%EOF\n";
 const OLD_PDF_FILE: &str = "aaaaaaaaaaaaaaaaaaaaaaaa.pdf";
+const ANNOTATION_PDF_FILE: &str = "bbbbbbbbbbbbbbbbbbbbbbbb.pdf";
 
 fn metadata(doi: &str, title: &str, journal: &str) -> LibraryPaperMetadata {
     LibraryPaperMetadata {
@@ -1015,6 +1017,74 @@ async fn send_to_library_downloads_pdf_when_no_local_pdf_exists() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn create_annotation_accepts_library_attachment_pdf() {
+    let (temp, storage, service, _source_pdf) = setup().await;
+    let created = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata(
+                "10.1000/annotated-library",
+                "Annotated library paper",
+                "Nature",
+            ),
+            source: "pdf".to_owned(),
+            source_id: "10.1000/annotated-library".to_owned(),
+            source_url: String::new(),
+        })
+        .await
+        .unwrap();
+    let paper_id = created.paper.id.clone();
+    storage
+        .add_library_attachment(&LibraryAttachmentInput {
+            id: "att-annotation".to_owned(),
+            paper_id: paper_id.clone(),
+            file_name: ANNOTATION_PDF_FILE.to_owned(),
+            display_name: "Annotated library paper.pdf".to_owned(),
+            source_url: String::new(),
+            kind: "uploaded".to_owned(),
+            size_bytes: PDF_BODY.len() as i64,
+            page_count: Some(1),
+        })
+        .await
+        .unwrap();
+    fs::write(
+        temp.path().join("pdfs/library").join(ANNOTATION_PDF_FILE),
+        PDF_BODY,
+    )
+    .await
+    .unwrap();
+    let payload = json!({
+        "pages": [{
+            "pageIndex": 0,
+            "quads": [[0.1, 0.2, 0.4, 0.2, 0.4, 0.3, 0.1, 0.3]],
+        }],
+        "kind": "highlight",
+        "color": "#ffd84d",
+        "quote": "selected text",
+        "note": "",
+    });
+    let response = create_annotation_with_service(&service, paper_id.clone(), payload.clone())
+        .await
+        .unwrap();
+    assert_eq!(response.annotation.paper_id, paper_id);
+    assert_eq!(response.annotation.kind, "highlight");
+    assert_eq!(storage.list_annotations(&paper_id).await.unwrap().len(), 1);
+
+    let missing = storage
+        .upsert_library_paper(LibraryPaperInput {
+            metadata: metadata("10.1000/no-pdf", "No PDF paper", "Nature"),
+            source: "crossref".to_owned(),
+            source_id: "10.1000/no-pdf".to_owned(),
+            source_url: "https://example.org/no-pdf".to_owned(),
+        })
+        .await
+        .unwrap();
+    let error = create_annotation_with_service(&service, missing.paper.id, payload)
+        .await
+        .unwrap_err();
+    assert!(error.contains("本地还没有这篇论文的 PDF"));
 }
 
 #[tokio::test]

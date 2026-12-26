@@ -257,6 +257,38 @@ async fn ensure_library_pdf_dir(service: &PdfService) -> Result<PathBuf, String>
     Ok(dir)
 }
 
+pub(crate) async fn verify_library_pdf_available(
+    service: &PdfService,
+    paper_id: &str,
+) -> Result<(), String> {
+    let attachments = service
+        .storage()
+        .library_attachments_for_paper(paper_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let dir = library_pdf_dir(service);
+    for attachment in attachments {
+        let Ok(Some(file)) = service
+            .storage()
+            .library_attachment_file(&attachment.id)
+            .await
+        else {
+            continue;
+        };
+        let Ok(path) = resolve_pdf_path(&dir, &file.file_name) else {
+            continue;
+        };
+        let Ok(mut handle) = File::open(&path).await else {
+            continue;
+        };
+        let mut header = [0u8; 5];
+        if handle.read_exact(&mut header).await.is_ok() && validate_pdf_header(&header) {
+            return Ok(());
+        }
+    }
+    Err("本地还没有这篇论文的 PDF".to_owned())
+}
+
 async fn validate_pdf_file(raw_path: &str) -> Result<PathBuf, String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {

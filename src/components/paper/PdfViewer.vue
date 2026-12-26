@@ -964,7 +964,7 @@ async function markSelection(action: MarkAction): Promise<void> {
   const pending = selectionStash;
   selectionStash = null;
   try {
-    const payload = await (pending ?? captureSelectionPayload());
+    const payload = (pending ? await pending : null) ?? await captureSelectionPayload();
     if (!payload) return;
     const target = activePaperId.value;
     if (!target) return;
@@ -1524,7 +1524,7 @@ onBeforeUnmount(() => {
                       :id="domId('pdf-selection-menu')"
                       role="toolbar"
                       :aria-label="t('pdfViewer.selectionMenuAria')"
-                      @pointerdown="stashSelection"
+                      @pointerdown.stop="stashSelection"
                     >
                       <div
                         ref="colorPickerRef"
