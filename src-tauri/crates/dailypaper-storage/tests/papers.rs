@@ -40,6 +40,17 @@ async fn seeded_storage() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) \
+         VALUES ('paper-1', 'europepmc', 'src-1', '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO library_papers (paper_id, added_at) VALUES ('paper-1', '2026-12-20T05:00:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
     for (name, normalized) in [("Genomics", "genomics"), ("CRISPR", "crispr")] {
         sqlx::query("INSERT INTO keywords (name, normalized) VALUES (?, ?)")
             .bind(name)
@@ -87,6 +98,7 @@ async fn lists_papers_with_camel_case_mapping_and_insight_fields() {
     assert_eq!(first.links[0].label, "GitHub");
     assert_eq!(first.tags, vec!["Genomics", "CRISPR"]);
     assert!(!first.pool_only);
+    assert!(first.library_member);
     assert_eq!(first.collected_date, "2026-12-20");
     assert_eq!(
         first.method_generated_at.as_deref(),
@@ -119,8 +131,64 @@ async fn lists_papers_with_camel_case_mapping_and_insight_fields() {
     assert_eq!(serialized["abstractZh"], "中文摘要");
     let serialized_second = serde_json::to_value(second).unwrap();
     assert_eq!(serialized_second["poolOnly"], true);
+    assert!(serialized_second.get("libraryMember").is_none());
     assert_eq!(serialized_second["collectedDate"], "2026-12-20");
     assert_eq!(serialized_second["abstract"], "Pool abstract");
+}
+
+#[tokio::test]
+async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
+    let (_temp, storage, pool) = seeded_storage().await;
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-3', '2026-12-20', 3, '2026-12-16', 'Nature', 'core', \
+         'Library PDF', 'Library PDF', '10.1000/three', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-4', '2026-12-20', 4, '2026-12-15', 'Nature', 'core', \
+         'Collected and Linked', 'Collected Linked', '10.1000/four', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (paper_id, source) in [
+        ("paper-2", "crossref"),
+        ("paper-3", "pdf"),
+        ("paper-4", "crossref"),
+        ("paper-4", "biorxiv"),
+    ] {
+        sqlx::query(
+            "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) VALUES (?, ?, ?, '2026-12-20T00:00:00Z')",
+        )
+        .bind(paper_id)
+        .bind(source)
+        .bind(format!("{paper_id}-{source}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT OR IGNORE INTO library_papers (paper_id, added_at) VALUES (?, '2026-12-20T01:00:00Z')")
+            .bind(paper_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let pool_papers = storage.list_pool_papers().await.unwrap();
+    assert_eq!(
+        pool_papers
+            .iter()
+            .map(|paper| (paper.id.as_str(), paper.library_member))
+            .collect::<Vec<_>>(),
+        vec![("paper-1", true), ("paper-4", true)]
+    );
+    assert_eq!(storage.list_papers().await.unwrap().len(), 4);
 }
 
 #[tokio::test]

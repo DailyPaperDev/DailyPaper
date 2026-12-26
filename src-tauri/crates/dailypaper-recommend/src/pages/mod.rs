@@ -243,7 +243,7 @@ pub(super) struct LoadedPapers {
 pub(super) async fn load_recommendation_context(
     storage: &Storage,
 ) -> Result<LoadedPapers, RecommendError> {
-    let papers = storage.list_papers().await?;
+    let papers = storage.list_pool_papers().await?;
     let ratings = storage.load_ratings().await?;
     let profile = storage.recommendation_profile().await?;
     let features = storage.ai_features().await?;

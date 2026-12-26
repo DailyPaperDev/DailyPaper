@@ -27,6 +27,7 @@ export interface Paper {
   poolOnly?: boolean;
   poolAddedAt?: string;
   collectedDate?: string;
+  libraryMember?: boolean;
   pdfUrl?: string | null;
   oaUrl?: string | null;
   pdfCheckedAt?: string | null;

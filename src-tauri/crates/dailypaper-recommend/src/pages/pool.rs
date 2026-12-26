@@ -102,7 +102,7 @@ pub async fn get_pool_page_with_published(
     };
     let tokens = parse_query(&query_value);
 
-    let papers = storage.list_papers().await?;
+    let papers = storage.list_pool_papers().await?;
     let ratings_all = storage.load_ratings().await?;
     let profile = storage.recommendation_profile().await?;
     let features = storage.ai_features().await?;

@@ -136,7 +136,7 @@ pub async fn ensure_daily_recommendation(
 ) -> Result<DailyMutationResponse, RecommendError> {
     let date = validate_daily_date(date)?;
     let size = validate_daily_size(size.unwrap_or(DEFAULT_DAILY_SIZE))?;
-    let papers = storage.list_papers().await?;
+    let papers = storage.list_pool_papers().await?;
     let pool = papers_for_day(&papers, date);
     if pool.is_empty() {
         return Err(invalid("该日期没有采集到论文"));
@@ -206,7 +206,7 @@ pub async fn rebuild_daily_recommendation(
 ) -> Result<DailyMutationResponse, RecommendError> {
     let date = validate_daily_date(date)?;
     let size = validate_daily_size(size.unwrap_or(DEFAULT_DAILY_SIZE))?;
-    let papers = storage.list_papers().await?;
+    let papers = storage.list_pool_papers().await?;
     let pool = papers_for_day(&papers, date);
     if pool.is_empty() {
         return Err(invalid("该日期没有采集到论文"));

@@ -64,6 +64,8 @@ pub struct PaperRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool_added_at: Option<String>,
     pub collected_date: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub library_member: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -116,6 +118,7 @@ fn paper_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PaperRecord, StorageE
     let links_raw: String = row.try_get("links_json")?;
     let tags_raw: String = row.try_get("tags_json")?;
     let pool_only = row.try_get::<i64, _>("pool_only")? != 0;
+    let library_member = row.try_get::<i64, _>("library_member")? != 0;
     Ok(PaperRecord {
         id: row.try_get("id")?,
         run_date: row.try_get("run_date")?,
@@ -145,30 +148,58 @@ fn paper_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PaperRecord, StorageE
         pool_only,
         pool_added_at: non_empty(row.try_get("pool_added_at")?),
         collected_date: row.try_get("collected_date")?,
+        library_member,
     })
+}
+
+macro_rules! paper_select_sql {
+    ($filter:literal) => {
+        concat!(
+            "SELECT p.id, p.run_date, p.published, p.journal, p.journal_group, ",
+            "p.title, p.short_title, p.doi, p.abstract, p.method, p.contribution, ",
+            "p.data_code, p.availability, p.links_json, p.tags_json, p.pool_only, ",
+            "p.pdf_url, p.oa_url, p.pdf_checked_at, p.pool_added_at, p.abstract_zh, ",
+            "p.translated_at, p.translation_model, ",
+            "i.method_generated_at, i.contribution_generated_at, ",
+            "i.model AS insight_model, i.supplementary_url, ",
+            "CASE WHEN EXISTS (SELECT 1 FROM library_papers lp WHERE lp.paper_id = p.id) ",
+            "THEN 1 ELSE 0 END AS library_member, ",
+            "CASE WHEN p.pool_only = 1 AND p.pool_added_at IS NOT NULL ",
+            "AND p.pool_added_at <> '' ",
+            "THEN COALESCE(date(p.pool_added_at, '+8 hours'), p.run_date) ",
+            "ELSE p.run_date END AS collected_date ",
+            "FROM papers p LEFT JOIN paper_insights i ON i.paper_id = p.id ",
+            $filter,
+            " ORDER BY p.position ASC, p.id ASC"
+        )
+    };
 }
 
 impl Storage {
     pub async fn list_papers(&self) -> Result<Vec<PaperRecord>, StorageError> {
+        self.list_papers_by_query(paper_select_sql!("")).await
+    }
+
+    pub async fn list_pool_papers(&self) -> Result<Vec<PaperRecord>, StorageError> {
+        self.list_papers_by_query(paper_select_sql!(
+            "WHERE NOT EXISTS ( \
+             SELECT 1 FROM paper_sources ps WHERE ps.paper_id = p.id \
+             ) OR EXISTS ( \
+             SELECT 1 FROM paper_sources ps \
+             WHERE ps.paper_id = p.id \
+             AND lower(ps.source) IN ('europepmc', 'pubmed', 'biorxiv') \
+             )"
+        ))
+        .await
+    }
+
+    async fn list_papers_by_query(
+        &self,
+        sql: &'static str,
+    ) -> Result<Vec<PaperRecord>, StorageError> {
         let pool = self.pool();
         let mut connection = pool.acquire().await?;
-        let rows = sqlx::query(
-            "SELECT p.id, p.run_date, p.published, p.journal, p.journal_group, \
-             p.title, p.short_title, p.doi, p.abstract, p.method, p.contribution, \
-             p.data_code, p.availability, p.links_json, p.tags_json, p.pool_only, \
-             p.pdf_url, p.oa_url, p.pdf_checked_at, p.pool_added_at, p.abstract_zh, \
-             p.translated_at, p.translation_model, \
-             i.method_generated_at, i.contribution_generated_at, \
-             i.model AS insight_model, i.supplementary_url, \
-             CASE WHEN p.pool_only = 1 AND p.pool_added_at IS NOT NULL \
-                  AND p.pool_added_at <> '' \
-                  THEN COALESCE(date(p.pool_added_at, '+8 hours'), p.run_date) \
-                  ELSE p.run_date END AS collected_date \
-             FROM papers p LEFT JOIN paper_insights i ON i.paper_id = p.id \
-             ORDER BY p.position ASC, p.id ASC",
-        )
-        .fetch_all(&mut *connection)
-        .await?;
+        let rows = sqlx::query(sql).fetch_all(&mut *connection).await?;
         let mut papers = Vec::with_capacity(rows.len());
         for row in rows {
             papers.push(paper_from_row(&row)?);
