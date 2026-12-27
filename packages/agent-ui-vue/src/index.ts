@@ -35,6 +35,7 @@ export {
   resolveAgentUiLabels,
 } from "./labels";
 export type { AgentUiLabels } from "./labels";
+export { buildHtmlDocument, isHtmlCodeBlock, isHtmlLanguage } from "./html";
 export type {
   AgentComposerContext,
   AgentComposerSubmitPayload,

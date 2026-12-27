@@ -28,8 +28,23 @@ export interface AgentUiLabels {
   citationJumpPassage: string;
   svgPreview: string;
   svgSource: string;
+  htmlPreview: string;
+  htmlSource: string;
+  htmlFullscreen: string;
+  htmlFullscreenClose: string;
+  blockCollapse: string;
+  blockExpand: string;
   imageZoom: string;
   imageZoomClose: string;
+  imageZoomIn: string;
+  imageZoomOut: string;
+  imageZoomReset: string;
+  copy: string;
+  copied: string;
+  copyFailed: string;
+  downloadSvg: string;
+  downloadHtml: string;
+  conversationResize: string;
   scrollToBottom: string;
   toolShowDetails: string;
   toolHideDetails: string;
@@ -115,8 +130,23 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   citationJumpPassage: "Jump to quoted passage on page {page} in PDF",
   svgPreview: "Image",
   svgSource: "Source",
+  htmlPreview: "Preview",
+  htmlSource: "Source",
+  htmlFullscreen: "Fullscreen HTML preview",
+  htmlFullscreenClose: "Exit fullscreen",
+  blockCollapse: "Collapse",
+  blockExpand: "Expand",
   imageZoom: "Zoom image",
   imageZoomClose: "Close image preview",
+  imageZoomIn: "Zoom in",
+  imageZoomOut: "Zoom out",
+  imageZoomReset: "Reset zoom",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
+  downloadSvg: "Download SVG",
+  downloadHtml: "Download HTML",
+  conversationResize: "Resize conversation width",
   scrollToBottom: "Scroll to bottom",
   toolShowDetails: "Show details",
   toolHideDetails: "Hide details",

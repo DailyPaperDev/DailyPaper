@@ -256,6 +256,7 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: visible;
   margin: 0;
   color: var(--agent-text, #1c2430);
   font-family: var(--agent-font, inherit);
@@ -267,11 +268,17 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
   min-width: 0;
-  min-height: 24px;
+  min-height: 32px;
+  padding: 4px 0;
+  background: var(--agent-bg, #ffffff);
 }
 
 .agent-tool__toggle {

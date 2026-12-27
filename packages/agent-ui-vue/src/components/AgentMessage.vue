@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from "vue";
 import {
   formatAgentToolName,
   isToolPart,
@@ -44,39 +44,144 @@ const emit = defineEmits<{
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
+const IMAGE_SCALE_MIN = 0.25;
+const IMAGE_SCALE_MAX = 4;
+const IMAGE_SCALE_STEP = 0.1;
+const IMAGE_SCALE_RESET = 1;
+const LIGHTBOX_PDF_KEYS = new Set([
+  "PageUp",
+  "PageDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "F11",
+]);
+
 const zoomedImage = ref<AgentImageZoomPayload | null>(null);
 const zoomedImageClose = ref<HTMLButtonElement | null>(null);
+const zoomedImageElement = ref<HTMLImageElement | null>(null);
+const imageScale = ref(IMAGE_SCALE_RESET);
+const imageNaturalSize = ref<{ width: number; height: number } | null>(null);
+const lightboxViewport = ref({ width: 0, height: 0 });
 let previousFocus: HTMLElement | null = null;
+
+function clampImageScale(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return Math.min(IMAGE_SCALE_MAX, Math.max(IMAGE_SCALE_MIN, rounded));
+}
+
+function setImageScale(value: number): void {
+  imageScale.value = clampImageScale(value);
+}
+
+function adjustImageScale(delta: number): void {
+  setImageScale(imageScale.value + delta);
+}
+
+function resetImageScale(): void {
+  imageScale.value = IMAGE_SCALE_RESET;
+}
+
+const imageZoomPercent = computed(() => `${Math.round(imageScale.value * 100)}%`);
+
+const zoomedImageStyle = computed<CSSProperties | undefined>(() => {
+  if (!zoomedImage.value) return undefined;
+  const natural = imageNaturalSize.value;
+  if (!natural) return { transform: `scale(${imageScale.value})` };
+  const viewport = lightboxViewport.value;
+  const availableWidth = Math.max(1, Math.min(viewport.width * 0.92, 1280));
+  const availableHeight = Math.max(1, Math.min(viewport.height * 0.72, viewport.height - 148));
+  const fitScale = Math.min(1, availableWidth / natural.width, availableHeight / natural.height);
+  const scale = fitScale * imageScale.value;
+  return {
+    width: `${Math.max(1, Math.round(natural.width * scale))}px`,
+    height: `${Math.max(1, Math.round(natural.height * scale))}px`,
+    maxWidth: "none",
+    maxHeight: "none",
+    transform: "none",
+  };
+});
+
+function updateLightboxViewport(): void {
+  if (typeof window === "undefined") return;
+  lightboxViewport.value = { width: window.innerWidth, height: window.innerHeight };
+}
+
+function captureZoomedImageSize(image: HTMLImageElement | null): void {
+  if (!image || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
+  imageNaturalSize.value = { width: image.naturalWidth, height: image.naturalHeight };
+}
+
+function onZoomedImageLoad(event: Event): void {
+  captureZoomedImageSize(event.currentTarget as HTMLImageElement | null);
+}
 
 function openImage(payload: AgentImageZoomPayload): void {
   const src = payload.src?.trim();
   if (!src) return;
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  imageScale.value = IMAGE_SCALE_RESET;
+  imageNaturalSize.value = null;
+  updateLightboxViewport();
   zoomedImage.value = { src, alt: payload.alt?.trim() ?? "" };
-  void nextTick(() => zoomedImageClose.value?.focus());
+  void nextTick(() => {
+    zoomedImageClose.value?.focus();
+    captureZoomedImageSize(zoomedImageElement.value);
+  });
 }
 
 function closeImage(): void {
   zoomedImage.value = null;
+  imageScale.value = IMAGE_SCALE_RESET;
+  imageNaturalSize.value = null;
   const target = previousFocus;
   previousFocus = null;
   if (target?.isConnected) void nextTick(() => target.focus());
 }
 
 function onZoomImageKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !zoomedImage.value) return;
+  if (!zoomedImage.value) return;
+  const key = event.key;
+  const isCloseKey = key === "Escape";
+  const isZoomKey = key === "+" || key === "=" || key === "-" || key === "_" || key === "0";
+  if (!isCloseKey && !isZoomKey && !LIGHTBOX_PDF_KEYS.has(key)) return;
   event.preventDefault();
   event.stopPropagation();
-  closeImage();
+  event.stopImmediatePropagation();
+  if (isCloseKey) closeImage();
+  else if (key === "+" || key === "=") adjustImageScale(IMAGE_SCALE_STEP);
+  else if (key === "-" || key === "_") adjustImageScale(-IMAGE_SCALE_STEP);
+  else if (key === "0") resetImageScale();
+}
+
+function onImageLightboxWheel(event: WheelEvent): void {
+  if (!zoomedImage.value) return;
+  if (event.ctrlKey || event.metaKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (event.deltaY === 0) return;
+    adjustImageScale(event.deltaY < 0 ? IMAGE_SCALE_STEP : -IMAGE_SCALE_STEP);
+    return;
+  }
+  event.stopPropagation();
 }
 
 watch(zoomedImage, (image) => {
-  if (image) window.addEventListener("keydown", onZoomImageKeydown, true);
-  else window.removeEventListener("keydown", onZoomImageKeydown, true);
+  if (image) {
+    updateLightboxViewport();
+    window.addEventListener("keydown", onZoomImageKeydown, true);
+    window.addEventListener("resize", updateLightboxViewport);
+  } else {
+    window.removeEventListener("keydown", onZoomImageKeydown, true);
+    window.removeEventListener("resize", updateLightboxViewport);
+  }
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onZoomImageKeydown, true);
+  window.removeEventListener("resize", updateLightboxViewport);
 });
 
 const roleLabel = computed(() => {
@@ -622,6 +727,17 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             :citation-tooltip="citationTooltip"
             :svg-preview-label="resolvedLabels.svgPreview"
             :svg-source-label="resolvedLabels.svgSource"
+            :html-preview-label="resolvedLabels.htmlPreview"
+            :html-source-label="resolvedLabels.htmlSource"
+            :html-fullscreen-label="resolvedLabels.htmlFullscreen"
+            :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+            :block-collapse-label="resolvedLabels.blockCollapse"
+            :block-expand-label="resolvedLabels.blockExpand"
+            :copy-label="resolvedLabels.copy"
+            :copied-label="resolvedLabels.copied"
+            :copy-failed-label="resolvedLabels.copyFailed"
+            :download-svg-label="resolvedLabels.downloadSvg"
+            :download-html-label="resolvedLabels.downloadHtml"
             :image-zoom-label="resolvedLabels.imageZoom"
             :streaming="part.state === 'streaming'"
             @focus-citation="forwardCitation"
@@ -658,6 +774,17 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               :citations="false"
               :svg-preview-label="resolvedLabels.svgPreview"
               :svg-source-label="resolvedLabels.svgSource"
+              :html-preview-label="resolvedLabels.htmlPreview"
+              :html-source-label="resolvedLabels.htmlSource"
+              :html-fullscreen-label="resolvedLabels.htmlFullscreen"
+              :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+              :block-collapse-label="resolvedLabels.blockCollapse"
+              :block-expand-label="resolvedLabels.blockExpand"
+              :copy-label="resolvedLabels.copy"
+              :copied-label="resolvedLabels.copied"
+              :copy-failed-label="resolvedLabels.copyFailed"
+              :download-svg-label="resolvedLabels.downloadSvg"
+              :download-html-label="resolvedLabels.downloadHtml"
               :image-zoom-label="resolvedLabels.imageZoom"
               compact
               @zoom-image="openImage"
@@ -814,6 +941,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
         role="dialog"
         aria-modal="true"
         :aria-label="zoomedImage.alt || resolvedLabels.imageZoom"
+        @wheel="onImageLightboxWheel"
       >
         <button
           type="button"
@@ -835,14 +963,59 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </button>
-          <img
-            :src="zoomedImage.src"
-            :alt="zoomedImage.alt"
-            class="agent-image-lightbox__image"
-            draggable="false"
+          <div class="agent-image-lightbox__stage">
+            <img
+              ref="zoomedImageElement"
+              :src="zoomedImage.src"
+              :alt="zoomedImage.alt"
+              class="agent-image-lightbox__image"
+              :style="zoomedImageStyle"
+              draggable="false"
+              @load="onZoomedImageLoad"
+              @click.stop
+            >
+          </div>
+          <figcaption v-if="zoomedImage.alt" class="agent-image-lightbox__caption">{{ zoomedImage.alt }}</figcaption>
+          <div
+            class="agent-image-lightbox__controls"
+            role="group"
+            :aria-label="resolvedLabels.imageZoom"
             @click.stop
           >
-          <figcaption v-if="zoomedImage.alt" class="agent-image-lightbox__caption">{{ zoomedImage.alt }}</figcaption>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-button"
+              :aria-label="resolvedLabels.imageZoomOut"
+              :title="resolvedLabels.imageZoomOut"
+              :disabled="imageScale <= IMAGE_SCALE_MIN"
+              @click="adjustImageScale(-IMAGE_SCALE_STEP)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 8h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-value"
+              :aria-label="resolvedLabels.imageZoomReset"
+              :title="resolvedLabels.imageZoomReset"
+              @click="resetImageScale"
+            >
+              <span aria-live="polite">{{ imageZoomPercent }}</span>
+            </button>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-button"
+              :aria-label="resolvedLabels.imageZoomIn"
+              :title="resolvedLabels.imageZoomIn"
+              :disabled="imageScale >= IMAGE_SCALE_MAX"
+              @click="adjustImageScale(IMAGE_SCALE_STEP)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 4v8M4 8h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
         </figure>
       </div>
     </Transition>
@@ -960,10 +1133,16 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 }
 
 .agent-reasoning__summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  height: 24px;
+  box-sizing: border-box;
+  height: 32px;
   min-width: 0;
+  padding: 4px 0;
+  background: var(--agent-bg, #ffffff);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -1320,6 +1499,7 @@ a.agent-message__card-title:hover {
   display: grid;
   place-items: center;
   padding: 32px;
+  overflow: hidden;
 }
 
 .agent-image-lightbox__scrim {
@@ -1339,20 +1519,37 @@ a.agent-message__card-title:hover {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  max-width: min(92vw, 1280px);
+  width: min(92vw, 1280px);
   max-height: 90vh;
   margin: 0;
 }
 
+.agent-image-lightbox__stage {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(72vh, calc(100vh - 148px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  scrollbar-color: rgb(255 255 255 / 0.34) transparent;
+  scrollbar-width: thin;
+}
+
 .agent-image-lightbox__image {
   display: block;
+  flex: none;
   width: auto;
   height: auto;
-  max-width: min(92vw, 1280px);
-  max-height: 82vh;
+  max-width: 100%;
+  max-height: min(72vh, calc(100vh - 148px));
+  margin: auto;
   border-radius: 12px;
   background: #ffffff;
   object-fit: contain;
+  transform-origin: center center;
+  transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), height 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
   box-shadow: 0 24px 70px -24px rgb(0 0 0 / 0.7);
   cursor: default;
   user-select: none;
@@ -1401,6 +1598,74 @@ a.agent-message__card-title:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
   text-align: center;
+}
+
+.agent-image-lightbox__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.72);
+  color: #f8fafc;
+  box-shadow: 0 8px 24px -14px rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.agent-image-lightbox__zoom-button,
+.agent-image-lightbox__zoom-value {
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 140ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.agent-image-lightbox__zoom-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+.agent-image-lightbox__zoom-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-image-lightbox__zoom-value {
+  min-width: 58px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.agent-image-lightbox__zoom-button:hover:not(:disabled),
+.agent-image-lightbox__zoom-value:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.agent-image-lightbox__zoom-button:active:not(:disabled),
+.agent-image-lightbox__zoom-value:active {
+  transform: scale(0.95);
+}
+
+.agent-image-lightbox__zoom-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.agent-image-lightbox__zoom-button:focus-visible,
+.agent-image-lightbox__zoom-value:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
 }
 
 .agent-image-lightbox-enter-active,
@@ -1502,7 +1767,10 @@ a.agent-message__card-title:hover {
   .agent-image-lightbox-leave-active,
   .agent-image-lightbox-enter-active .agent-image-lightbox__frame,
   .agent-image-lightbox-leave-active .agent-image-lightbox__frame,
-  .agent-image-lightbox__close {
+  .agent-image-lightbox__close,
+  .agent-image-lightbox__image,
+  .agent-image-lightbox__zoom-button,
+  .agent-image-lightbox__zoom-value {
     transition: none;
   }
 }
