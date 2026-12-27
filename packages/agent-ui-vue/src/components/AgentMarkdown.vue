@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import {
   IncrementalAgentMarkdownParser,
   type MarkdownAlign,
   type MarkdownBlock,
   type MarkdownCitationNode,
 } from "../markdown";
-import { buildHtmlDocument, isHtmlCodeBlock } from "../html";
+import { buildHtmlDocument, HTML_PDF_PAGE_MESSAGE_TYPE, isHtmlCodeBlock } from "../html";
 import { buildSafeSvgDataUrl, isSvgCodeBlock } from "../svg";
 import type { AgentImageZoomPayload } from "../types";
 import AgentCodeBlock from "./AgentCodeBlock.vue";
@@ -34,6 +34,8 @@ const props = withDefaults(defineProps<{
   downloadSvgLabel?: string;
   downloadHtmlLabel?: string;
   imageZoomLabel?: string;
+  svgGeneratingLabel?: string;
+  htmlGeneratingLabel?: string;
 }>(), {
   source: "",
   citations: true,
@@ -53,6 +55,8 @@ const props = withDefaults(defineProps<{
   downloadSvgLabel: "Download SVG",
   downloadHtmlLabel: "Download HTML",
   imageZoomLabel: "Zoom image",
+  svgGeneratingLabel: "Generating SVG…",
+  htmlGeneratingLabel: "Generating HTML…",
 });
 
 const emit = defineEmits<{
@@ -61,11 +65,16 @@ const emit = defineEmits<{
 }>();
 
 const incrementalParser = new IncrementalAgentMarkdownParser();
-const parsedChunks = computed<{ blocks: readonly MarkdownBlock[]; keys: readonly number[] }>(() => {
+const parsedChunks = computed<{
+  blocks: readonly MarkdownBlock[];
+  keys: readonly number[];
+  openFenceKey: number | null;
+}>(() => {
   if (props.blocks) {
     return {
       blocks: props.blocks,
       keys: props.blocks.map((_, index) => index),
+      openFenceKey: null,
     };
   }
   const result = incrementalParser.update(props.source);
@@ -78,10 +87,12 @@ const parsedChunks = computed<{ blocks: readonly MarkdownBlock[]; keys: readonly
       ...result.frozen.map((entry) => entry.key),
       ...result.tail.map((entry) => entry.key),
     ],
+    openFenceKey: result.openFenceKey,
   };
 });
 const parsedBlocks = computed(() => parsedChunks.value.blocks);
 const blockKeys = computed(() => parsedChunks.value.keys);
+const openFenceKey = computed(() => parsedChunks.value.openFenceKey);
 const svgPreviews = new WeakMap<MarkdownBlock, string>();
 const htmlDocuments = new WeakMap<MarkdownBlock, string>();
 type BlockViewMode = "preview" | "source";
@@ -97,6 +108,8 @@ interface HtmlFullscreenState {
 
 const htmlFullscreen = ref<HtmlFullscreenState | null>(null);
 const htmlFullscreenClose = ref<HTMLButtonElement | null>(null);
+const htmlFullscreenFrame = ref<HTMLIFrameElement | null>(null);
+const htmlFrameRefs = new Map<number, HTMLIFrameElement>();
 let htmlFullscreenPreviousFocus: HTMLElement | null = null;
 let disposed = false;
 
@@ -107,6 +120,21 @@ const copyTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 function alignmentStyle(align: MarkdownAlign): CSSProperties {
   return align ? { textAlign: align } : {};
+}
+
+type StreamingArtifactKind = "svg" | "html";
+
+function streamingArtifactKind(block: MarkdownBlock, blockIndex: number): StreamingArtifactKind | null {
+  if (!props.streaming || block.type !== "code") return null;
+  const key = blockKeys.value[blockIndex];
+  if (key === undefined || key !== openFenceKey.value) return null;
+  if (isSvgCodeBlock(block)) return "svg";
+  if (isHtmlCodeBlock(block)) return "html";
+  return null;
+}
+
+function streamingArtifactLabel(kind: StreamingArtifactKind | null): string {
+  return kind === "svg" ? props.svgGeneratingLabel : props.htmlGeneratingLabel;
 }
 
 function svgPreviewFor(block: MarkdownBlock): string | undefined {
@@ -141,6 +169,38 @@ function htmlModeFor(key: number | undefined): BlockViewMode {
 
 function setHtmlMode(key: number | undefined, mode: BlockViewMode): void {
   if (key !== undefined) htmlModes[key] = mode;
+}
+
+function setHtmlFrameRef(key: number | undefined, element: unknown): void {
+  if (key === undefined) return;
+  if (typeof HTMLIFrameElement !== "undefined" && element instanceof HTMLIFrameElement) {
+    htmlFrameRefs.set(key, element);
+  } else {
+    htmlFrameRefs.delete(key);
+  }
+}
+
+function isTrustedHtmlFrame(source: MessageEventSource | null): boolean {
+  if (!source) return false;
+  for (const frame of htmlFrameRefs.values()) {
+    if (frame.contentWindow === source) return true;
+  }
+  return htmlFullscreenFrame.value?.contentWindow === source;
+}
+
+function onHtmlFrameMessage(event: MessageEvent): void {
+  const data = asRecord(event.data);
+  if (!data || data.type !== HTML_PDF_PAGE_MESSAGE_TYPE) return;
+  const page = typeof data.page === "number" ? data.page : Number(data.page);
+  if (!Number.isSafeInteger(page) || page < 1) return;
+  if (!isTrustedHtmlFrame(event.source)) return;
+  emit("focus-citation", { type: "citation", kind: "page", page, label: "" });
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 }
 
 function isBlockCollapsed(key: number | undefined): boolean {
@@ -299,9 +359,15 @@ watch(htmlFullscreen, (state) => {
   else window.removeEventListener("keydown", onHtmlFullscreenKeydown, true);
 });
 
+onMounted(() => {
+  window.addEventListener("message", onHtmlFrameMessage);
+});
+
 onBeforeUnmount(() => {
   disposed = true;
   window.removeEventListener("keydown", onHtmlFullscreenKeydown, true);
+  window.removeEventListener("message", onHtmlFrameMessage);
+  htmlFrameRefs.clear();
   clearAllCopyTimers();
 });
 
@@ -333,6 +399,8 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         collapsedBlocks[blockKeys[blockIndex]],
         copyStatuses[blockKeys[blockIndex]],
         streaming && blockIndex === parsedBlocks.length - 1,
+        streaming,
+        openFenceKey,
         citations,
         compact,
         citationLabel,
@@ -350,6 +418,8 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         downloadSvgLabel,
         downloadHtmlLabel,
         imageZoomLabel,
+        svgGeneratingLabel,
+        htmlGeneratingLabel,
       ]"
       class="agent-markdown__block"
       :class="`is-${block.type}`"
@@ -384,6 +454,26 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
           @zoom-image="forwardZoomImage"
         />
       </component>
+
+      <div
+        v-else-if="streamingArtifactKind(block, blockIndex)"
+        class="agent-markdown__artifact-placeholder"
+        :data-artifact-kind="streamingArtifactKind(block, blockIndex)"
+        role="status"
+        aria-busy="true"
+        :aria-label="streamingArtifactLabel(streamingArtifactKind(block, blockIndex))"
+      >
+        <div class="agent-markdown__artifact-placeholder-header">
+          <span class="agent-markdown__svg-badge">{{ streamingArtifactKind(block, blockIndex) === "svg" ? "SVG" : "HTML" }}</span>
+          <span class="agent-markdown__artifact-placeholder-label">{{ streamingArtifactLabel(streamingArtifactKind(block, blockIndex)) }}</span>
+          <span class="agent-markdown__artifact-placeholder-dots" aria-hidden="true"><i /><i /><i /></span>
+        </div>
+        <div class="agent-markdown__artifact-placeholder-body" aria-hidden="true">
+          <span class="agent-markdown__artifact-placeholder-line is-long" />
+          <span class="agent-markdown__artifact-placeholder-line is-medium" />
+          <span class="agent-markdown__artifact-placeholder-line is-short" />
+        </div>
+      </div>
 
       <template v-else-if="block.type === 'code' && svgPreviewFor(block)">
         <div
@@ -584,6 +674,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
             </div>
             <div v-else class="agent-markdown__html-preview">
               <iframe
+                :ref="(element) => setHtmlFrameRef(blockKeys[blockIndex], element)"
                 class="agent-markdown__html-frame"
                 :srcdoc="htmlDocumentFor(block)"
                 sandbox="allow-scripts allow-forms allow-modals"
@@ -782,6 +873,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
           </div>
         </div>
         <iframe
+          ref="htmlFullscreenFrame"
           class="agent-html-fullscreen__frame"
           :srcdoc="htmlFullscreen.doc"
           sandbox="allow-scripts allow-forms allow-modals"
@@ -889,6 +981,93 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   border: 0.5px solid var(--agent-border, #dfe3ea);
   border-radius: 12px;
   background: var(--agent-code-bg, #f1f3f6);
+}
+
+.agent-markdown__artifact-placeholder {
+  margin: 16px 0;
+  overflow: hidden;
+  border: 0.5px solid var(--agent-border, #dfe3ea);
+  border-radius: 12px;
+  background: var(--agent-bg, #ffffff);
+  box-shadow: 0 12px 30px -26px rgb(15 23 42 / 0.55);
+}
+
+.agent-markdown__artifact-placeholder-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--agent-border, #dfe3ea);
+  background: var(--agent-surface, #f7f8fa);
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 72%, transparent);
+}
+
+.agent-markdown__artifact-placeholder-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--agent-muted, #657083);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-markdown__artifact-placeholder-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.agent-markdown__artifact-placeholder-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--agent-accent, #2563eb);
+  opacity: 0.35;
+  animation: agent-artifact-dot 1.2s ease-in-out infinite;
+}
+
+.agent-markdown__artifact-placeholder-dots i:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.agent-markdown__artifact-placeholder-dots i:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+.agent-markdown__artifact-placeholder-body {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+
+.agent-markdown__artifact-placeholder-line {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--agent-surface, #f7f8fa);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--agent-surface, #f7f8fa) 92%, transparent) 0%,
+    color-mix(in srgb, var(--agent-accent, #2563eb) 14%, var(--agent-surface, #f7f8fa)) 50%,
+    color-mix(in srgb, var(--agent-surface, #f7f8fa) 92%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  animation: agent-artifact-shimmer 1.6s ease-in-out infinite;
+}
+
+.agent-markdown__artifact-placeholder-line.is-long {
+  width: 74%;
+}
+
+.agent-markdown__artifact-placeholder-line.is-medium {
+  width: 48%;
+}
+
+.agent-markdown__artifact-placeholder-line.is-short {
+  width: 32%;
 }
 
 .agent-markdown__svg-block,
@@ -1523,6 +1702,28 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   }
 }
 
+@keyframes agent-artifact-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes agent-artifact-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-markdown__code-block pre,
   .agent-markdown__svg-block,
@@ -1535,6 +1736,8 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   .agent-markdown__block-download,
   .agent-markdown__block-fullscreen,
   .agent-markdown__block-toggle svg,
+  .agent-markdown__artifact-placeholder-dots i,
+  .agent-markdown__artifact-placeholder-line,
   .agent-markdown__table-wrap,
   .agent-html-fullscreen-enter-active,
   .agent-html-fullscreen-leave-active,
@@ -1544,6 +1747,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   .agent-markdown__code-block pre::-webkit-scrollbar-thumb,
   .agent-markdown__table-wrap::-webkit-scrollbar-thumb {
     transition: none;
+    animation: none;
   }
 }
 </style>

@@ -248,7 +248,9 @@ const toolbar = reactive({
 });
 
 const shellRef = ref<HTMLElement | null>(null);
+const readerStageRef = ref<HTMLElement | null>(null);
 const thumbnailsListRef = ref<HTMLElement | null>(null);
+const agentPanelRef = ref<HTMLElement | null>(null);
 const thumbnails = ref<Record<number, string>>({});
 const thumbnailsHidden = ref(false);
 const thumbnailWidth = ref(initialThumbnailWidth());
@@ -358,6 +360,11 @@ const agentOpen = ref(false);
 const agentFullscreen = ref(false);
 const agentWidth = ref(initialAgentWidth());
 let agentResizeDragging = false;
+let agentResizeRight = 0;
+let agentResizeWidth = AGENT_DEFAULT_WIDTH;
+let agentResizeMoved = false;
+let agentResizeStageFrozen = false;
+let agentResizeFrame: number | null = null;
 
 function clampAgentWidth(value: number): number {
   return Math.min(AGENT_MAX_WIDTH, Math.max(AGENT_MIN_WIDTH, Math.round(value)));
@@ -373,39 +380,99 @@ function initialAgentWidth(): number {
   return AGENT_DEFAULT_WIDTH;
 }
 
+function applyAgentWidthToDom(width: number): void {
+  agentPanelRef.value?.style.setProperty("--pdf-agent-width", `${width}px`);
+}
+
+function cancelAgentResizeFrame(): void {
+  if (agentResizeFrame === null) return;
+  if (typeof window.cancelAnimationFrame === "function") {
+    window.cancelAnimationFrame(agentResizeFrame);
+  }
+  agentResizeFrame = null;
+}
+
+function scheduleAgentWidthPreview(width: number): void {
+  if (typeof window.requestAnimationFrame !== "function") {
+    applyAgentWidthToDom(width);
+    return;
+  }
+  if (agentResizeFrame !== null) return;
+  agentResizeFrame = window.requestAnimationFrame(() => {
+    agentResizeFrame = null;
+    if (agentResizeDragging) applyAgentWidthToDom(agentResizeWidth);
+  });
+}
+
 function startAgentResize(event: PointerEvent): void {
   if (event.button !== 0 || !agentOpen.value || agentFullscreen.value) return;
   event.preventDefault();
+  const rect = shellRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  const panel = agentPanelRef.value;
+  const stage = readerStageRef.value;
+  if (panel && stage && window.getComputedStyle(panel).position !== "absolute") {
+    const stageRect = stage.getBoundingClientRect();
+    if (stageRect.width > 0) {
+      agentResizeStageFrozen = true;
+      stage.style.flex = "0 0 auto";
+      stage.style.width = `${stageRect.width}px`;
+      panel.classList.add("is-resizing");
+    }
+  }
+  agentResizeRight = rect.right;
+  agentResizeWidth = agentWidth.value;
+  agentResizeMoved = false;
   agentResizeDragging = true;
   document.documentElement.classList.add("pdf-agent-resizing");
   window.addEventListener("pointermove", onAgentResizeMove);
   window.addEventListener("pointerup", stopAgentResize);
   window.addEventListener("pointercancel", stopAgentResize);
+  window.addEventListener("blur", stopAgentResize);
 }
 
 function onAgentResizeMove(event: PointerEvent): void {
   if (!agentResizeDragging) return;
-  const rect = shellRef.value?.getBoundingClientRect();
-  if (!rect) return;
-  agentWidth.value = clampAgentWidth(rect.right - event.clientX);
+  const next = clampAgentWidth(agentResizeRight - event.clientX);
+  if (next === agentResizeWidth && agentResizeMoved) return;
+  agentResizeWidth = next;
+  agentResizeMoved = true;
+  scheduleAgentWidthPreview(next);
 }
 
 function stopAgentResize(): void {
   if (!agentResizeDragging) return;
   agentResizeDragging = false;
+  cancelAgentResizeFrame();
+  if (agentResizeStageFrozen) {
+    agentResizeStageFrozen = false;
+    agentPanelRef.value?.classList.remove("is-resizing");
+    const stage = readerStageRef.value;
+    if (stage) {
+      stage.style.removeProperty("flex");
+      stage.style.removeProperty("width");
+    }
+  }
   document.documentElement.classList.remove("pdf-agent-resizing");
   window.removeEventListener("pointermove", onAgentResizeMove);
   window.removeEventListener("pointerup", stopAgentResize);
   window.removeEventListener("pointercancel", stopAgentResize);
+  window.removeEventListener("blur", stopAgentResize);
+  if (agentResizeMoved) {
+    applyAgentWidthToDom(agentResizeWidth);
+    agentWidth.value = agentResizeWidth;
+  }
   persistAgentWidth();
 }
 
 function resetAgentWidth(): void {
   agentWidth.value = AGENT_DEFAULT_WIDTH;
+  applyAgentWidthToDom(AGENT_DEFAULT_WIDTH);
   persistAgentWidth();
 }
 
 function closeAgent(): void {
+  if (agentResizeDragging) stopAgentResize();
   agentOpen.value = false;
   agentFullscreen.value = false;
   document.documentElement.classList.remove("pdf-agent-fullscreen");
@@ -2078,7 +2145,7 @@ onBeforeUnmount(() => {
         >
           <span class="pdf-thumbnails-reveal-grip" aria-hidden="true"></span>
         </button>
-        <div class="pdf-reader-stage" :id="domId('pdf-reader-stage')">
+        <div ref="readerStageRef" class="pdf-reader-stage" :id="domId('pdf-reader-stage')">
           <Viewer
             :key="viewerSessionKey"
             :engine="engine"
@@ -2437,6 +2504,7 @@ onBeforeUnmount(() => {
         </aside>
         <aside
           v-if="agentOpen"
+          ref="agentPanelRef"
           class="pdf-agent-panel"
           :class="{ 'is-fullscreen': agentFullscreen }"
           :id="domId('pdf-agent-panel')"

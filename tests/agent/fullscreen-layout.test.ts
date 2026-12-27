@@ -77,6 +77,12 @@ function dispatchPointer(
   return event;
 }
 
+function flushAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
 beforeEach(() => {
   i18n.global.locale.value = "zh-CN";
   window.localStorage.removeItem(FULLSCREEN_COLUMN_KEY);
@@ -125,7 +131,7 @@ describe("AgentConversation fullscreen column resizing", () => {
 
     dispatchPointer(window, "pointermove", { clientX: 690 });
     expect(wrapper.emitted("column-width-change")).toBeUndefined();
-    await nextTick();
+    await flushAnimationFrame();
     expect((wrapper.find(".agent-conversation__column").element as HTMLElement).style.width).toBe("980px");
 
     dispatchPointer(window, "pointerup", { clientX: 690 });
@@ -139,8 +145,8 @@ describe("AgentConversation fullscreen column resizing", () => {
     dispatchPointer(window, "pointerup", { clientX: -5000 });
     expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([1200]);
 
-    dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
     Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 1000 });
+    dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
     dispatchPointer(window, "pointermove", { clientX: 5000 });
     dispatchPointer(window, "pointerup", { clientX: 5000 });
     expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([824]);
@@ -164,6 +170,34 @@ describe("AgentConversation fullscreen column resizing", () => {
 
     await rightResizer.trigger("dblclick");
     expect(wrapper.emitted("column-width-reset")).toHaveLength(1);
+  });
+
+  it("writes drag previews to the DOM without layout reads or reactive width updates", async () => {
+    const wrapper = mountConversation({ columnWidth: 600, resizable: true });
+    const rightResizer = wrapper.findAll(".agent-conversation__column-resizer")[1];
+    const column = wrapper.find(".agent-conversation__column").element as HTMLElement;
+    const scroller = wrapper.find(".agent-conversation__scroller").element as HTMLElement;
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 2000 });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+    dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
+    const rectCallsAtStart = rectSpy.mock.calls.length;
+
+    dispatchPointer(window, "pointermove", { clientX: 550 });
+    dispatchPointer(window, "pointermove", { clientX: 620 });
+    dispatchPointer(window, "pointermove", { clientX: 690 });
+
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    await flushAnimationFrame();
+    expect(rectSpy.mock.calls.length).toBe(rectCallsAtStart);
+    expect(column.style.width).toBe("980px");
+    expect(wrapper.emitted("column-width-change")).toBeUndefined();
+
+    dispatchPointer(window, "pointerup", { clientX: 690 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([980]);
+    rafSpy.mockRestore();
+    rectSpy.mockRestore();
   });
 
   it("adjusts width with keyboard arrows according to the active handle side", async () => {

@@ -266,4 +266,18 @@ describe("incremental agent markdown parser", () => {
     expect(blocksOf(next)).toEqual(parseAgentMarkdown(nextSource));
     expect(next.frozen).toHaveLength(1);
   });
+
+  it("tracks the currently open fenced code block until its closing fence arrives", () => {
+    const parser = new IncrementalAgentMarkdownParser();
+    const opening = parser.update("Intro.\n\n```svg");
+    expect(opening.openFenceKey).not.toBeNull();
+    expect(opening.tail.at(-1)?.key).toBe(opening.openFenceKey);
+
+    const partial = parser.update("Intro.\n\n```svg\n<svg viewBox=\"0 0 1 1\">");
+    expect(partial.openFenceKey).toBe(partial.tail.at(-1)?.key);
+
+    const closed = parser.update("Intro.\n\n```svg\n<svg viewBox=\"0 0 1 1\">\n</svg>\n```");
+    expect(closed.openFenceKey).toBeNull();
+    expect(closed.frozen.length + closed.tail.length).toBe(2);
+  });
 });

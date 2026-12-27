@@ -140,6 +140,92 @@ describe("AgentMessage", () => {
     expect(wrapper.find(".agent-tool__body").exists()).toBe(false);
   });
 
+  it("folds completed process parts before the final answer while keeping pending highlights visible", async () => {
+    const pendingHighlight = toolPart({
+      toolName: "highlight_passage",
+      toolCallId: "tc-highlight",
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 1,
+        annotation: { id: "ann-1", status: "pending", quote: "Key result" },
+      },
+    });
+    const message = assistantWith([
+      { type: "reasoning", text: "Inspect the page first", state: "done" },
+      toolPart(),
+      pendingHighlight,
+      { type: "text", text: "Final answer", state: "done" },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const toggle = wrapper.find(".agent-message__process-toggle");
+
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(toggle.attributes("aria-label")).toBe("Show thinking and tools");
+    expect(toggle.find(".agent-message__process-toggle-label").text()).toBe("Completed · 2 steps");
+    expect(wrapper.find(".agent-message__text").text()).toBe("Final answer");
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("none");
+
+    const toolWrappers = wrapper.findAll(".agent-message__tool-part");
+    expect(toolWrappers).toHaveLength(2);
+    expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("none");
+    expect((toolWrappers[1]!.element as HTMLElement).style.display).toBe("");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(toggle.attributes("aria-label")).toBe("Hide thinking and tools");
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("");
+    expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("");
+  });
+
+  it("waits until the final answer and active tools settle before folding", async () => {
+    const streaming = assistantWith([
+      { type: "reasoning", text: "Thinking", state: "done" },
+      toolPart(),
+      { type: "text", text: "Partial answer", state: "streaming" },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message: streaming } });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+
+    await wrapper.setProps({
+      message: assistantWith([
+        { type: "reasoning", text: "Thinking", state: "done" },
+        toolPart(),
+        { type: "text", text: "Finished answer", state: "done" },
+      ]),
+    });
+    expect(wrapper.find(".agent-message__process-toggle").attributes("aria-expanded")).toBe("false");
+
+    const activeTool = assistantWith([
+      toolPart({ state: "input-available" }),
+      { type: "text", text: "Answer", state: "done" },
+    ]);
+    await wrapper.setProps({ message: activeTool });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+
+    await wrapper.setProps({
+      message: assistantWith([
+        toolPart({ state: "output-available" }),
+        { type: "text", text: "Answer", state: "done" },
+      ]),
+    });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(true);
+  });
+
+  it("does not fold messages without a final answer", () => {
+    const wrapper = mountTracked(AgentMessage, {
+      props: {
+        message: assistantWith([
+          { type: "reasoning", text: "Thinking", state: "done" },
+          toolPart(),
+        ]),
+      },
+    });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("");
+  });
+
   it("renders user messages, streaming reasoning labels and metadata errors", () => {
     const wrapper = mountTracked(AgentMessage, {
       props: {
@@ -821,6 +907,48 @@ describe("AgentConversation", () => {
       expect(scrollTo).toHaveBeenCalled();
     } finally {
       HTMLElement.prototype.scrollTo = original;
+    }
+  });
+
+  it("coalesces streaming auto-scroll updates into one animation frame", async () => {
+    const scrollTo = vi.fn();
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = scrollTo as unknown as typeof HTMLElement.prototype.scrollTo;
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    try {
+      const baseMessage: AgentUIMessage = {
+        id: "a1",
+        role: "assistant",
+        parts: [{ type: "text", state: "streaming", text: "Hel" }],
+      };
+      const wrapper = mountTracked(AgentConversation, { props: { messages: [baseMessage] } });
+      await nextTick();
+      await nextTick();
+      scrollTo.mockClear();
+      frames.length = 0;
+
+      await wrapper.setProps({
+        messages: [{ ...baseMessage, parts: [{ type: "text", state: "streaming", text: "Hello" }] }],
+      });
+      await nextTick();
+      await wrapper.setProps({
+        messages: [{ ...baseMessage, parts: [{ type: "text", state: "streaming", text: "Hello world" }] }],
+      });
+      await nextTick();
+
+      expect(frames).toHaveLength(1);
+      expect(scrollTo).not.toHaveBeenCalled();
+      frames[0]!(16);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      HTMLElement.prototype.scrollTo = originalScrollTo;
     }
   });
 

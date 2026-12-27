@@ -1157,6 +1157,59 @@ describe("AgentPanel", () => {
     await settle();
   });
 
+  it("streams message deltas without re-rendering the panel shell", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      return startDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Stream quietly");
+    await settle(1);
+
+    const instance = (wrapper.vm as unknown as {
+      $: { render: (...args: unknown[]) => unknown };
+    }).$;
+    const originalRender = instance.render;
+    let panelRenders = 0;
+    instance.render = function (this: unknown, ...args: unknown[]) {
+      panelRenders += 1;
+      return originalRender.apply(this, args);
+    };
+    try {
+      vi.useFakeTimers();
+      runChannel?.emit({ type: "run-start", runId: "run-quiet", conversationId: "conv-quiet" });
+      runChannel?.emit({ type: "text-start", id: "t-quiet" });
+      await nextTick();
+      panelRenders = 0;
+
+      runChannel?.emit({ type: "text-delta", id: "t-quiet", delta: "Quiet " });
+      runChannel?.emit({ type: "text-delta", id: "t-quiet", delta: "update" });
+      await vi.advanceTimersByTimeAsync(40);
+      await nextTick();
+      await nextTick();
+
+      expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("Quiet update");
+      expect(panelRenders).toBe(0);
+
+      await wrapper.setProps({ pageIndex: 3 });
+      await nextTick();
+      expect(panelRenders).toBeGreaterThan(0);
+
+      runChannel?.emit({ type: "text-end", id: "t-quiet" });
+      runChannel?.emit({ type: "finish", finishReason: "stop" });
+      await nextTick();
+      startDeferred.resolve();
+      await settle();
+    } finally {
+      instance.render = originalRender;
+      vi.useRealTimers();
+    }
+  });
+
   it("starts a new conversation without reusing the previous conversation id", async () => {
     const startRequests: Record<string, any>[] = [];
     setHandler("start_agent_run", (args) => {

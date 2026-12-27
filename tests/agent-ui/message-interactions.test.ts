@@ -211,6 +211,125 @@ describe("AgentMessage image lightbox interactions", () => {
       document.body.removeEventListener("wheel", bubbleWheel);
     }
   });
+
+  it("fits the loaded image inside the stage and scales explicit dimensions", async () => {
+    const wrapper = mountTracked(AgentMessage, { props: { message: imageMessage() } });
+    const lightbox = await openImageLightbox(wrapper);
+    const stage = lightbox.querySelector<HTMLElement>(".agent-image-lightbox__stage")!;
+    const image = lightbox.querySelector<HTMLImageElement>(".agent-image-lightbox__image")!;
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 600 });
+    Object.defineProperties(image, {
+      complete: { configurable: true, value: true },
+      naturalWidth: { configurable: true, value: 2000 },
+      naturalHeight: { configurable: true, value: 1000 },
+    });
+    window.dispatchEvent(new Event("resize"));
+    image.dispatchEvent(new Event("load"));
+    await nextTick();
+    await nextTick();
+
+    expect(image.style.width).toBe("976px");
+    expect(image.style.height).toBe("488px");
+    expect(image.style.maxWidth).toBe("none");
+    expect(image.style.maxHeight).toBe("none");
+
+    lightbox.querySelector<HTMLButtonElement>("[aria-label='Zoom in']")!.click();
+    await nextTick();
+    expect(image.style.width).toBe("1074px");
+    expect(image.style.height).toBe("537px");
+    expect(zoomPercent(lightbox)).toBe("110%");
+  });
+
+  it("pans a zoomed image by dragging while keeping the pan within scroll bounds", async () => {
+    const wrapper = mountTracked(AgentMessage, { props: { message: imageMessage() } });
+    const lightbox = await openImageLightbox(wrapper);
+    const stage = lightbox.querySelector<HTMLElement>(".agent-image-lightbox__stage")!;
+    const image = lightbox.querySelector<HTMLImageElement>(".agent-image-lightbox__image")!;
+    Object.defineProperties(stage, {
+      clientWidth: { configurable: true, value: 600 },
+      clientHeight: { configurable: true, value: 400 },
+      scrollWidth: { configurable: true, value: 1200 },
+      scrollHeight: { configurable: true, value: 800 },
+    });
+    stage.scrollLeft = 100;
+    stage.scrollTop = 50;
+    window.dispatchEvent(new Event("resize"));
+    await nextTick();
+    expect(image.getAttribute("data-pan")).toBe("available");
+
+    const dispatchPointer = (
+      target: EventTarget,
+      type: string,
+      clientX: number,
+      clientY: number,
+    ): MouseEvent => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+        button: 0,
+      });
+      Object.defineProperty(event, "pointerId", { configurable: true, value: 7 });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    const down = dispatchPointer(image, "pointerdown", 500, 300) as PointerEvent;
+    expect(down.defaultPrevented).toBe(true);
+    await nextTick();
+    expect(image.getAttribute("data-pan")).toBe("active");
+
+    dispatchPointer(window, "pointermove", 400, 250);
+    await nextTick();
+    expect(stage.scrollLeft).toBe(200);
+    expect(stage.scrollTop).toBe(100);
+
+    dispatchPointer(window, "pointermove", 5000, 5000);
+    expect(stage.scrollLeft).toBe(0);
+    expect(stage.scrollTop).toBe(0);
+
+    dispatchPointer(window, "pointermove", -5000, -5000);
+    expect(stage.scrollLeft).toBe(600);
+    expect(stage.scrollTop).toBe(400);
+
+    dispatchPointer(window, "pointerup", -5000, -5000);
+    await nextTick();
+    expect(image.getAttribute("data-pan")).toBe("available");
+    dispatchPointer(window, "pointermove", 100, 100);
+    expect(stage.scrollLeft).toBe(600);
+    expect(stage.scrollTop).toBe(400);
+  });
+
+  it("does not intercept dragging when the image already fits in the stage", async () => {
+    const wrapper = mountTracked(AgentMessage, { props: { message: imageMessage() } });
+    const lightbox = await openImageLightbox(wrapper);
+    const stage = lightbox.querySelector<HTMLElement>(".agent-image-lightbox__stage")!;
+    const image = lightbox.querySelector<HTMLImageElement>(".agent-image-lightbox__image")!;
+    Object.defineProperties(stage, {
+      clientWidth: { configurable: true, value: 600 },
+      clientHeight: { configurable: true, value: 400 },
+      scrollWidth: { configurable: true, value: 600 },
+      scrollHeight: { configurable: true, value: 400 },
+    });
+    window.dispatchEvent(new Event("resize"));
+    await nextTick();
+    expect(image.getAttribute("data-pan")).toBe("none");
+
+    const down = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 300,
+      clientY: 200,
+      button: 0,
+    });
+    Object.defineProperty(down, "pointerId", { configurable: true, value: 3 });
+    image.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
+    await nextTick();
+    expect(image.getAttribute("data-pan")).toBe("none");
+  });
 });
 
 describe("AgentMessage Markdown label forwarding", () => {

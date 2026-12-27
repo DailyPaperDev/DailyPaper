@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
-import { AgentMarkdown } from "@dailypaper/agent-ui-vue";
+import {
+  AgentMarkdown,
+  buildHtmlDocument,
+  HTML_PDF_PAGE_BRIDGE_SCRIPT,
+  HTML_PDF_PAGE_MESSAGE_TYPE,
+} from "@dailypaper/agent-ui-vue";
 
 const SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 const HTML_SOURCE = [
@@ -68,9 +73,45 @@ afterEach(() => {
 });
 
 describe("AgentMarkdown artifacts", () => {
+  it("shows a lightweight placeholder while SVG and HTML artifacts are still streaming", async () => {
+    const wrapper = mountMarkdown({ streaming: true, source: "```svg" });
+    let placeholder = wrapper.find(".agent-markdown__artifact-placeholder");
+    expect(placeholder.exists()).toBe(true);
+    expect(placeholder.attributes("data-artifact-kind")).toBe("svg");
+    expect(placeholder.attributes("aria-busy")).toBe("true");
+    expect(placeholder.find(".agent-markdown__artifact-placeholder-label").text()).toBe("Generating SVG…");
+    expect(wrapper.find(".agent-markdown__svg-block").exists()).toBe(false);
+
+    await wrapper.setProps({ streaming: true, source: "```svg\n<svg viewBox=\"0 0 10 10\"" });
+    expect(wrapper.find(".agent-markdown__artifact-placeholder").exists()).toBe(true);
+    expect(wrapper.find(".agent-markdown__svg-block").exists()).toBe(false);
+
+    await wrapper.setProps({ streaming: true, source: fenced("svg", SVG_SOURCE) });
+    expect(wrapper.find(".agent-markdown__artifact-placeholder").exists()).toBe(false);
+    expect(wrapper.find(".agent-markdown__svg-image").exists()).toBe(true);
+
+    await wrapper.setProps({ streaming: true, source: "```html" });
+    placeholder = wrapper.find(".agent-markdown__artifact-placeholder");
+    expect(placeholder.exists()).toBe(true);
+    expect(placeholder.attributes("data-artifact-kind")).toBe("html");
+    expect(placeholder.find(".agent-markdown__artifact-placeholder-label").text()).toBe("Generating HTML…");
+    expect(wrapper.find(".agent-markdown__html-frame").exists()).toBe(false);
+
+    await wrapper.setProps({ streaming: true, source: fenced("html", HTML_SOURCE) });
+    expect(wrapper.find(".agent-markdown__artifact-placeholder").exists()).toBe(false);
+    expect(wrapper.find(".agent-markdown__html-frame").exists()).toBe(true);
+
+    await wrapper.setProps({ streaming: true, source: "```ts\nconst answer = 42;" });
+    expect(wrapper.find(".agent-markdown__artifact-placeholder").exists()).toBe(false);
+    expect(wrapper.find(".agent-markdown__code-block").exists()).toBe(true);
+  });
+
   it("renders a sandboxed HTML preview, toggles source, and manages fullscreen", async () => {
     const wrapper = mountMarkdown({ source: fenced("html", HTML_SOURCE) });
     const block = wrapper.find(".agent-markdown__html-block");
+    const expectedDocument = buildHtmlDocument(HTML_SOURCE);
+    expect(expectedDocument).toContain(`<script>${HTML_PDF_PAGE_BRIDGE_SCRIPT}</script>`);
+    expect(expectedDocument).toContain('<h1 id="title">Artifact preview</h1>');
 
     expect(block.exists()).toBe(true);
     expect(block.find(".agent-markdown__html-badge").text()).toBe("HTML");
@@ -79,7 +120,7 @@ describe("AgentMarkdown artifacts", () => {
 
     const iframe = block.find(".agent-markdown__html-frame");
     expect(iframe.exists()).toBe(true);
-    expect(iframe.attributes("srcdoc")).toBe(HTML_SOURCE);
+    expect(iframe.attributes("srcdoc")).toBe(expectedDocument);
     expect(iframe.attributes("sandbox")).toBe("allow-scripts allow-forms allow-modals");
     expect(iframe.attributes("sandbox")).not.toContain("allow-same-origin");
 
@@ -102,7 +143,7 @@ describe("AgentMarkdown artifacts", () => {
     expect(overlay?.getAttribute("aria-modal")).toBe("true");
     expect(document.body.querySelector(".agent-html-fullscreen__close")).toBe(document.activeElement);
     const overlayFrame = overlay?.querySelector<HTMLIFrameElement>(".agent-html-fullscreen__frame");
-    expect(overlayFrame?.getAttribute("srcdoc")).toBe(HTML_SOURCE);
+    expect(overlayFrame?.getAttribute("srcdoc")).toBe(expectedDocument);
     expect(overlayFrame?.getAttribute("sandbox")).not.toContain("allow-same-origin");
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
@@ -117,6 +158,114 @@ describe("AgentMarkdown artifacts", () => {
     await nextTick();
     await nextTick();
     expect(document.body.querySelector(".agent-html-fullscreen")).toBeNull();
+  });
+
+  it("injects a PDF page bridge that handles supported links and ignores other links", () => {
+    const documentSource = buildHtmlDocument(HTML_SOURCE) ?? "";
+    expect(documentSource).toContain("dailypaper:pdf-page");
+    expect(documentSource.indexOf("<script>")).toBeGreaterThan(documentSource.indexOf("Artifact preview"));
+    expect(documentSource.indexOf("</script>")).toBeLessThan(documentSource.indexOf("</body>"));
+
+    let clickHandler: ((event: Record<string, unknown>) => void) | undefined;
+    const fakeDocument = {
+      addEventListener: (type: string, handler: (event: Record<string, unknown>) => void) => {
+        if (type === "click") clickHandler = handler;
+      },
+    };
+    const posted: Array<{ data: unknown; targetOrigin: string }> = [];
+    const fakeWindow = {
+      parent: {
+        postMessage: (data: unknown, targetOrigin: string) => {
+          posted.push({ data, targetOrigin });
+        },
+      },
+    };
+    new Function("document", "window", HTML_PDF_PAGE_BRIDGE_SCRIPT)(fakeDocument, fakeWindow);
+    expect(clickHandler).toBeTypeOf("function");
+
+    const clickWith = (attributes: Record<string, string>) => {
+      const anchor = { getAttribute: (name: string) => attributes[name] ?? null };
+      const target = { nodeType: 1, parentElement: null, closest: () => anchor };
+      const event = { target, preventDefault: vi.fn() };
+      clickHandler?.(event);
+      return event;
+    };
+
+    for (const [attributes, page] of [
+      [{ "data-pdf-page": "2" }, 2],
+      [{ "data-dailypaper-page": "3" }, 3],
+      [{ "data-page": "4" }, 4],
+      [{ href: "pdf-page:5" }, 5],
+      [{ href: "pdf://page/6" }, 6],
+      [{ href: "#page=7" }, 7],
+      [{ href: "#page-8" }, 8],
+      [{ href: "#p9" }, 9],
+    ] as const) {
+      posted.length = 0;
+      const event = clickWith(attributes);
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(posted).toEqual([{
+        data: { type: HTML_PDF_PAGE_MESSAGE_TYPE, page },
+        targetOrigin: "*",
+      }]);
+    }
+
+    posted.length = 0;
+    const external = clickWith({ href: "https://example.com/paper" });
+    expect(external.preventDefault).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
+  });
+
+  it("forwards trusted PDF page link messages from inline and fullscreen HTML frames", async () => {
+    const wrapper = mountMarkdown({ source: fenced("html", HTML_SOURCE) });
+    const iframe = wrapper.find(".agent-markdown__html-frame").element as HTMLIFrameElement;
+    const inlineWindow = {} as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: inlineWindow });
+
+    const send = (data: unknown, source: unknown) => {
+      const event = new MessageEvent("message", { data });
+      Object.defineProperty(event, "source", { configurable: true, value: source });
+      window.dispatchEvent(event);
+    };
+
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 4 }, inlineWindow);
+    expect(wrapper.emitted("focus-citation")?.at(-1)?.[0]).toEqual({
+      type: "citation",
+      kind: "page",
+      page: 4,
+      label: "",
+    });
+
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 0 }, inlineWindow);
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 2.5 }, inlineWindow);
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 3 }, {});
+    send({ type: "other", page: 5 }, inlineWindow);
+    expect(wrapper.emitted("focus-citation")).toHaveLength(1);
+
+    await wrapper.find(".agent-markdown__html-block .agent-markdown__block-fullscreen").trigger("click");
+    await nextTick();
+    await nextTick();
+    const fullscreenWindow = {} as Window;
+    const fullscreenFrame = document.body.querySelector<HTMLIFrameElement>(".agent-html-fullscreen__frame");
+    expect(fullscreenFrame).not.toBeNull();
+    Object.defineProperty(fullscreenFrame!, "contentWindow", {
+      configurable: true,
+      value: fullscreenWindow,
+    });
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 7 }, fullscreenWindow);
+    expect(wrapper.emitted("focus-citation")?.at(-1)?.[0]).toEqual({
+      type: "citation",
+      kind: "page",
+      page: 7,
+      label: "",
+    });
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    await nextTick();
+    expect(document.body.querySelector(".agent-html-fullscreen")).toBeNull();
+    send({ type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 8 }, fullscreenWindow);
+    expect(wrapper.emitted("focus-citation")).toHaveLength(2);
   });
 
   it("collapses and expands SVG and HTML blocks with aria-expanded state", async () => {

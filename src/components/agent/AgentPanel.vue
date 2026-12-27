@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   createUserMessage,
@@ -23,7 +23,6 @@ import {
 } from "@dailypaper/agent-ui-tauri";
 import {
   AgentComposer,
-  AgentConversation,
   AgentHistoryPanel,
   type AgentComposerContext,
   type AgentComposerSubmitPayload,
@@ -38,6 +37,7 @@ import { useConfirmStore } from "../../stores/confirm";
 import { useSettingsStore } from "../../stores/settings";
 import type { AgentResolveAction, AgentSearchHit } from "../../services/agent";
 import IconButton from "../ui/IconButton.vue";
+import AgentMessageFeed from "./AgentMessageFeed.vue";
 
 interface AgentPanelSelection {
   quote?: string;
@@ -126,7 +126,8 @@ function storedFullscreenColumnWidth(): number {
 }
 
 const panelRoot = ref<HTMLElement | null>(null);
-const messages = ref<AgentUIMessage[]>([]);
+const messages = shallowRef<AgentUIMessage[]>([]);
+const getMessages = (): AgentUIMessage[] => messages.value;
 const activeConversationId = ref<string | null>(null);
 const activeConversationPaperId = ref<string | null>(null);
 const activeConversationTitle = ref("");
@@ -304,12 +305,18 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   citationJumpPassage: t("agent.ui.citationJumpPassage", { page: "{page}" }),
   svgPreview: t("agent.ui.svgPreview"),
   svgSource: t("agent.ui.svgSource"),
+  svgGenerating: t("agent.ui.svgGenerating"),
   htmlPreview: t("agent.ui.htmlPreview"),
   htmlSource: t("agent.ui.htmlSource"),
+  htmlGenerating: t("agent.ui.htmlGenerating"),
   htmlFullscreen: t("agent.ui.htmlFullscreen"),
   htmlFullscreenClose: t("agent.ui.htmlFullscreenClose"),
   blockCollapse: t("agent.ui.blockCollapse"),
   blockExpand: t("agent.ui.blockExpand"),
+  processCompleted: t("agent.ui.processCompleted"),
+  processStepCount: t("agent.ui.processStepCount", { count: "{count}" }),
+  processShow: t("agent.ui.processShow"),
+  processHide: t("agent.ui.processHide"),
   imageZoom: t("agent.ui.imageZoom"),
   imageZoomClose: t("agent.ui.imageZoomClose"),
   imageZoomIn: t("agent.ui.imageZoomIn"),
@@ -1422,8 +1429,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="agent-panel__body">
-      <AgentConversation
-        :messages="messages"
+      <AgentMessageFeed
+        :get-messages="getMessages"
         :busy="busy"
         :labels="uiLabels"
         :tool-titles="toolTitles"
@@ -1464,7 +1471,7 @@ onBeforeUnmount(() => {
             @remove-context="removeContext"
           />
         </template>
-      </AgentConversation>
+      </AgentMessageFeed>
 
       <div v-if="conversationLoading" class="agent-panel__loading" role="status">
         {{ t("agent.panel.loadingConversation") }}

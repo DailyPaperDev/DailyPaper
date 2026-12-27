@@ -244,6 +244,7 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  background: var(--pdf-stage-bg);
 }
 
 .pdf-reader-stage {
@@ -1342,6 +1343,16 @@ html.pdf-agent-fullscreen #desktop-titlebar-pdf-status {
 .pdf-agent-panel > .agent-panel {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.pdf-agent-panel.is-resizing {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  flex: none;
+  box-shadow: -8px 0 24px rgb(0 0 0 / 0.12);
 }
 
 .pdf-agent-panel.is-fullscreen {

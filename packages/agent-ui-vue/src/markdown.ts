@@ -427,6 +427,7 @@ export interface IncrementalAgentMarkdownBlocks {
   frozen: readonly PositionedAgentMarkdownBlock[];
   tail: readonly PositionedAgentMarkdownBlock[];
   generation: number;
+  openFenceKey: number | null;
 }
 
 interface PositionedBlockInternal extends PositionedAgentMarkdownBlock {
@@ -491,6 +492,24 @@ function containsClosingFence(text: string, marker: string): boolean {
     if (isClosingFence(line, fence)) return true;
   }
   return false;
+}
+
+function unclosedFenceKey(
+  fullText: string,
+  tail: PositionedBlockInternal[],
+): number | null {
+  const entry = tail[tail.length - 1];
+  if (!entry || entry.block.type !== "code" || entry.endOffset !== fullText.length) return null;
+  const openingLineEnd = fullText.indexOf("\n", entry.startOffset);
+  const openingLine = openingLineEnd < 0
+    ? fullText.slice(entry.startOffset)
+    : fullText.slice(entry.startOffset, openingLineEnd);
+  if (!matchFence(openingLine)) return null;
+  if (openingLineEnd < 0) return entry.key;
+  const fence = matchFence(openingLine) as FenceMarker;
+  return containsClosingFence(fullText.slice(openingLineEnd + 1), fence.marker)
+    ? null
+    : entry.key;
 }
 
 function parseFenceFragment(
@@ -626,6 +645,7 @@ export class IncrementalAgentMarkdownParser {
           frozen: this.frozenPublic,
           tail: incremental.tail.map(publicBlock),
           generation: this.generation,
+          openFenceKey: unclosedFenceKey(normalized, incremental.tail),
         };
         return this.cached;
       }
@@ -636,7 +656,7 @@ export class IncrementalAgentMarkdownParser {
       this.tailStartOffset = 0;
       this.frozenBlocks = [];
       this.frozenPublic = [];
-      this.cached = { frozen: [], tail: [], generation: this.generation };
+      this.cached = { frozen: [], tail: [], generation: this.generation, openFenceKey: null };
       return this.cached;
     }
 
@@ -655,6 +675,7 @@ export class IncrementalAgentMarkdownParser {
       frozen: this.frozenPublic,
       tail: tail.map(publicBlock),
       generation: this.generation,
+      openFenceKey: unclosedFenceKey(normalized, tail),
     };
     this.openFence = detectOpenFence(normalized, tail);
     return this.cached;
