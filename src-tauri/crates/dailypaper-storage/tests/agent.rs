@@ -242,7 +242,10 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
         "material (OR) \"unbalanced * - :",
         "%_!",
     ] {
-        storage.agent_search_messages(query, None, 10).await.unwrap();
+        storage
+            .agent_search_messages(query, None, 10)
+            .await
+            .unwrap();
     }
 
     storage
@@ -336,7 +339,13 @@ async fn rebuilds_mirror_atomically_and_clears_deleted_conversation() {
     );
 
     storage.agent_delete_conversation("conv-new").await.unwrap();
-    assert!(storage.agent_list_conversations(None).await.unwrap().is_empty());
+    assert!(
+        storage
+            .agent_list_conversations(None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         storage
             .agent_search_messages("alpha", None, 10)
@@ -592,5 +601,8 @@ async fn filters_conversation_lists_and_searches_by_paper() {
             .len(),
         2
     );
-    assert_eq!(storage.agent_list_conversations(None).await.unwrap().len(), 2);
+    assert_eq!(
+        storage.agent_list_conversations(None).await.unwrap().len(),
+        2
+    );
 }

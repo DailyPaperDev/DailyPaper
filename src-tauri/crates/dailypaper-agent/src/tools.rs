@@ -166,7 +166,8 @@ fn integer_arg(args: &Value, keys: &[&str]) -> Option<i64> {
 }
 
 fn bool_arg(args: &Value, keys: &[&str]) -> Option<bool> {
-    keys.iter().find_map(|key| args.get(*key).and_then(Value::as_bool))
+    keys.iter()
+        .find_map(|key| args.get(*key).and_then(Value::as_bool))
 }
 
 fn page_index_from_args(
@@ -407,14 +408,11 @@ fn extract_figure_number(caption: &str) -> Option<String> {
         trimmed.get(4..)?
     } else if lower.starts_with("fig") {
         trimmed.get(3..)?
-    } else if let Some(rest) = trimmed.strip_prefix('图') {
-        rest
     } else {
-        return None;
+        trimmed.strip_prefix('图')?
     };
     let rest = rest.trim_start_matches(|character: char| {
-        character.is_whitespace()
-            || matches!(character, '.' | ':' | '：' | '#' | '-' | '_')
+        character.is_whitespace() || matches!(character, '.' | ':' | '：' | '#' | '-' | '_')
     });
     let number = rest
         .chars()
@@ -1324,11 +1322,7 @@ async fn tool_read_paper_conversation(
     if is_cancelled(&runtime.cancel) {
         return Err(ToolExecutionError::cancelled("已取消生成"));
     }
-    let conversation_id = required_string(
-        &args,
-        &["conversationId", "id"],
-        "conversationId",
-    )?;
+    let conversation_id = required_string(&args, &["conversationId", "id"], "conversationId")?;
     let max_messages = integer_arg(&args, &["maxMessages"])
         .unwrap_or(40)
         .clamp(1, 100) as usize;
@@ -2105,8 +2099,14 @@ mod tests {
 
     #[test]
     fn figure_numbers_are_extracted_from_common_captions() {
-        assert_eq!(extract_figure_number("Figure 2: Pipeline"), Some("2".to_owned()));
-        assert_eq!(extract_figure_number("Fig. 3A. Ablation"), Some("3A".to_owned()));
+        assert_eq!(
+            extract_figure_number("Figure 2: Pipeline"),
+            Some("2".to_owned())
+        );
+        assert_eq!(
+            extract_figure_number("Fig. 3A. Ablation"),
+            Some("3A".to_owned())
+        );
         assert_eq!(extract_figure_number("图 4：结果"), Some("4".to_owned()));
         assert_eq!(extract_figure_number("Architecture overview"), None);
     }

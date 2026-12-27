@@ -7,8 +7,8 @@ use std::{
 };
 
 use dailypaper_agent::{
-    AgentContextSnapshot, AgentError, AgentRunContext, AgentRunRequest, AgentService,
-    AgentConversationDetail, AgentSnapshotSubmission, AgentStoredMessage, AgentStreamChunk,
+    AgentContextSnapshot, AgentConversationDetail, AgentError, AgentRunContext, AgentRunRequest,
+    AgentService, AgentSnapshotSubmission, AgentStoredMessage, AgentStreamChunk,
 };
 use dailypaper_storage::{AgentAnnotationInput, AiProviderPatch, AnnotationError};
 use serde_json::{Value, json};
@@ -609,9 +609,7 @@ async fn resolving_annotation_missing_from_storage_still_persists_jsonl_history(
         Some("discarded")
     );
     assert_eq!(
-        output
-            .pointer("/annotation/status")
-            .and_then(Value::as_str),
+        output.pointer("/annotation/status").and_then(Value::as_str),
         Some("discarded")
     );
 }
@@ -665,12 +663,18 @@ async fn concurrent_annotation_resolutions_preserve_all_jsonl_updates() {
     let service = AgentService::new(context.storage.clone(), context.pdf.clone());
     let first = context
         .storage
-        .create_agent_annotation(&paper_id, &highlight_input("conv-concurrent", "First quote"))
+        .create_agent_annotation(
+            &paper_id,
+            &highlight_input("conv-concurrent", "First quote"),
+        )
         .await
         .expect("first annotation");
     let second = context
         .storage
-        .create_agent_annotation(&paper_id, &highlight_input("conv-concurrent", "Second quote"))
+        .create_agent_annotation(
+            &paper_id,
+            &highlight_input("conv-concurrent", "Second quote"),
+        )
         .await
         .expect("second annotation");
     write_highlight_conversation(
@@ -706,12 +710,7 @@ async fn concurrent_annotation_resolutions_preserve_all_jsonl_updates() {
     let first_ids = vec![first.id.clone()];
     let second_ids = vec![second.id.clone()];
     let (first_result, second_result) = tokio::join!(
-        service.resolve_annotations(
-            &paper_id,
-            "keep",
-            Some(&first_ids),
-            Some("conv-concurrent")
-        ),
+        service.resolve_annotations(&paper_id, "keep", Some(&first_ids), Some("conv-concurrent")),
         service.resolve_annotations(
             &paper_id,
             "discard",

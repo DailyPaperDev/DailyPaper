@@ -164,10 +164,7 @@ impl AgentService {
         let store = self.conversation_store();
         store.conversation_path(conversation_id)?;
         {
-            let runs = self
-                .runs
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let runs = self.runs.lock().unwrap_or_else(|error| error.into_inner());
             for run in runs.values() {
                 if run.conversation_id == conversation_id {
                     let _ = run.cancel.send(true);
@@ -1335,11 +1332,8 @@ mod tests {
         assert!(names.iter().any(|name| name == "list_paper_conversations"));
         assert!(names.iter().any(|name| name == "read_paper_conversation"));
 
-        let explicit = test_tool_runtime(
-            &service,
-            &temp,
-            user_requests_highlight("请帮我标记关键点"),
-        );
+        let explicit =
+            test_tool_runtime(&service, &temp, user_requests_highlight("请帮我标记关键点"));
         let names = build_tools(explicit)
             .iter()
             .map(|tool| tool.name().to_string())

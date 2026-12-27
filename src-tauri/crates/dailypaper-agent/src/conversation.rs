@@ -737,7 +737,10 @@ mod tests {
             .await
             .expect("rename");
         assert_eq!(renamed.meta.title, "New title");
-        assert_eq!(store.load("conv-1").await.expect("load").meta.title, "New title");
+        assert_eq!(
+            store.load("conv-1").await.expect("load").meta.title,
+            "New title"
+        );
         assert_eq!(store.list().await.expect("list")[0].title, "New title");
         assert!(store.rename("conv-1", "   ").await.is_err());
     }

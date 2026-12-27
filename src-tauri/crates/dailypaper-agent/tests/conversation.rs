@@ -161,20 +161,45 @@ async fn conversation_history_and_search_are_scoped_to_paper() {
             ],
         );
     };
-    write_conversation("conv-p1-att1", "paper-1", "att-1", "shared alpha on paper one");
-    write_conversation("conv-p1-att2", "paper-1", "att-2", "shared alpha second pdf");
-    write_conversation("conv-p2-att3", "paper-2", "att-3", "shared alpha on paper two");
+    write_conversation(
+        "conv-p1-att1",
+        "paper-1",
+        "att-1",
+        "shared alpha on paper one",
+    );
+    write_conversation(
+        "conv-p1-att2",
+        "paper-1",
+        "att-2",
+        "shared alpha second pdf",
+    );
+    write_conversation(
+        "conv-p2-att3",
+        "paper-2",
+        "att-3",
+        "shared alpha on paper two",
+    );
 
     let paper_one = service
         .list_conversations(Some("paper-1"))
         .await
         .expect("paper one list");
     assert_eq!(paper_one.len(), 2);
-    assert!(paper_one
-        .iter()
-        .all(|item| item.paper_id.as_deref() == Some("paper-1")));
-    assert!(paper_one.iter().any(|item| item.attachment_id.as_deref() == Some("att-1")));
-    assert!(paper_one.iter().any(|item| item.attachment_id.as_deref() == Some("att-2")));
+    assert!(
+        paper_one
+            .iter()
+            .all(|item| item.paper_id.as_deref() == Some("paper-1"))
+    );
+    assert!(
+        paper_one
+            .iter()
+            .any(|item| item.attachment_id.as_deref() == Some("att-1"))
+    );
+    assert!(
+        paper_one
+            .iter()
+            .any(|item| item.attachment_id.as_deref() == Some("att-2"))
+    );
 
     let paper_two = service
         .list_conversations(Some("paper-2"))
@@ -195,9 +220,11 @@ async fn conversation_history_and_search_are_scoped_to_paper() {
         .await
         .expect("paper one search");
     assert_eq!(paper_one_hits.len(), 2);
-    assert!(paper_one_hits
-        .iter()
-        .all(|hit| hit.conversation_id.starts_with("conv-p1-")));
+    assert!(
+        paper_one_hits
+            .iter()
+            .all(|hit| hit.conversation_id.starts_with("conv-p1-"))
+    );
     let paper_two_hits = service
         .search_conversations("alpha", Some("paper-2"), Some(10))
         .await
@@ -381,11 +408,7 @@ async fn delete_conversation_removes_jsonl_artifacts_index_and_discards_pending_
 
     // Populate the search index before deletion.
     assert_eq!(
-        service
-            .list_conversations(None)
-            .await
-            .expect("list")
-            .len(),
+        service.list_conversations(None).await.expect("list").len(),
         1
     );
     assert_eq!(

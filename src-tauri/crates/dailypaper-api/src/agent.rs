@@ -90,10 +90,7 @@ pub async fn list_agent_conversations(
     service: State<'_, Arc<AgentService>>,
     paper_id: Option<String>,
 ) -> Result<AgentConversationsResponse, String> {
-    let paper_id = paper_id
-        .as_deref()
-        .map(clean_paper_id)
-        .transpose()?;
+    let paper_id = paper_id.as_deref().map(clean_paper_id).transpose()?;
     let conversations = service
         .inner()
         .list_conversations(paper_id.as_deref())
@@ -170,10 +167,7 @@ pub async fn search_agent_conversations(
     paper_id: Option<String>,
     limit: Option<usize>,
 ) -> Result<AgentSearchResponse, String> {
-    let paper_id = paper_id
-        .as_deref()
-        .map(clean_paper_id)
-        .transpose()?;
+    let paper_id = paper_id.as_deref().map(clean_paper_id).transpose()?;
     let hits = service
         .inner()
         .search_conversations(&query, paper_id.as_deref(), limit)
