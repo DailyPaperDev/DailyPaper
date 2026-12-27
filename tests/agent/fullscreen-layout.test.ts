@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
@@ -28,6 +31,7 @@ import { expectDecls } from "../css/helpers";
 const FULLSCREEN_COLUMN_KEY = "dailypaper.agentFullscreenColumnWidth";
 const PDF_AGENT_WIDTH_KEY = "dailypaper.pdfAgentWidth";
 const wrappers: VueWrapper[] = [];
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function mountConversation(props: {
   messages?: AgentUIMessage[];
@@ -96,42 +100,84 @@ afterEach(() => {
 });
 
 describe("AgentConversation fullscreen column resizing", () => {
-  it("renders a resizer and emits clamped width changes during pointer drag", async () => {
+  it("renders two resizers and commits clamped width changes when a drag ends", async () => {
     const wrapper = mountConversation({ columnWidth: 600, resizable: true });
-    const resizer = wrapper.find(".agent-conversation__column-resizer");
-    expect(resizer.exists()).toBe(true);
-    expect(resizer.attributes("role")).toBe("separator");
-    expect(resizer.attributes("aria-orientation")).toBe("vertical");
-    expect(resizer.attributes("aria-label")).toBe("Adjust conversation width");
-    expect(resizer.attributes("title")).toBe("Adjust conversation width");
+    const resizers = wrapper.findAll(".agent-conversation__column-resizer");
+    expect(resizers).toHaveLength(2);
+    expect(resizers.map((item) => item.attributes("data-side"))).toEqual(["left", "right"]);
+    for (const resizer of resizers) {
+      expect(resizer.attributes("role")).toBe("separator");
+      expect(resizer.attributes("aria-orientation")).toBe("vertical");
+      expect(resizer.attributes("aria-label")).toBe("Adjust conversation width");
+      expect(resizer.attributes("title")).toBe("Adjust conversation width");
+      expect(resizer.attributes("aria-valuemin")).toBe("320");
+      expect(resizer.attributes("aria-valuemax")).toBe("1200");
+      expect(resizer.attributes("aria-valuenow")).toBe("600");
+    }
+    const rightResizer = resizers[1];
+    const leftResizer = resizers[0];
 
     const scroller = wrapper.find(".agent-conversation__scroller").element as HTMLElement;
     Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 2000 });
-    const down = dispatchPointer(resizer.element, "pointerdown", { clientX: 500 });
+    const down = dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
     expect(down.defaultPrevented).toBe(true);
     expect(document.documentElement.classList.contains("agent-column-resizing")).toBe(true);
 
     dispatchPointer(window, "pointermove", { clientX: 690 });
-    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([790]);
+    expect(wrapper.emitted("column-width-change")).toBeUndefined();
+    await nextTick();
+    expect((wrapper.find(".agent-conversation__column").element as HTMLElement).style.width).toBe("980px");
 
-    dispatchPointer(window, "pointermove", { clientX: 5000 });
+    dispatchPointer(window, "pointerup", { clientX: 690 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([980]);
+    expect(document.documentElement.classList.contains("agent-column-resizing")).toBe(false);
+
+    const leftDown = dispatchPointer(leftResizer.element, "pointerdown", { clientX: 500 });
+    expect(leftDown.defaultPrevented).toBe(true);
+    dispatchPointer(window, "pointermove", { clientX: 400 });
+    dispatchPointer(window, "pointermove", { clientX: -5000 });
+    dispatchPointer(window, "pointerup", { clientX: -5000 });
     expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([1200]);
 
+    dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
     Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 1000 });
     dispatchPointer(window, "pointermove", { clientX: 5000 });
-    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([968]);
+    dispatchPointer(window, "pointerup", { clientX: 5000 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([824]);
 
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 400 });
+    dispatchPointer(leftResizer.element, "pointerdown", { clientX: 500 });
     dispatchPointer(window, "pointermove", { clientX: -5000 });
-    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([320]);
+    dispatchPointer(window, "pointerup", { clientX: -5000 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([224]);
 
-    dispatchPointer(window, "pointerup", { clientX: 0 });
-    expect(document.documentElement.classList.contains("agent-column-resizing")).toBe(false);
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 2000 });
+    await wrapper.setProps({ columnWidth: 600 });
     const emittedCount = wrapper.emitted("column-width-change")?.length ?? 0;
+    dispatchPointer(rightResizer.element, "pointerdown", { clientX: 500 });
     dispatchPointer(window, "pointermove", { clientX: 800 });
+    dispatchPointer(window, "pointercancel", { clientX: 800 });
+    dispatchPointer(window, "pointermove", { clientX: 900 });
     expect(wrapper.emitted("column-width-change")?.length ?? 0).toBe(emittedCount);
+    await nextTick();
+    expect((wrapper.find(".agent-conversation__column").element as HTMLElement).style.width).toBe("600px");
 
-    await resizer.trigger("dblclick");
+    await rightResizer.trigger("dblclick");
     expect(wrapper.emitted("column-width-reset")).toHaveLength(1);
+  });
+
+  it("adjusts width with keyboard arrows according to the active handle side", async () => {
+    const wrapper = mountConversation({ columnWidth: 600, resizable: true });
+    const [leftResizer, rightResizer] = wrapper.findAll(".agent-conversation__column-resizer");
+
+    await leftResizer.trigger("keydown", { key: "ArrowLeft" });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([640]);
+    await leftResizer.trigger("keydown", { key: "ArrowRight" });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([560]);
+    await rightResizer.trigger("keydown", { key: "ArrowRight" });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([640]);
+    await rightResizer.trigger("keydown", { key: "ArrowLeft" });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([560]);
   });
 
   it("applies inline fullscreen width only when resizable with a non-null column width", async () => {
@@ -147,6 +193,26 @@ describe("AgentConversation fullscreen column resizing", () => {
     await wrapper.setProps({ columnWidth: 920, resizable: false });
     expect(column.style.width).toBe("");
     expect(column.style.maxWidth).toBe("");
+  });
+});
+
+describe("AgentConversation sticky top spacing", () => {
+  it("keeps sticky process headers flush with the agent header", () => {
+    const source = readFileSync(
+      resolve(rootDir, "packages/agent-ui-vue/src/components/AgentConversation.vue"),
+      "utf8",
+    );
+    const scrollerRule = source.slice(
+      source.indexOf(".agent-conversation__scroller {"),
+      source.indexOf("}", source.indexOf(".agent-conversation__scroller {")),
+    );
+    expect(scrollerRule).toContain("padding: 0 16px;");
+    expect(scrollerRule).not.toContain("padding: 16px 16px 0;");
+    const messagesRule = source.slice(
+      source.indexOf(".agent-conversation__messages {"),
+      source.indexOf("}", source.indexOf(".agent-conversation__messages {")),
+    );
+    expect(messagesRule).toContain("padding-top: 16px;");
   });
 });
 

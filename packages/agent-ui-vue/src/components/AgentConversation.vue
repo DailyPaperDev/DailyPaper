@@ -38,24 +38,45 @@ const emit = defineEmits<{
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
 const scroller = ref<HTMLElement | null>(null);
-const columnRef = ref<HTMLElement | null>(null);
 const composerRef = ref<HTMLElement | null>(null);
 const composerHeight = ref(0);
+const scrollerWidth = ref(0);
+const draggedColumnWidth = ref<number | null>(null);
 const atBottom = ref(true);
 let pinnedToBottom = true;
 let composerObserver: ResizeObserver | null = null;
-let columnResizeStart: { clientX: number; width: number } | null = null;
+let scrollerObserver: ResizeObserver | null = null;
+let columnResize: ColumnResizeState | null = null;
+
+type ColumnResizeSide = "left" | "right";
+
+interface ColumnResizeState {
+  side: ColumnResizeSide;
+  pointerId: number | undefined;
+  lastX: number;
+  width: number;
+  moved: boolean;
+  handle: HTMLElement | null;
+}
 
 const MIN_COLUMN_WIDTH = 320;
 const MAX_COLUMN_WIDTH = 1200;
 const DEFAULT_COLUMN_WIDTH = 748;
-const COLUMN_VIEWPORT_GUTTER = 32;
+const COLUMN_VIEWPORT_GUTTER = 176;
+const COLUMN_RESIZE_SCALE = 2;
+const COLUMN_RESIZE_KEYBOARD_STEP = 40;
+const COLUMN_RESIZE_SIDES: ColumnResizeSide[] = ["left", "right"];
+
+function measureScrollerWidth(): void {
+  const width = scroller.value?.clientWidth ?? 0;
+  scrollerWidth.value = Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
+}
 
 function columnWidthCapacity(): number {
-  const element = scroller.value;
-  if (!element) return MAX_COLUMN_WIDTH;
-  const available = element.clientWidth - COLUMN_VIEWPORT_GUTTER;
-  if (!Number.isFinite(available) || available <= 0) return MAX_COLUMN_WIDTH;
+  const liveWidth = scroller.value?.clientWidth ?? 0;
+  const width = liveWidth > 0 ? liveWidth : scrollerWidth.value;
+  if (!Number.isFinite(width) || width <= 0) return MAX_COLUMN_WIDTH;
+  const available = width - COLUMN_VIEWPORT_GUTTER;
   return Math.max(1, Math.min(MAX_COLUMN_WIDTH, Math.floor(available)));
 }
 
@@ -66,46 +87,127 @@ function clampColumnWidth(value: number): number {
   return Math.round(Math.min(max, Math.max(min, value)));
 }
 
+const resizableColumnWidth = computed<number | null>(() => {
+  if (!props.resizable) return null;
+  const width = draggedColumnWidth.value ?? props.columnWidth;
+  if (width === null || !Number.isFinite(width)) return null;
+  return clampColumnWidth(width);
+});
+
 const columnStyle = computed(() => {
-  if (!props.resizable || props.columnWidth === null || !Number.isFinite(props.columnWidth)) return {};
+  const width = resizableColumnWidth.value;
+  if (width === null) return {};
   return {
-    width: `${clampColumnWidth(props.columnWidth)}px`,
+    width: `${width}px`,
     maxWidth: "100%",
   };
 });
 
-function startColumnResize(event: PointerEvent): void {
+const viewportStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {
+    "--agent-composer-height": `${composerHeight.value}px`,
+  };
+  const width = resizableColumnWidth.value;
+  if (width !== null) {
+    style["--agent-column-width"] = `${width}px`;
+    style["--agent-column-half-width"] = `${width / 2}px`;
+  }
+  return style;
+});
+
+function pointerMatches(resize: ColumnResizeState, event: PointerEvent): boolean {
+  return resize.pointerId === undefined
+    || typeof event.pointerId !== "number"
+    || event.pointerId === resize.pointerId;
+}
+
+function startColumnResize(event: PointerEvent, side: ColumnResizeSide): void {
   if (!props.resizable || event.button > 0) return;
+  const initialWidth = resizableColumnWidth.value;
+  if (initialWidth === null) return;
   event.preventDefault();
-  const measured = columnRef.value?.getBoundingClientRect().width ?? 0;
-  const initialWidth = props.columnWidth !== null && Number.isFinite(props.columnWidth)
-    ? clampColumnWidth(props.columnWidth)
-    : Number.isFinite(measured) && measured > 0
-      ? clampColumnWidth(measured)
-      : DEFAULT_COLUMN_WIDTH;
-  columnResizeStart = { clientX: event.clientX, width: initialWidth };
+  const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const pointerId = typeof event.pointerId === "number" ? event.pointerId : undefined;
+  if (pointerId !== undefined) handle?.setPointerCapture?.(pointerId);
+  columnResize = {
+    side,
+    pointerId,
+    lastX: event.clientX,
+    width: initialWidth,
+    moved: false,
+    handle,
+  };
+  draggedColumnWidth.value = initialWidth;
+  handle?.setAttribute("data-dragging", "");
   document.documentElement.classList.add("agent-column-resizing");
   window.addEventListener("pointermove", onColumnResizeMove);
-  window.addEventListener("pointerup", stopColumnResize);
-  window.addEventListener("pointercancel", stopColumnResize);
+  window.addEventListener("pointerup", finishColumnResize);
+  window.addEventListener("pointercancel", cancelColumnResize);
+  window.addEventListener("blur", cancelColumnResize);
 }
 
 function onColumnResizeMove(event: PointerEvent): void {
-  if (!columnResizeStart) return;
-  const delta = event.clientX - columnResizeStart.clientX;
-  emit("column-width-change", clampColumnWidth(columnResizeStart.width + delta));
+  const resize = columnResize;
+  if (!resize || !pointerMatches(resize, event)) return;
+  const delta = event.clientX - resize.lastX;
+  if (delta === 0) return;
+  resize.lastX = event.clientX;
+  const outward = resize.side === "right" ? delta : -delta;
+  resize.width = Math.max(0, resize.width + outward * COLUMN_RESIZE_SCALE);
+  resize.moved = true;
+  draggedColumnWidth.value = clampColumnWidth(resize.width);
+  if (resize.handle) {
+    const box = resize.handle.getBoundingClientRect();
+    resize.handle.style.setProperty(
+      "--agent-width-handle-pointer-y",
+      `${Math.round(event.clientY - box.top)}px`,
+    );
+  }
 }
 
-function stopColumnResize(): void {
-  columnResizeStart = null;
+function clearColumnResize(resize: ColumnResizeState): void {
+  resize.handle?.removeAttribute("data-dragging");
+  resize.handle?.style.removeProperty("--agent-width-handle-pointer-y");
+  if (resize.pointerId !== undefined) {
+    try {
+      resize.handle?.releasePointerCapture?.(resize.pointerId);
+    } catch {}
+  }
+  columnResize = null;
   document.documentElement.classList.remove("agent-column-resizing");
   window.removeEventListener("pointermove", onColumnResizeMove);
-  window.removeEventListener("pointerup", stopColumnResize);
-  window.removeEventListener("pointercancel", stopColumnResize);
+  window.removeEventListener("pointerup", finishColumnResize);
+  window.removeEventListener("pointercancel", cancelColumnResize);
+  window.removeEventListener("blur", cancelColumnResize);
+}
+
+function finishColumnResize(event: PointerEvent): void {
+  const resize = columnResize;
+  if (!resize || !pointerMatches(resize, event)) return;
+  const finalWidth = clampColumnWidth(resize.width);
+  clearColumnResize(resize);
+  draggedColumnWidth.value = null;
+  if (resize.moved) emit("column-width-change", finalWidth);
+}
+
+function cancelColumnResize(): void {
+  const resize = columnResize;
+  if (!resize) return;
+  clearColumnResize(resize);
+  draggedColumnWidth.value = null;
+}
+
+function nudgeColumnWidth(side: ColumnResizeSide, direction: 1 | -1): void {
+  if (!props.resizable) return;
+  const current = resizableColumnWidth.value;
+  if (current === null) return;
+  const next = clampColumnWidth(current + direction * COLUMN_RESIZE_KEYBOARD_STEP);
+  if (next !== current) emit("column-width-change", next);
 }
 
 function resetColumnWidth(): void {
   if (!props.resizable) return;
+  cancelColumnResize();
   emit("column-width-reset");
 }
 
@@ -165,21 +267,26 @@ onMounted(() => {
   void nextTick(() => {
     scrollToBottom(true);
     measureComposer();
+    measureScrollerWidth();
   });
   if (typeof ResizeObserver !== "undefined") {
     composerObserver = new ResizeObserver(() => measureComposer());
     if (composerRef.value) composerObserver.observe(composerRef.value);
+    scrollerObserver = new ResizeObserver(() => measureScrollerWidth());
+    if (scroller.value) scrollerObserver.observe(scroller.value);
   }
 });
 
 onBeforeUnmount(() => {
   composerObserver?.disconnect();
   composerObserver = null;
-  stopColumnResize();
+  scrollerObserver?.disconnect();
+  scrollerObserver = null;
+  cancelColumnResize();
 });
 
 watch(() => [props.resizable, props.columnWidth] as const, ([resizable, width]) => {
-  if (!resizable || width === null) stopColumnResize();
+  if (!resizable || width === null) cancelColumnResize();
 });
 
 function forwardApprove(payload: AgentToolActionPayload): void {
@@ -213,7 +320,7 @@ defineExpose({ scrollToBottom, updatePinnedState });
 
     <div
       class="agent-conversation__viewport"
-      :style="{ '--agent-composer-height': `${composerHeight}px` }"
+      :style="viewportStyle"
     >
       <div
         ref="scroller"
@@ -221,7 +328,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
         @scroll.passive="updatePinnedState"
       >
         <div
-          ref="columnRef"
           class="agent-conversation__column"
           :class="{ 'is-empty': messages.length === 0 }"
           :style="columnStyle"
@@ -294,19 +400,29 @@ defineExpose({ scrollToBottom, updatePinnedState });
             <slot name="composer" :hero="messages.length === 0" />
           </footer>
 
-          <div
-            v-if="resizable"
-            class="agent-conversation__column-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            tabindex="0"
-            :aria-label="resolvedLabels.conversationResize"
-            :title="resolvedLabels.conversationResize"
-            @pointerdown="startColumnResize"
-            @dblclick="resetColumnWidth"
-          ></div>
         </div>
       </div>
+
+      <template v-if="resizable && resizableColumnWidth !== null">
+        <div
+          v-for="side in COLUMN_RESIZE_SIDES"
+          :key="side"
+          class="agent-conversation__column-resizer"
+          :data-side="side"
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          :aria-label="resolvedLabels.conversationResize"
+          :aria-valuemin="MIN_COLUMN_WIDTH"
+          :aria-valuemax="MAX_COLUMN_WIDTH"
+          :aria-valuenow="resizableColumnWidth"
+          :title="resolvedLabels.conversationResize"
+          @pointerdown="startColumnResize($event, side)"
+          @keydown.left.prevent="nudgeColumnWidth(side, side === 'left' ? 1 : -1)"
+          @keydown.right.prevent="nudgeColumnWidth(side, side === 'right' ? 1 : -1)"
+          @dblclick="resetColumnWidth"
+        ></div>
+      </template>
 
       <Transition name="agent-scroll-button">
         <button
@@ -358,7 +474,7 @@ defineExpose({ scrollToBottom, updatePinnedState });
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 16px 0;
+  padding: 0 16px;
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
   transition: scrollbar-color 180ms ease;
@@ -402,40 +518,56 @@ defineExpose({ scrollToBottom, updatePinnedState });
 .agent-conversation__column-resizer {
   position: absolute;
   top: 0;
-  right: 0;
   bottom: 0;
-  z-index: 5;
-  width: 8px;
+  z-index: 2;
+  width: min(10px, max(0px, calc(50% - var(--agent-column-half-width, 374px) - 48px)));
   cursor: col-resize;
   touch-action: none;
   background: transparent;
 }
 
-.agent-conversation__column-resizer::after {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 2px;
-  height: 44px;
-  border-radius: 999px;
-  background: var(--agent-muted, #657083);
-  content: "";
-  opacity: 0.28;
-  transform: translate(-50%, -50%);
-  transition: height 140ms ease, opacity 140ms ease, background-color 140ms ease;
+.agent-conversation__column-resizer[data-side="left"] {
+  right: calc(50% + var(--agent-column-half-width, 374px) + 24px);
 }
 
-.agent-conversation__column-resizer:hover::after,
+.agent-conversation__column-resizer[data-side="right"] {
+  left: calc(50% + var(--agent-column-half-width, 374px) + 24px);
+}
+
+.agent-conversation__column-resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to bottom,
+    transparent calc(var(--agent-width-handle-pointer-y, 50%) - 36px),
+    var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35)) calc(var(--agent-width-handle-pointer-y, 50%) - 8px),
+    var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35)) calc(var(--agent-width-handle-pointer-y, 50%) + 8px),
+    transparent calc(var(--agent-width-handle-pointer-y, 50%) + 36px)
+  );
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 140ms ease;
+}
+
+.agent-conversation__column-resizer[data-dragging]::after,
 .agent-conversation__column-resizer:focus-visible::after {
-  height: 64px;
-  background: var(--agent-accent, #2563eb);
-  opacity: 0.9;
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .agent-conversation__column-resizer:hover::after {
+    opacity: 0.85;
+  }
 }
 
 .agent-conversation__column-resizer:focus-visible {
-  border-radius: 6px;
-  outline: 2px solid color-mix(in srgb, var(--agent-accent, #2563eb) 55%, transparent);
-  outline-offset: -2px;
+  outline: none;
 }
 
 :global(html.agent-column-resizing),
@@ -454,6 +586,7 @@ defineExpose({ scrollToBottom, updatePinnedState });
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+  padding-top: 16px;
 }
 
 .agent-conversation__empty {
