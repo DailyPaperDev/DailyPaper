@@ -94,6 +94,10 @@ const confirmDialog = useConfirmStore();
 const settingsStore = useSettingsStore();
 const transport = createTauriAgentTransport();
 const AGENT_MODEL_STORAGE_KEY = "dailypaper.agentModel";
+const AGENT_FULLSCREEN_COLUMN_STORAGE_KEY = "dailypaper.agentFullscreenColumnWidth";
+const AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH = 748;
+const AGENT_FULLSCREEN_COLUMN_MIN_WIDTH = 320;
+const AGENT_FULLSCREEN_COLUMN_MAX_WIDTH = 1200;
 
 function storedAgentModel(): string {
   try {
@@ -101,6 +105,25 @@ function storedAgentModel(): string {
   } catch {
     return "";
   }
+}
+
+function clampFullscreenColumnWidth(value: number): number {
+  return Math.min(
+    AGENT_FULLSCREEN_COLUMN_MAX_WIDTH,
+    Math.max(AGENT_FULLSCREEN_COLUMN_MIN_WIDTH, Math.round(value)),
+  );
+}
+
+function storedFullscreenColumnWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(AGENT_FULLSCREEN_COLUMN_STORAGE_KEY);
+    if (!raw?.trim()) return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+    const stored = Number(raw);
+    if (Number.isFinite(stored)) return clampFullscreenColumnWidth(stored);
+  } catch {
+    return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+  }
+  return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
 }
 
 const panelRoot = ref<HTMLElement | null>(null);
@@ -118,6 +141,7 @@ const conversationLoading = ref(false);
 const conversationError = ref("");
 const draft = ref("");
 const selectedModel = ref(storedAgentModel());
+const fullscreenColumnWidth = ref(storedFullscreenColumnWidth());
 const reasoning = ref<AgentReasoningEffort>("medium");
 const busy = ref(false);
 const runId = ref<string | null>(null);
@@ -147,6 +171,28 @@ const STREAM_FLUSH_INTERVAL_MS = 32;
 let pendingStreamChunks: AgentStreamChunk[] = [];
 let pendingStreamToken = 0;
 let streamFlushTimer: number | null = null;
+
+function persistFullscreenColumnWidth(): void {
+  try {
+    window.localStorage.setItem(
+      AGENT_FULLSCREEN_COLUMN_STORAGE_KEY,
+      String(fullscreenColumnWidth.value),
+    );
+  } catch {
+    return;
+  }
+}
+
+function onFullscreenColumnWidthChange(width: number): void {
+  if (!Number.isFinite(width)) return;
+  fullscreenColumnWidth.value = clampFullscreenColumnWidth(width);
+  persistFullscreenColumnWidth();
+}
+
+function resetFullscreenColumnWidth(): void {
+  fullscreenColumnWidth.value = AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+  persistFullscreenColumnWidth();
+}
 
 function isDeltaStreamChunk(chunk: AgentStreamChunk): boolean {
   return chunk.type === "text-delta"
@@ -259,8 +305,23 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   citationJumpPassage: t("agent.ui.citationJumpPassage", { page: "{page}" }),
   svgPreview: t("agent.ui.svgPreview"),
   svgSource: t("agent.ui.svgSource"),
+  htmlPreview: t("agent.ui.htmlPreview"),
+  htmlSource: t("agent.ui.htmlSource"),
+  htmlFullscreen: t("agent.ui.htmlFullscreen"),
+  htmlFullscreenClose: t("agent.ui.htmlFullscreenClose"),
+  blockCollapse: t("agent.ui.blockCollapse"),
+  blockExpand: t("agent.ui.blockExpand"),
   imageZoom: t("agent.ui.imageZoom"),
   imageZoomClose: t("agent.ui.imageZoomClose"),
+  imageZoomIn: t("agent.ui.imageZoomIn"),
+  imageZoomOut: t("agent.ui.imageZoomOut"),
+  imageZoomReset: t("agent.ui.imageZoomReset"),
+  copy: t("agent.ui.copy"),
+  copied: t("agent.ui.copied"),
+  copyFailed: t("agent.ui.copyFailed"),
+  downloadSvg: t("agent.ui.downloadSvg"),
+  downloadHtml: t("agent.ui.downloadHtml"),
+  conversationResize: t("agent.ui.conversationResize"),
   scrollToBottom: t("agent.ui.scrollToBottom"),
   toolShowDetails: t("agent.ui.toolShowDetails"),
   toolHideDetails: t("agent.ui.toolHideDetails"),
@@ -711,7 +772,10 @@ function isAbortError(error: unknown): boolean {
 }
 
 function buildContext(): AgentTauriRunContext {
-  const context: AgentTauriRunContext = { paperId: props.paperId };
+  const context: AgentTauriRunContext = {
+    paperId: props.paperId,
+    language: locale.value === "en-US" ? "en-US" : "zh-CN",
+  };
   if (props.attachmentId) context.attachmentId = props.attachmentId;
   if (!pageContextDismissed.value) {
     context.pageIndex = normalizedPageIndex.value;
@@ -1367,9 +1431,13 @@ onBeforeUnmount(() => {
         :busy="busy"
         :labels="uiLabels"
         :tool-titles="toolTitles"
+        :column-width="fullscreen ? fullscreenColumnWidth : null"
+        :resizable="fullscreen"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"
         @focus-source="onFocusSource"
+        @column-width-change="onFullscreenColumnWidthChange"
+        @column-width-reset="resetFullscreenColumnWidth"
       >
         <template #composer="{ hero }">
           <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">

@@ -408,6 +408,7 @@ function resetAgentWidth(): void {
 function closeAgent(): void {
   agentOpen.value = false;
   agentFullscreen.value = false;
+  document.documentElement.classList.remove("pdf-agent-fullscreen");
 }
 
 function toggleAgent(): void {
@@ -1885,15 +1886,21 @@ watch(overlayVisible, (visible) => {
   colorPaletteOpen.value = false;
   infoOpen.value = false;
   agentFullscreen.value = false;
+  document.documentElement.classList.remove("pdf-agent-fullscreen");
   if (!props.standalone && fullscreen.value) void exitFullscreenIfNeeded();
 });
 
 watch(agentOpen, (open) => {
   if (!open) {
     agentFullscreen.value = false;
+    document.documentElement.classList.remove("pdf-agent-fullscreen");
     clearAgentFocusHighlight();
     abortAgentSnapshots();
   }
+});
+
+watch(agentFullscreen, (active) => {
+  document.documentElement.classList.toggle("pdf-agent-fullscreen", active);
 });
 
 onMounted(async () => {
@@ -1935,6 +1942,7 @@ onBeforeUnmount(() => {
     document.documentElement.classList.remove("pdf-immersive");
     document.documentElement.classList.remove("pdf-titlebar-visible");
   }
+  document.documentElement.classList.remove("pdf-agent-fullscreen");
   if (thumbnailResizeDragging) stopThumbnailResize();
   if (agentResizeDragging) stopAgentResize();
   if (agentContextFrame !== null) {
@@ -1960,6 +1968,7 @@ onBeforeUnmount(() => {
       'is-standalone': standalone,
       'is-immersive': fullscreen,
       'is-toolbar-hidden': fullscreen && !immersiveToolbarVisible,
+      'is-agent-fullscreen': agentFullscreen,
     }"
     :id="domId('pdf-viewer')"
     :data-pdf-tab-id="paperId || undefined"

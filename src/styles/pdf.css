@@ -1319,6 +1319,15 @@ html.pdf-thumbnail-resizing * {
 }
 
 /* PDF Agent 右侧面板与待确认标记 */
+html.pdf-agent-fullscreen .pdf-overlay-bar {
+  display: none;
+}
+
+html.pdf-agent-fullscreen #desktop-titlebar-pdf-tools,
+html.pdf-agent-fullscreen #desktop-titlebar-pdf-status {
+  display: none;
+}
+
 .pdf-agent-panel {
   position: relative;
   display: flex;

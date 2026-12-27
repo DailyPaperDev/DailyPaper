@@ -277,6 +277,29 @@ describe("AgentPanel", () => {
       .toBe("Ask about this page, figure, or paper…");
   });
 
+  it("sends the configured UI language with each agent run", async () => {
+    configureProvider(["gpt-4o"]);
+    let startedArgs: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      startedArgs = args;
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-lang", conversationId: "conv-lang" });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    i18n.global.locale.value = "en-US";
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Summarize the method");
+    await settle();
+
+    expect(startedArgs?.request.context).toMatchObject({
+      paperId: "paper-1",
+      language: "en-US",
+    });
+  });
+
   it("sends page and selection context with the serialized conversation and renders streamed output", async () => {
     configureProvider(["gpt-4o"]);
     let startedArgs: Record<string, any> | undefined;
@@ -331,6 +354,7 @@ describe("AgentPanel", () => {
     expect(request.messages[0]).toEqual(request.message);
     expect(request.context).toEqual({
       paperId: "paper-1",
+      language: "zh-CN",
       attachmentId: "att-1",
       pageIndex: 2,
       pageSize: { width: 612, height: 792 },
@@ -391,6 +415,7 @@ describe("AgentPanel", () => {
 
     expect(startedArgs?.request.context).toEqual({
       paperId: "paper-1",
+      language: "zh-CN",
       attachmentId: "att-1",
       focus: { elementId: "fig-1" },
     });

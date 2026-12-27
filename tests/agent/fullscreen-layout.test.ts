@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { nextTick } from "vue";
+import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
+
+const hoisted = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  FakeChannel: class FakeChannel {
+    onmessage: (message: unknown) => void;
+
+    constructor(onmessage?: (message: unknown) => void) {
+      this.onmessage = onmessage ?? (() => undefined);
+    }
+  },
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: hoisted.invoke,
+  Channel: hoisted.FakeChannel,
+}));
+
+import { AgentConversation } from "@dailypaper/agent-ui-vue";
+import AgentPanel from "../../src/components/agent/AgentPanel.vue";
+import { i18n } from "../../src/i18n";
+import { expectDecls } from "../css/helpers";
+
+const FULLSCREEN_COLUMN_KEY = "dailypaper.agentFullscreenColumnWidth";
+const PDF_AGENT_WIDTH_KEY = "dailypaper.pdfAgentWidth";
+const wrappers: VueWrapper[] = [];
+
+function mountConversation(props: {
+  messages?: AgentUIMessage[];
+  columnWidth?: number | null;
+  resizable?: boolean;
+} = {}): VueWrapper {
+  const wrapper = mount(AgentConversation, {
+    props: {
+      messages: props.messages ?? [],
+      columnWidth: props.columnWidth ?? null,
+      resizable: props.resizable ?? false,
+      labels: { conversationResize: "Adjust conversation width" },
+    },
+  }) as VueWrapper;
+  wrappers.push(wrapper);
+  return wrapper;
+}
+
+function mountPanel(fullscreen = true): VueWrapper {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const wrapper = mount(AgentPanel, {
+    props: { paperId: "paper-1", pageIndex: 2, fullscreen },
+    global: { plugins: [pinia, i18n] },
+  }) as VueWrapper;
+  wrappers.push(wrapper);
+  return wrapper;
+}
+
+function dispatchPointer(
+  target: EventTarget,
+  type: string,
+  init: { clientX: number; button?: number },
+): MouseEvent {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX,
+    button: init.button ?? 0,
+  });
+  Object.defineProperty(event, "pointerId", { value: 1 });
+  target.dispatchEvent(event);
+  return event;
+}
+
+beforeEach(() => {
+  i18n.global.locale.value = "zh-CN";
+  window.localStorage.removeItem(FULLSCREEN_COLUMN_KEY);
+  window.localStorage.removeItem(PDF_AGENT_WIDTH_KEY);
+  window.localStorage.removeItem("dailypaper.agentModel");
+  hoisted.invoke.mockReset();
+  hoisted.invoke.mockImplementation(async (command: string) => {
+    if (command === "list_agent_conversations") return { ok: true, conversations: [] };
+    if (command === "search_agent_conversations") return { ok: true, hits: [] };
+    return { ok: true };
+  });
+});
+
+afterEach(() => {
+  while (wrappers.length) wrappers.pop()?.unmount();
+  window.localStorage.removeItem(FULLSCREEN_COLUMN_KEY);
+  window.localStorage.removeItem(PDF_AGENT_WIDTH_KEY);
+  window.localStorage.removeItem("dailypaper.agentModel");
+  document.documentElement.classList.remove("agent-column-resizing", "pdf-agent-fullscreen");
+  i18n.global.locale.value = "zh-CN";
+});
+
+describe("AgentConversation fullscreen column resizing", () => {
+  it("renders a resizer and emits clamped width changes during pointer drag", async () => {
+    const wrapper = mountConversation({ columnWidth: 600, resizable: true });
+    const resizer = wrapper.find(".agent-conversation__column-resizer");
+    expect(resizer.exists()).toBe(true);
+    expect(resizer.attributes("role")).toBe("separator");
+    expect(resizer.attributes("aria-orientation")).toBe("vertical");
+    expect(resizer.attributes("aria-label")).toBe("Adjust conversation width");
+    expect(resizer.attributes("title")).toBe("Adjust conversation width");
+
+    const scroller = wrapper.find(".agent-conversation__scroller").element as HTMLElement;
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 2000 });
+    const down = dispatchPointer(resizer.element, "pointerdown", { clientX: 500 });
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.documentElement.classList.contains("agent-column-resizing")).toBe(true);
+
+    dispatchPointer(window, "pointermove", { clientX: 690 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([790]);
+
+    dispatchPointer(window, "pointermove", { clientX: 5000 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([1200]);
+
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 1000 });
+    dispatchPointer(window, "pointermove", { clientX: 5000 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([968]);
+
+    dispatchPointer(window, "pointermove", { clientX: -5000 });
+    expect(wrapper.emitted("column-width-change")?.at(-1)).toEqual([320]);
+
+    dispatchPointer(window, "pointerup", { clientX: 0 });
+    expect(document.documentElement.classList.contains("agent-column-resizing")).toBe(false);
+    const emittedCount = wrapper.emitted("column-width-change")?.length ?? 0;
+    dispatchPointer(window, "pointermove", { clientX: 800 });
+    expect(wrapper.emitted("column-width-change")?.length ?? 0).toBe(emittedCount);
+
+    await resizer.trigger("dblclick");
+    expect(wrapper.emitted("column-width-reset")).toHaveLength(1);
+  });
+
+  it("applies inline fullscreen width only when resizable with a non-null column width", async () => {
+    const wrapper = mountConversation({ columnWidth: 920, resizable: true });
+    const column = wrapper.find(".agent-conversation__column").element as HTMLElement;
+    expect(column.style.width).toBe("920px");
+    expect(column.style.maxWidth).toBe("100%");
+
+    await wrapper.setProps({ columnWidth: null });
+    expect(column.style.width).toBe("");
+    expect(column.style.maxWidth).toBe("");
+
+    await wrapper.setProps({ columnWidth: 920, resizable: false });
+    expect(column.style.width).toBe("");
+    expect(column.style.maxWidth).toBe("");
+  });
+});
+
+describe("AgentPanel fullscreen column width persistence", () => {
+  it("passes fullscreen width to the conversation and persists updates separately from the sidebar width", async () => {
+    const wrapper = mountPanel(true);
+    await flushPromises();
+    await nextTick();
+
+    const conversation = wrapper.findComponent(AgentConversation);
+    expect(conversation.exists()).toBe(true);
+    expect(conversation.props("columnWidth")).toBe(748);
+    expect(conversation.props("resizable")).toBe(true);
+
+    conversation.vm.$emit("column-width-change", 900);
+    await nextTick();
+    expect(conversation.props("columnWidth")).toBe(900);
+    expect(window.localStorage.getItem(FULLSCREEN_COLUMN_KEY)).toBe("900");
+    expect(window.localStorage.getItem(PDF_AGENT_WIDTH_KEY)).toBeNull();
+
+    conversation.vm.$emit("column-width-reset");
+    await nextTick();
+    expect(conversation.props("columnWidth")).toBe(748);
+    expect(window.localStorage.getItem(FULLSCREEN_COLUMN_KEY)).toBe("748");
+
+    conversation.vm.$emit("column-width-change", 640);
+    await nextTick();
+    await wrapper.setProps({ fullscreen: false });
+    await nextTick();
+    expect(conversation.props("columnWidth")).toBeNull();
+    expect(conversation.props("resizable")).toBe(false);
+    expect(window.localStorage.getItem(FULLSCREEN_COLUMN_KEY)).toBe("640");
+    expect(window.localStorage.getItem(PDF_AGENT_WIDTH_KEY)).toBeNull();
+  });
+});
+
+describe("Agent fullscreen PDF toolbar visibility", () => {
+  it("hides the main overlay toolbar and standalone PDF titlebar controls", () => {
+    expectDecls("html.pdf-agent-fullscreen .pdf-overlay-bar", { display: "none" });
+    expectDecls("html.pdf-agent-fullscreen #desktop-titlebar-pdf-tools", { display: "none" });
+    expectDecls("html.pdf-agent-fullscreen #desktop-titlebar-pdf-status", { display: "none" });
+  });
+});
