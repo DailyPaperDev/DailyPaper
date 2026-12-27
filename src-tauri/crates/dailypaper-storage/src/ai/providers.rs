@@ -13,6 +13,7 @@ pub const DEFAULT_AI_MODEL: &str = "deepseek-v4.1-flash";
 const LEGACY_KEY_SETTING: &str = "opencode_go_api_key";
 const MAX_FIELD_CHARS: usize = 300;
 const MAX_URL_CHARS: usize = 2000;
+const MAX_PROVIDER_MODELS: usize = 32;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +23,7 @@ pub struct AiProviderPublic {
     pub provider_type: String,
     pub base_url: String,
     pub model: String,
+    pub models: Vec<String>,
     pub api_key_hint: String,
     pub configured: bool,
     pub is_default: bool,
@@ -58,6 +60,8 @@ pub struct AiProviderPatch {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
+    pub models: Option<Vec<String>>,
+    #[serde(default)]
     pub api_key: Option<String>,
     #[serde(default)]
     pub is_default: Option<bool>,
@@ -73,6 +77,7 @@ impl fmt::Debug for AiProviderPatch {
             .field("provider_type", &self.provider_type)
             .field("base_url", &self.base_url)
             .field("model", &self.model)
+            .field("models", &self.models)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("is_default", &self.is_default)
             .field("clear_api_key", &self.clear_api_key)
@@ -87,6 +92,7 @@ pub struct AiProviderSecret {
     pub provider_type: String,
     pub base_url: String,
     pub model: String,
+    pub models: Vec<String>,
     pub api_key: String,
 }
 
@@ -99,6 +105,7 @@ impl fmt::Debug for AiProviderSecret {
             .field("provider_type", &self.provider_type)
             .field("base_url", &self.base_url)
             .field("model", &self.model)
+            .field("models", &self.models)
             .field("api_key", &"<redacted>")
             .finish()
     }
@@ -110,6 +117,7 @@ struct ProviderRow {
     provider_type: String,
     base_url: String,
     model: String,
+    models: Vec<String>,
     api_key: String,
     is_default: bool,
     created_at: String,
@@ -124,6 +132,7 @@ impl ProviderRow {
             provider_type: self.provider_type.clone(),
             base_url: self.base_url.clone(),
             model: self.model.clone(),
+            models: self.models.clone(),
             api_key_hint: mask_provider_key(&self.api_key),
             configured: !self.api_key.is_empty(),
             is_default: self.is_default,
@@ -139,6 +148,7 @@ impl ProviderRow {
             provider_type: self.provider_type.clone(),
             base_url: self.base_url.clone(),
             model: self.model.clone(),
+            models: self.models.clone(),
             api_key: self.api_key.clone(),
         }
     }
@@ -199,6 +209,50 @@ fn validate_url(value: &str) -> Result<String, StorageError> {
     Ok(text.trim_end_matches('/').to_owned())
 }
 
+fn normalize_provider_models(
+    values: Option<&[String]>,
+    primary: &str,
+) -> Result<Vec<String>, StorageError> {
+    let mut models = Vec::new();
+    if let Some(values) = values {
+        for value in values {
+            let model = validate_field(value, "模型", false)?;
+            if model.is_empty() || models.iter().any(|item| item == &model) {
+                continue;
+            }
+            models.push(model);
+        }
+    }
+    if !models.iter().any(|item| item == primary) {
+        models.insert(0, primary.to_owned());
+    }
+    if models.len() > MAX_PROVIDER_MODELS {
+        return Err(invalid(format!(
+            "模型数量不能超过 {MAX_PROVIDER_MODELS} 个"
+        )));
+    }
+    Ok(models)
+}
+
+fn models_from_json(raw: &str, primary: &str) -> Vec<String> {
+    let parsed = serde_json::from_str::<Vec<String>>(raw)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| item.trim().to_owned())
+        .filter(|item| !item.is_empty())
+        .fold(Vec::new(), |mut models, item| {
+            if !models.iter().any(|existing| existing == &item) {
+                models.push(item);
+            }
+            models
+        });
+    normalize_provider_models(Some(&parsed), primary).unwrap_or_else(|_| vec![primary.to_owned()])
+}
+
+fn models_to_json(models: &[String]) -> String {
+    serde_json::to_string(models).unwrap_or_else(|_| "[]".to_owned())
+}
+
 async fn new_provider_id(connection: &mut SqliteConnection) -> Result<String, StorageError> {
     let suffix: String = sqlx::query_scalar("SELECT lower(hex(randomblob(6)))")
         .fetch_one(&mut *connection)
@@ -213,6 +267,10 @@ fn row_from_query(row: &sqlx::sqlite::SqliteRow) -> Result<ProviderRow, StorageE
         provider_type: row.try_get("provider_type")?,
         base_url: row.try_get("base_url")?,
         model: row.try_get("model")?,
+        models: models_from_json(
+            row.try_get::<String, _>("models_json")?.as_str(),
+            row.try_get("model")?,
+        ),
         api_key: row.try_get("api_key")?,
         is_default: row.try_get("is_default")?,
         created_at: row.try_get("created_at")?,
@@ -225,7 +283,7 @@ async fn load_provider_row(
     provider_id: &str,
 ) -> Result<Option<ProviderRow>, StorageError> {
     let row = sqlx::query(
-        "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
+        "SELECT id, name, provider_type, base_url, model, models_json, api_key, is_default, \
          created_at, updated_at FROM ai_providers WHERE id = ?",
     )
     .bind(provider_id)
@@ -300,7 +358,7 @@ impl Storage {
         let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
         let rows = sqlx::query(
-            "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
+            "SELECT id, name, provider_type, base_url, model, models_json, api_key, is_default, \
              created_at, updated_at FROM ai_providers ORDER BY created_at ASC, rowid ASC",
         )
         .fetch_all(&pool)
@@ -324,7 +382,7 @@ impl Storage {
         let pool = self.pool();
         self.migrate_legacy_ai_provider().await?;
         let row = sqlx::query(
-            "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
+            "SELECT id, name, provider_type, base_url, model, models_json, api_key, is_default, \
              created_at, updated_at FROM ai_providers WHERE is_default = 1 \
              ORDER BY created_at ASC, rowid ASC LIMIT 1",
         )
@@ -381,6 +439,7 @@ impl Storage {
         )?;
         let base_url = validate_url(input.base_url.as_deref().unwrap_or_default())?;
         let model = validate_field(input.model.as_deref().unwrap_or_default(), "模型", true)?;
+        let models = normalize_provider_models(input.models.as_deref(), &model)?;
         let api_key = validate_field(
             input.api_key.as_deref().unwrap_or_default(),
             "API Key",
@@ -405,14 +464,15 @@ impl Storage {
         let id = new_provider_id(&mut transaction).await?;
         sqlx::query(
             "INSERT INTO ai_providers \
-             (id, name, provider_type, base_url, model, api_key, is_default, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, name, provider_type, base_url, model, models_json, api_key, is_default, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&name)
         .bind(&kind)
         .bind(&base_url)
         .bind(&model)
+        .bind(models_to_json(&models))
         .bind(&api_key)
         .bind(is_default)
         .bind(&now)
@@ -427,6 +487,7 @@ impl Storage {
             provider_type: kind,
             base_url,
             model,
+            models,
             api_key_hint: mask_provider_key(&api_key),
             configured: !api_key.is_empty(),
             is_default,
@@ -454,8 +515,22 @@ impl Storage {
         if let Some(base_url) = input.base_url.as_deref() {
             row.base_url = validate_url(base_url)?;
         }
+        let previous_model = row.model.clone();
         if let Some(model) = input.model.as_deref() {
             row.model = validate_field(model, "模型", true)?;
+        }
+        if let Some(models) = input.models.as_deref() {
+            row.models = normalize_provider_models(Some(models), &row.model)?;
+        } else if row.model != previous_model {
+            let mut models = row.models.clone();
+            if let Some(existing) = models.iter_mut().find(|item| **item == previous_model) {
+                *existing = row.model.clone();
+            } else if !models.iter().any(|item| item == &row.model) {
+                models.insert(0, row.model.clone());
+            }
+            row.models = normalize_provider_models(Some(&models), &row.model)?;
+        } else {
+            row.models = normalize_provider_models(Some(&row.models), &row.model)?;
         }
         if let Some(api_key) = input.api_key.as_deref() {
             let key = validate_field(api_key, "API Key", false)?;
@@ -475,12 +550,13 @@ impl Storage {
         row.updated_at = sqlite_utc_now(&mut transaction).await?;
         sqlx::query(
             "UPDATE ai_providers SET name = ?, provider_type = ?, base_url = ?, model = ?, \
-             api_key = ?, is_default = ?, updated_at = ? WHERE id = ?",
+             models_json = ?, api_key = ?, is_default = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&row.name)
         .bind(&row.provider_type)
         .bind(&row.base_url)
         .bind(&row.model)
+        .bind(models_to_json(&row.models))
         .bind(&row.api_key)
         .bind(row.is_default)
         .bind(&row.updated_at)

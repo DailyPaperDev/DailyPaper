@@ -11,7 +11,9 @@ const props = withDefaults(defineProps<{
   windowStandalone: boolean;
   canToggleWindow: boolean;
   active?: boolean;
-}>(), { active: true, infoOpen: false });
+  agentOpen?: boolean;
+  agentEnabled?: boolean;
+}>(), { active: true, infoOpen: false, agentEnabled: false });
 
 function domId(name: string): string | undefined {
   return props.active ? name : undefined;
@@ -21,6 +23,7 @@ const emit = defineEmits<{
   (event: "toggle-notes"): void;
   (event: "toggle-info"): void;
   (event: "toggle-window"): void;
+  (event: "toggle-agent"): void;
 }>();
 </script>
 
@@ -62,6 +65,20 @@ const emit = defineEmits<{
       @click="emit('toggle-info')"
     >
       <AppIcon name="info" />
+    </button>
+    <button
+      v-if="agentEnabled"
+      type="button"
+      class="pdf-tool-btn pdf-icon-btn"
+      :id="domId('pdf-agent-toggle')"
+      :class="{ 'is-active': agentOpen }"
+      :aria-controls="domId('pdf-agent-panel')"
+      :aria-expanded="agentOpen"
+      :data-tooltip="agentOpen ? t('agent.ui.sidebarCollapse') : t('agent.ui.sidebarExpand')"
+      :aria-label="agentOpen ? t('agent.ui.sidebarCollapse') : t('agent.ui.sidebarExpand')"
+      @click="emit('toggle-agent')"
+    >
+      <AppIcon name="sparkles" />
     </button>
   </div>
 </template>

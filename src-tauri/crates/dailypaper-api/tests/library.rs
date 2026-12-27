@@ -9,8 +9,9 @@ use dailypaper_api::{
     library_add_by_doi_with_service_and_lookup,
     library_download_pdf_source_with_service_and_lookup,
     library_download_pdf_with_service_and_lookup, library_pdf_sources_with_service_and_lookup,
-    library_send_paper_with_service_and_lookup, purge_library_paper_with_service,
-    refresh_library_paper_metadata_with_lookup, resolve_pdf_metadata_with_lookup,
+    library_send_paper_with_service_and_lookup, list_annotations_with_service,
+    purge_library_paper_with_service, refresh_library_paper_metadata_with_lookup,
+    resolve_pdf_metadata_with_lookup,
 };
 use dailypaper_pdf::{
     MetadataLookup, OpenAccessLookup, PdfFileMetadata, PdfService, PdfSourceCandidate,
@@ -1472,13 +1473,59 @@ async fn create_annotation_accepts_library_attachment_pdf() {
         "color": "#ffd84d",
         "quote": "selected text",
         "note": "",
+        "attachmentId": "att-annotation",
     });
     let response = create_annotation_with_service(&service, paper_id.clone(), payload.clone())
         .await
         .unwrap();
     assert_eq!(response.annotation.paper_id, paper_id);
     assert_eq!(response.annotation.kind, "highlight");
-    assert_eq!(storage.list_annotations(&paper_id).await.unwrap().len(), 1);
+    assert_eq!(
+        response.annotation.attachment_id.as_deref(),
+        Some("att-annotation")
+    );
+    assert_eq!(response.annotation.source, "user");
+    assert_eq!(response.annotation.status, "confirmed");
+    let mut legacy_payload = payload.clone();
+    legacy_payload
+        .as_object_mut()
+        .unwrap()
+        .remove("attachmentId");
+    let legacy = create_annotation_with_service(&service, paper_id.clone(), legacy_payload)
+        .await
+        .unwrap();
+    assert_eq!(legacy.annotation.attachment_id, None);
+    assert_eq!(storage.list_annotations(&paper_id).await.unwrap().len(), 2);
+    let filtered = list_annotations_with_service(
+        &service,
+        paper_id.clone(),
+        Some("att-annotation".to_owned()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(filtered.annotations.len(), 2);
+    assert!(
+        filtered
+            .annotations
+            .iter()
+            .any(|item| item.id == response.annotation.id)
+    );
+    assert!(
+        filtered
+            .annotations
+            .iter()
+            .any(|item| item.id == legacy.annotation.id)
+    );
+    let other_attachment =
+        list_annotations_with_service(&service, paper_id.clone(), Some("att-other".to_owned()))
+            .await
+            .unwrap();
+    assert_eq!(other_attachment.annotations.len(), 1);
+    assert_eq!(other_attachment.annotations[0].id, legacy.annotation.id);
+    let all_annotations = list_annotations_with_service(&service, paper_id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(all_annotations.annotations.len(), 2);
 
     let missing = storage
         .upsert_library_paper(LibraryPaperInput {

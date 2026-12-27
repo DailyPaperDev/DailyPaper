@@ -3,12 +3,14 @@ use std::sync::OnceLock;
 
 use dailypaper_net::SharedClient;
 use rig::{
+    DynModel,
     completion::CompletionRequest,
     error::ProviderError,
     http_client::{
         Bytes, DynHttpClient, Exchange, HeaderMap, HttpClientExt, HttpMiddleware, LazyBody,
         MultipartForm, Request, Response, Result as HttpResult, StreamingResponse,
     },
+    operation::Completion,
     providers::{anthropic::AnthropicConfig, gemini::GeminiConfig, openai::OpenAIConfig},
     wasm_compat::{WasmBoxedFuture, WasmCompatSend},
 };
@@ -92,6 +94,14 @@ pub async fn complete(
     .await
 }
 
+/// Build the configured completion model once and reuse it for agent loops or
+/// other multi-turn workflows. Provider selection, transport, proxy handling
+/// and validation stay inside this crate.
+pub fn completion_model(config: &AiProviderConfig) -> Result<DynModel<Completion>, AiError> {
+    config.validate()?;
+    Ok(build_completion_model(config, shared_http_client()))
+}
+
 #[doc(hidden)]
 pub async fn complete_with_http_client(
     config: &AiProviderConfig,
@@ -102,47 +112,15 @@ pub async fn complete_with_http_client(
     shared: SharedClient,
 ) -> Result<String, AiError> {
     config.validate()?;
+    let model = build_completion_model(config, shared);
     let request = CompletionRequest::new(prompt)
         .preamble(system_prompt)
         .temperature(temperature);
-    let output = match config.provider_type {
-        AiProviderType::OpenAiCompatible => {
-            let transport = build_transport(&config.base_url, shared.clone());
-            let client = OpenAIConfig::new(config.api_key.clone())
-                .with_base_url(config.base_url.clone())
-                .connect(transport);
-            let model = client.responses(config.model.clone());
-            model
-                .call(request)
-                .await
-                .map(|response| response.text())
-                .map_err(|error| map_rig_error(&error, service))?
-        }
-        AiProviderType::Anthropic => {
-            let transport = build_transport(&config.base_url, shared.clone());
-            let client = AnthropicConfig::new(config.api_key.clone())
-                .with_base_url(config.base_url.clone())
-                .connect(transport);
-            let model = client.completion(config.model.clone());
-            model
-                .call(request)
-                .await
-                .map(|response| response.text())
-                .map_err(|error| map_rig_error(&error, service))?
-        }
-        AiProviderType::Gemini => {
-            let transport = build_transport(&config.base_url, shared.clone());
-            let client = GeminiConfig::new(config.api_key.clone())
-                .with_base_url(config.base_url.clone())
-                .connect(transport);
-            let model = client.completion(config.model.clone());
-            model
-                .call(request)
-                .await
-                .map(|response| response.text())
-                .map_err(|error| map_rig_error(&error, service))?
-        }
-    };
+    let output = model
+        .call(request)
+        .await
+        .map(|response| response.text())
+        .map_err(|error| map_provider_error(&error, service))?;
     let trimmed = output.trim().to_owned();
     if trimmed.is_empty() {
         return Err(AiError::new(AiErrorCategory::Empty, "模型返回了空内容"));
@@ -150,14 +128,41 @@ pub async fn complete_with_http_client(
     Ok(trimmed)
 }
 
-fn shared_http_client() -> SharedClient {
+fn build_completion_model(config: &AiProviderConfig, shared: SharedClient) -> DynModel<Completion> {
+    let model: DynModel<Completion> = match config.provider_type {
+        AiProviderType::OpenAiCompatible => {
+            let transport = build_transport(&config.base_url, shared);
+            let client = OpenAIConfig::new(config.api_key.clone())
+                .with_base_url(config.base_url.clone())
+                .connect(transport);
+            client.responses(config.model.clone()).erase()
+        }
+        AiProviderType::Anthropic => {
+            let transport = build_transport(&config.base_url, shared);
+            let client = AnthropicConfig::new(config.api_key.clone())
+                .with_base_url(config.base_url.clone())
+                .connect(transport);
+            client.completion(config.model.clone()).erase()
+        }
+        AiProviderType::Gemini => {
+            let transport = build_transport(&config.base_url, shared);
+            let client = GeminiConfig::new(config.api_key.clone())
+                .with_base_url(config.base_url.clone())
+                .connect(transport);
+            client.completion(config.model.clone()).erase()
+        }
+    };
+    model
+}
+
+pub(crate) fn shared_http_client() -> SharedClient {
     static CLIENT: OnceLock<SharedClient> = OnceLock::new();
     CLIENT
         .get_or_init(|| SharedClient::new(|builder| builder))
         .clone()
 }
 
-fn build_transport(base_url: &str, shared: SharedClient) -> DynHttpClient {
+pub(crate) fn build_transport(base_url: &str, shared: SharedClient) -> DynHttpClient {
     let transport = DynHttpClient::new(DynamicReqwestClient { shared });
     if is_opencode_base_url(base_url) {
         transport.with_middleware(OpenCodeSessionHeader)
@@ -233,7 +238,8 @@ impl HttpMiddleware for OpenCodeSessionHeader {
     }
 }
 
-fn map_rig_error(error: &ProviderError, service: &str) -> AiError {
+/// Map a Rig provider failure into a safe, user-facing AI error.
+pub fn map_provider_error(error: &ProviderError, service: &str) -> AiError {
     match error {
         ProviderError::InvalidAuthentication(_) => {
             classify_provider_error("InvalidAuthentication", "401", service)

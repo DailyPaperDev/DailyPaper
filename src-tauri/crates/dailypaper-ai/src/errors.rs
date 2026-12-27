@@ -14,7 +14,26 @@ pub enum AiErrorCategory {
     Format,
     Empty,
     Input,
+    Cancelled,
     Unknown,
+}
+
+impl AiErrorCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Config => "config",
+            Self::Length => "length",
+            Self::Model => "model",
+            Self::Rate => "rate",
+            Self::Connection => "connection",
+            Self::Format => "format",
+            Self::Empty => "empty",
+            Self::Input => "input",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

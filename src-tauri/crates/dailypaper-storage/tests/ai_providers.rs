@@ -28,6 +28,7 @@ fn create_patch(name: &str, key: &str, is_default: bool) -> AiProviderPatch {
         provider_type: Some("openai-compatible".to_owned()),
         base_url: Some("https://api.example.com/v1/".to_owned()),
         model: Some("model-x".to_owned()),
+        models: None,
         api_key: Some(key.to_owned()),
         is_default: Some(is_default),
         clear_api_key: None,
@@ -376,4 +377,101 @@ async fn switches_defaults_updates_keys_deletes_and_syncs_legacy_setting() {
         recreated.providers[0].id != remaining_id,
         "a fresh empty legacy provider replaces the deleted final provider"
     );
+}
+
+#[tokio::test]
+async fn normalizes_multiple_models_and_keeps_the_primary_model_in_sync() {
+    let (_temp, storage, pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Multi Model".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec![
+                "  model-a  ".to_owned(),
+                "model-x".to_owned(),
+                "model-a".to_owned(),
+                "   ".to_owned(),
+                "model-b".to_owned(),
+            ]),
+            api_key: Some("sk-multi".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.models, vec!["model-a", "model-x", "model-b"]);
+
+    let replaced = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                models: Some(vec!["model-c".to_owned(), "model-d".to_owned()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.models, vec!["model-x", "model-c", "model-d"]);
+    assert_eq!(replaced.model, "model-x");
+
+    let primary_changed = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model: Some("model-d".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(primary_changed.model, "model-d");
+    assert_eq!(primary_changed.models, vec!["model-d", "model-c"]);
+
+    let stored_json: String =
+        sqlx::query_scalar("SELECT models_json FROM ai_providers WHERE id = ?")
+            .bind(&created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored_json, "[\"model-d\",\"model-c\"]");
+
+    let too_many = (0..33)
+        .map(|index| format!("model-{index}"))
+        .collect::<Vec<_>>();
+    let error = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                models: Some(too_many),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::InvalidValue(message) if message.contains("32")));
+}
+
+#[tokio::test]
+async fn falls_back_to_the_primary_model_for_legacy_empty_model_lists() {
+    let (_temp, storage, pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(create_patch("Legacy Models", "sk-legacy-models", true))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE ai_providers SET models_json = '[]' WHERE id = ?")
+        .bind(&created.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let state = storage.list_ai_providers().await.unwrap();
+    let provider = state
+        .providers
+        .iter()
+        .find(|provider| provider.id == created.id)
+        .unwrap();
+    assert_eq!(provider.model, "model-x");
+    assert_eq!(provider.models, vec!["model-x"]);
 }

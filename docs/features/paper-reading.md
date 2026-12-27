@@ -87,3 +87,9 @@
 
 - 论文卡片/论文池筛选仍面向采集论文；Library 中的多 PDF 附件通过 `PdfViewer` 的附件选择（`ui.pdfAttachmentByPaper`）按论文打开对应附件，读取字节走 `library_read_attachment`，元信息弹窗走 `library_attachment_metadata`；无附件选择时保持原有 `read_local_pdf`/`get_pdf_metadata` 本地 PDF 路径。
 - 同一论文切换附件会重新加载查看器并按新附件更新 `documentId`；PDF 多标签仍以论文 ID 为键，批注数据沿用 `pdf_annotations.paper_id`。分离独立窗口与还原时 `PdfWindowViewState`/URL query 的 `pdfAttachment` 随页码、缩放、锚点、备注面板与选中标注一起传递并恢复。
+
+## DP-048：PDF 阅读 Agent 侧栏
+
+- **入口与布局**：工具栏 `PdfToolbarControls.vue` 在 `agentEnabled` 时显示 Agent（sparkles）按钮 `#pdf-agent-toggle`，点击展开/折叠 `PdfViewer.vue` 右侧 `.pdf-agent-panel` 侧栏；宽度持久化到 `localStorage` 的 `dailypaper.pdfAgentWidth`（默认 380px，范围 300–640px），拖拽 `.pdf-agent-resizer` 调整、双击恢复默认，窄屏（≤900px）为覆盖式面板；`AgentPanel` 头部可切换全屏/退出全屏（覆盖阅读区并隐藏拖拽条，Escape 优先退出全屏），主窗口与独立 PDF 窗口均可用，`AgentPanel` 仅按当前论文 `agentPaperId` 作为 key，切换论文时重置上下文，同一论文切换 PDF 时保留侧栏与历史并按当前附件更新页/选区上下文。
+- **上下文与快照**：侧栏向 Agent 传递当前 0-based 页码、页面尺寸、页面/视图 `rotation`、可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`AgentPanel` 内以可移除 chip 展示当前页/选区上下文。Agent 发出 `snapshot-request` 时，前端经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048px）PNG 并通过 `submit_agent_snapshot` 回传；切换论文/附件或关闭时取消，采集失败显示错误且不提交空数据。
+- **对话与标注**：侧栏支持新对话、续问、只显示当前论文的历史对话/跨对话搜索与消息定位、思考强度、流式文本/reasoning/工具卡片、停止/取消；同一论文多份 PDF 共享历史并可继续提问，跨论文历史仅只读、显示对应提示并禁用 composer；回答中的圆圈 `c` 引用可 hover 查看原文并点击跳转到对应页/图表/选区；对话内图片与 SVG 支持点击放大，SVG 代码块右上角可切换 `Image`/`Source`；长对话流式更新按 32ms 合并 delta，历史消息与已冻结 Markdown 块使用 memo 与 `content-visibility`，避免内容过长时页面卡死。工具 `focus-pdf` 驱动阅读器定位页面/区域，`annotations-changed` 触发标注重载。Agent 通过 `highlight_passage` 创建的标注以 `pending` 状态显示（琥珀色虚线、`!` 徽标与备注卡片 pending 标记），可在 Agent 面板逐条或按当前会话保留（`confirmed`）或丢弃（`discarded`），丢弃后从 PDF 隐藏，确认/丢弃状态会回写历史会话工具输出。完整实现、数据契约与验证点见 [reading-agent.md](reading-agent.md)。

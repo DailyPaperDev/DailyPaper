@@ -13,6 +13,7 @@ function makeForm(partial: Partial<ProviderFormState> = {}): ProviderFormState {
     providerType: "openai-compatible",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
+    models: [],
     apiKey: "",
     isDefault: false,
     ...partial,
@@ -44,7 +45,11 @@ describe("ProviderForm", () => {
     expect(form.model).toBe("gpt-5");
     expect(wrapper.emitted("changed")).toHaveLength(1);
 
-    const nameInput = wrapper.findAll("input[type='text']")[1];
+    const nameInput = wrapper
+      .findAll("input[type='text']")
+      .find((input) => input.attributes("placeholder") === t("settingsPage.ai.namePlaceholder"));
+    expect(nameInput).toBeDefined();
+    if (!nameInput) throw new Error("missing provider name input");
     expect((nameInput.element as HTMLInputElement).value).toBe("默认 Provider");
     expect(nameInput.attributes("placeholder")).toBe(t("settingsPage.ai.namePlaceholder"));
     await nameInput.setValue("新名称");
@@ -194,6 +199,18 @@ describe("ProviderForm", () => {
     expect(form.model).toBe("deepseek-chat");
     expect(wrapper.emitted("changed")).toHaveLength(1);
   });
+
+  it("parses comma or newline separated model lists and deduplicates them", async () => {
+    const { wrapper, form } = mountForm({ variant: "settings" });
+    const modelsInput = wrapper
+      .findAll("input[type='text']")
+      .find((input) => input.attributes("placeholder") === t("settingsPage.ai.modelsPlaceholder"));
+    expect(modelsInput).toBeDefined();
+    if (!modelsInput) throw new Error("missing provider models input");
+    await modelsInput.setValue("gpt-5, gpt-5-mini, GPT-5，claude-sonnet");
+    expect(form.models).toEqual(["gpt-5", "gpt-5-mini", "GPT-5", "claude-sonnet"]);
+    expect(wrapper.emitted("changed")).toHaveLength(1);
+  });
 });
 
 function makeProvider(partial: Partial<AiProvider> = {}): AiProvider {
@@ -218,6 +235,7 @@ describe("useProviderForm", () => {
       providerType: "openai-compatible",
       baseUrl: providerOption("openai-compatible").baseUrl,
       model: "",
+      models: [],
       apiKey: "",
       isDefault: false,
     });
@@ -271,6 +289,7 @@ describe("useProviderForm", () => {
       providerType: "anthropic",
       baseUrl: "https://api.anthropic.com",
       model: "claude-3",
+      models: [],
       apiKey: "",
       isDefault: true,
     });
@@ -338,6 +357,7 @@ describe("useProviderForm", () => {
       providerType: "gemini",
       baseUrl: "https://g",
       model: "m",
+      models: ["m"],
       apiKey: "key",
       isDefault: true,
     });
@@ -346,6 +366,7 @@ describe("useProviderForm", () => {
       providerType: "gemini",
       baseUrl: "https://g",
       model: "m",
+      models: ["m"],
       apiKey: "",
       isDefault: false,
     });

@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use dailypaper_pdf::{DownloadResponse, FavoritePdfResponse, PdfService};
 use dailypaper_storage::PdfAnnotation;
@@ -68,6 +70,81 @@ fn ensure_allowed_keys(payload: &Value, allowed: &[&str], label: &str) -> Result
     Ok(())
 }
 
+fn pdf_index_in_flight() -> &'static Mutex<HashSet<(PathBuf, String)>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<(PathBuf, String)>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct PdfIndexInFlightGuard {
+    key: (PathBuf, String),
+}
+
+impl Drop for PdfIndexInFlightGuard {
+    fn drop(&mut self) {
+        let mut in_flight = pdf_index_in_flight()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        in_flight.remove(&self.key);
+    }
+}
+
+fn claim_pdf_index(service: &PdfService, kind: &str, id: &str) -> Option<PdfIndexInFlightGuard> {
+    let key = (service.index_dir(), format!("{kind}:{id}"));
+    let mut in_flight = pdf_index_in_flight()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    in_flight
+        .insert(key.clone())
+        .then_some(PdfIndexInFlightGuard { key })
+}
+
+pub(crate) fn spawn_pdf_index_for_paper(service: &Arc<PdfService>, paper_id: String) {
+    let paper_id = paper_id.trim().to_owned();
+    if paper_id.is_empty() {
+        return;
+    }
+    let Some(guard) = claim_pdf_index(service, "paper", &paper_id) else {
+        return;
+    };
+    let service = Arc::clone(service);
+    tokio::spawn(async move {
+        let _guard = guard;
+        if let Err(error) = service.ensure_index_for_paper(&paper_id).await {
+            eprintln!("PDF index build failed for paper {paper_id}: {error}");
+        }
+    });
+}
+
+pub(crate) fn spawn_pdf_index_for_attachment(service: &Arc<PdfService>, attachment_id: String) {
+    let attachment_id = attachment_id.trim().to_owned();
+    if attachment_id.is_empty() {
+        return;
+    }
+    let Some(guard) = claim_pdf_index(service, "attachment", &attachment_id) else {
+        return;
+    };
+    let service = Arc::clone(service);
+    tokio::spawn(async move {
+        let _guard = guard;
+        if let Err(error) = service.ensure_index_for_attachment(&attachment_id).await {
+            eprintln!("PDF index build failed for attachment {attachment_id}: {error}");
+        }
+    });
+}
+
+pub(crate) fn spawn_pdf_index_for_attachment_detached(service: &PdfService, attachment_id: String) {
+    let service = Arc::new(
+        PdfService::new_with_policy(
+            service.storage().clone(),
+            service.pdf_dir(),
+            service.enforces_url_policy(),
+        )
+        .with_page_discovery(service.page_discovery_enabled())
+        .with_index_dir(service.index_dir()),
+    );
+    spawn_pdf_index_for_attachment(&service, attachment_id);
+}
+
 async fn settings_response(service: &PdfService) -> Result<PdfSettingsResponse, String> {
     let auto_download = service
         .storage()
@@ -108,10 +185,14 @@ pub async fn download_paper_pdf(
     url: Option<String>,
 ) -> Result<DownloadResponse, String> {
     let paper_id = clean_paper_id(&paper_id)?;
-    service
+    let response = service
         .download_paper_pdf(&paper_id, url.as_deref())
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if !response.cached && response.local_pdf.is_some() {
+        spawn_pdf_index_for_paper(service.inner(), paper_id);
+    }
+    Ok(response)
 }
 
 #[tauri::command]
@@ -136,6 +217,7 @@ pub async fn read_local_pdf(
         .read_local_pdf(&paper_id)
         .await
         .map_err(|error| error.to_string())?;
+    spawn_pdf_index_for_paper(service.inner(), paper_id);
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -170,13 +252,38 @@ pub async fn get_pdf_metadata(
 pub async fn list_annotations(
     service: State<'_, Arc<PdfService>>,
     paper_id: String,
+    attachment_id: Option<String>,
+) -> Result<PdfAnnotationsResponse, String> {
+    list_annotations_with_service(service.inner().as_ref(), paper_id, attachment_id).await
+}
+
+#[doc(hidden)]
+pub async fn list_annotations_with_service(
+    service: &PdfService,
+    paper_id: String,
+    attachment_id: Option<String>,
 ) -> Result<PdfAnnotationsResponse, String> {
     let paper_id = clean_paper_id(&paper_id)?;
+    let attachment_id = attachment_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
     let annotations = service
         .storage()
-        .list_annotations(&paper_id)
+        .list_annotations_filtered(&paper_id, None, false)
         .await
         .map_err(|error| error.to_string())?;
+    let annotations = match attachment_id.as_deref() {
+        Some(target) => annotations
+            .into_iter()
+            .filter(|annotation| {
+                annotation
+                    .attachment_id
+                    .as_deref()
+                    .is_none_or(|existing| existing == target)
+            })
+            .collect(),
+        None => annotations,
+    };
     Ok(PdfAnnotationsResponse {
         ok: true,
         paper_id,
@@ -212,6 +319,7 @@ pub async fn create_annotation_with_service(
             "prefix",
             "suffix",
             "note",
+            "attachmentId",
         ],
         "标注",
     )?;

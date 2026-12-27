@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { useProviderForm } from "../../../src/composables/useProviderForm";
+import {
+  MAX_PROVIDER_MODELS,
+  useProviderForm,
+  validateProviderModels,
+} from "../../../src/composables/useProviderForm";
 import type { AiProvider } from "../../../src/types/api";
 
 function provider(overrides: Partial<AiProvider> = {}): AiProvider {
@@ -24,6 +28,7 @@ describe("useProviderForm", () => {
       providerType: "openai-compatible",
       baseUrl: "https://api.openai.com/v1",
       model: "",
+      models: [],
       apiKey: "",
       isDefault: false,
     });
@@ -50,6 +55,7 @@ describe("useProviderForm", () => {
       providerType: "anthropic",
       baseUrl: "https://api.anthropic.com",
       model: "claude-sonnet-4-5",
+      models: [],
       apiKey: "",
       isDefault: true,
     });
@@ -72,6 +78,7 @@ describe("useProviderForm", () => {
       providerType: "gemini",
       baseUrl: "https://generativelanguage.googleapis.com",
       model: "",
+      models: [],
       apiKey: "",
       isDefault: false,
     });
@@ -87,10 +94,12 @@ describe("useProviderForm", () => {
   it("switches provider type defaults and clears models when the type changes", () => {
     const form = useProviderForm(() => "Name");
     form.form.value.model = "gpt-4o-mini";
+    form.form.value.models = ["gpt-4o", "gpt-4.1"];
     form.changeType("anthropic");
     expect(form.form.value.providerType).toBe("anthropic");
     expect(form.form.value.baseUrl).toBe("https://api.anthropic.com");
     expect(form.form.value.model).toBe("");
+    expect(form.form.value.models).toEqual([]);
 
     form.form.value.model = "claude-sonnet-4-5";
     form.form.value.baseUrl = "https://proxy.example/v1";
@@ -147,6 +156,7 @@ describe("useProviderForm", () => {
     form.form.value.providerType = "anthropic";
     form.form.value.baseUrl = "  https://api.anthropic.com  ";
     form.form.value.model = "  claude  ";
+    form.form.value.models = [" claude ", "claude-sonnet", "claude-sonnet", " "];
     form.form.value.apiKey = "  sk-key  ";
     form.form.value.isDefault = false;
 
@@ -155,6 +165,7 @@ describe("useProviderForm", () => {
       providerType: "anthropic",
       baseUrl: "https://api.anthropic.com",
       model: "claude",
+      models: ["claude", "claude-sonnet"],
       apiKey: "sk-key",
       isDefault: false,
     });
@@ -163,9 +174,32 @@ describe("useProviderForm", () => {
       providerType: "anthropic",
       baseUrl: "https://api.anthropic.com",
       model: "claude",
+      models: ["claude", "claude-sonnet"],
       apiKey: "",
       isDefault: true,
     });
+    expect(form.buildInput({ includeApiKey: false, clearApiKey: true })).toEqual({
+      name: "Provider",
+      providerType: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      model: "claude",
+      models: ["claude", "claude-sonnet"],
+      apiKey: "",
+      isDefault: false,
+      clearApiKey: true,
+    });
+  });
+
+  it("validates provider model lists for empty, duplicate and maximum counts", () => {
+    expect(validateProviderModels("gpt-4o", [])).toBeNull();
+    expect(validateProviderModels("gpt-4o", ["gpt-4o-mini", "  gpt-4.1  "])).toBeNull();
+    expect(validateProviderModels("", [])).toBe("empty");
+    expect(validateProviderModels("gpt-4o", [""])).toBe("empty");
+    expect(validateProviderModels("gpt-4o", ["gpt-4o"])).toBe("duplicate");
+    expect(validateProviderModels("gpt-4o", [" gpt-4o-mini ", "gpt-4o-mini"])).toBe("duplicate");
+    const atLimit = Array.from({ length: MAX_PROVIDER_MODELS - 1 }, (_, index) => `model-${index}`);
+    expect(validateProviderModels("default-model", atLimit)).toBeNull();
+    expect(validateProviderModels("default-model", [...atLimit, "overflow"])).toBe("max");
   });
 });
 

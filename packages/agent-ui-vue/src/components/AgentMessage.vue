@@ -1,0 +1,1509 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import {
+  formatAgentToolName,
+  isToolPart,
+} from "@dailypaper/agent-ui-core";
+import type {
+  AgentDynamicToolPart,
+  AgentMessagePart,
+  AgentSourceDocumentPart,
+  AgentUIMessage,
+} from "@dailypaper/agent-ui-core";
+import {
+  formatAgentUiLabel,
+  resolveAgentUiLabels,
+  type AgentUiLabels,
+} from "../labels";
+import type {
+  AgentHighlightActionPayload,
+  AgentImageZoomPayload,
+  AgentSourceFocusPayload,
+  AgentToolActionPayload,
+  AgentToolRendererRegistry,
+} from "../types";
+import type { MarkdownCitationNode } from "../markdown";
+import { isSvgMediaType, safeSvgImageSrc } from "../svg";
+import { reasoningPreview, reasoningText } from "../reasoning";
+import AgentMarkdown from "./AgentMarkdown.vue";
+import AgentToolPart from "./AgentToolPart.vue";
+
+const props = defineProps<{
+  message: AgentUIMessage;
+  labels?: Partial<AgentUiLabels>;
+  toolRenderers?: AgentToolRendererRegistry;
+  toolTitles?: Record<string, string>;
+}>();
+
+const emit = defineEmits<{
+  (event: "approve", payload: AgentToolActionPayload): void;
+  (event: "reject", payload: AgentToolActionPayload): void;
+  (event: "keep", payload: AgentHighlightActionPayload): void;
+  (event: "discard", payload: AgentHighlightActionPayload): void;
+  (event: "focus-source", payload: AgentSourceFocusPayload): void;
+}>();
+
+const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
+const zoomedImage = ref<AgentImageZoomPayload | null>(null);
+const zoomedImageClose = ref<HTMLButtonElement | null>(null);
+let previousFocus: HTMLElement | null = null;
+
+function openImage(payload: AgentImageZoomPayload): void {
+  const src = payload.src?.trim();
+  if (!src) return;
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  zoomedImage.value = { src, alt: payload.alt?.trim() ?? "" };
+  void nextTick(() => zoomedImageClose.value?.focus());
+}
+
+function closeImage(): void {
+  zoomedImage.value = null;
+  const target = previousFocus;
+  previousFocus = null;
+  if (target?.isConnected) void nextTick(() => target.focus());
+}
+
+function onZoomImageKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !zoomedImage.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeImage();
+}
+
+watch(zoomedImage, (image) => {
+  if (image) window.addEventListener("keydown", onZoomImageKeydown, true);
+  else window.removeEventListener("keydown", onZoomImageKeydown, true);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onZoomImageKeydown, true);
+});
+
+const roleLabel = computed(() => {
+  const labels = resolvedLabels.value;
+  if (props.message.role === "user") return labels.roleUser;
+  if (props.message.role === "system") return labels.roleSystem;
+  return labels.roleAssistant;
+});
+
+const messageError = computed(() => {
+  const value = props.message.metadata?.errorText;
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+});
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function isHttpUrl(value: unknown): value is string {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}
+
+const filePreviewCache = new WeakMap<AgentMessagePart, string | undefined>();
+
+function filePreviewSrc(part: Extract<AgentMessagePart, { type: "file" }>): string | undefined {
+  if (filePreviewCache.has(part)) return filePreviewCache.get(part);
+  let src: string | undefined;
+  if (isSvgMediaType(part.mediaType)) {
+    src = safeSvgImageSrc(part.previewUrl) ?? safeSvgImageSrc(part.url);
+  } else if (part.previewUrl && part.mediaType.toLowerCase().startsWith("image/")) {
+    src = part.previewUrl;
+  }
+  filePreviewCache.set(part, src);
+  return src;
+}
+
+function openFilePreview(part: Extract<AgentMessagePart, { type: "file" }>): void {
+  const src = filePreviewSrc(part);
+  if (!src) return;
+  openImage({ src, alt: part.filename ?? resolvedLabels.value.fileLabel });
+}
+
+function formatSourcePage(pageIndex: number): string {
+  return formatAgentUiLabel(resolvedLabels.value.sourcePage, { page: pageIndex + 1 });
+}
+
+const citationLabelCache = new WeakMap<
+  MarkdownCitationNode,
+  { labels: AgentUiLabels; value: string }
+>();
+let citationTooltipCache = new WeakMap<
+  MarkdownCitationNode,
+  { labels: AgentUiLabels; value: string }
+>();
+let citationSourceCache = new WeakMap<
+  MarkdownCitationNode,
+  AgentSourceDocumentPart | undefined
+>();
+let citationCacheIndex: SourceIndex | null = null;
+const compactQuoteCache = new Map<string, string>();
+const normalizedQuoteCache = new Map<string, string>();
+const QUOTE_CACHE_LIMIT = 256;
+
+function cachedString(cache: Map<string, string>, key: string, compute: () => string): string {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const value = compute();
+  if (cache.size >= QUOTE_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+  return value;
+}
+
+function compactQuoteText(value: string): string {
+  return cachedString(compactQuoteCache, value, () => value.replace(/\s+/g, " ").trim());
+}
+
+function formatCitationLabel(page: number, citation?: MarkdownCitationNode): string {
+  const labels = resolvedLabels.value;
+  const validPage = Number.isFinite(page) && page >= 1;
+  if (citation?.kind === "figure" && citation.figure) {
+    return validPage
+      ? formatAgentUiLabel(labels.citationJumpFigure, { figure: citation.figure, page })
+      : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure: citation.figure });
+  }
+  if (citation?.kind === "passage" && validPage) {
+    return formatAgentUiLabel(labels.citationJumpPassage, { page });
+  }
+  return formatAgentUiLabel(labels.citationJump, { page });
+}
+
+function citationLabel(page: number, citation?: MarkdownCitationNode): string {
+  if (!citation) return formatCitationLabel(page, citation);
+  const labels = resolvedLabels.value;
+  const cached = citationLabelCache.get(citation);
+  if (cached && cached.labels === labels) return cached.value;
+  const value = formatCitationLabel(page, citation);
+  citationLabelCache.set(citation, { labels, value });
+  return value;
+}
+
+function citationTooltip(page: number, citation?: MarkdownCitationNode): string {
+  if (!citation) return formatCitationLabel(page);
+  const labels = resolvedLabels.value;
+  syncCitationSourceCache();
+  const cached = citationTooltipCache.get(citation);
+  if (cached && cached.labels === labels) return cached.value;
+  const label = citationLabel(page, citation);
+  const source = findSourceForCitation(citation);
+  const rawQuote = (source ? sourceQuote(source) : "") || citation.quote?.trim() || "";
+  let value = label;
+  if (rawQuote) {
+    const compact = compactQuoteText(rawQuote);
+    const clipped = compact.length > 220 ? `${compact.slice(0, 219).trimEnd()}…` : compact;
+    value = `“${clipped}”\n${label}`;
+  }
+  citationTooltipCache.set(citation, { labels, value });
+  return value;
+}
+
+function validSourceRect(rect: AgentSourceDocumentPart["rect"]): AgentSourceDocumentPart["rect"] | undefined {
+  if (!rect) return undefined;
+  if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return undefined;
+  if (rect.width < 0 || rect.height < 0) return undefined;
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+function isCitationSource(part: AgentSourceDocumentPart): boolean {
+  return part.kind === "citation" || part.sourceId.startsWith("citation:");
+}
+
+function canFocusSource(part: AgentSourceDocumentPart): boolean {
+  return part.pageIndex !== undefined && !isCitationSource(part);
+}
+
+function sourceTitle(part: AgentSourceDocumentPart): string {
+  const title = part.title?.trim();
+  if (title) return title;
+  if (part.pageIndex !== undefined) return formatSourcePage(part.pageIndex);
+  return part.sourceId;
+}
+
+function sourceBadgeLabel(part: AgentSourceDocumentPart): string {
+  const labels = resolvedLabels.value;
+  switch (part.kind) {
+    case "page":
+      return labels.sourceKindPage;
+    case "passage":
+      return labels.sourceKindPassage;
+    case "figure":
+      return labels.sourceKindFigure;
+    case "snapshot":
+      return labels.sourceKindSnapshot;
+    case "citation":
+      return labels.sourceKindCitation;
+    default:
+      return labels.sourceLabel;
+  }
+}
+
+function sourceFigureNumber(part: AgentSourceDocumentPart): string | undefined {
+  for (const text of [part.title ?? "", part.quote ?? ""]) {
+    const match = /(?:figure|fig\.?|图)\s*#?([A-Za-z]?\d+(?:\.\d+)?[A-Za-z]?)/i.exec(text);
+    if (match?.[1]) return match[1].toLowerCase();
+  }
+  const idMatch = /#fig-([^#]+)/i.exec(part.sourceId);
+  if (idMatch?.[1]) return idMatch[1].trim().toLowerCase();
+  return undefined;
+}
+
+function sourceJumpLabel(part: AgentSourceDocumentPart): string {
+  const labels = resolvedLabels.value;
+  const page = (part.pageIndex ?? 0) + 1;
+  if (part.kind === "figure") {
+    const figure = sourceFigureNumber(part);
+    return formatAgentUiLabel(labels.sourceJumpFigure, figure ? { page, figure } : { page });
+  }
+  if (part.kind === "passage") {
+    return formatAgentUiLabel(labels.sourceJumpPassage, { page });
+  }
+  return formatAgentUiLabel(labels.sourceJump, { page });
+}
+
+function sourceQuote(part: AgentSourceDocumentPart): string {
+  return part.quote?.trim() ?? "";
+}
+
+function sourceScore(part: AgentSourceDocumentPart): number {
+  return (validSourceRect(part.rect) ? 4 : 0)
+    + (sourceQuote(part) ? 2 : 0)
+    + (part.kind === "passage" || part.kind === "figure" || part.kind === "snapshot" ? 1 : 0);
+}
+
+function normalizeQuoteText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[“”"'‘’「」『』]/g, "")
+    .replace(/[.,;:!?()[\]{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cachedNormalizeQuoteText(value: string): string {
+  if (!value) return "";
+  return cachedString(normalizedQuoteCache, value, () => normalizeQuoteText(value));
+}
+
+interface SourceIndex {
+  sources: AgentSourceDocumentPart[];
+  byPage: Map<number, AgentSourceDocumentPart[]>;
+  figures: Array<{ part: AgentSourceDocumentPart; figure: string }>;
+  quotes: Map<AgentSourceDocumentPart, string>;
+  scores: Map<AgentSourceDocumentPart, number>;
+}
+
+function createSourceIndex(sources: AgentSourceDocumentPart[]): SourceIndex {
+  const byPage = new Map<number, AgentSourceDocumentPart[]>();
+  const figures: Array<{ part: AgentSourceDocumentPart; figure: string }> = [];
+  const quotes = new Map<AgentSourceDocumentPart, string>();
+  const scores = new Map<AgentSourceDocumentPart, number>();
+  for (const part of sources) {
+    if (part.pageIndex !== undefined) {
+      const onPage = byPage.get(part.pageIndex);
+      if (onPage) onPage.push(part);
+      else byPage.set(part.pageIndex, [part]);
+    }
+    const figure = sourceFigureNumber(part);
+    if (figure) figures.push({ part, figure });
+    const quote = cachedNormalizeQuoteText(sourceQuote(part));
+    if (quote) quotes.set(part, quote);
+    scores.set(part, sourceScore(part));
+  }
+  return { sources, byPage, figures, quotes, scores };
+}
+
+let sourceIndexSources: AgentSourceDocumentPart[] = [];
+let sourceIndexValue: SourceIndex = createSourceIndex([]);
+
+const sourceIndex = computed<SourceIndex>(() => {
+  const sources: AgentSourceDocumentPart[] = [];
+  for (const part of props.message.parts) {
+    if (
+      part.type === "source-document"
+      && part.pageIndex !== undefined
+      && !isCitationSource(part)
+    ) {
+      sources.push(part);
+    }
+  }
+  if (
+    sourceIndexSources.length === sources.length
+    && sources.every((part, index) => part === sourceIndexSources[index])
+  ) {
+    return sourceIndexValue;
+  }
+  sourceIndexSources = sources;
+  sourceIndexValue = createSourceIndex(sources);
+  return sourceIndexValue;
+});
+
+function syncCitationSourceCache(): SourceIndex {
+  const index = sourceIndex.value;
+  if (citationCacheIndex !== index) {
+    citationCacheIndex = index;
+    citationSourceCache = new WeakMap();
+    citationTooltipCache = new WeakMap();
+  }
+  return index;
+}
+
+function findSourceForCitation(citation: MarkdownCitationNode): AgentSourceDocumentPart | undefined {
+  const index = syncCitationSourceCache();
+  if (citationSourceCache.has(citation)) return citationSourceCache.get(citation);
+  const result = resolveSourceForCitation(citation, index);
+  citationSourceCache.set(citation, result);
+  return result;
+}
+
+function resolveSourceForCitation(
+  citation: MarkdownCitationNode,
+  index: SourceIndex,
+): AgentSourceDocumentPart | undefined {
+  const candidates = index.sources;
+  const hasPage = Number.isFinite(citation.page) && (citation.page ?? 0) >= 1;
+  const pageIndex = hasPage ? Math.floor(citation.page as number) - 1 : undefined;
+  const exact = pageIndex === undefined ? [] : index.byPage.get(pageIndex) ?? [];
+  const inRange = pageIndex !== undefined
+    && exact.length === 0
+    && citation.pageEnd !== undefined
+    && citation.pageEnd > pageIndex
+    ? candidates.filter((part) => (
+      part.pageIndex !== undefined
+      && part.pageIndex >= pageIndex
+      && part.pageIndex < citation.pageEnd!
+    ))
+    : [];
+  const pagePool = exact.length ? exact : inRange;
+  const bestOf = (pool: AgentSourceDocumentPart[]): AgentSourceDocumentPart | undefined => {
+    let best: AgentSourceDocumentPart | undefined;
+    let bestScore = -Infinity;
+    for (const part of pool) {
+      const score = index.scores.get(part) ?? 0;
+      if (score > bestScore) {
+        best = part;
+        bestScore = score;
+      }
+    }
+    return best;
+  };
+
+  if (citation.kind === "figure") {
+    const figure = citation.figure?.trim().toLowerCase();
+    if (figure) {
+      const figureMatches = index.figures
+        .filter((entry) => entry.figure === figure)
+        .map((entry) => entry.part);
+      if (pagePool.length) {
+        const onPage = figureMatches.filter((part) => pagePool.includes(part));
+        if (onPage.length) return bestOf(onPage);
+        const figuresOnPage = pagePool.filter((part) => part.kind === "figure");
+        if (figuresOnPage.length) return bestOf(figuresOnPage);
+      }
+      if (figureMatches.length) return bestOf(figureMatches);
+      if (!pagePool.length) {
+        const figureCandidates = candidates.filter((part) => part.kind === "figure");
+        if (figureCandidates.length === 1) return figureCandidates[0];
+      }
+    }
+    const figuresOnPage = pagePool.filter((part) => part.kind === "figure");
+    return figuresOnPage.length ? bestOf(figuresOnPage) : undefined;
+  }
+
+  if (citation.kind === "passage" && citation.quote) {
+    const targetQuote = cachedNormalizeQuoteText(citation.quote);
+    const quoteMatches = (part: AgentSourceDocumentPart): boolean => {
+      const candidate = index.quotes.get(part);
+      if (!candidate || !targetQuote) return false;
+      if (candidate === targetQuote || candidate.includes(targetQuote) || targetQuote.includes(candidate)) {
+        return true;
+      }
+      const shorter = candidate.length <= targetQuote.length ? candidate : targetQuote;
+      const longer = candidate.length <= targetQuote.length ? targetQuote : candidate;
+      const probe = shorter.slice(0, Math.min(60, shorter.length));
+      return probe.length >= 12 && longer.includes(probe);
+    };
+    if (pagePool.length) {
+      const matching = pagePool.filter(quoteMatches);
+      const matchingPassages = matching.filter((part) => part.kind === "passage");
+      if (matchingPassages.length) return bestOf(matchingPassages);
+      if (matching.length) return bestOf(matching);
+      return undefined;
+    }
+    const matching = candidates.filter(quoteMatches);
+    if (matching.length) {
+      const matchingPassages = matching.filter((part) => part.kind === "passage");
+      return bestOf(matchingPassages.length ? matchingPassages : matching);
+    }
+    return undefined;
+  }
+
+  return pagePool.length ? bestOf(pagePool) : undefined;
+}
+
+function focusSource(part: AgentSourceDocumentPart): void {
+  if (!canFocusSource(part) || part.pageIndex === undefined) return;
+  const payload: AgentSourceFocusPayload = {
+    sourceId: part.sourceId,
+    pageIndex: part.pageIndex,
+  };
+  const rect = validSourceRect(part.rect);
+  if (rect) payload.rect = rect;
+  const quote = sourceQuote(part);
+  if (quote) payload.quote = quote;
+  if (part.kind) payload.kind = part.kind;
+  if (part.kind === "figure") {
+    const figure = sourceFigureNumber(part);
+    if (figure) payload.figure = figure;
+  }
+  if (isHttpUrl(part.url)) payload.url = part.url;
+  emit("focus-source", payload);
+}
+
+function forwardCitation(citation: MarkdownCitationNode): void {
+  const source = findSourceForCitation(citation);
+  const citationPage = Number.isFinite(citation.page) && (citation.page ?? 0) >= 1
+    ? Math.floor(citation.page as number)
+    : undefined;
+  const pageNumber = source?.pageIndex !== undefined ? source.pageIndex + 1 : citationPage;
+  if (pageNumber === undefined || pageNumber < 1) return;
+  const payload: AgentSourceFocusPayload = { pageIndex: pageNumber - 1 };
+  if (source) {
+    payload.sourceId = source.sourceId;
+    if (source.pageIndex !== undefined) payload.pageIndex = source.pageIndex;
+    const rect = validSourceRect(source.rect);
+    if (rect) payload.rect = rect;
+    const quote = sourceQuote(source) || citation.quote?.trim();
+    if (quote) payload.quote = quote;
+    const kind = source.kind ?? citation.kind ?? "page";
+    if (kind) payload.kind = kind;
+    if (isHttpUrl(source.url)) payload.url = source.url;
+  } else {
+    if (citation.quote?.trim()) payload.quote = citation.quote.trim();
+    payload.kind = citation.kind ?? "page";
+  }
+  const figure = citation.kind === "figure"
+    ? (citation.figure ?? (source ? sourceFigureNumber(source) : undefined))
+    : undefined;
+  if (figure) payload.figure = figure;
+  emit("focus-source", payload);
+}
+
+function partKey(part: AgentMessagePart, index: number): string {
+  switch (part.type) {
+    case "text":
+      return `text-${part.id ?? index}`;
+    case "reasoning":
+      return `reasoning-${part.id ?? index}`;
+    case "file":
+      return `file-${part.artifactId ?? part.filename ?? index}`;
+    case "source-document":
+      return `source-${part.sourceId}`;
+    case "dynamic-tool":
+      return `tool-${part.toolCallId}`;
+    case "step-start":
+      return `step-${index}`;
+  }
+}
+
+function reasoningDisplay(part: Extract<AgentMessagePart, { type: "reasoning" }>): string {
+  return reasoningText(part.text);
+}
+
+function reasoningPreviewText(part: Extract<AgentMessagePart, { type: "reasoning" }>): string {
+  return reasoningPreview(part.text, part.state === "streaming");
+}
+
+function rendererFor(part: AgentDynamicToolPart) {
+  return props.toolRenderers?.[part.toolName];
+}
+
+function toolTitle(part: AgentDynamicToolPart): string | undefined {
+  return props.toolTitles?.[part.toolName];
+}
+
+function isActionPayload(value: unknown): value is AgentToolActionPayload {
+  const record = asRecord(value);
+  return Boolean(record && asRecord(record.part) && asString(record.toolCallId));
+}
+
+function isHighlightPayload(value: unknown): value is AgentHighlightActionPayload {
+  const record = asRecord(value);
+  return Boolean(record && asString(record.annotationId) && isActionPayload(value));
+}
+
+function normalizeActionPayload(part: AgentDynamicToolPart, payload?: unknown): AgentToolActionPayload {
+  if (isActionPayload(payload)) return payload;
+  const normalized: AgentToolActionPayload = {
+    part,
+    toolCallId: part.toolCallId,
+  };
+  if (part.approval?.id) normalized.approvalId = part.approval.id;
+  return normalized;
+}
+
+function pendingAnnotationId(part: AgentDynamicToolPart): string | undefined {
+  if (part.toolName !== "highlight_passage") return undefined;
+  const output = asRecord(part.output);
+  if (!output) return undefined;
+  const annotation = asRecord(output.annotation);
+  return asString(output.annotationId) ?? (annotation ? asString(annotation.id) : undefined);
+}
+
+function normalizeHighlightPayload(part: AgentDynamicToolPart, payload?: unknown): AgentHighlightActionPayload {
+  if (isHighlightPayload(payload)) return payload;
+  return {
+    ...normalizeActionPayload(part, payload),
+    annotationId: pendingAnnotationId(part) ?? "",
+  };
+}
+
+function forwardApprove(part: AgentDynamicToolPart, payload?: unknown): void {
+  emit("approve", normalizeActionPayload(part, payload));
+}
+
+function forwardReject(part: AgentDynamicToolPart, payload?: unknown): void {
+  emit("reject", normalizeActionPayload(part, payload));
+}
+
+function forwardKeep(part: AgentDynamicToolPart, payload?: unknown): void {
+  emit("keep", normalizeHighlightPayload(part, payload));
+}
+
+function forwardDiscard(part: AgentDynamicToolPart, payload?: unknown): void {
+  emit("discard", normalizeHighlightPayload(part, payload));
+}
+
+interface ToolSlotHandlers {
+  approve: (payload?: unknown) => void;
+  reject: (payload?: unknown) => void;
+  keep: (payload?: unknown) => void;
+  discard: (payload?: unknown) => void;
+}
+
+function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
+  return {
+    approve: (payload?: unknown) => forwardApprove(part, payload),
+    reject: (payload?: unknown) => forwardReject(part, payload),
+    keep: (payload?: unknown) => forwardKeep(part, payload),
+    discard: (payload?: unknown) => forwardDiscard(part, payload),
+  };
+}
+</script>
+
+<template>
+  <article
+    class="agent-message"
+    :class="`is-${message.role}`"
+    :data-message-id="message.id"
+  >
+    <header class="agent-message__header">
+      <span class="agent-message__role">{{ roleLabel }}</span>
+    </header>
+
+    <div class="agent-message__parts">
+      <template v-for="(part, index) in message.parts" :key="partKey(part, index)">
+        <div
+          v-if="part.type === 'text'"
+          class="agent-message__text"
+          :class="{ 'is-streaming': part.state === 'streaming', 'is-markdown': message.role === 'assistant' }"
+        >
+          <AgentMarkdown
+            v-if="message.role === 'assistant'"
+            :source="part.text"
+            :citation-label="citationLabel"
+            :citation-tooltip="citationTooltip"
+            :svg-preview-label="resolvedLabels.svgPreview"
+            :svg-source-label="resolvedLabels.svgSource"
+            :image-zoom-label="resolvedLabels.imageZoom"
+            :streaming="part.state === 'streaming'"
+            @focus-citation="forwardCitation"
+            @zoom-image="openImage"
+          />
+          <span v-else class="agent-message__plain">{{ part.text }}</span>
+        </div>
+
+        <details
+          v-else-if="part.type === 'reasoning' && reasoningDisplay(part)"
+          class="agent-reasoning"
+          :class="{ 'is-streaming': part.state === 'streaming' }"
+        >
+          <summary class="agent-reasoning__summary">
+            <svg class="agent-reasoning__chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="agent-reasoning__title">
+              {{ part.state === "streaming" ? resolvedLabels.reasoningStreamingTitle : resolvedLabels.reasoningTitle }}
+            </span>
+            <template v-if="reasoningPreviewText(part)">
+              <span class="agent-reasoning__separator" aria-hidden="true" />
+              <span
+                class="agent-reasoning__preview"
+                :class="{ 'is-streaming': part.state === 'streaming' }"
+              >
+                <span class="agent-reasoning__preview-text">{{ reasoningPreviewText(part) }}</span>
+              </span>
+            </template>
+          </summary>
+          <div class="agent-reasoning__body">
+            <AgentMarkdown
+              :source="reasoningDisplay(part)"
+              :citations="false"
+              :svg-preview-label="resolvedLabels.svgPreview"
+              :svg-source-label="resolvedLabels.svgSource"
+              :image-zoom-label="resolvedLabels.imageZoom"
+              compact
+              @zoom-image="openImage"
+            />
+          </div>
+        </details>
+
+        <div v-else-if="part.type === 'file'" class="agent-message__card agent-message__file">
+          <button
+            v-if="filePreviewSrc(part)"
+            type="button"
+            class="agent-message__preview-button"
+            :aria-label="resolvedLabels.imageZoom"
+            :data-tooltip="resolvedLabels.imageZoom"
+            @click.stop="openFilePreview(part)"
+          >
+            <img
+              :src="filePreviewSrc(part)"
+              :alt="part.filename ?? resolvedLabels.fileLabel"
+              class="agent-message__preview"
+              :class="{ 'is-svg': isSvgMediaType(part.mediaType) }"
+              loading="lazy"
+              referrerpolicy="no-referrer"
+            >
+          </button>
+          <div class="agent-message__card-body">
+            <a
+              v-if="isHttpUrl(part.url)"
+              class="agent-message__card-title"
+              :href="part.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ part.filename ?? resolvedLabels.fileLabel }}</a>
+            <span v-else class="agent-message__card-title">{{ part.filename ?? resolvedLabels.fileLabel }}</span>
+            <span class="agent-message__card-meta">
+              {{ part.mediaType }}<template v-if="part.artifactId"> · {{ part.artifactId }}</template>
+            </span>
+          </div>
+        </div>
+
+        <div
+          v-else-if="part.type === 'source-document'"
+          class="agent-message__card agent-message__source"
+          :class="{
+            'is-clickable': canFocusSource(part),
+            'is-citation': isCitationSource(part),
+            [`is-kind-${part.kind}`]: Boolean(part.kind),
+          }"
+        >
+          <button
+            v-if="canFocusSource(part)"
+            type="button"
+            class="agent-message__source-main"
+            :aria-label="sourceJumpLabel(part)"
+            :title="sourceJumpLabel(part)"
+            @click="focusSource(part)"
+          >
+            <span class="agent-message__source-badge">{{ sourceBadgeLabel(part) }}</span>
+            <span class="agent-message__source-copy">
+              <span class="agent-message__card-title">{{ sourceTitle(part) }}</span>
+              <span v-if="part.pageIndex !== undefined || part.mediaType" class="agent-message__card-meta">
+                <template v-if="part.pageIndex !== undefined">{{ formatSourcePage(part.pageIndex) }}</template>
+                <template v-if="part.pageIndex !== undefined && part.mediaType"> · </template>
+                <template v-if="part.mediaType">{{ part.mediaType }}</template>
+              </span>
+              <span v-if="sourceQuote(part)" class="agent-message__source-quote">{{ sourceQuote(part) }}</span>
+            </span>
+            <span class="agent-message__source-jump" aria-hidden="true">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 12 12 4M6.5 4H12v5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div v-else class="agent-message__source-main is-static">
+            <span class="agent-message__source-badge">{{ sourceBadgeLabel(part) }}</span>
+            <span class="agent-message__source-copy">
+              <a
+                v-if="isHttpUrl(part.url)"
+                class="agent-message__card-title"
+                :href="part.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ sourceTitle(part) }}</a>
+              <span v-else class="agent-message__card-title">{{ sourceTitle(part) }}</span>
+              <span v-if="part.pageIndex !== undefined || part.mediaType" class="agent-message__card-meta">
+                <template v-if="part.pageIndex !== undefined">{{ formatSourcePage(part.pageIndex) }}</template>
+                <template v-if="part.pageIndex !== undefined && part.mediaType"> · </template>
+                <template v-if="part.mediaType">{{ part.mediaType }}</template>
+              </span>
+              <span v-if="sourceQuote(part)" class="agent-message__source-quote">{{ sourceQuote(part) }}</span>
+            </span>
+          </div>
+          <a
+            v-if="canFocusSource(part) && isHttpUrl(part.url)"
+            class="agent-message__source-external"
+            :href="part.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="resolvedLabels.sourceOpenExternal"
+            :title="resolvedLabels.sourceOpenExternal"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.5 3.5H12.5V9.5M12 4 5.2 10.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M8 4H4.2A1.2 1.2 0 0 0 3 5.2v6.6A1.2 1.2 0 0 0 4.2 13h6.6a1.2 1.2 0 0 0 1.2-1.2V8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </a>
+        </div>
+
+        <template v-else-if="isToolPart(part)">
+          <slot
+            v-if="$slots.tool"
+            name="tool"
+            :part="part"
+            :message="message"
+            :labels="resolvedLabels"
+            v-bind="toolSlotHandlers(part)"
+          />
+          <component
+            :is="rendererFor(part)"
+            v-else-if="rendererFor(part)"
+            :part="part"
+            :message="message"
+            :labels="resolvedLabels"
+            :tool-title="toolTitle(part) ?? formatAgentToolName(part.toolName)"
+            @approve="forwardApprove(part, $event)"
+            @reject="forwardReject(part, $event)"
+            @keep="forwardKeep(part, $event)"
+            @discard="forwardDiscard(part, $event)"
+          />
+          <AgentToolPart
+            v-else
+            :part="part"
+            :labels="resolvedLabels"
+            :title="toolTitle(part)"
+            @approve="forwardApprove(part, $event)"
+            @reject="forwardReject(part, $event)"
+            @keep="forwardKeep(part, $event)"
+            @discard="forwardDiscard(part, $event)"
+          />
+        </template>
+
+        <div v-else-if="part.type === 'step-start'" class="agent-message__step" aria-hidden="true" />
+      </template>
+    </div>
+
+    <p v-if="messageError" class="agent-message__error" role="alert">{{ messageError }}</p>
+  </article>
+
+  <Teleport to="body">
+    <Transition name="agent-image-lightbox">
+      <div
+        v-if="zoomedImage"
+        class="agent-image-lightbox"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="zoomedImage.alt || resolvedLabels.imageZoom"
+      >
+        <button
+          type="button"
+          class="agent-image-lightbox__scrim"
+          tabindex="-1"
+          :aria-label="resolvedLabels.imageZoomClose"
+          @click="closeImage"
+        />
+        <figure class="agent-image-lightbox__frame" @click="closeImage">
+          <button
+            ref="zoomedImageClose"
+            type="button"
+            class="agent-image-lightbox__close"
+            :aria-label="resolvedLabels.imageZoomClose"
+            :title="resolvedLabels.imageZoomClose"
+            @click.stop="closeImage"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+          <img
+            :src="zoomedImage.src"
+            :alt="zoomedImage.alt"
+            class="agent-image-lightbox__image"
+            draggable="false"
+            @click.stop
+          >
+          <figcaption v-if="zoomedImage.alt" class="agent-image-lightbox__caption">{{ zoomedImage.alt }}</figcaption>
+        </figure>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<style scoped>
+.agent-message {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+  color: var(--agent-text, #1c2430);
+  font-family: var(--agent-font, inherit);
+  animation: agent-message-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-message.is-user {
+  align-items: flex-end;
+}
+
+.agent-message__header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.agent-message__role {
+  font-size: 0;
+}
+
+.agent-message__parts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-message.is-assistant .agent-message__parts {
+  width: 100%;
+}
+
+.agent-message.is-user .agent-message__parts {
+  align-items: flex-end;
+  max-width: min(calc(748px * 0.702), 82%);
+  padding: 10px 16px;
+  border-radius: 20px;
+  background: var(--agent-user-bg, color-mix(in srgb, var(--blue, #2563eb) 12%, var(--paper, #ffffff)));
+  color: var(--agent-text, #1c2430);
+  animation: agent-user-bubble-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-message__parts > .agent-message__text {
+  margin: 8px 0;
+}
+
+.agent-message__parts > :first-child {
+  margin-top: 0;
+}
+
+.agent-message__parts > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-message__text {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.agent-message.is-user .agent-message__text {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.agent-message.is-system .agent-message__text {
+  color: var(--agent-muted, #657083);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.agent-message__plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-message__text.is-streaming .agent-message__plain::after {
+  display: inline-block;
+  width: 2px;
+  height: 1.08em;
+  margin-left: 3px;
+  border-radius: 2px;
+  background: var(--agent-accent, #2563eb);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--agent-accent, #2563eb) 62%, transparent);
+  vertical-align: -0.16em;
+  content: "";
+  animation: agent-ui-caret 1s ease-in-out infinite;
+}
+
+.agent-reasoning {
+  min-width: 0;
+  color: var(--agent-muted, #657083);
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.agent-reasoning__summary {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: color 100ms ease;
+}
+
+.agent-reasoning__summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-reasoning__summary:hover {
+  color: var(--agent-text, #1c2430);
+}
+
+.agent-reasoning__chevron {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-right: 6px;
+  padding: 2px;
+  color: currentColor;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-reasoning[open] .agent-reasoning__chevron {
+  transform: rotate(90deg);
+}
+
+.agent-reasoning__title {
+  flex: none;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.agent-reasoning__separator {
+  width: 2px;
+  height: 2px;
+  flex: none;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.72;
+}
+
+.agent-reasoning__preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.agent-reasoning__preview-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-reasoning__preview.is-streaming {
+  mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+}
+
+.agent-reasoning__preview.is-streaming .agent-reasoning__preview-text {
+  overflow: visible;
+  text-overflow: clip;
+  background: linear-gradient(
+    90deg,
+    var(--agent-muted, #657083),
+    var(--agent-text, #1c2430),
+    var(--agent-muted, #657083)
+  );
+  background-size: 200% 100%;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: agent-ui-shimmer 1.8s linear infinite;
+}
+
+.agent-reasoning[open] .agent-reasoning__separator,
+.agent-reasoning[open] .agent-reasoning__preview {
+  display: none;
+}
+
+.agent-reasoning__body {
+  min-width: 0;
+  padding: 4px 0 4px 22px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  animation: agent-reasoning-reveal 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-message__card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--agent-border, #dfe3ea);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 78%, var(--agent-bg, #ffffff));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-message__card:hover {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 34%, var(--agent-border, #dfe3ea));
+  box-shadow: 0 8px 20px -16px rgba(15, 23, 42, 0.35);
+}
+
+.agent-message__source {
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+}
+
+.agent-message__source.is-clickable:hover {
+  background: color-mix(in srgb, var(--agent-accent-soft, rgba(37, 99, 235, 0.1)) 38%, var(--agent-surface, #f7f8fa));
+  transform: translateY(-1px);
+}
+
+.agent-message__source-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.agent-message__source-main.is-static {
+  cursor: default;
+}
+
+.agent-message__source-main:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.agent-message__source-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-message__source-quote {
+  display: -webkit-box;
+  margin-top: 2px;
+  padding-left: 7px;
+  overflow: hidden;
+  border-left: 2px solid color-mix(in srgb, var(--agent-border, #dfe3ea) 82%, var(--agent-accent, #2563eb));
+  color: var(--agent-muted, #657083);
+  font-size: 11px;
+  font-style: italic;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.agent-message__source-jump {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--agent-muted, #657083);
+  opacity: 0.7;
+  transition: color 150ms ease, background 150ms ease, opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-message__source-jump svg,
+.agent-message__source-external svg {
+  width: 13px;
+  height: 13px;
+}
+
+.agent-message__source-main:hover .agent-message__source-jump {
+  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
+  color: var(--agent-accent, #2563eb);
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
+.agent-message__source-external {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--agent-muted, #657083);
+  text-decoration: none;
+  transition: color 150ms ease, background 150ms ease, transform 160ms ease;
+}
+
+.agent-message__source-external:hover {
+  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
+  color: var(--agent-accent, #2563eb);
+  transform: translate(1px, -1px);
+}
+
+.agent-message__source-external:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.agent-message__preview-button {
+  display: block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--agent-radius-sm, 6px);
+  background: transparent;
+  line-height: 0;
+  cursor: zoom-in;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+
+.agent-message__preview-button:hover {
+  box-shadow: 0 8px 18px -12px rgb(15 23 42 / 0.45);
+  transform: scale(1.04);
+}
+
+.agent-message__preview-button:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.agent-message__preview {
+  width: 64px;
+  height: 48px;
+  flex: none;
+  border-radius: var(--agent-radius-sm, 6px);
+  object-fit: cover;
+  background: var(--agent-surface-hover, #eef1f5);
+}
+
+.agent-message__preview.is-svg {
+  padding: 4px;
+  background: #ffffff;
+  object-fit: contain;
+}
+
+.agent-message__card-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-message__card-title {
+  overflow: hidden;
+  color: var(--agent-text, #1c2430);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.agent-message__card-title:hover {
+  color: var(--agent-accent, #2563eb);
+  text-decoration: underline;
+}
+
+.agent-message__card-meta {
+  overflow: hidden;
+  color: var(--agent-muted, #657083);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-message__source-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-accent-soft, rgba(37, 99, 235, 0.1)) 86%, transparent);
+  color: var(--agent-accent, #2563eb);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.agent-message__source.is-kind-figure .agent-message__source-badge {
+  background: color-mix(in srgb, var(--amber-soft, rgba(180, 83, 9, 0.12)) 88%, transparent);
+  color: var(--amber, #b45309);
+}
+
+.agent-message__source.is-kind-passage .agent-message__source-badge {
+  background: color-mix(in srgb, var(--green-soft, rgba(21, 128, 61, 0.12)) 88%, transparent);
+  color: var(--green, #15803d);
+}
+
+.agent-message__source.is-kind-snapshot .agent-message__source-badge {
+  background: color-mix(in srgb, var(--green-soft, rgba(21, 128, 61, 0.12)) 88%, transparent);
+  color: var(--green, #15803d);
+}
+
+.agent-message__source.is-citation {
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 86%, transparent);
+}
+
+.agent-message__step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 12px;
+}
+
+.agent-message__step::before,
+.agent-message__step::after {
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, transparent, var(--agent-border, #dfe3ea), transparent);
+  content: "";
+}
+
+.agent-message__error {
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--agent-danger, #dc2626) 22%, transparent);
+  border-radius: var(--agent-radius, 10px);
+  background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
+  color: var(--agent-danger, #dc2626);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  animation: agent-message-enter 240ms ease both;
+}
+
+.agent-image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+}
+
+.agent-image-lightbox__scrim {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(9 12 20 / 0.82);
+  backdrop-filter: blur(6px);
+  cursor: zoom-out;
+}
+
+.agent-image-lightbox__frame {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 1280px);
+  max-height: 90vh;
+  margin: 0;
+}
+
+.agent-image-lightbox__image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(92vw, 1280px);
+  max-height: 82vh;
+  border-radius: 12px;
+  background: #ffffff;
+  object-fit: contain;
+  box-shadow: 0 24px 70px -24px rgb(0 0 0 / 0.7);
+  cursor: default;
+  user-select: none;
+}
+
+.agent-image-lightbox__close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 50%;
+  background: rgb(15 23 42 / 0.72);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: background 150ms ease, transform 150ms ease;
+}
+
+.agent-image-lightbox__close:hover {
+  background: rgb(15 23 42 / 0.9);
+  transform: scale(1.06);
+}
+
+.agent-image-lightbox__close:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.agent-image-lightbox__close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-image-lightbox__caption {
+  max-width: 80vw;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.72);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.agent-image-lightbox-enter-active,
+.agent-image-lightbox-leave-active {
+  transition: opacity 200ms ease;
+}
+
+.agent-image-lightbox-enter-active .agent-image-lightbox__frame,
+.agent-image-lightbox-leave-active .agent-image-lightbox__frame {
+  transition: opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-image-lightbox-enter-from,
+.agent-image-lightbox-leave-to {
+  opacity: 0;
+}
+
+.agent-image-lightbox-enter-from .agent-image-lightbox__frame,
+.agent-image-lightbox-leave-to .agent-image-lightbox__frame {
+  opacity: 0;
+  transform: scale(0.94);
+}
+
+@keyframes agent-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-user-bubble-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes agent-ui-caret {
+  0%, 45% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  55%, 100% {
+    opacity: 0.18;
+    transform: scaleY(0.82);
+  }
+}
+
+@keyframes agent-ui-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes agent-reasoning-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-message,
+  .agent-message.is-user .agent-message__parts,
+  .agent-message__text.is-streaming .agent-message__plain::after,
+  .agent-reasoning__preview.is-streaming .agent-reasoning__preview-text,
+  .agent-reasoning__body,
+  .agent-message__error {
+    animation: none;
+  }
+
+  .agent-message__card,
+  .agent-message__preview-button,
+  .agent-message__source-main,
+  .agent-message__source-jump,
+  .agent-message__source-external,
+  .agent-reasoning,
+  .agent-reasoning__summary,
+  .agent-reasoning__chevron {
+    transition: none;
+  }
+
+  .agent-image-lightbox-enter-active,
+  .agent-image-lightbox-leave-active,
+  .agent-image-lightbox-enter-active .agent-image-lightbox__frame,
+  .agent-image-lightbox-leave-active .agent-image-lightbox__frame,
+  .agent-image-lightbox__close {
+    transition: none;
+  }
+}
+</style>

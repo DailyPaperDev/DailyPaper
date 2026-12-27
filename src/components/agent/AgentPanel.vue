@@ -1,0 +1,1938 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import {
+  createUserMessage,
+  normalizeAgentMessages,
+  reduceAgentStream,
+  serializeConversationForStorage,
+  updateAgentToolPart,
+  type AgentReasoningEffort,
+  type AgentSnapshotRect,
+  type AgentSourceKind,
+  type AgentStreamChunk,
+  type AgentUIMessage,
+} from "@dailypaper/agent-ui-core";
+import { AGENT_TOOL_DESCRIPTOR_LIST } from "@dailypaper/agent-ui-tools";
+import {
+  createTauriAgentTransport,
+  type AgentTauriRunContext,
+  type AgentTauriRunRequest,
+  type AgentTauriSnapshotCapture,
+  type AgentTauriSnapshotRequestChunk,
+} from "@dailypaper/agent-ui-tauri";
+import {
+  AgentComposer,
+  AgentConversation,
+  AgentHistoryPanel,
+  type AgentComposerContext,
+  type AgentComposerSubmitPayload,
+  type AgentConversationSummary,
+  type AgentHighlightActionPayload,
+  type AgentSourceFocusPayload,
+  type AgentUiLabels,
+} from "@dailypaper/agent-ui-vue";
+import { errorMessage } from "../../domain";
+import { useAgentStore } from "../../stores/agent";
+import { useConfirmStore } from "../../stores/confirm";
+import { useSettingsStore } from "../../stores/settings";
+import type { AgentResolveAction, AgentSearchHit } from "../../services/agent";
+import AppIcon from "../ui/AppIcon.vue";
+import IconButton from "../ui/IconButton.vue";
+
+interface AgentPanelSelection {
+  quote?: string;
+  pageIndex?: number;
+  rect?: AgentSnapshotRect;
+}
+
+interface FocusPdfPayload {
+  pageIndex: number;
+  rect?: AgentSnapshotRect;
+  zoom?: number;
+  quote?: string;
+  kind?: AgentSourceKind;
+  figure?: string | number;
+}
+
+const props = withDefaults(defineProps<{
+  paperId: string;
+  attachmentId?: string | null;
+  pageIndex: number;
+  pageSize?: { width: number; height: number } | null;
+  rotation?: number;
+  viewport?: AgentSnapshotRect | null;
+  selection?: AgentPanelSelection | null;
+  focus?: unknown;
+  fullscreen?: boolean;
+  captureSnapshot?: (
+    request: AgentTauriSnapshotRequestChunk,
+  ) => Promise<AgentTauriSnapshotCapture | null | undefined>;
+  labels?: Partial<AgentUiLabels>;
+}>(), {
+  attachmentId: null,
+  pageSize: null,
+  rotation: 0,
+  viewport: null,
+  selection: null,
+  focus: undefined,
+  fullscreen: false,
+  captureSnapshot: undefined,
+  labels: () => ({}),
+});
+
+const emit = defineEmits<{
+  (event: "close"): void;
+  (event: "toggle-fullscreen"): void;
+  (event: "focus-pdf", payload: FocusPdfPayload): void;
+  (event: "annotations-changed"): void;
+}>();
+
+const { t, locale } = useI18n();
+const agentStore = useAgentStore();
+const confirmDialog = useConfirmStore();
+const settingsStore = useSettingsStore();
+const transport = createTauriAgentTransport();
+const AGENT_MODEL_STORAGE_KEY = "dailypaper.agentModel";
+
+function storedAgentModel(): string {
+  try {
+    return window.localStorage.getItem(AGENT_MODEL_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const panelRoot = ref<HTMLElement | null>(null);
+const messages = ref<AgentUIMessage[]>([]);
+const activeConversationId = ref<string | null>(null);
+const activeConversationPaperId = ref<string | null>(null);
+const activeConversationTitle = ref("");
+const titleRenaming = ref(false);
+const titleDraft = ref("");
+const titleSaving = ref(false);
+const titleRenameError = ref("");
+const historyActionError = ref("");
+const titleInput = ref<HTMLInputElement | null>(null);
+const conversationLoading = ref(false);
+const conversationError = ref("");
+const draft = ref("");
+const selectedModel = ref(storedAgentModel());
+const reasoning = ref<AgentReasoningEffort>("medium");
+const busy = ref(false);
+const runId = ref<string | null>(null);
+const runError = ref("");
+const snapshotError = ref("");
+const toolActionError = ref("");
+const historyOpen = ref(false);
+const historySearch = ref("");
+const searchHits = ref<AgentSearchHit[]>([]);
+const searchLoading = ref(false);
+const searchError = ref("");
+const highlightedMessageId = ref<string | null>(null);
+const pageContextDismissed = ref(false);
+const selectionContextDismissed = ref(false);
+
+let runCounter = 0;
+let activeRunToken = 0;
+let runController: AbortController | null = null;
+let conversationSeq = 0;
+let searchSeq = 0;
+let searchTimer: number | null = null;
+let highlightTimer: number | null = null;
+let highlightedElement: HTMLElement | null = null;
+const pendingAnnotationActions = new Set<string>();
+
+const STREAM_FLUSH_INTERVAL_MS = 32;
+let pendingStreamChunks: AgentStreamChunk[] = [];
+let pendingStreamToken = 0;
+let streamFlushTimer: number | null = null;
+
+function isDeltaStreamChunk(chunk: AgentStreamChunk): boolean {
+  return chunk.type === "text-delta"
+    || chunk.type === "reasoning-delta"
+    || chunk.type === "tool-input-delta";
+}
+
+function appendPendingStreamChunk(chunk: AgentStreamChunk): void {
+  const last = pendingStreamChunks[pendingStreamChunks.length - 1];
+  if (last?.type === "text-delta" && chunk.type === "text-delta" && last.id === chunk.id) {
+    pendingStreamChunks[pendingStreamChunks.length - 1] = {
+      type: "text-delta",
+      id: chunk.id,
+      delta: (last.delta ?? last.text ?? "") + (chunk.delta ?? chunk.text ?? ""),
+    };
+    return;
+  }
+  if (last?.type === "reasoning-delta" && chunk.type === "reasoning-delta" && last.id === chunk.id) {
+    pendingStreamChunks[pendingStreamChunks.length - 1] = {
+      type: "reasoning-delta",
+      id: chunk.id,
+      delta: (last.delta ?? last.text ?? "") + (chunk.delta ?? chunk.text ?? ""),
+    };
+    return;
+  }
+  if (
+    last?.type === "tool-input-delta"
+    && chunk.type === "tool-input-delta"
+    && last.toolCallId === chunk.toolCallId
+  ) {
+    pendingStreamChunks[pendingStreamChunks.length - 1] = {
+      type: "tool-input-delta",
+      toolCallId: chunk.toolCallId,
+      delta: last.delta + chunk.delta,
+    };
+    return;
+  }
+  pendingStreamChunks.push(chunk);
+}
+
+function flushPendingStreamChunks(token?: number): void {
+  if (streamFlushTimer !== null) {
+    window.clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  if (!pendingStreamChunks.length) return;
+  if (token !== undefined && pendingStreamToken !== token) {
+    pendingStreamChunks = [];
+    return;
+  }
+  const chunks = pendingStreamChunks;
+  pendingStreamChunks = [];
+  let next = messages.value;
+  for (const chunk of chunks) next = reduceAgentStream(next, chunk);
+  messages.value = next;
+}
+
+function enqueueStreamChunk(chunk: AgentStreamChunk, token: number): void {
+  if (!isDeltaStreamChunk(chunk)) {
+    flushPendingStreamChunks(token);
+    messages.value = reduceAgentStream(messages.value, chunk);
+    return;
+  }
+  if (pendingStreamToken !== token) {
+    if (streamFlushTimer !== null) {
+      window.clearTimeout(streamFlushTimer);
+      streamFlushTimer = null;
+    }
+    pendingStreamChunks = [];
+    pendingStreamToken = token;
+  }
+  appendPendingStreamChunk(chunk);
+  if (streamFlushTimer === null) {
+    streamFlushTimer = window.setTimeout(() => {
+      streamFlushTimer = null;
+      if (pendingStreamToken !== activeRunToken) {
+        pendingStreamChunks = [];
+        return;
+      }
+      flushPendingStreamChunks(token);
+    }, STREAM_FLUSH_INTERVAL_MS);
+  }
+}
+
+const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
+  conversationLabel: t("agent.ui.conversationLabel"),
+  emptyTitle: t("agent.ui.emptyTitle"),
+  emptyDescription: t("agent.ui.emptyDescription"),
+  streaming: t("agent.ui.streaming"),
+  roleUser: t("agent.ui.roleUser"),
+  roleAssistant: t("agent.ui.roleAssistant"),
+  roleSystem: t("agent.ui.roleSystem"),
+  reasoningTitle: t("agent.ui.reasoningTitle"),
+  reasoningStreamingTitle: t("agent.ui.reasoningStreamingTitle"),
+  fileLabel: t("agent.ui.fileLabel"),
+  sourceLabel: t("agent.ui.sourceLabel"),
+  sourceKindPage: t("agent.ui.sourceKindPage"),
+  sourceKindPassage: t("agent.ui.sourceKindPassage"),
+  sourceKindFigure: t("agent.ui.sourceKindFigure"),
+  sourceKindSnapshot: t("agent.ui.sourceKindSnapshot"),
+  sourceKindCitation: t("agent.ui.sourceKindCitation"),
+  sourcePage: t("agent.ui.sourcePage", { page: "{page}" }),
+  sourceJump: t("agent.ui.sourceJump", { page: "{page}" }),
+  sourceJumpFigure: t("agent.ui.sourceJumpFigure", { page: "{page}" }),
+  sourceJumpPassage: t("agent.ui.sourceJumpPassage", { page: "{page}" }),
+  sourceOpenExternal: t("agent.ui.sourceOpenExternal"),
+  citationJump: t("agent.ui.citationJump", { page: "{page}" }),
+  citationJumpFigure: t("agent.ui.citationJumpFigure", { figure: "{figure}", page: "{page}" }),
+  citationJumpFigureNoPage: t("agent.ui.citationJumpFigureNoPage", { figure: "{figure}" }),
+  citationJumpPassage: t("agent.ui.citationJumpPassage", { page: "{page}" }),
+  svgPreview: t("agent.ui.svgPreview"),
+  svgSource: t("agent.ui.svgSource"),
+  imageZoom: t("agent.ui.imageZoom"),
+  imageZoomClose: t("agent.ui.imageZoomClose"),
+  scrollToBottom: t("agent.ui.scrollToBottom"),
+  toolShowDetails: t("agent.ui.toolShowDetails"),
+  toolHideDetails: t("agent.ui.toolHideDetails"),
+  toolArguments: t("agent.ui.toolArguments"),
+  toolOutput: t("agent.ui.toolOutput"),
+  toolError: t("agent.ui.toolError"),
+  toolNoDetails: t("agent.ui.toolNoDetails"),
+  toolApprove: t("agent.ui.toolApprove"),
+  toolReject: t("agent.ui.toolReject"),
+  toolApproved: t("agent.ui.toolApproved"),
+  toolRejected: t("agent.ui.toolRejected"),
+  toolKeep: t("agent.ui.toolKeep"),
+  toolDiscard: t("agent.ui.toolDiscard"),
+  toolPendingHighlight: t("agent.ui.toolPendingHighlight"),
+  toolStateInputStreaming: t("agent.ui.toolStateInputStreaming"),
+  toolStateInputAvailable: t("agent.ui.toolStateInputAvailable"),
+  toolStateOutputAvailable: t("agent.ui.toolStateOutputAvailable"),
+  toolStateOutputError: t("agent.ui.toolStateOutputError"),
+  toolStateApprovalRequested: t("agent.ui.toolStateApprovalRequested"),
+  toolStateApprovalResponded: t("agent.ui.toolStateApprovalResponded"),
+  toolStateUnknown: t("agent.ui.toolStateUnknown"),
+  composerPlaceholder: t("agent.ui.composerPlaceholder"),
+  composerSend: t("agent.ui.composerSend"),
+  composerStop: t("agent.ui.composerStop"),
+  composerHint: t("agent.ui.composerHint"),
+  modelLabel: t("agent.ui.modelLabel"),
+  modelSelect: t("agent.ui.modelSelect", { model: "{model}" }),
+  modelSearchPlaceholder: t("agent.ui.modelSearchPlaceholder"),
+  modelSearchClear: t("agent.ui.modelSearchClear"),
+  modelSearchNoResults: t("agent.ui.modelSearchNoResults"),
+  reasoningLabel: t("agent.ui.reasoningLabel"),
+  reasoningOff: t("agent.ui.reasoningOff"),
+  reasoningLow: t("agent.ui.reasoningLow"),
+  reasoningMedium: t("agent.ui.reasoningMedium"),
+  reasoningHigh: t("agent.ui.reasoningHigh"),
+  contextLabel: t("agent.ui.contextLabel"),
+  removeContext: t("agent.ui.removeContext", { label: "{label}" }),
+  historyLabel: t("agent.ui.historyLabel"),
+  newConversation: t("agent.ui.newConversation"),
+  historySearchPlaceholder: t("agent.ui.historySearchPlaceholder"),
+  historyClearSearch: t("agent.ui.historyClearSearch"),
+  historyEmpty: t("agent.ui.historyEmpty"),
+  historyNoResults: t("agent.ui.historyNoResults"),
+  historyLoading: t("agent.ui.historyLoading"),
+  historyUntitled: t("agent.ui.historyUntitled"),
+  historyMessageCount: t("agent.ui.historyMessageCount", { count: "{count}" }),
+  renameConversation: t("agent.ui.renameConversation"),
+  renamePlaceholder: t("agent.ui.renamePlaceholder"),
+  renameSave: t("agent.ui.renameSave"),
+  renameCancel: t("agent.ui.renameCancel"),
+  deleteConversation: t("agent.ui.deleteConversation"),
+  sidebarLabel: t("agent.ui.sidebarLabel"),
+  sidebarCollapse: t("agent.ui.sidebarCollapse"),
+  sidebarExpand: t("agent.ui.sidebarExpand"),
+  sidebarResize: t("agent.ui.sidebarResize"),
+  ...(props.labels ?? {}),
+}));
+
+const toolTitles = computed<Record<string, string>>(() => Object.fromEntries(
+  AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, t(descriptor.labelKey)]),
+));
+
+const normalizedPageIndex = computed(() => {
+  const value = Number.isFinite(props.pageIndex) ? Math.floor(props.pageIndex) : 0;
+  return Math.max(0, value);
+});
+
+const pageChipLabel = computed(() => t("agent.context.page", { page: normalizedPageIndex.value + 1 }));
+
+const availableModels = computed<string[]>(() => {
+  const provider = settingsStore.activeProvider;
+  const values = provider?.models?.length
+    ? provider.models
+    : provider?.model
+      ? [provider.model]
+      : [];
+  const models: string[] = [];
+  for (const value of values) {
+    const model = value.trim();
+    if (!model || models.includes(model)) continue;
+    models.push(model);
+  }
+  return models;
+});
+
+function syncSelectedModel(): void {
+  const models = availableModels.value;
+  if (!models.length) return;
+  const provider = settingsStore.activeProvider;
+  if (!selectedModel.value || !models.includes(selectedModel.value)) {
+    selectedModel.value = provider?.model && models.includes(provider.model)
+      ? provider.model
+      : models[0];
+  }
+}
+
+watch(availableModels, syncSelectedModel, { immediate: true });
+
+watch(selectedModel, (model) => {
+  try {
+    const value = model.trim();
+    if (value) window.localStorage.setItem(AGENT_MODEL_STORAGE_KEY, value);
+    else window.localStorage.removeItem(AGENT_MODEL_STORAGE_KEY);
+  } catch {
+    // Ignore unavailable persistence in restricted webview contexts.
+  }
+});
+
+const selectionKey = computed(() => {
+  const selection = props.selection;
+  if (!selection) return "";
+  const rect = selection.rect;
+  return [
+    selection.quote ?? "",
+    selection.pageIndex ?? "",
+    rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "",
+  ].join("|");
+});
+
+const hasSelectionContext = computed(() => {
+  const selection = props.selection;
+  if (!selection) return false;
+  return Boolean(
+    selection.quote?.trim()
+    || selection.rect
+    || selection.pageIndex !== undefined,
+  );
+});
+
+const selectionChipLabel = computed(() => {
+  const selection = props.selection;
+  if (!selection) return "";
+  const quote = compactText(selection.quote ?? "", 36);
+  if (quote) return t("agent.context.selectionQuote", { quote });
+  const page = (selection.pageIndex ?? normalizedPageIndex.value) + 1;
+  return t("agent.context.selection", { page });
+});
+
+const contexts = computed<AgentComposerContext[]>(() => {
+  const items: AgentComposerContext[] = [];
+  if (!pageContextDismissed.value) {
+    items.push({
+      id: "page",
+      label: pageChipLabel.value,
+      kind: "page",
+      removable: true,
+    });
+  }
+  if (hasSelectionContext.value && !selectionContextDismissed.value) {
+    items.push({
+      id: "selection",
+      label: selectionChipLabel.value,
+      kind: "selection",
+      removable: true,
+    });
+  }
+  return items;
+});
+
+const panelAlert = computed(() => (
+  conversationError.value
+  || runError.value
+  || toolActionError.value
+  || snapshotError.value
+  || titleRenameError.value
+  || historyActionError.value
+));
+
+function normalizeOptionalId(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+const conversationMismatch = computed<"paper" | null>(() => {
+  if (!activeConversationId.value) return null;
+  const conversationPaperId = normalizeOptionalId(activeConversationPaperId.value);
+  const currentPaperId = normalizeOptionalId(props.paperId);
+  if (conversationPaperId && currentPaperId && conversationPaperId !== currentPaperId) {
+    return "paper";
+  }
+  return null;
+});
+
+const isForeignConversation = computed(() => conversationMismatch.value !== null);
+
+const composerDisabled = computed(() => (
+  !props.paperId
+  || conversationLoading.value
+  || isForeignConversation.value
+));
+
+const historyLoading = computed(() => (
+  historySearch.value.trim()
+    ? searchLoading.value
+    : agentStore.conversationsLoading
+));
+
+const historyError = computed(() => (
+  historySearch.value.trim()
+    ? searchError.value
+    : agentStore.conversationsError
+));
+
+function hitItemId(conversationId: string, messageId: string): string {
+  return `hit:${conversationId}:${messageId}`;
+}
+
+const hitItemMap = computed(() => new Map(
+  searchHits.value.map((hit) => [hitItemId(hit.conversationId, hit.messageId), hit]),
+));
+
+const currentHistoryPaperId = computed(() => normalizeOptionalId(props.paperId));
+
+const scopedConversations = computed<AgentConversationSummary[]>(() => {
+  const paperId = currentHistoryPaperId.value;
+  if (!paperId) return [];
+  return agentStore.conversations.filter(
+    (conversation) => normalizeOptionalId(conversation.paperId) === paperId,
+  );
+});
+
+const summaryById = computed(() => new Map(
+  scopedConversations.value.map((conversation) => [conversation.id, conversation]),
+));
+
+const scopedSearchHits = computed(() => {
+  const paperId = currentHistoryPaperId.value;
+  if (!paperId) return [];
+  return searchHits.value.filter((hit) => {
+    const summary = agentStore.conversations.find(
+      (conversation) => conversation.id === hit.conversationId,
+    );
+    return !summary || normalizeOptionalId(summary.paperId) === paperId;
+  });
+});
+
+const historyItems = computed<AgentConversationSummary[]>(() => {
+  if (!historySearch.value.trim()) return scopedConversations.value;
+  return scopedSearchHits.value.map((hit) => {
+    const summary = summaryById.value.get(hit.conversationId);
+    return {
+      id: hitItemId(hit.conversationId, hit.messageId),
+      title: summary?.title || undefined,
+      preview: hit.textSnippet,
+      createdAt: hit.createdAt || undefined,
+      updatedAt: hit.createdAt || summary?.updatedAt,
+    };
+  });
+});
+
+const activeHistoryItemId = computed(() => {
+  const active = activeConversationId.value;
+  if (!active) return undefined;
+  if (!historySearch.value.trim()) return active;
+  if (highlightedMessageId.value) {
+    return hitItemId(active, highlightedMessageId.value);
+  }
+  return active;
+});
+
+const activeConversationSummary = computed(() => {
+  const id = activeConversationId.value;
+  return id ? summaryById.value.get(id) : undefined;
+});
+
+const panelTitle = computed(() => {
+  if (!activeConversationId.value) return uiLabels.value.newConversation || t("agent.ui.newConversation");
+  return activeConversationTitle.value.trim()
+    || activeConversationSummary.value?.title?.trim()
+    || t("agent.ui.historyUntitled");
+});
+
+function compactText(text: string, maxLength: number): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxLength) return compact;
+  return `${compact.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+function startTitleRename(): void {
+  if (!activeConversationId.value || titleSaving.value) return;
+  titleRenaming.value = true;
+  titleDraft.value = activeConversationTitle.value.trim()
+    || activeConversationSummary.value?.title?.trim()
+    || "";
+  titleRenameError.value = "";
+  void nextTick(() => {
+    titleInput.value?.focus();
+    titleInput.value?.select();
+  });
+}
+
+function cancelTitleRename(): void {
+  if (titleSaving.value) return;
+  titleRenaming.value = false;
+  titleDraft.value = "";
+}
+
+async function commitTitleRename(): Promise<void> {
+  if (!titleRenaming.value || titleSaving.value) return;
+  const conversationId = activeConversationId.value;
+  if (!conversationId) {
+    cancelTitleRename();
+    return;
+  }
+  const title = titleDraft.value.trim();
+  const currentTitle = activeConversationTitle.value.trim()
+    || activeConversationSummary.value?.title?.trim()
+    || "";
+  if (!title || title === currentTitle) {
+    cancelTitleRename();
+    return;
+  }
+  titleSaving.value = true;
+  titleRenameError.value = "";
+  try {
+    const detail = await agentStore.renameConversation(conversationId, title);
+    if (activeConversationId.value === conversationId) {
+      activeConversationTitle.value = detail.meta.title?.trim() || title;
+    }
+    titleRenaming.value = false;
+    titleDraft.value = "";
+  } catch (error) {
+    titleRenameError.value = t("agent.errors.renameFailed", { error: errorMessage(error) });
+  } finally {
+    titleSaving.value = false;
+  }
+}
+
+function onTitleInputKeydown(event: KeyboardEvent): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void commitTitleRename();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    cancelTitleRename();
+  }
+}
+
+function onHistoryRename(conversationId: string, title: string): void {
+  void agentStore.renameConversation(conversationId, title)
+    .then((detail) => {
+      if (activeConversationId.value === conversationId) {
+        activeConversationTitle.value = detail.meta.title?.trim() || title;
+      }
+      titleRenameError.value = "";
+    })
+    .catch((error) => {
+      titleRenameError.value = t("agent.errors.renameFailed", { error: errorMessage(error) });
+    });
+}
+
+async function onHistoryDelete(conversationId: string): Promise<void> {
+  const normalizedId = conversationId.trim();
+  if (!normalizedId) return;
+  const conversation = summaryById.value.get(normalizedId);
+  const title = conversation?.title?.trim() || t("agent.ui.historyUntitled");
+  const confirmed = await confirmDialog.ask({
+    title: t("agent.history.deleteTitle"),
+    message: t("agent.history.deleteMessage", { title }),
+    confirmLabel: t("agent.history.deleteConfirm"),
+    danger: true,
+  });
+  if (!confirmed) return;
+  historyActionError.value = "";
+  const deletingActive = activeConversationId.value === normalizedId;
+  if (deletingActive) cancelActiveRun(false);
+  try {
+    await agentStore.deleteConversation(normalizedId);
+    searchHits.value = searchHits.value.filter((hit) => hit.conversationId !== normalizedId);
+    emit("annotations-changed");
+    if (deletingActive && activeConversationId.value === normalizedId) {
+      startNewConversation();
+    }
+  } catch (error) {
+    historyActionError.value = t("agent.errors.deleteFailed", { error: errorMessage(error) });
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function parseJsonRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === "string") {
+    try {
+      return asRecord(JSON.parse(value));
+    } catch {
+      return undefined;
+    }
+  }
+  return asRecord(value);
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function parseSnapshotRect(value: unknown): AgentSnapshotRect | undefined {
+  const record = parseJsonRecord(value);
+  if (!record) return undefined;
+  const x = finiteNumber(record.x);
+  const y = finiteNumber(record.y);
+  const width = finiteNumber(record.width);
+  const height = finiteNumber(record.height);
+  if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+  if (width < 0 || height < 0) return undefined;
+  return { x, y, width, height };
+}
+
+function parseFocusPdfOutput(output: unknown): FocusPdfPayload | null {
+  let record = parseJsonRecord(output);
+  if (!record) return null;
+  if (
+    finiteNumber(record.pageIndex) === undefined
+    && finiteNumber(record.page) === undefined
+    && finiteNumber(record.pageNumber) === undefined
+    && parseSnapshotRect(record.rect) === undefined
+  ) {
+    const nested = parseJsonRecord(record.result) ?? parseJsonRecord(record.output);
+    if (nested) record = nested;
+  }
+  const rawPageIndex = finiteNumber(record.pageIndex);
+  const rawPage = finiteNumber(record.page);
+  const rawPageNumber = finiteNumber(record.pageNumber);
+  const pageIndex = rawPageIndex !== undefined
+    ? Math.max(0, Math.floor(rawPageIndex))
+    : rawPage !== undefined
+      ? Math.max(0, Math.floor(rawPage) - 1)
+      : rawPageNumber !== undefined
+        ? Math.max(0, Math.floor(rawPageNumber) - 1)
+        : undefined;
+  if (pageIndex === undefined) return null;
+  const payload: FocusPdfPayload = { pageIndex };
+  const rect = parseSnapshotRect(record.rect);
+  if (rect) payload.rect = rect;
+  const zoom = finiteNumber(record.zoom);
+  if (zoom !== undefined && zoom > 0) payload.zoom = zoom;
+  return payload;
+}
+
+function isAbortError(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "name" in error
+    && (error as { name?: unknown }).name === "AbortError";
+}
+
+function buildContext(): AgentTauriRunContext {
+  const context: AgentTauriRunContext = { paperId: props.paperId };
+  if (props.attachmentId) context.attachmentId = props.attachmentId;
+  if (!pageContextDismissed.value) {
+    context.pageIndex = normalizedPageIndex.value;
+    if (
+      props.pageSize
+      && Number.isFinite(props.pageSize.width)
+      && Number.isFinite(props.pageSize.height)
+      && props.pageSize.width > 0
+      && props.pageSize.height > 0
+    ) {
+      context.pageSize = {
+        width: props.pageSize.width,
+        height: props.pageSize.height,
+      };
+    }
+    if (typeof props.rotation === "number" && Number.isFinite(props.rotation)) {
+      context.rotation = Math.round(props.rotation);
+    }
+    const viewport = parseSnapshotRect(props.viewport);
+    if (viewport) context.viewport = viewport;
+  }
+  if (!selectionContextDismissed.value && hasSelectionContext.value && props.selection) {
+    context.selection = {
+      ...(props.selection.quote !== undefined ? { quote: props.selection.quote } : {}),
+      ...(props.selection.pageIndex !== undefined ? { pageIndex: props.selection.pageIndex } : {}),
+      ...(props.selection.rect ? { rect: { ...props.selection.rect } } : {}),
+    };
+  }
+  if (props.focus !== undefined) context.focus = props.focus;
+  return context;
+}
+
+function removeContext(id: string): void {
+  if (id === "page") pageContextDismissed.value = true;
+  if (id === "selection") selectionContextDismissed.value = true;
+}
+
+function dismissAlerts(): void {
+  conversationError.value = "";
+  runError.value = "";
+  snapshotError.value = "";
+  toolActionError.value = "";
+  titleRenameError.value = "";
+  historyActionError.value = "";
+}
+
+function findMessageElement(messageId: string): HTMLElement | null {
+  const elements = panelRoot.value?.querySelectorAll<HTMLElement>(".agent-message") ?? [];
+  for (const element of elements) {
+    if (element.dataset.messageId === messageId) return element;
+  }
+  return null;
+}
+
+function clearMessageHighlight(): void {
+  if (highlightTimer !== null) {
+    window.clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  if (highlightedElement) {
+    highlightedElement.classList.remove("is-search-highlight");
+    highlightedElement = null;
+  }
+  highlightedMessageId.value = null;
+}
+
+async function focusMessage(messageId: string): Promise<void> {
+  if (!messages.value.some((message) => message.id === messageId)) return;
+  clearMessageHighlight();
+  highlightedMessageId.value = messageId;
+  await nextTick();
+  const element = findMessageElement(messageId);
+  if (!element) return;
+  element.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  element.classList.add("is-search-highlight");
+  highlightedElement = element;
+  highlightTimer = window.setTimeout(() => {
+    element.classList.remove("is-search-highlight");
+    if (highlightedElement === element) highlightedElement = null;
+    if (highlightedMessageId.value === messageId) highlightedMessageId.value = null;
+    highlightTimer = null;
+  }, 2800);
+}
+
+function finalizeLocalStreaming(reason: string): void {
+  flushPendingStreamChunks();
+  const last = messages.value[messages.value.length - 1];
+  if (!last || last.role !== "assistant") return;
+  const hasStreamingPart = last.parts.some((part) => (
+    (part.type === "text" || part.type === "reasoning") && part.state === "streaming"
+  ));
+  const matchesRun = runId.value
+    ? last.metadata?.runId === runId.value
+    : !last.metadata?.runId;
+  if (!hasStreamingPart && !matchesRun) return;
+  messages.value = reduceAgentStream(messages.value, {
+    type: "finish",
+    finishReason: reason,
+  });
+}
+
+function cancelActiveRun(refreshList = true): void {
+  const hadActive = busy.value || runController !== null || activeRunToken !== 0;
+  if (!hadActive) return;
+  flushPendingStreamChunks();
+  const wasStarted = Boolean(runId.value);
+  activeRunToken = 0;
+  const controller = runController;
+  runController = null;
+  controller?.abort();
+  busy.value = false;
+  if (wasStarted) finalizeLocalStreaming("cancelled");
+  runId.value = null;
+  if (refreshList && activeConversationId.value) {
+    void agentStore.refreshConversations(props.paperId, true);
+  }
+}
+
+function stopRun(): void {
+  cancelActiveRun(true);
+}
+
+function resetHistorySearch(): void {
+  if (searchTimer !== null) {
+    window.clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  searchSeq += 1;
+  historySearch.value = "";
+  searchHits.value = [];
+  searchLoading.value = false;
+  searchError.value = "";
+}
+
+function startNewConversation(): void {
+  cancelActiveRun(true);
+  conversationSeq += 1;
+  activeConversationId.value = null;
+  activeConversationPaperId.value = null;
+  activeConversationTitle.value = "";
+  titleRenaming.value = false;
+  titleDraft.value = "";
+  titleSaving.value = false;
+  titleRenameError.value = "";
+  historyActionError.value = "";
+  messages.value = [];
+  conversationLoading.value = false;
+  conversationError.value = "";
+  runError.value = "";
+  snapshotError.value = "";
+  toolActionError.value = "";
+  draft.value = "";
+  historyOpen.value = false;
+  resetHistorySearch();
+  clearMessageHighlight();
+}
+
+async function openConversation(conversationId: string, focusMessageId?: string | null): Promise<void> {
+  if (!conversationId) return;
+  cancelActiveRun(true);
+  const seq = ++conversationSeq;
+  conversationLoading.value = true;
+  conversationError.value = "";
+  runError.value = "";
+  snapshotError.value = "";
+  toolActionError.value = "";
+  try {
+    const detail = await agentStore.loadConversation(conversationId);
+    if (seq !== conversationSeq) return;
+    activeConversationId.value = detail.meta.conversationId || detail.meta.id || conversationId;
+    const summary = summaryById.value.get(conversationId);
+    activeConversationPaperId.value = normalizeOptionalId(detail.meta.paperId)
+      ?? normalizeOptionalId(summary?.paperId);
+    activeConversationTitle.value = detail.meta.title?.trim() || summary?.title?.trim() || "";
+    titleRenaming.value = false;
+    titleDraft.value = "";
+    titleRenameError.value = "";
+    historyActionError.value = "";
+    messages.value = normalizeAgentMessages(detail.messages);
+    clearMessageHighlight();
+    historyOpen.value = false;
+    resetHistorySearch();
+    await nextTick();
+    await nextTick();
+    if (focusMessageId) await focusMessage(focusMessageId);
+  } catch (error) {
+    if (seq !== conversationSeq) return;
+    conversationError.value = t("agent.history.error", { error: errorMessage(error) });
+  } finally {
+    if (seq === conversationSeq) conversationLoading.value = false;
+  }
+}
+
+function selectHistoryItem(id: string): void {
+  const hit = hitItemMap.value.get(id);
+  if (hit) {
+    void openConversation(hit.conversationId, hit.messageId);
+    return;
+  }
+  void openConversation(id, null);
+}
+
+async function performHistorySearch(query: string, seq: number): Promise<void> {
+  try {
+    const hits = await agentStore.searchConversations(query, props.paperId, 30);
+    if (seq !== searchSeq) return;
+    searchHits.value = Array.isArray(hits) ? hits : [];
+  } catch (error) {
+    if (seq !== searchSeq) return;
+    searchHits.value = [];
+    searchError.value = errorMessage(error);
+  } finally {
+    if (seq === searchSeq) searchLoading.value = false;
+  }
+}
+
+function onHistorySearch(value: string): void {
+  historySearch.value = value;
+  if (searchTimer !== null) {
+    window.clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  const query = value.trim();
+  if (!query) {
+    searchSeq += 1;
+    searchHits.value = [];
+    searchLoading.value = false;
+    searchError.value = "";
+    return;
+  }
+  searchError.value = "";
+  searchLoading.value = true;
+  const seq = ++searchSeq;
+  searchTimer = window.setTimeout(() => {
+    searchTimer = null;
+    void performHistorySearch(query, seq);
+  }, 220);
+}
+
+function toggleHistory(): void {
+  historyOpen.value = !historyOpen.value;
+  if (!historyOpen.value) return;
+  if (agentStore.conversationsLoaded) {
+    void agentStore.refreshConversations(props.paperId, true);
+  } else if (!agentStore.conversationsLoading) {
+    void agentStore.ensureConversations(props.paperId);
+  }
+}
+
+function closeHistory(): void {
+  historyOpen.value = false;
+}
+
+function setToolOutputStatus(toolCallId: string, status: string): void {
+  messages.value = messages.value.map((message) => {
+    if (!message.parts.some((part) => part.type === "dynamic-tool" && part.toolCallId === toolCallId)) {
+      return message;
+    }
+    return updateAgentToolPart(message, toolCallId, (part) => {
+      const output = asRecord(part.output);
+      if (!output) return { ...part, output: { status } };
+      const annotation = asRecord(output.annotation);
+      return {
+        ...part,
+        output: {
+          ...output,
+          status,
+          ...(annotation ? { annotation: { ...annotation, status } } : {}),
+        },
+      };
+    });
+  });
+}
+
+async function resolveHighlight(
+  payload: AgentHighlightActionPayload,
+  action: AgentResolveAction,
+): Promise<void> {
+  const annotationId = payload.annotationId.trim();
+  if (!annotationId) {
+    toolActionError.value = t("agent.errors.missingAnnotation");
+    return;
+  }
+  const key = `${payload.toolCallId}:${annotationId}`;
+  if (pendingAnnotationActions.has(key)) return;
+  pendingAnnotationActions.add(key);
+  toolActionError.value = "";
+  const sequence = conversationSeq;
+  const paperId = props.paperId;
+  const conversationId = activeConversationId.value;
+  try {
+    await agentStore.resolveAnnotations({
+      paperId,
+      action,
+      annotationIds: [annotationId],
+      conversationId,
+    });
+    if (paperId === props.paperId) {
+      if (sequence === conversationSeq) {
+        setToolOutputStatus(payload.toolCallId, action === "keep" ? "confirmed" : "discarded");
+      }
+      emit("annotations-changed");
+    }
+  } catch (error) {
+    if (paperId === props.paperId && sequence === conversationSeq) {
+      toolActionError.value = t("agent.errors.resolveAnnotation", { error: errorMessage(error) });
+    }
+  } finally {
+    pendingAnnotationActions.delete(key);
+  }
+}
+
+function onKeepHighlight(payload: AgentHighlightActionPayload): void {
+  void resolveHighlight(payload, "keep");
+}
+
+function onDiscardHighlight(payload: AgentHighlightActionPayload): void {
+  void resolveHighlight(payload, "discard");
+}
+
+function currentAgentSourceId(): string {
+  const attachmentId = normalizeOptionalId(props.attachmentId);
+  return attachmentId ? `attachment:${attachmentId}` : props.paperId;
+}
+
+function onFocusSource(payload: AgentSourceFocusPayload): void {
+  if (!Number.isFinite(payload.pageIndex)) return;
+  if (payload.kind === "citation") return;
+  if (payload.sourceId) {
+    if (payload.sourceId.startsWith("citation:")) return;
+    const sourceBase = payload.sourceId.split("#")[0];
+    if (sourceBase !== currentAgentSourceId()) return;
+  }
+  const target: FocusPdfPayload = {
+    pageIndex: Math.max(0, Math.floor(payload.pageIndex)),
+  };
+  const rect = payload.rect;
+  if (
+    rect
+    && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
+    && rect.width >= 0
+    && rect.height >= 0
+  ) {
+    target.rect = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+  const quote = payload.quote?.trim();
+  if (quote) target.quote = quote.slice(0, 4000);
+  if (payload.kind) target.kind = payload.kind;
+  if (typeof payload.figure === "number" && Number.isFinite(payload.figure)) {
+    target.figure = payload.figure;
+  } else if (typeof payload.figure === "string" && payload.figure.trim()) {
+    target.figure = payload.figure.trim();
+  }
+  emit("focus-pdf", target);
+}
+
+function handleChunkSideEffects(chunk: AgentStreamChunk, seenToolOutputs: Set<string>): void {
+  if (chunk.type !== "tool-output-available" || seenToolOutputs.has(chunk.toolCallId)) return;
+  seenToolOutputs.add(chunk.toolCallId);
+  if (chunk.toolName === "focus_pdf") {
+    const target = parseFocusPdfOutput(chunk.output);
+    if (target) emit("focus-pdf", target);
+    return;
+  }
+  if (chunk.toolName === "highlight_passage") {
+    emit("annotations-changed");
+  }
+}
+
+function reconcileConversationAfterRun(expectedConversationId: string | null): void {
+  if (!expectedConversationId) return;
+  void agentStore.refreshConversations(props.paperId, true).then(() => {
+    if (activeConversationId.value !== expectedConversationId) return;
+    if (!agentStore.conversationsLoaded || agentStore.conversationsError) return;
+    const summary = scopedConversations.value.find(
+      (conversation) => conversation.id === expectedConversationId,
+    );
+    if (!summary) {
+      activeConversationId.value = null;
+      activeConversationPaperId.value = null;
+      activeConversationTitle.value = "";
+      return;
+    }
+    if (!titleRenaming.value && !titleSaving.value && summary.title?.trim()) {
+      activeConversationTitle.value = summary.title.trim();
+    }
+  });
+}
+
+async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
+  const text = payload.text.trim();
+  if (busy.value || conversationLoading.value || !text) return;
+  if (!props.paperId) {
+    runError.value = t("agent.errors.missingPaper");
+    return;
+  }
+  if (isForeignConversation.value) {
+    runError.value = t("agent.errors.foreignPaper");
+    return;
+  }
+  const runPaperId = props.paperId;
+  conversationError.value = "";
+  runError.value = "";
+  snapshotError.value = "";
+  toolActionError.value = "";
+  clearMessageHighlight();
+
+  const userMessage = createUserMessage(text, [], { createdAt: new Date().toISOString() });
+  const nextMessages = [...messages.value, userMessage];
+  messages.value = nextMessages;
+  draft.value = "";
+
+  const controller = new AbortController();
+  const token = ++runCounter;
+  activeRunToken = token;
+  runController = controller;
+  busy.value = true;
+  runId.value = null;
+  let runStarted = false;
+  let terminalReceived = false;
+  const seenToolOutputs = new Set<string>();
+
+  const request: AgentTauriRunRequest = {
+    ...(activeConversationId.value ? { conversationId: activeConversationId.value } : {}),
+    message: userMessage,
+    messages: serializeConversationForStorage(nextMessages),
+    reasoning: payload.reasoning,
+    ...((payload.model?.trim() || selectedModel.value.trim())
+      ? { model: payload.model?.trim() || selectedModel.value.trim() }
+      : {}),
+    context: buildContext(),
+  };
+
+  try {
+    await transport.startRun(request, {
+      signal: controller.signal,
+      onChunk: (chunk) => {
+        if (token !== activeRunToken) return;
+        if (chunk.type === "run-start") {
+          runStarted = true;
+          runId.value = chunk.runId;
+          const startedNewConversation = !activeConversationId.value;
+          activeConversationId.value = chunk.conversationId;
+          activeConversationPaperId.value = runPaperId;
+          if (startedNewConversation && !activeConversationTitle.value.trim()) {
+            activeConversationTitle.value = compactText(text, 48);
+          }
+          runError.value = "";
+        }
+        if (chunk.type === "finish" || chunk.type === "error") terminalReceived = true;
+        enqueueStreamChunk(chunk, token);
+        handleChunkSideEffects(chunk, seenToolOutputs);
+      },
+      onSnapshotRequest: (requestChunk) => {
+        if (token !== activeRunToken) return null;
+        snapshotError.value = "";
+        return props.captureSnapshot ? props.captureSnapshot(requestChunk) : null;
+      },
+      onSnapshotError: (error) => {
+        if (token !== activeRunToken) return;
+        snapshotError.value = t("agent.errors.snapshotFailed", { error: errorMessage(error) });
+      },
+    });
+    if (token !== activeRunToken) return;
+    flushPendingStreamChunks(token);
+    if (runStarted && !terminalReceived && !controller.signal.aborted) {
+      finalizeLocalStreaming("stop");
+    }
+  } catch (error) {
+    if (token !== activeRunToken) return;
+    flushPendingStreamChunks(token);
+    if (controller.signal.aborted || isAbortError(error)) {
+      if (runStarted) finalizeLocalStreaming("cancelled");
+      return;
+    }
+    const message = errorMessage(error);
+    if (runStarted && !terminalReceived) {
+      messages.value = reduceAgentStream(messages.value, {
+        type: "error",
+        errorText: message,
+        category: "client",
+      });
+    } else if (!runStarted) {
+      runError.value = t("agent.errors.runFailed", { error: message });
+    }
+  } finally {
+    if (token === activeRunToken) {
+      flushPendingStreamChunks(token);
+      activeRunToken = 0;
+      busy.value = false;
+      runId.value = null;
+      runController = null;
+      if (runStarted || activeConversationId.value) {
+        reconcileConversationAfterRun(activeConversationId.value);
+      }
+    }
+  }
+}
+
+watch(() => props.pageIndex, () => {
+  pageContextDismissed.value = false;
+});
+
+watch(selectionKey, () => {
+  selectionContextDismissed.value = false;
+});
+
+watch(() => props.paperId, (paperId, previous) => {
+  if (paperId === previous) return;
+  startNewConversation();
+  void agentStore.ensureConversations(paperId);
+});
+
+onMounted(() => {
+  if (!settingsStore.providers.length) void settingsStore.refresh();
+  void agentStore.ensureConversations(props.paperId);
+});
+
+onBeforeUnmount(() => {
+  if (searchTimer !== null) window.clearTimeout(searchTimer);
+  if (highlightTimer !== null) window.clearTimeout(highlightTimer);
+  if (streamFlushTimer !== null) {
+    window.clearTimeout(streamFlushTimer);
+    streamFlushTimer = null;
+  }
+  pendingStreamChunks = [];
+  conversationSeq += 1;
+  searchSeq += 1;
+  clearMessageHighlight();
+  cancelActiveRun(false);
+});
+</script>
+
+<template>
+  <section ref="panelRoot" class="agent-panel">
+    <header class="agent-panel__header">
+      <div class="agent-panel__heading">
+        <span class="agent-panel__mark" aria-hidden="true">
+          <AppIcon name="sparkles" />
+        </span>
+        <div class="agent-panel__title-group">
+          <div v-if="titleRenaming" class="agent-panel__title-edit">
+            <input
+              ref="titleInput"
+              v-model="titleDraft"
+              type="text"
+              class="agent-panel__title-input"
+              :placeholder="uiLabels.renamePlaceholder"
+              :aria-label="uiLabels.renameConversation"
+              maxlength="120"
+              @keydown="onTitleInputKeydown"
+              @blur="commitTitleRename"
+            >
+            <button
+              type="button"
+              class="agent-panel__title-action is-save"
+              :aria-label="uiLabels.renameSave"
+              :title="uiLabels.renameSave"
+              :disabled="titleSaving"
+              @mousedown.prevent
+              @click="commitTitleRename"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="agent-panel__title-action"
+              :aria-label="uiLabels.renameCancel"
+              :title="uiLabels.renameCancel"
+              :disabled="titleSaving"
+              @mousedown.prevent
+              @click="cancelTitleRename"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m4 4 8 8m0-8-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div v-else class="agent-panel__title-row">
+            <h2 class="agent-panel__title" :title="panelTitle">{{ panelTitle }}</h2>
+            <button
+              v-if="activeConversationId"
+              type="button"
+              class="agent-panel__title-rename"
+              :aria-label="uiLabels.renameConversation"
+              :title="uiLabels.renameConversation"
+              @click="startTitleRename"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m10.8 2.7 2.5 2.5-7.6 7.6-3.1.7.7-3.1 7.5-7.7Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+                <path d="m9.5 4 2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <span class="agent-panel__subtitle">{{ pageChipLabel }}</span>
+        </div>
+      </div>
+      <div class="agent-panel__actions">
+        <IconButton
+          icon="plus"
+          class="agent-panel__new"
+          :label="uiLabels.newConversation"
+          :tooltip="uiLabels.newConversation"
+          @click="startNewConversation"
+        />
+        <IconButton
+          :icon="fullscreen ? 'minimize' : 'maximize'"
+          class="agent-panel__fullscreen"
+          :label="fullscreen ? t('agent.panel.exitFullscreen') : t('agent.panel.enterFullscreen')"
+          :tooltip="fullscreen ? t('agent.panel.exitFullscreen') : t('agent.panel.enterFullscreen')"
+          :aria-pressed="fullscreen ? 'true' : 'false'"
+          @click="emit('toggle-fullscreen')"
+        />
+        <IconButton
+          class="agent-panel__history-toggle"
+          :label="uiLabels.historyLabel"
+          :tooltip="uiLabels.historyLabel"
+          :active="historyOpen"
+          :aria-expanded="historyOpen ? 'true' : 'false'"
+          @click="toggleHistory"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3.5 2" />
+          </svg>
+        </IconButton>
+        <IconButton
+          icon="x"
+          class="agent-panel__close"
+          :label="t('agent.panel.close')"
+          :tooltip="t('agent.panel.close')"
+          @click="emit('close')"
+        />
+      </div>
+    </header>
+
+    <div v-if="panelAlert" class="agent-panel__alert" role="alert">
+      <span class="agent-panel__alert-text">{{ panelAlert }}</span>
+      <button
+        type="button"
+        class="agent-panel__alert-close"
+        :aria-label="t('agent.panel.dismissError')"
+        :title="t('agent.panel.dismissError')"
+        @click="dismissAlerts"
+      >×</button>
+    </div>
+
+    <div class="agent-panel__body">
+      <AgentConversation
+        :messages="messages"
+        :busy="busy"
+        :labels="uiLabels"
+        :tool-titles="toolTitles"
+        @keep="onKeepHighlight"
+        @discard="onDiscardHighlight"
+        @focus-source="onFocusSource"
+      >
+        <template #composer="{ hero }">
+          <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">
+            <span class="agent-panel__foreign-note-text">
+              {{ t("agent.errors.foreignPaper") }}
+            </span>
+            <button
+              type="button"
+              class="agent-panel__foreign-note-action"
+              @click="startNewConversation"
+            >
+              {{ uiLabels.newConversation }}
+            </button>
+          </div>
+          <AgentComposer
+            v-model="draft"
+            v-model:model="selectedModel"
+            v-model:reasoning="reasoning"
+            :model-options="availableModels"
+            :contexts="contexts"
+            :labels="uiLabels"
+            :busy="busy"
+            :disabled="composerDisabled"
+            :hero="hero"
+            :max-rows="14"
+            @send="onSend"
+            @stop="stopRun"
+            @remove-context="removeContext"
+          />
+        </template>
+      </AgentConversation>
+
+      <div v-if="conversationLoading" class="agent-panel__loading" role="status">
+        {{ t("agent.panel.loadingConversation") }}
+      </div>
+
+      <Transition name="agent-history">
+        <div v-if="historyOpen" class="agent-panel__history-layer">
+          <button
+            type="button"
+            class="agent-panel__history-backdrop"
+            :aria-label="uiLabels.historyLabel"
+            @click="closeHistory"
+          />
+          <div class="agent-panel__history-drawer">
+            <p v-if="historyError" class="agent-panel__history-error" role="alert">
+              {{ historySearch.trim() ? t("agent.history.searchError", { error: historyError }) : t("agent.history.error", { error: historyError }) }}
+            </p>
+            <div class="agent-panel__history-content">
+              <AgentHistoryPanel
+                :conversations="historyItems"
+                :active-conversation-id="activeHistoryItemId"
+                :loading="historyLoading"
+                :labels="uiLabels"
+                :search-query="historySearch"
+                :title="t('agent.history.title')"
+                :locale="locale"
+                :filter-locally="false"
+                @select="selectHistoryItem"
+                @new="startNewConversation"
+                @rename="onHistoryRename"
+                @delete="onHistoryDelete"
+                @search="onHistorySearch"
+                @update:search-query="historySearch = $event"
+              />
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.agent-panel {
+  --agent-bg: var(--paper);
+  --agent-surface: var(--surface-subtle);
+  --agent-surface-hover: var(--surface-hover);
+  --agent-input-bg: var(--paper);
+  --agent-user-bg: color-mix(in srgb, var(--blue) 9%, var(--paper));
+  --agent-composer-bg: color-mix(in srgb, var(--surface-subtle) 62%, var(--paper));
+  --agent-text: var(--ink);
+  --agent-muted: var(--muted);
+  --agent-border: var(--line);
+  --agent-accent: var(--blue);
+  --agent-accent-hover: color-mix(in srgb, var(--blue) 86%, var(--ink));
+  --agent-accent-contrast: #ffffff;
+  --agent-accent-soft: color-mix(in srgb, var(--blue) 12%, transparent);
+  --agent-accent-soft-strong: color-mix(in srgb, var(--blue) 18%, transparent);
+  --agent-warning: var(--amber);
+  --agent-warning-soft: var(--amber-soft);
+  --agent-danger: var(--red);
+  --agent-danger-soft: var(--red-soft);
+  --agent-success: #15803d;
+  --agent-success-soft: rgba(21, 128, 61, 0.12);
+  --agent-code-bg: var(--surface-subtle);
+  --agent-radius: 13px;
+  --agent-radius-sm: 8px;
+  --agent-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  --agent-scrollbar-thumb: var(--scrollbar-thumb);
+  --agent-font: var(--sans);
+  --agent-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  animation: agent-panel-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:global(:root[data-theme="dark"]) .agent-panel {
+  --agent-input-bg: #2c2c2e;
+  --agent-user-bg: var(--surface-hover);
+  --agent-accent-contrast: var(--paper);
+  --agent-success: #6ee7a8;
+  --agent-success-soft: rgba(34, 197, 94, 0.16);
+}
+
+.agent-panel *,
+.agent-panel *::before,
+.agent-panel *::after {
+  box-sizing: border-box;
+}
+
+.agent-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+}
+
+.agent-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-panel__mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--blue);
+  font-size: 13px;
+  animation: agent-panel-mark-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.agent-panel__mark :deep(.icon-svg) {
+  width: 14px;
+  height: 14px;
+}
+
+.agent-panel__title-group {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agent-panel__title-row,
+.agent-panel__title-edit {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.agent-panel__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-panel__title-rename,
+.agent-panel__title-action {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.agent-panel__title-rename {
+  opacity: 0.58;
+}
+
+.agent-panel__title-rename svg,
+.agent-panel__title-action svg {
+  width: 12px;
+  height: 12px;
+}
+
+.agent-panel__title-rename:hover,
+.agent-panel__title-rename:focus-visible {
+  background: var(--surface-hover);
+  color: var(--blue);
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+.agent-panel__title-edit {
+  width: min(190px, 46vw);
+  padding: 2px 3px 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--blue) 42%, var(--line));
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.agent-panel__title-input {
+  min-width: 0;
+  flex: 1;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.agent-panel__title-input::placeholder {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.agent-panel__title-action:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+  transform: scale(1.05);
+}
+
+.agent-panel__title-action.is-save {
+  color: var(--blue);
+}
+
+.agent-panel__title-action.is-save:hover {
+  background: var(--accent-soft);
+}
+
+.agent-panel__title-action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.agent-panel__subtitle {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.agent-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.agent-panel__history-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-panel__fullscreen :deep(.icon-svg) {
+  width: 15px;
+  height: 15px;
+}
+
+.agent-panel__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: none;
+  padding: 7px 10px 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 11.5px;
+  line-height: 1.45;
+  animation: agent-panel-alert-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-panel__alert-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-panel__alert-close {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.agent-panel__alert-close:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.agent-panel__body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agent-panel__body > :deep(.agent-conversation) {
+  height: 100%;
+}
+
+.agent-panel__loading {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--paper) 78%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  backdrop-filter: blur(1px);
+  animation: agent-panel-fade-in 200ms ease both;
+}
+
+.agent-panel__foreign-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--line));
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11.5px;
+  line-height: 1.4;
+  animation: agent-panel-alert-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-panel__foreign-note-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-panel__foreign-note-action {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, transform 150ms ease;
+}
+
+.agent-panel__foreign-note-action:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  transform: translateY(-1px);
+}
+
+.agent-panel__history-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+}
+
+.agent-panel__history-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(15, 23, 42, 0.22);
+  backdrop-filter: blur(2px);
+  cursor: default;
+}
+
+.agent-panel__history-drawer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, 90%);
+  max-width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: 12px 0 32px rgba(15, 23, 42, 0.16);
+}
+
+.agent-panel__history-error {
+  flex: none;
+  margin: 8px 10px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.agent-panel__history-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agent-panel__history-content > :deep(.agent-history) {
+  height: 100%;
+}
+
+.agent-panel :deep(.agent-message.is-search-highlight) {
+  border-radius: 12px;
+  background: var(--selection-bg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  animation: agent-panel-highlight-pulse 1.4s ease-out both;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+
+.agent-history-enter-active,
+.agent-history-leave-active {
+  transition: opacity 180ms ease;
+}
+
+.agent-history-enter-active .agent-panel__history-drawer,
+.agent-history-leave-active .agent-panel__history-drawer {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.agent-history-enter-from,
+.agent-history-leave-to {
+  opacity: 0;
+}
+
+.agent-history-enter-from .agent-panel__history-drawer,
+.agent-history-leave-to .agent-panel__history-drawer {
+  opacity: 0.65;
+  transform: translateX(-16px) scale(0.985);
+}
+
+@keyframes agent-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateX(14px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes agent-panel-mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.68) rotate(-14deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes agent-panel-alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-panel-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes agent-panel-highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 38%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 16%, transparent), 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 55%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-panel,
+  .agent-panel__mark,
+  .agent-panel__alert,
+  .agent-panel__loading,
+  .agent-panel__foreign-note,
+  .agent-panel :deep(.agent-message.is-search-highlight) {
+    animation: none;
+  }
+
+  .agent-history-enter-active,
+  .agent-history-leave-active,
+  .agent-history-enter-active .agent-panel__history-drawer,
+  .agent-history-leave-active .agent-panel__history-drawer,
+  .agent-panel :deep(.agent-message.is-search-highlight),
+  .agent-panel__foreign-note-action {
+    transition: none;
+  }
+}
+</style>

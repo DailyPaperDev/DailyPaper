@@ -14,6 +14,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+mod agent;
 mod ai;
 mod annotations;
 mod collection;
@@ -33,12 +34,13 @@ mod private_files;
 mod recommendation_profile;
 mod sql;
 
+pub use agent::{AgentConversationIndexRow, AgentMessageIndexEntry, AgentSearchHit};
 pub use ai::{
     AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret, AiProvidersState,
     DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, GeneratedInsightRecord, LEGACY_AI_PROVIDER_NAME,
     LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTranslationRecord,
 };
-pub use annotations::{AnnotationError, AnnotationPage, PdfAnnotation};
+pub use annotations::{AgentAnnotationInput, AnnotationError, AnnotationPage, PdfAnnotation};
 pub use collection::normalize_keyword;
 pub use collection::{
     CheckedJournalRecord, CollectionApplyReport, CollectionBatch, CollectionCandidate,

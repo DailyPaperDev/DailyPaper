@@ -15,6 +15,7 @@ members = [
   "crates/dailypaper-storage",
   "crates/dailypaper-paths",
   "crates/dailypaper-api",
+  "crates/dailypaper-agent",
   "crates/dailypaper-ai",
   "crates/dailypaper-collector",
   "crates/dailypaper-pdf",
@@ -24,6 +25,7 @@ resolver = "3"
 
 [workspace.dependencies]
 dailypaper-ai = { path = "crates/dailypaper-ai" }
+dailypaper-agent = { path = "crates/dailypaper-agent" }
 dailypaper-api = { path = "crates/dailypaper-api" }
 dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-core = { path = "crates/dailypaper-core" }
@@ -34,6 +36,7 @@ dailypaper-recommend = { path = "crates/dailypaper-recommend" }
 dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }
 open = "5.4.5"
+base64 = "0.22.1"
 pdf_oxide = { version = "0.3.80", default-features = false, features = ["legacy-crypto"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "rustls",
@@ -43,6 +46,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
   "socks",
 ] }
 rig = { version = "0.47.2", default-features = false, features = [
+  "agent",
   "reqwest",
   "rustls",
 ] }
@@ -82,6 +86,7 @@ tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 url = "2.5.9"
+futures = "0.3.31"
 
 [lib]
 name = "dailypaper_tauri_lib"
@@ -94,6 +99,7 @@ tauri-build = { workspace = true }
 tauri = { workspace = true }
 serde_json = { workspace = true }
 dailypaper-api = { workspace = true }
+dailypaper-agent = { workspace = true }
 dailypaper-collector = { workspace = true }
 dailypaper-core = { workspace = true }
 dailypaper-net = { workspace = true }

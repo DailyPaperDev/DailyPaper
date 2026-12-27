@@ -18,6 +18,8 @@
     "src/**/*.ts",
     "src/**/*.d.ts",
     "src/**/*.vue",
+    "packages/**/*.ts",
+    "packages/**/*.vue",
     "vite.config.ts",
     "vitest.config.ts",
     "tests/**/*.ts"

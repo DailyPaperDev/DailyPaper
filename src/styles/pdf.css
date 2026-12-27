@@ -98,6 +98,7 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   --pdf-control-bg: var(--paper);
   --pdf-control-hover: var(--surface-hover);
   --pdf-control-border: var(--line);
+  --pdf-agent-width: 380px;
   --epdf-page-shadow: none;
   --epdf-page-background: #ffffff;
   --epdf-accent: var(--blue);
@@ -391,6 +392,110 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 .pdf-mark-note-badge:hover circle,
 .pdf-mark-note-badge:focus-visible circle {
   fill: color-mix(in srgb, var(--blue) 82%, var(--ink));
+}
+
+.pdf-agent-focus-highlight {
+  pointer-events: none;
+}
+
+.pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--pdf-accent) 16%, transparent);
+  stroke: color-mix(in srgb, var(--pdf-accent) 58%, transparent);
+  stroke-width: 14;
+  vector-effect: non-scaling-stroke;
+  animation: pdf-agent-focus-glow 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight__page {
+  fill: transparent;
+  stroke: var(--pdf-accent);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+  animation: pdf-agent-focus-outline 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--pdf-accent) 7%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--amber, #b45309) 16%, transparent);
+  stroke: color-mix(in srgb, var(--amber, #b45309) 58%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__page {
+  stroke: var(--amber, #b45309);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--amber, #b45309) 7%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--green, #15803d) 16%, transparent);
+  stroke: color-mix(in srgb, var(--green, #15803d) 58%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__page {
+  stroke: var(--green, #15803d);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--green, #15803d) 7%, transparent);
+}
+
+@keyframes pdf-agent-focus-glow {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  68% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pdf-agent-focus-outline {
+  0% {
+    opacity: 0;
+    stroke-width: 1.5;
+  }
+  12% {
+    opacity: 1;
+    stroke-width: 3;
+  }
+  68% {
+    opacity: 1;
+    stroke-width: 2.5;
+  }
+  100% {
+    opacity: 0;
+    stroke-width: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-agent-focus-highlight__glow,
+  .pdf-agent-focus-highlight__outline,
+  .pdf-agent-focus-highlight__page {
+    animation: none;
+  }
+
+  .pdf-agent-focus-highlight__glow {
+    opacity: 0.55;
+  }
+
+  .pdf-agent-focus-highlight__outline,
+  .pdf-agent-focus-highlight__page {
+    opacity: 1;
+  }
 }
 
 .pdf-selection-menu {
@@ -1211,4 +1316,163 @@ html.pdf-thumbnail-resizing * {
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* PDF Agent 右侧面板与待确认标记 */
+.pdf-agent-panel {
+  position: relative;
+  display: flex;
+  flex: 0 1 var(--pdf-agent-width, 380px);
+  width: var(--pdf-agent-width, 380px);
+  min-width: 300px;
+  min-height: 0;
+  max-width: 640px;
+  background: var(--pdf-panel-bg);
+}
+
+.pdf-agent-panel > .agent-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pdf-agent-panel.is-fullscreen {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  animation: pdf-agent-fullscreen-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-panel.is-fullscreen > .agent-panel {
+  border-left: 0;
+}
+
+@keyframes pdf-agent-fullscreen-in {
+  from {
+    opacity: 0.72;
+    transform: scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pdf-agent-resizer {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 7px;
+  width: 7px;
+  min-height: 0;
+  margin-right: -1px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pdf-agent-resizer::after {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 1px;
+  height: 38px;
+  border-radius: 1px;
+  background: var(--pdf-line);
+  content: "";
+  transform: translateY(-50%);
+  transition: background 120ms ease, height 120ms ease;
+}
+
+.pdf-agent-resizer:hover::after,
+.pdf-agent-resizer:focus-visible::after {
+  height: 56px;
+  background: var(--pdf-accent);
+}
+
+html.pdf-agent-resizing,
+html.pdf-agent-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+@media (max-width: 900px) {
+  .pdf-agent-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 21;
+    flex: none;
+    width: min(var(--pdf-agent-width, 380px), 92vw);
+    min-width: 0;
+    max-width: 92vw;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-agent-panel.is-fullscreen {
+    animation: none;
+  }
+
+  .pdf-agent-resizer::after {
+    transition: none;
+  }
+}
+
+.pdf-mark.is-pending .pdf-mark-highlight {
+  fill-opacity: 0.28;
+  stroke: var(--amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.pdf-mark.is-pending .pdf-mark-line {
+  stroke-dasharray: 5 4;
+}
+
+.pdf-mark-pending-badge {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.pdf-mark-pending-badge circle {
+  fill: var(--amber);
+  stroke: var(--pdf-paper);
+  stroke-width: 1.2;
+}
+
+.pdf-mark-pending-badge text {
+  fill: var(--pdf-paper);
+  font-size: 10px;
+  font-weight: 700;
+  user-select: none;
+  pointer-events: none;
+}
+
+.pdf-mark-pending-badge:hover circle,
+.pdf-mark-pending-badge:focus-visible circle {
+  fill: color-mix(in srgb, var(--amber) 82%, var(--ink));
+}
+
+html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-card.is-pending {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+}
+
+.pdf-note-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pdf-note-pending {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
 }

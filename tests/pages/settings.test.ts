@@ -4,6 +4,7 @@ import { enableAutoUnmount } from "@vue/test-utils";
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { joinList, translate as t } from "../../src/i18n";
 import { useConfigStore } from "../../src/stores/config";
+import { useConfirmStore } from "../../src/stores/confirm";
 import { useContentStore } from "../../src/stores/content";
 import { usePdfStore } from "../../src/stores/pdf";
 import { useThemeStore } from "../../src/stores/theme";
@@ -78,6 +79,25 @@ function setupSettingsHandlers(): void {
       defaultId: "provider-1",
       configured: true,
     }),
+    create_ai_provider: () => ({
+      ok: true,
+      providers: [providerFixture()],
+      defaultId: "provider-1",
+      configured: true,
+    }),
+    delete_ai_provider: () => ({
+      ok: true,
+      providers: [],
+      defaultId: null,
+      configured: false,
+    }),
+    set_default_ai_provider: () => ({
+      ok: true,
+      providers: [providerFixture()],
+      defaultId: "provider-1",
+      configured: true,
+    }),
+    test_ai_provider: () => ({ ok: true }),
     trigger_collect: () => ({ running: true }),
     open_onboarding_window: () => null,
     open_external_url: () => ({ ok: true }),
@@ -362,7 +382,7 @@ describe("SettingsPage collector section", () => {
 });
 
 describe("SettingsPage AI and data sections", () => {
-  it("renders AI features, provider list and saves an updated API key", async () => {
+  it("renders AI features and provider cards, then opens the inline editor", async () => {
     setInvokeHandler("get_ai_features", () => ({ ok: true, features: aiFeatures({ insights: false }) }));
     const { wrapper, pinia, router } = await mountPage(SettingsPage, {
       route: { name: "settings", query: { section: "ai" } },
@@ -388,51 +408,230 @@ describe("SettingsPage AI and data sections", () => {
     });
     expect((panel.find("#ai-feature-insights").element as HTMLInputElement).checked).toBe(true);
 
-    const providerList = panel.find(".provider-list");
-    expect(providerList.exists()).toBe(true);
-    const row = providerList.find(".provider-row");
-    expect(row.exists()).toBe(true);
-    expect(row.find(".provider-name").text()).toContain("OpenAI Compatible");
-    expect(row.find(".provider-badge").text()).toBe(t("settingsPage.ai.defaultBadge"));
-    expect(row.find(".provider-meta").text()).toContain("gpt-4o-mini");
-    const actionTexts = row.findAll(".provider-actions .text-btn").map((button) => button.text());
+    const card = panel.find('.ai-provider-card[data-provider-id="provider-1"]');
+    expect(card.exists()).toBe(true);
+    expect(card.find(".ai-provider-card__name").text()).toBe("OpenAI Compatible");
+    expect(card.findAll(".ai-provider-card__tag").map((tag) => tag.text())).toEqual([
+      t("providers.openaiCompatible"),
+      t("settingsPage.ai.defaultBadge"),
+    ]);
+    expect(card.find(".ai-provider-card__dot.is-configured").attributes("aria-label"))
+      .toBe(t("settingsPage.ai.credentialConfigured"));
+    const actionTexts = card.findAll(".ai-provider-card__actions .ai-provider-card__action")
+      .map((button) => button.text());
     expect(actionTexts).toEqual([
       t("settingsPage.ai.test"),
       t("settingsPage.ai.edit"),
       t("settingsPage.ai.delete"),
     ]);
 
-    const editButton = row.findAll(".provider-actions .text-btn")
+    const editButton = card.findAll(".ai-provider-card__actions .ai-provider-card__action")
       .find((button) => button.text() === t("settingsPage.ai.edit"));
     await editButton!.trigger("click");
     await settle(6);
-    const form = panel.find("#provider-form.provider-form");
+    const form = card.find("form#provider-form.ai-provider-editor");
     expect(form.exists()).toBe(true);
+    expect(card.classes()).toContain("is-open");
     expect(router.currentRoute.value.query.provider).toBe("provider-1");
-    expect((form.find("#ai-api-key-input").element as HTMLInputElement).value).toBe("");
-    const saveKey = form.find("#ai-save-key-btn");
-    expect(saveKey.attributes("disabled")).toBeDefined();
-    await form.find("#ai-api-key-input").setValue("sk-new-key");
+    expect(form.find(".ai-key-display__value").text()).toBe("sk-...abcd");
+    expect(form.find("#ai-api-key-input").exists()).toBe(false);
+    expect(form.find(".ai-model-row__input[aria-label]").exists()).toBe(true);
+
+    const cancel = form.find(".ai-provider-editor__cancel");
+    await cancel.trigger("click");
+    await settle(6);
+    expect(panel.find("#provider-form").exists()).toBe(false);
+    expect(router.currentRoute.value.query.provider).toBeUndefined();
+    expect(invocationsOf("update_ai_provider")).toHaveLength(0);
+
+    const deleteButton = card.findAll(".ai-provider-card__actions .ai-provider-card__action")
+      .find((button) => button.text() === t("settingsPage.ai.delete"));
+    await deleteButton!.trigger("click");
+    await settle(2);
+    const confirm = useConfirmStore(pinia);
+    expect(confirm.current?.message).toBe(t("stores.settings.deleteConfirm"));
+    confirm.accept();
+    await settle(6);
+    expect(invocationsOf("delete_ai_provider").at(-1)?.args).toMatchObject({ providerId: "provider-1" });
+  });
+
+  it("saves an updated API key and preserves a blank key when editing", async () => {
+    const { wrapper, pinia, router } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    expect(form.exists()).toBe(true);
+    await form.find(`[aria-label="${t("settingsPage.ai.apiKeyReplace")}"]`).trigger("click");
+    const keyInput = form.find("#ai-api-key-input");
+    expect((keyInput.element as HTMLInputElement).value).toBe("");
+    const save = form.find(".ai-provider-editor__save");
+    expect(save.attributes("disabled")).toBeUndefined();
+    await keyInput.setValue("sk-new-key");
     await settle();
-    expect(saveKey.attributes("disabled")).toBeUndefined();
-    await saveKey.trigger("click");
+    await form.trigger("submit");
     await settle(6);
     expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
       providerId: "provider-1",
-      input: expect.objectContaining({ apiKey: "sk-new-key" }),
+      input: expect.objectContaining({
+        apiKey: "sk-new-key",
+        models: ["gpt-4o-mini"],
+      }),
     });
+    expect(invocationsOf("update_ai_provider").at(-1)?.args?.input).not.toHaveProperty("clearApiKey");
     expect(useUiStore(pinia).toast).toMatchObject({
-      message: t("settingsPage.toasts.apiKeySaved"),
+      message: t("stores.settings.providerSaved"),
       visible: true,
       isError: false,
     });
-
-    const collapse = form.findAll(".settings-actions .text-btn")
-      .find((button) => button.text() === t("settingsPage.ai.collapse"));
-    await collapse!.trigger("click");
-    await settle(4);
-    expect(panel.find("#provider-form").exists()).toBe(false);
+    expect(wrapper.find("#provider-form").exists()).toBe(false);
     expect(router.currentRoute.value.query.provider).toBeUndefined();
+
+    const { wrapper: second } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+    const secondForm = second.find("form#provider-form.ai-provider-editor");
+    await secondForm.trigger("submit");
+    await settle(6);
+    const blankKeyInput = invocationsOf("update_ai_provider").at(-1)?.args?.input as Record<string, unknown>;
+    expect(blankKeyInput).toMatchObject({ apiKey: "", models: ["gpt-4o-mini"] });
+    expect(blankKeyInput).not.toHaveProperty("clearApiKey");
+  });
+
+  it("stages clearing an existing API key and submits clearApiKey", async () => {
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await form.find(`[aria-label="${t("settingsPage.ai.apiKeyClear")}"]`).trigger("click");
+    const keyInput = form.find("#ai-api-key-input");
+    expect((keyInput.element as HTMLInputElement).value).toBe("");
+    expect((keyInput.element as HTMLInputElement).placeholder)
+      .toBe(t("settingsPage.ai.apiKeyClearPending"));
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({ apiKey: "", clearApiKey: true }),
+    });
+  });
+
+  it("requires an API key when creating a provider and validates the model list", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({ models: ["gpt-4o", "gpt-4.1"] })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    const { wrapper, router } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const card = wrapper.find('.ai-provider-card[data-provider-id="provider-1"]');
+    await card.findAll(".ai-provider-card__action")
+      .find((button) => button.text() === t("settingsPage.ai.edit"))!.trigger("click");
+    await settle(6);
+    let form = wrapper.find("form#provider-form.ai-provider-editor");
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["gpt-4o-mini", "gpt-4o", "gpt-4.1"]);
+
+    await form.find(".ai-model-add-btn").trigger("click");
+    await settle();
+    expect(form.findAll(".ai-model-row__input")).toHaveLength(4);
+    expect(form.find(".ai-model-error").text()).toBe(t("settingsPage.ai.modelEmptyError"));
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeDefined();
+    await form.findAll(".ai-model-row__input").at(-1)!.setValue("gpt-4.5");
+    await settle();
+    expect(form.find(".ai-model-error").exists()).toBe(false);
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeUndefined();
+
+    await form.findAll(".ai-model-default-btn")[1].trigger("click");
+    await settle();
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.5"]);
+    await form.findAll(".ai-model-remove-btn")[2].trigger("click");
+    await settle();
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.5"]);
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({
+        model: "gpt-4o",
+        models: ["gpt-4o", "gpt-4o-mini", "gpt-4.5"],
+      }),
+    });
+
+    await wrapper.find(".ai-providers__add").trigger("click");
+    await settle(6);
+    const newCard = wrapper.find('.ai-provider-card[data-provider-id="new"]');
+    expect(newCard.exists()).toBe(true);
+    form = newCard.find("form#provider-form.ai-provider-editor");
+    expect(router.currentRoute.value.query.provider).toBe("new");
+    expect(form.find(".ai-provider-editor__note").text()).toBe(t("settingsPage.ai.modelEmptyError"));
+    await form.find(".ai-model-row__input").setValue("gpt-4o-mini");
+    await settle();
+    expect(form.find(".ai-provider-editor__note").text()).toBe(t("settingsPage.ai.apiKeyRequired"));
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeDefined();
+    await form.find("#ai-api-key-input").setValue("sk-create");
+    await settle();
+    expect(form.find(".ai-provider-editor__note").exists()).toBe(false);
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeUndefined();
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
+      input: expect.objectContaining({
+        name: "OpenAI Compatible",
+        providerType: "openai-compatible",
+        model: "gpt-4o-mini",
+        apiKey: "sk-create",
+      }),
+    });
+    expect(wrapper.find("#provider-form").exists()).toBe(false);
+    expect(router.currentRoute.value.query.provider).toBeUndefined();
+  });
+
+  it("restores the advanced fold from the URL and submits the edited Base URL", async () => {
+    const { wrapper, router } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1", advanced: "1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    expect(form.exists()).toBe(true);
+    const foldBody = form.find(".ai-provider-editor__fold-body");
+    expect(foldBody.attributes("hidden")).toBeUndefined();
+    const baseUrl = foldBody.find('input[type="text"]:not(.ai-model-row__input)');
+    expect((baseUrl.element as HTMLInputElement).value).toBe("https://api.openai.com/v1");
+    await baseUrl.setValue("https://proxy.example/v1");
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({ baseUrl: "https://proxy.example/v1" }),
+    });
+    expect(router.currentRoute.value.query.advanced).toBeUndefined();
   });
 
   it("applies feature toggles optimistically while saving and keeps the confirmed state", async () => {

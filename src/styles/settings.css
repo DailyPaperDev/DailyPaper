@@ -223,6 +223,22 @@
   min-width: 0;
 }
 
+/* AI 服务：直接以卡片列表呈现在设置面板中 */
+.ai-services {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ai-services__title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
 .collector-journals .journal-group {
   gap: 12px;
 }

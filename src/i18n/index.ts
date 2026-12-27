@@ -10,6 +10,7 @@ import { settingsMessages } from "./modules/settings";
 import { onboardingMessages } from "./modules/onboarding";
 import { collectorMessages } from "./modules/collector";
 import { libraryMessages } from "./modules/library";
+import { agentMessages } from "./modules/agent";
 
 type AppLocale = "zh-CN" | "en-US";
 
@@ -30,6 +31,7 @@ export const i18n = createI18n({
       ...onboardingMessages["zh-CN"],
       ...collectorMessages["zh-CN"],
       ...libraryMessages["zh-CN"],
+      ...agentMessages["zh-CN"],
     },
     "en-US": {
       ...enUS,
@@ -42,6 +44,7 @@ export const i18n = createI18n({
       ...onboardingMessages["en-US"],
       ...collectorMessages["en-US"],
       ...libraryMessages["en-US"],
+      ...agentMessages["en-US"],
     },
   },
 });
