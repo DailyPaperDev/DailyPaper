@@ -568,7 +568,18 @@ describe("AgentPanel", () => {
         type: "tool-output-available",
         toolCallId: "tc-h1",
         toolName: "highlight_passage",
-        output: { annotationId: "ann-1", status: "pending", annotation: { id: "ann-1", status: "pending" } },
+        output: {
+          annotationId: "ann-1",
+          status: "pending",
+          pageIndex: 2,
+          bbox: [10, 20, 110, 50],
+          annotation: {
+            id: "ann-1",
+            status: "pending",
+            pageIndex: 2,
+            quote: "Important result",
+          },
+        },
       });
       channel.emit({ type: "tool-input-available", toolCallId: "tc-h2", toolName: "highlight_passage", input: { pageIndex: 2 } });
       channel.emit({
@@ -601,6 +612,16 @@ describe("AgentPanel", () => {
 
     let highlights = wrapper.findAll(".agent-tool[data-tool-name='highlight_passage']");
     expect(highlights).toHaveLength(2);
+    const jumpButton = highlights[0].find(".agent-tool__action-note");
+    expect(jumpButton.attributes("aria-label")).toBe("跳转到 PDF 第 3 页的引文");
+    await jumpButton.trigger("click");
+    expect(wrapper.emitted("focus-pdf")).toHaveLength(2);
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
     const keepButton = highlights[0].findAll(".agent-tool__action")[0];
     await keepButton.trigger("click");
     await nextTick();

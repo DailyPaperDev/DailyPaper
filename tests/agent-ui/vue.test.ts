@@ -545,9 +545,23 @@ describe("AgentMessage", () => {
   it("forwards pending highlight keep and discard events with annotation ids", async () => {
     const part = toolPart({
       toolName: "highlight_passage",
-      output: { annotationId: "ann-1", status: "pending" },
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 2,
+        bbox: [10, 20, 110, 50],
+        annotation: { id: "ann-1", status: "pending", quote: "Important result" },
+      },
     });
     const wrapper = mountTracked(AgentMessage, { props: { message: assistantWith([part]) } });
+    await wrapper.find(".agent-tool__action-note").trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
+
     const buttons = wrapper.findAll(".agent-tool__action");
     expect(buttons.map((button) => button.text())).toEqual(["Keep", "Discard"]);
 
@@ -683,16 +697,67 @@ describe("AgentToolPart", () => {
   it("shows pending highlight confirmation only while status is pending", async () => {
     const part = toolPart({
       toolName: "highlight_passage",
-      output: { annotationId: "ann-1", status: "pending" },
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 2,
+        bbox: [10, 20, 110, 50],
+        annotation: { id: "ann-1", status: "pending", quote: "Important result" },
+      },
     });
     const wrapper = mountTracked(AgentToolPart, { props: { part } });
     expect(wrapper.find(".agent-tool").classes()).toContain("is-pending-highlight");
-    expect(wrapper.find(".agent-tool__action-note").text()).toBe("Pending highlight");
+    const note = wrapper.find(".agent-tool__action-note");
+    expect(note.text()).toContain("Pending highlight");
+    expect(note.find(".agent-tool__action-note-hint").text()).toBe("View in PDF");
+    expect(note.attributes("aria-label")).toBe("Jump to quoted passage on page 3 in PDF");
+    await note.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
     await wrapper.findAll(".agent-tool__action")[0].trigger("click");
     expect(wrapper.emitted("keep")?.[0]?.[0]).toMatchObject({ annotationId: "ann-1", toolCallId: "tc-1" });
 
     await wrapper.setProps({ part: { ...part, output: { annotationId: "ann-1", status: "confirmed" } } });
     expect(wrapper.find(".agent-tool__actions").exists()).toBe(false);
+  });
+
+  it("derives pending highlight jump bounds from quads and disables missing locations", async () => {
+    const fallback = toolPart({
+      toolName: "highlight_passage",
+      output: {
+        annotationId: "ann-quad",
+        status: "pending",
+        annotation: {
+          id: "ann-quad",
+          status: "pending",
+          pageNumber: 4,
+          quote: "Quad passage",
+          quads: [[5, 10, 25, 10, 25, 30, 5, 30]],
+        },
+      },
+    });
+    const wrapper = mountTracked(AgentToolPart, { props: { part: fallback } });
+    const note = wrapper.find(".agent-tool__action-note");
+    expect(note.attributes("disabled")).toBeUndefined();
+    await note.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 3,
+      rect: { x: 5, y: 10, width: 20, height: 20 },
+      quote: "Quad passage",
+      kind: "passage",
+    });
+
+    const missing = toolPart({
+      toolName: "highlight_passage",
+      output: { annotationId: "ann-missing", status: "pending" },
+    });
+    await wrapper.setProps({ part: missing });
+    expect(wrapper.find(".agent-tool__action-note").attributes("disabled")).toBeDefined();
+    expect(wrapper.emitted("focus-source")).toHaveLength(1);
   });
 });
 

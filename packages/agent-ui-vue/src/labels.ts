@@ -59,6 +59,7 @@ export interface AgentUiLabels {
   toolKeep: string;
   toolDiscard: string;
   toolPendingHighlight: string;
+  toolPendingHighlightJump: string;
   toolStateInputStreaming: string;
   toolStateInputAvailable: string;
   toolStateOutputAvailable: string;
@@ -161,6 +162,7 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   toolKeep: "Keep",
   toolDiscard: "Discard",
   toolPendingHighlight: "Pending highlight",
+  toolPendingHighlightJump: "View in PDF",
   toolStateInputStreaming: "Preparing input",
   toolStateInputAvailable: "Running",
   toolStateOutputAvailable: "Completed",

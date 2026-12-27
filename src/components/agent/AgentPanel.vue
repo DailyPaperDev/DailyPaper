@@ -336,6 +336,7 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   toolKeep: t("agent.ui.toolKeep"),
   toolDiscard: t("agent.ui.toolDiscard"),
   toolPendingHighlight: t("agent.ui.toolPendingHighlight"),
+  toolPendingHighlightJump: t("agent.ui.toolPendingHighlightJump"),
   toolStateInputStreaming: t("agent.ui.toolStateInputStreaming"),
   toolStateInputAvailable: t("agent.ui.toolStateInputAvailable"),
   toolStateOutputAvailable: t("agent.ui.toolStateOutputAvailable"),

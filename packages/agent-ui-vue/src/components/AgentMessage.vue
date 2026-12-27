@@ -572,6 +572,10 @@ function focusSource(part: AgentSourceDocumentPart): void {
   emit("focus-source", payload);
 }
 
+function forwardFocusSource(payload: AgentSourceFocusPayload): void {
+  emit("focus-source", payload);
+}
+
 function forwardCitation(citation: MarkdownCitationNode): void {
   const source = findSourceForCitation(citation);
   const citationPage = Number.isFinite(citation.page) && (citation.page ?? 0) >= 1
@@ -691,6 +695,7 @@ interface ToolSlotHandlers {
   reject: (payload?: unknown) => void;
   keep: (payload?: unknown) => void;
   discard: (payload?: unknown) => void;
+  focusSource: (payload: AgentSourceFocusPayload) => void;
 }
 
 function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
@@ -699,6 +704,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
     reject: (payload?: unknown) => forwardReject(part, payload),
     keep: (payload?: unknown) => forwardKeep(part, payload),
     discard: (payload?: unknown) => forwardDiscard(part, payload),
+    focusSource: (payload) => forwardFocusSource(payload),
   };
 }
 </script>
@@ -913,6 +919,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             @reject="forwardReject(part, $event)"
             @keep="forwardKeep(part, $event)"
             @discard="forwardDiscard(part, $event)"
+            @focus-source="forwardFocusSource"
           />
           <AgentToolPart
             v-else
@@ -923,6 +930,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             @reject="forwardReject(part, $event)"
             @keep="forwardKeep(part, $event)"
             @discard="forwardDiscard(part, $event)"
+            @focus-source="forwardFocusSource"
           />
         </template>
 
