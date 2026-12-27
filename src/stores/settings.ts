@@ -40,9 +40,9 @@ export const useSettingsStore = defineStore("settings", () => {
     () => providers.value.find((item) => item.id === defaultId.value) ?? providers.value[0] ?? null,
   );
   function applyProviderState(data: AiProvidersResponse): void {
-    providers.value = data.providers;
-    defaultId.value = data.defaultId;
-    content.setAiConfigured(Boolean(data.configured));
+    providers.value = Array.isArray(data?.providers) ? data.providers : [];
+    defaultId.value = data?.defaultId ?? null;
+    content.setAiConfigured(Boolean(data?.configured));
   }
 
   async function refresh(): Promise<void> {
@@ -52,7 +52,7 @@ export const useSettingsStore = defineStore("settings", () => {
         getAiFeaturesApi(),
       ]);
       applyProviderState(providerState);
-      content.setAiFeatures(featureState.features);
+      if (featureState?.features) content.setAiFeatures(featureState.features);
     } catch (error) {
       ui.showToast(t("stores.settings.readFailed", { error: errorMessage(error) }), true);
     }

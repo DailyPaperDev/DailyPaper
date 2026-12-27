@@ -217,6 +217,7 @@ export interface AiProvider {
   providerType: "openai-compatible" | "anthropic" | "gemini";
   baseUrl: string;
   model: string;
+  models?: string[];
   apiKeyHint: string;
   configured: boolean;
   isDefault: boolean;
@@ -227,6 +228,7 @@ export interface AiProviderInput {
   providerType?: string;
   baseUrl?: string;
   model?: string;
+  models?: string[];
   apiKey?: string;
   isDefault?: boolean;
   clearApiKey?: boolean;

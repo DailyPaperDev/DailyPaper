@@ -6,7 +6,11 @@ import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { errorMessage, sourceLabel, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
-import { useProviderForm } from "../composables/useProviderForm";
+import {
+  MAX_PROVIDER_MODELS,
+  useProviderForm,
+  validateProviderModels,
+} from "../composables/useProviderForm";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
 import { parseSettingsRouteState, type SettingsSection } from "../domain/urlState";
 import { openDesktopExternalUrl, openDesktopOnboardingWindow } from "../services/desktop";
@@ -14,7 +18,8 @@ import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "
 import { pickDirectory } from "../services/system";
 import RecommendationSettings from "../components/preferences/RecommendationSettings.vue";
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
-import ProviderForm from "../components/settings/ProviderForm.vue";
+import AiProviderEditor from "../components/settings/AiProviderEditor.vue";
+import AiProvidersSection from "../components/settings/AiProvidersSection.vue";
 import JournalPicker from "../components/settings/JournalPicker.vue";
 import ToggleRow from "../components/ui/ToggleRow.vue";
 import CollectionProgress from "../components/ui/CollectionProgress.vue";
@@ -126,10 +131,13 @@ const {
 } = useProviderForm(() => t("settingsPage.ai.namePlaceholder"));
 
 const isNew = computed(() => editing.value === null);
+const editingProviderKey = computed(() => editing.value?.id ?? "new");
+const providerDefaultLocked = computed(() => (
+  editing.value ? editing.value.isDefault : settings.providers.length === 0
+));
 const coreJournals = computed(() => collector.journalGroups.core);
 const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
-const canSaveProviderKey = computed(() => !providerSaving.value && Boolean(form.value.apiKey.trim()));
 const updateStatusText = computed(() => {
   switch (app.appUpdateStatus) {
     case "checking":
@@ -160,7 +168,6 @@ let urlHydrated = false;
 let collectorPrefsTimer: number | undefined;
 let scheduleSaveTimer: number | undefined;
 let journalsSaveTimer: number | undefined;
-let providerSaveTimer: number | undefined;
 
 watch(
   () => config.config.collector,
@@ -441,15 +448,7 @@ async function onFeatureChange(key: AiFeatureKey, event: Event): Promise<void> {
   await settings.setFeature(key, target.checked);
 }
 
-function clearProviderSaveTimer(): void {
-  if (providerSaveTimer !== undefined) {
-    window.clearTimeout(providerSaveTimer);
-    providerSaveTimer = undefined;
-  }
-}
-
 function resetForm(provider: AiProvider | null): void {
-  clearProviderSaveTimer();
   providerAdvancedOpen.value = false;
   showProviderForm.value = true;
   resetProvider(provider, provider ? null : settings.activeProvider);
@@ -464,70 +463,53 @@ function startEdit(provider: AiProvider): void {
 }
 
 function cancelForm(): void {
-  clearProviderSaveTimer();
   showProviderForm.value = false;
   syncEditing(null);
   clearApiKey();
   providerAdvancedOpen.value = false;
 }
 
-function scheduleProviderSave(): void {
-  clearProviderSaveTimer();
-  providerSaveTimer = window.setTimeout(() => {
-    providerSaveTimer = undefined;
-    void autoSaveProvider();
-  }, 700);
-}
-
-async function autoSaveProvider(): Promise<void> {
-  clearProviderSaveTimer();
-  if (!showProviderForm.value || isNew.value) return;
-  if (providerSaving.value) {
-    scheduleProviderSave();
-    return;
-  }
-  if (!fieldsComplete.value) return;
-  providerSaving.value = true;
-  try {
-    if (editing.value) {
-      const ok = await settings.update(editing.value.id, buildInput({ includeApiKey: false }), true);
-      if (ok) {
-        const updated = settings.providers.find((item) => item.id === editing.value?.id);
-        if (updated) syncEditing(updated);
-      }
-    }
-  } finally {
-    providerSaving.value = false;
-  }
-}
-
-async function saveProviderKey(): Promise<void> {
-  clearProviderSaveTimer();
+async function saveProvider(clearKey: boolean): Promise<void> {
   if (!showProviderForm.value || providerSaving.value) return;
-  if (!form.value.apiKey.trim()) return;
   if (!fieldsComplete.value) {
-    ui.showToast(t("settingsPage.toasts.providerFieldsRequired"), true);
+    ui.showToast(t("settingsPage.ai.fieldsRequired"), true);
+    return;
+  }
+  const modelError = validateProviderModels(form.value.model, form.value.models);
+  if (modelError) {
+    const message = modelError === "max"
+      ? t("settingsPage.ai.modelLimitError", { count: MAX_PROVIDER_MODELS })
+      : modelError === "duplicate"
+        ? t("settingsPage.ai.modelDuplicateError", { model: form.value.model.trim() })
+        : t("settingsPage.ai.modelEmptyError");
+    ui.showToast(message, true);
+    return;
+  }
+  if (isNew.value && !form.value.apiKey.trim()) {
+    ui.showToast(t("settingsPage.ai.apiKeyRequired"), true);
     return;
   }
   providerSaving.value = true;
   try {
+    let ok = false;
     if (isNew.value) {
-      const knownIds = new Set(settings.providers.map((item) => item.id));
-      const ok = await settings.create(buildInput(), true);
-      if (!ok) return;
-      const created = settings.providers.find((item) => !knownIds.has(item.id));
-      if (created) resetProvider(created);
+      ok = await settings.create(buildInput());
     } else if (editing.value) {
-      const ok = await settings.update(editing.value.id, buildInput(), true);
-      if (!ok) return;
-      clearApiKey();
-      const updated = settings.providers.find((item) => item.id === editing.value?.id);
-      if (updated) syncEditing(updated);
+      const input = clearKey
+        ? buildInput({ includeApiKey: false, clearApiKey: true })
+        : form.value.apiKey.trim()
+          ? buildInput()
+          : buildInput({ includeApiKey: false });
+      ok = await settings.update(editing.value.id, input);
     }
-    ui.showToast(t("settingsPage.toasts.apiKeySaved"));
+    if (ok) cancelForm();
   } finally {
     providerSaving.value = false;
   }
+}
+
+function onProviderSave(payload: { clearApiKey: boolean }): void {
+  void saveProvider(payload.clearApiKey);
 }
 
 function toggleSchedule(): void {
@@ -941,49 +923,35 @@ async function migrateDataDir(): Promise<void> {
             </div>
           </div>
 
-          <div class="settings-card">
-            <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("settingsPage.ai.servicesTitle") }}</h3>
-              <button v-if="!showProviderForm" type="button" class="text-btn" @click="startCreate">{{ t("settingsPage.ai.add") }}</button>
-            </div>
-            <div v-if="settings.providers.length && !showProviderForm" class="provider-list">
-              <div v-for="provider in settings.providers" :key="provider.id" class="provider-row">
-                <div class="provider-main">
-                  <span class="provider-name">
-                    {{ provider.name }}
-                    <span v-if="provider.isDefault" class="provider-badge">{{ t("settingsPage.ai.defaultBadge") }}</span>
-                  </span>
-                  <span class="provider-meta">{{ provider.configured ? t("settingsPage.ai.providerMetaConfigured", { model: provider.model, hint: provider.apiKeyHint }) : t("settingsPage.ai.providerMetaUnconfigured", { model: provider.model }) }}</span>
-                </div>
-                <div class="provider-actions">
-                  <button v-if="!provider.isDefault" type="button" class="text-btn" @click="settings.setDefault(provider.id)">{{ t("settingsPage.ai.setDefault") }}</button>
-                  <button type="button" class="text-btn" @click="settings.test(provider.id)">{{ t("settingsPage.ai.test") }}</button>
-                  <button type="button" class="text-btn" @click="startEdit(provider)">{{ t("settingsPage.ai.edit") }}</button>
-                  <button type="button" class="text-btn" @click="settings.remove(provider.id)">{{ t("settingsPage.ai.delete") }}</button>
-                </div>
-              </div>
-            </div>
-            <form v-if="showProviderForm" id="provider-form" class="provider-form" @submit.prevent>
-              <ProviderForm
-                :form="form"
-                api-key-input-id="ai-api-key-input"
-                :api-key-configured="Boolean(editing?.configured)"
-                :api-key-saving="providerSaving"
-                :can-save-api-key="canSaveProviderKey"
-                :advanced-open="providerAdvancedOpen"
-                @type-change="changeType($event); scheduleProviderSave()"
-                @changed="scheduleProviderSave"
-                @save-api-key="saveProviderKey"
-                @advanced-toggle="providerAdvancedOpen = $event"
-              />
-              <div class="settings-actions">
-                <button type="button" class="text-btn" @click="cancelForm">{{ t("settingsPage.ai.collapse") }}</button>
-              </div>
-            </form>
-            <div class="settings-footer">
-              <button type="button" class="text-btn" id="ai-clear-key" :hidden="!content.aiConfigured" @click="settings.clear">{{ t("settingsPage.ai.clearKey") }}</button>
-            </div>
-          </div>
+          <section class="ai-services" id="ai-services">
+            <h2 class="ai-services__title">{{ t("settingsPage.ai.servicesTitle") }}</h2>
+            <AiProvidersSection
+              :providers="settings.providers"
+              :editing-id="showProviderForm ? (editing?.id ?? 'new') : null"
+              @add="startCreate"
+              @edit="startEdit"
+              @delete="settings.remove"
+              @set-default="settings.setDefault"
+              @test="settings.test"
+            >
+              <template #editor>
+                <AiProviderEditor
+                  :key="editingProviderKey"
+                  :form="form"
+                  :is-new="isNew"
+                  :configured="Boolean(editing?.configured)"
+                  :masked-key-hint="editing?.apiKeyHint ?? ''"
+                  :advanced-open="providerAdvancedOpen"
+                  :saving="providerSaving"
+                  :default-locked="providerDefaultLocked"
+                  @type-change="changeType"
+                  @save="onProviderSave"
+                  @cancel="cancelForm"
+                  @update:advanced-open="providerAdvancedOpen = $event"
+                />
+              </template>
+            </AiProvidersSection>
+          </section>
         </div>
 
         <!-- 数据 -->

@@ -1542,6 +1542,17 @@ html:not(.onboarding-window-mode) .provider-grid {
   gap: 12px;
 }
 
+html:not(.onboarding-window-mode) .provider-grid .provider-wide {
+  grid-column: 1 / -1;
+}
+
+.provider-field-hint {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 html:not(.onboarding-window-mode) .provider-grid label,
 html:not(.onboarding-window-mode) .advanced-details label {
   display: flex;

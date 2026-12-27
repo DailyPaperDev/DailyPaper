@@ -36,6 +36,9 @@ const labels = computed(() => (
     ? {
         providerType: t("settingsPage.ai.providerType"),
         model: t("settingsPage.ai.model"),
+        models: t("settingsPage.ai.models"),
+        modelsPlaceholder: t("settingsPage.ai.modelsPlaceholder"),
+        modelsHint: t("settingsPage.ai.modelsHint"),
         apiKey: t("settingsPage.ai.apiKey"),
         apiKeyConfiguredPlaceholder: t("settingsPage.ai.apiKeyConfiguredPlaceholder"),
         saveApiKey: t("settingsPage.ai.saveApiKey"),
@@ -49,6 +52,9 @@ const labels = computed(() => (
     : {
         providerType: t("onboarding.serviceType"),
         model: t("onboarding.model"),
+        models: t("onboarding.models"),
+        modelsPlaceholder: t("onboarding.modelsPlaceholder"),
+        modelsHint: t("onboarding.modelsHint"),
         apiKey: "API Key",
         apiKeyKeep: props.apiKeyConfigured ? t("onboarding.apiKeyKeep") : "",
         name: t("onboarding.displayName"),
@@ -59,6 +65,7 @@ const labels = computed(() => (
 ));
 const modelHint = computed(() => providerOption(props.form.providerType).modelHint);
 const baseUrlHint = computed(() => providerOption(props.form.providerType).baseUrl);
+const modelsText = computed(() => props.form.models.join(", "));
 
 function onTextInput(key: "name" | "model" | "baseUrl" | "apiKey", event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
@@ -69,6 +76,18 @@ function onTextInput(key: "name" | "model" | "baseUrl" | "apiKey", event: Event)
 function onDefaultChange(event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
   props.form.isDefault = event.target.checked;
+  emit("changed");
+}
+
+function onModelsInput(event: Event): void {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  const models: string[] = [];
+  for (const value of event.target.value.split(/[,，\n]+/)) {
+    const model = value.trim();
+    if (!model || models.includes(model)) continue;
+    models.push(model);
+  }
+  props.form.models = models;
   emit("changed");
 }
 
@@ -90,6 +109,18 @@ function onDetailsToggle(event: Event): void {
     <label>
       {{ labels.model }}
       <input :value="form.model" type="text" spellcheck="false" :placeholder="modelHint" @input="onTextInput('model', $event)">
+    </label>
+    <label class="provider-wide">
+      {{ labels.models }}
+      <input
+        :value="modelsText"
+        type="text"
+        spellcheck="false"
+        :placeholder="labels.modelsPlaceholder"
+        :aria-describedby="`${apiKeyInputId}-models-hint`"
+        @input="onModelsInput"
+      >
+      <small :id="`${apiKeyInputId}-models-hint`" class="provider-field-hint">{{ labels.modelsHint }}</small>
     </label>
     <div v-if="isSettings" class="provider-field">
       <label :for="apiKeyInputId">{{ labels.apiKey }}</label>

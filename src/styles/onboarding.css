@@ -169,6 +169,17 @@
   grid-column: 1 / -1;
 }
 
+.provider-wide {
+  grid-column: 1 / -1;
+}
+
+.provider-field-hint {
+  color: var(--ob-caption, var(--muted));
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 .advanced-details {
   line-height: 1.7;
 }

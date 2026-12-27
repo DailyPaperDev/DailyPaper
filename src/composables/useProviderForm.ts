@@ -8,11 +8,15 @@ export interface ProviderFormState {
   providerType: ProviderType;
   baseUrl: string;
   model: string;
+  models: string[];
   apiKey: string;
   isDefault: boolean;
 }
 
 type ProviderValidationError = "apiKey" | "fields" | null;
+export type ProviderModelValidationError = "empty" | "duplicate" | "max" | null;
+
+export const MAX_PROVIDER_MODELS = 32;
 
 const DEFAULT_TYPE: ProviderType = "openai-compatible";
 
@@ -22,9 +26,31 @@ function emptyForm(): ProviderFormState {
     providerType: DEFAULT_TYPE,
     baseUrl: providerOption(DEFAULT_TYPE).baseUrl,
     model: "",
+    models: [],
     apiKey: "",
     isDefault: false,
   };
+}
+
+function normalizeModels(values: readonly string[]): string[] {
+  const models: string[] = [];
+  for (const value of values) {
+    const model = value.trim();
+    if (!model || models.includes(model)) continue;
+    models.push(model);
+  }
+  return models;
+}
+
+export function validateProviderModels(
+  defaultModel: string,
+  extraModels: readonly string[],
+): ProviderModelValidationError {
+  const rows = [defaultModel, ...extraModels].map((value) => value.trim());
+  if (rows.length > MAX_PROVIDER_MODELS) return "max";
+  if (rows.some((value) => !value)) return "empty";
+  if (new Set(rows).size !== rows.length) return "duplicate";
+  return null;
 }
 
 /**
@@ -50,6 +76,9 @@ export function useProviderForm(defaultName: () => string) {
       providerType: type,
       baseUrl: provider ? provider.baseUrl : (fallback?.baseUrl || providerOption(type).baseUrl),
       model: provider ? provider.model : "",
+      models: provider
+        ? normalizeModels(provider.models ?? []).filter((model) => model !== provider.model)
+        : [],
       apiKey: "",
       isDefault: provider ? provider.isDefault : (!fallback || fallback.isDefault),
     };
@@ -58,9 +87,11 @@ export function useProviderForm(defaultName: () => string) {
   function changeType(value: string): void {
     const next = value as ProviderType;
     form.value.providerType = next;
+    const typeChanged = previousType.value !== next;
     const defaults = switchProviderDefaults(previousType.value, next, form.value.baseUrl, form.value.model);
     form.value.baseUrl = defaults.baseUrl;
     form.value.model = defaults.model;
+    if (typeChanged) form.value.models = [];
     previousType.value = next;
   }
 
@@ -77,15 +108,23 @@ export function useProviderForm(defaultName: () => string) {
     return fieldsComplete.value ? null : "fields";
   }
 
-  function buildInput(options: { includeApiKey?: boolean; isDefault?: boolean } = {}): ProviderInput {
-    return {
+  function buildInput(options: {
+    includeApiKey?: boolean;
+    isDefault?: boolean;
+    clearApiKey?: boolean;
+  } = {}): ProviderInput {
+    const model = form.value.model.trim();
+    const input: ProviderInput = {
       name: form.value.name.trim(),
       providerType: form.value.providerType,
       baseUrl: form.value.baseUrl.trim(),
-      model: form.value.model.trim(),
+      model,
+      models: normalizeModels([model, ...form.value.models]),
       apiKey: options.includeApiKey === false ? "" : form.value.apiKey.trim(),
       isDefault: options.isDefault ?? form.value.isDefault,
     };
+    if (options.clearApiKey === true) input.clearApiKey = true;
+    return input;
   }
 
   return {
