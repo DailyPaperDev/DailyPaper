@@ -1,6 +1,6 @@
 ---
 id: DP-049
-title: Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱、复制下载与回复语言
+title: Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱、复制下载、回复语言与待确认标记跳转
 status: done
 priority: P1
 area: ai
@@ -16,7 +16,7 @@ claimed_at: 2026-12-27
 
 ## 目标
 
-在 DP-048 阅读 Agent UI Kit 基础上打磨长内容阅读与交互体验：宽表格横向滚动避免挤压、全屏对话列宽可调且不影响侧栏宽度、超长可折叠块滚动时折叠头吸附视口顶部、图片预览支持缩放与快捷键、HTML/JS/CSS 沙箱渲染与全屏预览、Agent 全屏时隐藏 PDF 工具栏仅保留应用标题栏与 Agent 头部。
+在 DP-048 阅读 Agent UI Kit 基础上打磨长内容阅读与交互体验：宽表格横向滚动避免挤压、全屏对话列宽可调且不影响侧栏宽度、超长可折叠块滚动时折叠头吸附视口顶部、图片预览支持缩放与快捷键、HTML/JS/CSS 沙箱渲染与全屏预览、待确认高亮可在确认前点击跳转查看、Agent 全屏时隐藏 PDF 工具栏仅保留应用标题栏与 Agent 头部。
 
 ## 范围
 
@@ -28,6 +28,7 @@ claimed_at: 2026-12-27
 6. 全屏工具栏：Agent 全屏时隐藏主窗口 `.pdf-overlay-bar`；独立窗口隐藏标题栏内 PDF 工具集群，确保只剩应用标题栏与 Agent 头部两层；退出全屏恢复。
 7. 产物复制/下载：SVG 与 HTML 工具栏（以及 HTML 全屏顶栏）提供复制与下载按钮，复制包含剪贴板 API + `execCommand` 回退与 `copied`/`copy failed` 状态反馈，下载为 `diagram.svg` 与 `preview.html` 并释放 Blob URL。
 8. 回复语言：`AgentRunContext.language` 从应用语言设置传递 `zh-CN`/`en-US`；后端系统提示词体现中文/英文回复规则，仅用户显式要求时切换语言，代码、路径、原论文标题和逐字引文保持原文。
+9. 待确认标记跳转：Agent 对话中 pending 的 `highlight_passage` 工具卡片提示可点击，按工具输出/annotation 的 `pageIndex/pageNumber` 与 `bbox/quads` 解析页面和矩形，复用 `focus-source` → `focus-pdf` 定位并高亮；缺少定位信息时按钮禁用，不改变保留/丢弃动作。
 
 ## 验收标准
 
@@ -39,6 +40,7 @@ claimed_at: 2026-12-27
 - Agent 全屏时主窗口与独立 PDF 窗口均只显示应用标题栏 + Agent 头部两层。
 - SVG/HTML 可复制源码并在 1.5 秒后恢复图标状态，剪贴板与回退均失败时显示错误提示；SVG/HTML 下载得到正确文件名与 MIME，全屏 HTML 内也可复制/下载。
 - 应用语言为中文或英文时，Agent 运行上下文分别携带 `zh-CN`/`en-US`，系统提示词同步体现对应回复语言规则。
+- 待确认高亮提示框点击后跳转到对应 PDF 页并高亮/框选原文（有坐标优先矩形，否则回退引文搜索）；缺少定位数据时按钮禁用，保留/丢弃行为不受影响。
 
 ## 验证
 
@@ -49,8 +51,9 @@ claimed_at: 2026-12-27
 ## 验证结果
 
 - 前端类型检查与构建：`npm run typecheck`、`npm run build` 通过。
-- 前端测试：`npm test` 通过（77 个文件 / 1048 项）；`npm run test:css` 通过（8 个文件 / 135 项）。并行运行 Clippy 时 Vite CSS 测试曾因 5 秒超时失败一次，单独串行重跑通过。
+- 前端测试：`npm test` 通过（77 个文件 / 1049 项）；`npm run test:css` 通过（8 个文件 / 135 项）。Vite CSS 转换用例偶发 5 秒超时，首次失败后单独串行重跑通过。
 - Rust 格式与静态检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过。
 - Rust Agent 测试：`cargo test -p dailypaper-agent --offline --locked` 通过（45 单元 + 5 conversation + 3 pdf_context + 13 service = 66 项）。
+- 待确认标记跳转：`tests/agent-ui/vue.test.ts` 与 `tests/agent/agent-panel.test.ts` 覆盖 `bbox/quads/pageNumber` 解析、无定位禁用及点击后 `focus-pdf` 精确 payload。
 - 代码检查：`git diff --check` 通过。
 - 真实桌面手动验收（待用户检查）：本任务未运行 `npm run tauri:dev`；需确认表格横向滚动、粘性折叠头、全屏列宽拖拽与退出全屏恢复侧栏宽度、全屏隐藏 PDF 工具栏、图片缩放不影响 PDF、HTML 预览/源码/全屏/沙箱及复制下载、SVG 复制下载和中英文回复语言。

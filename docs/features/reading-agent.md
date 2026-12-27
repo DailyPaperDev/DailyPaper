@@ -42,6 +42,7 @@
 ## 待确认 Agent 标注
 
 - `pdf_annotations` 新增 `attachment_id`、`source`（`user|agent`）、`status`（`pending|confirmed|discarded`）、`conversation_id`、`run_id`、`tool_call_id`；历史标注默认 `source=user`、`status=confirmed`、`attachment_id=NULL`。
+- **对话内待确认标记跳转**：Agent 对话中 pending 的 `highlight_passage` 工具卡片将待确认提示渲染为可点击按钮（附“在 PDF 中查看”提示）；定位优先读取工具输出 `pageIndex/bbox/quads`，缺失时回退 `annotation.pageIndex/pageNumber/quads` 与引文，点击经 `focus-source` → `AgentPanel.focus-pdf` 跳转到对应页并临时高亮或框选原文，缺少定位数据时按钮禁用；跳转只用于确认前查看，不改变保留/丢弃状态。
 - Agent 调用 `highlight_passage` 创建的标注初始为 `pending`，在 PDF 中与普通用户标注区分显示；用户可在 Agent 面板保留或丢弃单条/当前会话的 pending 标注，`resolve_agent_annotations(paperId, action, annotationIds?, conversationId?)` 仅更新属于该论文的 agent 标注并返回最新列表；即使数据库没有返回匹配的 pending 行（已处理、缺失或仅传 `annotationId`/`annotation.id`），也会把目标状态回写 JSONL 并持久化失败即返回错误；保留/丢弃、重命名与加载时标注状态修复共用会话写锁串行化，避免并发请求互相覆盖。加载会话时会把历史 `highlight_passage` 中仍为 `pending`、但数据库已为 `confirmed`/`discarded` 的脏数据自动收敛回 JSONL，刷新页面后确认/丢弃卡片不会重新出现；回写后同步会话搜索索引。
 - 读取附件标注时按当前 `attachmentId` 精确匹配，同时保留 `attachment_id IS NULL` 的旧标注以兼容升级前数据；`discarded` 标注不会返回给阅读器。
 
@@ -76,4 +77,4 @@
 - `dailypaper-agent`：Rig 多轮工具循环与流式 part/事件 reducer、思考强度映射、取消/配置校验、图片消息构建、JSONL 回放/compact/删除（清理 artifacts 与索引）、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话、系统提示词响应语言与 HTML/SVG 产物规则。
 - `dailypaper-ai`：provider 校验/脱敏/错误分类与共享 `completion_model`（Responses/Anthropic/Gemini），不含 Agent 循环或重复事件类型；由 `dailypaper-agent` 复用。
 - `dailypaper-api`：Agent 9 个命令的集成测试、按论文过滤的会话读取/搜索、pending 标注保留/丢弃与旧附件标注兼容。
-- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、Markdown/引用 tooltip/表格滚动/HTML 沙箱与全屏/复制下载/SVG 图片与源码切换/图片缩放快捷键/粘性折叠/工具摘要、`AgentConversation` 全屏列宽拖拽与持久化、`AgentPanel` 当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/流式 delta 合并/响应语言上下文测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。
+- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、Markdown/引用 tooltip/表格滚动/HTML 沙箱与全屏/复制下载/SVG 图片与源码切换/图片缩放快捷键/粘性折叠/工具摘要/待确认标记点击跳转、`AgentConversation` 全屏列宽拖拽与持久化、`AgentPanel` 当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/流式 delta 合并/响应语言上下文测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。

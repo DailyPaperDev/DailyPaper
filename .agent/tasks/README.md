@@ -63,4 +63,4 @@
 | [DP-046](DP-046-release-v0.5.1.md) | 准备并发布 v0.5.1 | P1 | done |
 | [DP-047](DP-047-pdf-library-ui-fixes.md) | PDF 预览滚动条、Library 自动/右键下载、详情交互、论文池边界与 PDF 标记修复 | P1 | done |
 | [DP-048](DP-048-pdf-reading-agent.md) | PDF 阅读 Agent、预解析索引与 Agent UI Kit | P0 | done |
-| [DP-049](DP-049-agent-ui-enhancements.md) | Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱、复制下载与回复语言 | P1 | done |
+| [DP-049](DP-049-agent-ui-enhancements.md) | Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱、复制下载、回复语言与待确认标记跳转 | P1 | done |
