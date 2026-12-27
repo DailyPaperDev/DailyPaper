@@ -181,7 +181,7 @@ defineExpose({ scrollToBottom, updatePinnedState });
               />
               <AgentMessage
                 v-else
-                v-memo="[message, resolvedLabels, toolRenderers, toolTitles]"
+                v-memo="[message, resolvedLabels, toolRenderers, toolTitles, $slots.tool]"
                 :message="message"
                 :labels="resolvedLabels"
                 :tool-renderers="toolRenderers"
