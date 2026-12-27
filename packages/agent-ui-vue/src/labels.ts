@@ -26,6 +26,7 @@ export interface AgentUiLabels {
   citationJumpFigure: string;
   citationJumpFigureNoPage: string;
   citationJumpPassage: string;
+  citationJumpMultiple: string;
   svgPreview: string;
   svgSource: string;
   svgGenerating: string;
@@ -135,6 +136,7 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   citationJumpFigure: "Jump to figure {figure} on page {page} in PDF",
   citationJumpFigureNoPage: "Jump to figure {figure} in PDF",
   citationJumpPassage: "Jump to quoted passage on page {page} in PDF",
+  citationJumpMultiple: "Jump to {count} locations in PDF",
   svgPreview: "Image",
   svgSource: "Source",
   svgGenerating: "Generating SVG…",

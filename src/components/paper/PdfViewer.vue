@@ -107,13 +107,17 @@ interface AgentPanelSelection {
   rect?: AgentSnapshotRect;
 }
 
-interface AgentFocusPdfPayload {
+interface AgentFocusTarget {
   pageIndex: number;
   rect?: AgentSnapshotRect;
-  zoom?: number;
   quote?: string;
   kind?: string;
   figure?: string | number;
+}
+
+interface AgentFocusPdfPayload extends AgentFocusTarget {
+  zoom?: number;
+  targets?: AgentFocusTarget[];
 }
 
 interface AgentFocusHighlight {
@@ -121,6 +125,7 @@ interface AgentFocusHighlight {
   pageIndex: number;
   rect: AgentSnapshotRect | null;
   kind?: string;
+  targetIndex: number;
 }
 
 const MAX_QUOTE_LENGTH = 4000;
@@ -545,7 +550,8 @@ const loadFailure = ref("");
 let selectionStash: Promise<SelectionPayload | null> | null = null;
 const viewerContextTick = ref(0);
 const agentSelection = ref<AgentPanelSelection | null>(null);
-const agentFocusHighlight = ref<AgentFocusHighlight | null>(null);
+const agentFocusHighlights = ref<AgentFocusHighlight[]>([]);
+const agentFocusActiveIndex = ref(0);
 let agentSelectionSeq = 0;
 let agentFocusHighlightToken = 0;
 let agentFocusHighlightTimer: number | null = null;
@@ -904,26 +910,33 @@ function clearAgentFocusHighlight(): void {
     window.clearTimeout(agentFocusHighlightTimer);
     agentFocusHighlightTimer = null;
   }
-  agentFocusHighlight.value = null;
+  agentFocusHighlights.value = [];
+  agentFocusActiveIndex.value = 0;
 }
 
-function showAgentFocusHighlight(
-  pageIndex: number,
-  rect: AgentSnapshotRect | null,
-  kind?: string,
+function showAgentFocusHighlights(
+  highlights: Array<{ pageIndex: number; rect: AgentSnapshotRect | null; kind?: string }>,
+  autoClear: boolean,
 ): void {
   clearAgentFocusHighlight();
+  if (!highlights.length) return;
   const token = ++agentFocusHighlightToken;
-  agentFocusHighlight.value = {
+  agentFocusHighlights.value = highlights.map((highlight, targetIndex) => ({
     token,
-    pageIndex,
-    rect: rect ? { ...rect } : null,
-    ...(kind ? { kind } : {}),
-  };
-  agentFocusHighlightTimer = window.setTimeout(() => {
-    agentFocusHighlightTimer = null;
-    if (agentFocusHighlight.value?.token === token) agentFocusHighlight.value = null;
-  }, 2200);
+    targetIndex,
+    pageIndex: highlight.pageIndex,
+    rect: highlight.rect ? { ...highlight.rect } : null,
+    ...(highlight.kind ? { kind: highlight.kind } : {}),
+  }));
+  if (autoClear && highlights.length === 1) {
+    agentFocusHighlightTimer = window.setTimeout(() => {
+      agentFocusHighlightTimer = null;
+      if (agentFocusHighlights.value[0]?.token === token) {
+        agentFocusHighlights.value = [];
+        agentFocusActiveIndex.value = 0;
+      }
+    }, 2200);
+  }
 }
 
 function agentFocusPolygon(rect: AgentSnapshotRect, pageContext: PdfPageContext): string {
@@ -938,10 +951,15 @@ function agentFocusPolygon(rect: AgentSnapshotRect, pageContext: PdfPageContext)
   }).join(" ");
 }
 
-function agentFocusPolygonForPage(pageIndex: number, pageContext: PdfPageContext): string {
-  const highlight = agentFocusHighlight.value;
-  if (!highlight || highlight.pageIndex !== pageIndex || !highlight.rect) return "";
-  return agentFocusPolygon(highlight.rect, pageContext);
+function agentFocusHighlightsForPage(pageIndex: number): AgentFocusHighlight[] {
+  return agentFocusHighlights.value.filter((highlight) => highlight.pageIndex === pageIndex);
+}
+
+function agentFocusPolygonForHighlight(
+  highlight: AgentFocusHighlight,
+  pageContext: PdfPageContext,
+): string {
+  return highlight.rect ? agentFocusPolygon(highlight.rect, pageContext) : "";
 }
 
 function cancelAgentFocusSearch(): void {
@@ -1015,7 +1033,7 @@ async function searchAgentTextRect(
 
 async function locateAgentFocusRect(
   pageIndex: number,
-  payload: AgentFocusPdfPayload,
+  payload: Pick<AgentFocusTarget, "quote" | "kind" | "figure">,
   signal: AbortSignal,
 ): Promise<AgentSnapshotRect | null> {
   const search = getSearch();
@@ -1035,43 +1053,120 @@ async function locateAgentFocusRect(
   return null;
 }
 
+function normalizeAgentFocusTarget(
+  payload: AgentFocusTarget,
+  maxPage: number,
+): AgentFocusTarget | null {
+  if (!Number.isFinite(payload.pageIndex)) return null;
+  const target: AgentFocusTarget = {
+    pageIndex: Math.max(0, Math.min(maxPage, Math.floor(payload.pageIndex))),
+  };
+  const rect = validAgentFocusRect(payload.rect);
+  if (rect) target.rect = rect;
+  const quote = payload.quote?.trim();
+  if (quote) target.quote = quote;
+  if (payload.kind) target.kind = payload.kind;
+  if (payload.figure !== undefined) target.figure = payload.figure;
+  return target;
+}
+
+function agentFocusHighlightKey(
+  pageIndex: number,
+  rect: AgentSnapshotRect | null,
+  target: AgentFocusTarget,
+): string {
+  if (rect) {
+    return `rect:${pageIndex}:${rect.x}:${rect.y}:${rect.width}:${rect.height}`;
+  }
+  return [
+    "page",
+    pageIndex,
+    target.kind ?? "",
+    target.figure ?? "",
+    target.quote?.replace(/\s+/g, " ").trim().toLowerCase() ?? "",
+  ].join(":");
+}
+
+function revealAgentFocusTarget(index: number, zoom?: number): void {
+  const highlight = agentFocusHighlights.value[index];
+  const stage = getStage();
+  if (!highlight || !stage) return;
+  if (highlight.rect || zoom !== undefined) {
+    stage.reveal(highlight.pageIndex, {
+      ...(highlight.rect ? { rect: highlight.rect } : {}),
+      align: { x: "center", y: "center" },
+      zoom: zoom !== undefined ? { level: zoom } : "keep",
+      behavior: "smooth",
+    });
+  } else {
+    stage.goToPage(highlight.pageIndex, { behavior: "smooth" });
+  }
+  scheduleAgentContextSync();
+}
+
+function activateAgentFocusTarget(index: number, zoom?: number): void {
+  const count = agentFocusHighlights.value.length;
+  if (!count) return;
+  const normalized = ((index % count) + count) % count;
+  agentFocusActiveIndex.value = normalized;
+  revealAgentFocusTarget(normalized, zoom);
+}
+
+function advanceAgentFocusTarget(): void {
+  if (agentFocusHighlights.value.length < 2) return;
+  activateAgentFocusTarget(agentFocusActiveIndex.value + 1);
+}
+
 async function handleAgentFocusPdf(payload: AgentFocusPdfPayload): Promise<void> {
   if (!Number.isFinite(payload.pageIndex)) return;
   const requestSeq = ++agentFocusRequestSeq;
   cancelAgentFocusSearch();
   if (!getStage()) return;
   const maxPage = Math.max(0, toolbar.pageCount - 1);
-  const pageIndex = Math.max(0, Math.min(maxPage, Math.floor(payload.pageIndex)));
-  const fixedRect = validAgentFocusRect(payload.rect);
+  const rawTargets = payload.targets?.length ? payload.targets : [payload];
+  const normalized = rawTargets
+    .map((target) => normalizeAgentFocusTarget(target, maxPage))
+    .filter((target): target is AgentFocusTarget => target !== null);
+  if (!normalized.length) return;
   const zoom = typeof payload.zoom === "number" && Number.isFinite(payload.zoom) && payload.zoom > 0
     ? Math.min(4, Math.max(0.25, payload.zoom))
     : undefined;
-  let rect = fixedRect;
-  const wantsSearch = !rect && (Boolean(payload.quote?.trim())
-    || (payload.kind === "figure" && payload.figure !== undefined));
-  if (wantsSearch) {
-    const controller = new AbortController();
-    agentFocusSearchController = controller;
-    const found = await locateAgentFocusRect(pageIndex, payload, controller.signal);
-    if (agentFocusSearchController === controller) agentFocusSearchController = null;
-    if (controller.signal.aborted || requestSeq !== agentFocusRequestSeq) return;
-    rect = found;
+  clearAgentFocusHighlight();
+  const needsSearch = normalized.some((target) => !target.rect && (
+    Boolean(target.quote) || (target.kind === "figure" && target.figure !== undefined)
+  ));
+  const controller = needsSearch ? new AbortController() : null;
+  if (controller) agentFocusSearchController = controller;
+  const resolved: Array<{ pageIndex: number; rect: AgentSnapshotRect | null; kind?: string }> = [];
+  const seen = new Set<string>();
+  try {
+    for (const target of normalized) {
+      if (requestSeq !== agentFocusRequestSeq || controller?.signal.aborted) return;
+      let rect = target.rect ?? null;
+      if (!rect && controller && (
+        target.quote || (target.kind === "figure" && target.figure !== undefined)
+      )) {
+        rect = await locateAgentFocusRect(target.pageIndex, target, controller.signal);
+        if (requestSeq !== agentFocusRequestSeq || controller.signal.aborted) return;
+      }
+      const key = agentFocusHighlightKey(target.pageIndex, rect, target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      resolved.push({
+        pageIndex: target.pageIndex,
+        rect,
+        ...(target.kind ? { kind: target.kind } : {}),
+      });
+    }
+  } finally {
+    if (controller && agentFocusSearchController === controller) {
+      agentFocusSearchController = null;
+    }
   }
-  if (requestSeq !== agentFocusRequestSeq) return;
-  const stage = getStage();
-  if (!stage) return;
-  if (rect || zoom !== undefined) {
-    stage.reveal(pageIndex, {
-      ...(rect ? { rect } : {}),
-      align: { x: "center", y: "center" },
-      zoom: zoom !== undefined ? { level: zoom } : "keep",
-      behavior: "smooth",
-    });
-  } else {
-    stage.goToPage(pageIndex, { behavior: "smooth" });
-  }
-  showAgentFocusHighlight(pageIndex, rect, payload.kind);
-  scheduleAgentContextSync();
+  if (requestSeq !== agentFocusRequestSeq || controller?.signal.aborted) return;
+  if (!resolved.length) return;
+  showAgentFocusHighlights(resolved, resolved.length === 1);
+  activateAgentFocusTarget(0, zoom);
 }
 
 const zoomPercent = computed(() => Math.round((typeof zoom.value === "number" ? zoom.value : toolbar.zoomLevel) * 100));
@@ -2284,23 +2379,27 @@ onBeforeUnmount(() => {
                       </g>
                     </g>
                     <g
-                      v-if="agentFocusHighlight?.pageIndex === pageContext.pageIndex"
+                      v-for="highlight in agentFocusHighlightsForPage(pageContext.pageIndex)"
+                      :key="`${highlight.token}-${highlight.targetIndex}`"
                       class="pdf-agent-focus-highlight"
                       :class="{
-                        'is-kind-figure': agentFocusHighlight?.kind === 'figure',
-                        'is-kind-passage': agentFocusHighlight?.kind === 'passage',
-                        'is-kind-page': agentFocusHighlight?.kind === 'page',
+                        'is-multi': agentFocusHighlights.length > 1,
+                        'is-active': agentFocusHighlights.length > 1
+                          && highlight.targetIndex === agentFocusActiveIndex,
+                        'is-kind-figure': highlight.kind === 'figure',
+                        'is-kind-passage': highlight.kind === 'passage',
+                        'is-kind-page': highlight.kind === 'page',
                       }"
                       aria-hidden="true"
                     >
-                      <template v-if="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)">
+                      <template v-if="highlight.rect">
                         <polygon
                           class="pdf-agent-focus-highlight__glow"
-                          :points="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)"
+                          :points="agentFocusPolygonForHighlight(highlight, pageContext)"
                         />
                         <polygon
                           class="pdf-agent-focus-highlight__outline"
-                          :points="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)"
+                          :points="agentFocusPolygonForHighlight(highlight, pageContext)"
                         />
                       </template>
                       <rect
@@ -2388,6 +2487,25 @@ onBeforeUnmount(() => {
               </Stage>
             </DocumentGate>
           </Viewer>
+          <div
+            v-if="agentFocusHighlights.length > 1"
+            class="pdf-agent-focus-nav"
+            role="group"
+            :aria-label="t('pdfViewer.agentCitationNavAria')"
+          >
+            <span class="pdf-agent-focus-nav__count" aria-live="polite">
+              {{ agentFocusActiveIndex + 1 }} / {{ agentFocusHighlights.length }}
+            </span>
+            <button
+              type="button"
+              class="pdf-agent-focus-nav__next"
+              :aria-label="t('pdfViewer.agentCitationNext')"
+              @click.stop="advanceAgentFocusTarget"
+            >
+              {{ t("pdfViewer.agentCitationNext") }}
+              <AppIcon name="chevron-right" />
+            </button>
+          </div>
           <div class="pdf-zoom-dock" role="group" :aria-label="t('pdfToolbar.zoomAria')">
             <button
               type="button"

@@ -316,8 +316,8 @@ describe("AgentMessage", () => {
     expect(wrapper.find(".agent-markdown__caret").exists()).toBe(true);
 
     const citation = wrapper.find(".agent-markdown__citation");
-    expect(citation.text()).toBe("c");
-    expect(citation.find(".agent-markdown__citation-glyph").text()).toBe("c");
+    expect(citation.text()).toBe("[p. 3]");
+    expect(citation.find(".agent-markdown__citation-glyph").exists()).toBe(false);
     expect(citation.attributes("aria-label")).toBe("Jump to page 3 in PDF");
     expect(citation.attributes("data-tooltip")).toBe(
       "“Exact quote from page three”\nJump to page 3 in PDF",
@@ -374,7 +374,12 @@ describe("AgentMessage", () => {
     const wrapper = mountTracked(AgentMessage, { props: { message } });
     const citations = wrapper.findAll(".agent-markdown__citation");
     expect(citations).toHaveLength(4);
-    expect(citations.map((item) => item.text())).toEqual(["c", "c", "c", "c"]);
+    expect(citations.map((item) => item.text())).toEqual([
+      "[p. 3]",
+      "[fig. 2]",
+      "[fig. 2, p. 3]",
+      "[p. 3]",
+    ]);
     expect(citations[0].attributes("data-tooltip")).toBe(
       "“We train the model with contrastive loss.”\nJump to quoted passage on page 3 in PDF",
     );
@@ -415,6 +420,83 @@ describe("AgentMessage", () => {
 
     expect(wrapper.find(".agent-message__source.is-kind-passage .agent-message__source-badge").text()).toBe("Quote");
     expect(wrapper.find(".agent-message__source.is-kind-figure .agent-message__source-badge").text()).toBe("Figure");
+  });
+
+  it("renders multi-target citation links as underlined claims and emits all resolved locations", async () => {
+    const message = assistantWith([
+      {
+        type: "text",
+        state: "done",
+        text: 'The [key claim](dailypaper-cite:p.3:"We train the model with contrastive loss."|fig.2,p.4) combines evidence.',
+      },
+      {
+        type: "source-document",
+        sourceId: "paper-1#p2#passage-method",
+        title: "Method passage",
+        pageIndex: 2,
+        mediaType: "application/pdf",
+        rect: { x: 30, y: 40, width: 200, height: 18 },
+        quote: "We train the model with contrastive loss.",
+        kind: "passage",
+      },
+      {
+        type: "source-document",
+        sourceId: "paper-1#p3#fig-2",
+        title: "Figure 2",
+        pageIndex: 3,
+        mediaType: "image/png",
+        rect: { x: 100, y: 300, width: 300, height: 180 },
+        quote: "Figure 2: Pipeline overview",
+        kind: "figure",
+      },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const citation = wrapper.find(".agent-markdown__citation");
+
+    expect(citation.text()).toBe("key claim");
+    expect(citation.find(".agent-markdown__citation-glyph").exists()).toBe(false);
+    expect(citation.attributes("aria-label")).toBe("Jump to 2 locations in PDF");
+    expect(citation.attributes("data-tooltip")).toBe(
+      "Jump to quoted passage on page 3 in PDF\nJump to figure 2 on page 4 in PDF",
+    );
+
+    await citation.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      sourceId: "paper-1#p2#passage-method",
+      pageIndex: 2,
+      rect: { x: 30, y: 40, width: 200, height: 18 },
+      quote: "We train the model with contrastive loss.",
+      kind: "passage",
+      targets: [
+        {
+          pageIndex: 2,
+          rect: { x: 30, y: 40, width: 200, height: 18 },
+          quote: "We train the model with contrastive loss.",
+          kind: "passage",
+        },
+        {
+          pageIndex: 3,
+          rect: { x: 100, y: 300, width: 300, height: 180 },
+          quote: "Figure 2: Pipeline overview",
+          kind: "figure",
+          figure: "2",
+        },
+      ],
+    });
+  });
+
+  it("keeps rich citation labels non-interactive inside the citation button", () => {
+    const message = assistantWith([{
+      type: "text",
+      state: "done",
+      text: "See [**bold** and [nested](https://example.com)](dailypaper-cite:p.3).",
+    }]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const citation = wrapper.find(".agent-markdown__citation");
+
+    expect(citation.find("strong").text()).toBe("bold");
+    expect(citation.find("a").exists()).toBe(false);
+    expect(citation.text()).toBe("bold and nested");
   });
 
   it("keeps cited-paper sources as external cards instead of local PDF jumps", () => {

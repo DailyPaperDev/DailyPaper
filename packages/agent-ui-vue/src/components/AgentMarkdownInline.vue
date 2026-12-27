@@ -5,12 +5,16 @@ import type { AgentImageZoomPayload } from "../types";
 const props = withDefaults(defineProps<{
   nodes: MarkdownInlineNode[];
   citations?: boolean;
+  links?: boolean;
+  media?: boolean;
   citationLabel?: (page: number, citation?: MarkdownCitationNode) => string;
   citationTooltip?: (page: number, citation?: MarkdownCitationNode) => string;
   imageZoomLabel?: string;
   showCaret?: boolean;
 }>(), {
   citations: true,
+  links: true,
+  media: true,
   imageZoomLabel: "Zoom image",
   showCaret: false,
 });
@@ -28,6 +32,14 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
   if (props.citationTooltip) {
     return props.citationTooltip(node.page ?? 0, node) || citationTitleFor(node);
   }
+  if (node.targets && node.targets.length > 1) {
+    return node.targets.map((target) => {
+      const quote = target.quote?.replace(/\s+/g, " ").trim();
+      if (!quote) return target.label;
+      const clipped = quote.length > 220 ? `${quote.slice(0, 219).trimEnd()}…` : quote;
+      return `“${clipped}”\n${target.label}`;
+    }).join("\n");
+  }
   const label = citationTitleFor(node);
   const quote = node.quote?.replace(/\s+/g, " ").trim();
   if (!quote) return label;
@@ -43,6 +55,8 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
       <AgentMarkdownInline
         :nodes="node.children"
         :citations="citations"
+        :links="links"
+        :media="media"
         :citation-label="citationLabel"
         :citation-tooltip="citationTooltip"
         :image-zoom-label="imageZoomLabel"
@@ -54,6 +68,8 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
       <AgentMarkdownInline
         :nodes="node.children"
         :citations="citations"
+        :links="links"
+        :media="media"
         :citation-label="citationLabel"
         :citation-tooltip="citationTooltip"
         :image-zoom-label="imageZoomLabel"
@@ -65,6 +81,8 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
       <AgentMarkdownInline
         :nodes="node.children"
         :citations="citations"
+        :links="links"
+        :media="media"
         :citation-label="citationLabel"
         :citation-tooltip="citationTooltip"
         :image-zoom-label="imageZoomLabel"
@@ -74,7 +92,7 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
     </del>
     <code v-else-if="node.type === 'code'" class="agent-markdown__inline-code">{{ node.text }}</code>
     <a
-      v-else-if="node.type === 'link'"
+      v-else-if="node.type === 'link' && links"
       class="agent-markdown__link"
       :href="node.href"
       target="_blank"
@@ -83,6 +101,8 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
       <AgentMarkdownInline
         :nodes="node.children"
         :citations="citations"
+        :links="links"
+        :media="media"
         :citation-label="citationLabel"
         :citation-tooltip="citationTooltip"
         :image-zoom-label="imageZoomLabel"
@@ -90,8 +110,20 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
         @zoom-image="emit('zoom-image', $event)"
       />
     </a>
+    <AgentMarkdownInline
+      v-else-if="node.type === 'link'"
+      :nodes="node.children"
+      :citations="citations"
+      :links="false"
+      :media="media"
+      :citation-label="citationLabel"
+      :citation-tooltip="citationTooltip"
+      :image-zoom-label="imageZoomLabel"
+      @focus-citation="emit('focus-citation', $event)"
+      @zoom-image="emit('zoom-image', $event)"
+    />
     <button
-      v-else-if="node.type === 'image'"
+      v-else-if="node.type === 'image' && media"
       type="button"
       class="agent-markdown__image-button"
       :aria-label="imageZoomLabel"
@@ -106,6 +138,7 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
         referrerpolicy="no-referrer"
       >
     </button>
+    <template v-else-if="node.type === 'image'">{{ node.alt }}</template>
     <button
       v-else-if="node.type === 'citation' && citations"
       type="button"
@@ -119,7 +152,19 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
       data-tooltip-delay="120"
       @click.stop="emit('focus-citation', node)"
     >
-      <span class="agent-markdown__citation-glyph" aria-hidden="true">c</span>
+      <AgentMarkdownInline
+        v-if="node.children?.length"
+        :nodes="node.children"
+        :citations="false"
+        :links="false"
+        :media="false"
+        :citation-label="citationLabel"
+        :citation-tooltip="citationTooltip"
+        :image-zoom-label="imageZoomLabel"
+        @focus-citation="emit('focus-citation', $event)"
+        @zoom-image="emit('zoom-image', $event)"
+      />
+      <template v-else>{{ node.label }}</template>
     </button>
     <template v-else-if="node.type === 'citation'">{{ node.label }}</template>
     <br v-else-if="node.type === 'break'">
@@ -214,38 +259,31 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
 
 .agent-markdown__citation {
   --citation-accent: var(--agent-accent, #2563eb);
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.48em;
-  height: 1.48em;
-  margin: 0 2px;
+  display: inline;
+  margin: 0;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--agent-muted, #657083) 20%, var(--agent-border, #dfe3ea));
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 74%, transparent);
-  color: color-mix(in srgb, var(--agent-muted, #657083) 84%, var(--agent-text, #1c2430));
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: color-mix(in srgb, var(--citation-accent) 82%, var(--agent-text, #1c2430));
   font: inherit;
-  font-size: 0.82em;
-  font-weight: 600;
-  line-height: 1;
-  vertical-align: middle;
+  line-height: inherit;
+  text-align: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--citation-accent) 48%, transparent);
+  text-underline-offset: 2.5px;
+  text-decoration-skip-ink: auto;
+  vertical-align: baseline;
   cursor: pointer;
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 180ms ease;
-}
-
-.agent-markdown__citation-glyph {
-  display: block;
-  line-height: 1;
-  transform: translateY(-0.08em);
+  transition: color 120ms ease, text-decoration-color 120ms ease;
 }
 
 .agent-markdown__citation:hover {
-  border-color: color-mix(in srgb, var(--citation-accent) 36%, var(--agent-border, #dfe3ea));
-  background: color-mix(in srgb, var(--citation-accent) 9%, var(--agent-surface, #f7f8fa));
   color: var(--citation-accent);
-  box-shadow: 0 4px 12px -8px color-mix(in srgb, var(--citation-accent) 55%, transparent);
-  transform: scale(1.07);
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 1.5px;
 }
 
 .agent-markdown__citation.is-kind-figure {
@@ -257,7 +295,7 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
 }
 
 .agent-markdown__citation:active {
-  transform: scale(0.94);
+  color: color-mix(in srgb, var(--citation-accent) 74%, var(--agent-text, #1c2430));
 }
 
 .agent-markdown__caret {

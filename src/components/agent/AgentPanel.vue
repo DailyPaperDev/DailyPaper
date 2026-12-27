@@ -9,7 +9,6 @@ import {
   updateAgentToolPart,
   type AgentReasoningEffort,
   type AgentSnapshotRect,
-  type AgentSourceKind,
   type AgentStreamChunk,
   type AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
@@ -29,6 +28,7 @@ import {
   type AgentConversationSummary,
   type AgentHighlightActionPayload,
   type AgentSourceFocusPayload,
+  type AgentSourceFocusTarget,
   type AgentUiLabels,
 } from "@dailypaper/agent-ui-vue";
 import { errorMessage } from "../../domain";
@@ -45,13 +45,9 @@ interface AgentPanelSelection {
   rect?: AgentSnapshotRect;
 }
 
-interface FocusPdfPayload {
-  pageIndex: number;
-  rect?: AgentSnapshotRect;
+interface FocusPdfPayload extends AgentSourceFocusTarget {
   zoom?: number;
-  quote?: string;
-  kind?: AgentSourceKind;
-  figure?: string | number;
+  targets?: AgentSourceFocusTarget[];
 }
 
 const props = withDefaults(defineProps<{
@@ -303,6 +299,7 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   citationJumpFigure: t("agent.ui.citationJumpFigure", { figure: "{figure}", page: "{page}" }),
   citationJumpFigureNoPage: t("agent.ui.citationJumpFigureNoPage", { figure: "{figure}" }),
   citationJumpPassage: t("agent.ui.citationJumpPassage", { page: "{page}" }),
+  citationJumpMultiple: t("agent.ui.citationJumpMultiple", { count: "{count}" }),
   svgPreview: t("agent.ui.svgPreview"),
   svgSource: t("agent.ui.svgSource"),
   svgGenerating: t("agent.ui.svgGenerating"),
@@ -1108,15 +1105,9 @@ function currentAgentSourceId(): string {
   return attachmentId ? `attachment:${attachmentId}` : props.paperId;
 }
 
-function onFocusSource(payload: AgentSourceFocusPayload): void {
-  if (!Number.isFinite(payload.pageIndex)) return;
-  if (payload.kind === "citation") return;
-  if (payload.sourceId) {
-    if (payload.sourceId.startsWith("citation:")) return;
-    const sourceBase = payload.sourceId.split("#")[0];
-    if (sourceBase !== currentAgentSourceId()) return;
-  }
-  const target: FocusPdfPayload = {
+function normalizeFocusTarget(payload: AgentSourceFocusTarget): AgentSourceFocusTarget | null {
+  if (!Number.isFinite(payload.pageIndex)) return null;
+  const target: AgentSourceFocusTarget = {
     pageIndex: Math.max(0, Math.floor(payload.pageIndex)),
   };
   const rect = payload.rect;
@@ -1136,6 +1127,25 @@ function onFocusSource(payload: AgentSourceFocusPayload): void {
   } else if (typeof payload.figure === "string" && payload.figure.trim()) {
     target.figure = payload.figure.trim();
   }
+  return target;
+}
+
+function onFocusSource(payload: AgentSourceFocusPayload): void {
+  if (!Number.isFinite(payload.pageIndex)) return;
+  if (payload.kind === "citation") return;
+  if (payload.sourceId) {
+    if (payload.sourceId.startsWith("citation:")) return;
+    const sourceBase = payload.sourceId.split("#")[0];
+    if (sourceBase !== currentAgentSourceId()) return;
+  }
+  const candidates = payload.targets?.length ? payload.targets : [payload];
+  const targets = candidates
+    .map(normalizeFocusTarget)
+    .filter((item): item is AgentSourceFocusTarget => item !== null);
+  const primary = targets[0];
+  if (!primary) return;
+  const target: FocusPdfPayload = { ...primary };
+  if (targets.length > 1) target.targets = targets;
   emit("focus-pdf", target);
 }
 

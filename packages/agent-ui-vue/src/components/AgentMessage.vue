@@ -19,10 +19,11 @@ import type {
   AgentHighlightActionPayload,
   AgentImageZoomPayload,
   AgentSourceFocusPayload,
+  AgentSourceFocusTarget,
   AgentToolActionPayload,
   AgentToolRendererRegistry,
 } from "../types";
-import type { MarkdownCitationNode } from "../markdown";
+import type { MarkdownCitationNode, MarkdownCitationTarget } from "../markdown";
 import { isSvgMediaType, safeSvgImageSrc } from "../svg";
 import { reasoningPreview, reasoningText } from "../reasoning";
 import AgentMarkdown from "./AgentMarkdown.vue";
@@ -521,7 +522,7 @@ function formatSourcePage(pageIndex: number): string {
   return formatAgentUiLabel(resolvedLabels.value.sourcePage, { page: pageIndex + 1 });
 }
 
-const citationLabelCache = new WeakMap<
+let citationLabelCache = new WeakMap<
   MarkdownCitationNode,
   { labels: AgentUiLabels; value: string }
 >();
@@ -529,9 +530,18 @@ let citationTooltipCache = new WeakMap<
   MarkdownCitationNode,
   { labels: AgentUiLabels; value: string }
 >();
-let citationSourceCache = new WeakMap<
+interface CitationFocusEntry {
+  target: MarkdownCitationTarget;
+  source?: AgentSourceDocumentPart;
+  payload: AgentSourceFocusTarget;
+}
+interface CitationResolution {
+  entries: CitationFocusEntry[];
+  targets: AgentSourceFocusTarget[];
+}
+let citationResolutionCache = new WeakMap<
   MarkdownCitationNode,
-  AgentSourceDocumentPart | undefined
+  CitationResolution
 >();
 let citationCacheIndex: SourceIndex | null = null;
 const compactQuoteCache = new Map<string, string>();
@@ -554,44 +564,98 @@ function compactQuoteText(value: string): string {
   return cachedString(compactQuoteCache, value, () => value.replace(/\s+/g, " ").trim());
 }
 
-function formatCitationLabel(page: number, citation?: MarkdownCitationNode): string {
-  const labels = resolvedLabels.value;
-  const validPage = Number.isFinite(page) && page >= 1;
-  if (citation?.kind === "figure" && citation.figure) {
-    return validPage
-      ? formatAgentUiLabel(labels.citationJumpFigure, { figure: citation.figure, page })
-      : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure: citation.figure });
+function validCitationPage(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): number | undefined {
+  if (source?.pageIndex !== undefined && Number.isFinite(source.pageIndex) && source.pageIndex >= 0) {
+    return Math.floor(source.pageIndex) + 1;
   }
-  if (citation?.kind === "passage" && validPage) {
+  if (Number.isFinite(target.page) && (target.page ?? 0) >= 1) {
+    return Math.floor(target.page as number);
+  }
+  return undefined;
+}
+
+function formatCitationEntryLabel(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): string {
+  const labels = resolvedLabels.value;
+  const targetPage = Number.isFinite(target.page) && (target.page ?? 0) >= 1
+    ? Math.floor(target.page as number)
+    : undefined;
+  const sourcePage = source?.pageIndex !== undefined && Number.isFinite(source.pageIndex)
+    ? Math.floor(source.pageIndex) + 1
+    : undefined;
+  const page = targetPage ?? sourcePage;
+  const validPage = page !== undefined && page >= 1;
+  if (target.kind === "figure") {
+    const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
+    if (figure) {
+      return targetPage !== undefined
+        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page: targetPage })
+        : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure });
+    }
+  }
+  if (target.kind === "passage" && validPage) {
     return formatAgentUiLabel(labels.citationJumpPassage, { page });
   }
-  return formatAgentUiLabel(labels.citationJump, { page });
+  return validPage
+    ? formatAgentUiLabel(labels.citationJump, { page })
+    : target.label;
 }
 
 function citationLabel(page: number, citation?: MarkdownCitationNode): string {
-  if (!citation) return formatCitationLabel(page, citation);
+  if (!citation) {
+    const labels = resolvedLabels.value;
+    return Number.isFinite(page) && page >= 1
+      ? formatAgentUiLabel(labels.citationJump, { page })
+      : "";
+  }
   const labels = resolvedLabels.value;
+  syncCitationSourceCache();
   const cached = citationLabelCache.get(citation);
   if (cached && cached.labels === labels) return cached.value;
-  const value = formatCitationLabel(page, citation);
+  const resolution = resolveCitation(citation);
+  let value: string;
+  if (resolution.entries.length > 1) {
+    value = formatAgentUiLabel(labels.citationJumpMultiple, { count: resolution.entries.length });
+  } else if (resolution.entries[0]) {
+    const entry = resolution.entries[0];
+    value = formatCitationEntryLabel(entry.target, entry.source);
+  } else {
+    value = formatCitationEntryLabel(citation);
+  }
   citationLabelCache.set(citation, { labels, value });
   return value;
 }
 
 function citationTooltip(page: number, citation?: MarkdownCitationNode): string {
-  if (!citation) return formatCitationLabel(page);
+  if (!citation) return citationLabel(page);
   const labels = resolvedLabels.value;
   syncCitationSourceCache();
   const cached = citationTooltipCache.get(citation);
   if (cached && cached.labels === labels) return cached.value;
-  const label = citationLabel(page, citation);
-  const source = findSourceForCitation(citation);
-  const rawQuote = (source ? sourceQuote(source) : "") || citation.quote?.trim() || "";
-  let value = label;
-  if (rawQuote) {
-    const compact = compactQuoteText(rawQuote);
-    const clipped = compact.length > 220 ? `${compact.slice(0, 219).trimEnd()}…` : compact;
-    value = `“${clipped}”\n${label}`;
+  const resolution = resolveCitation(citation);
+  let value: string;
+  if (resolution.entries.length > 1) {
+    value = resolution.entries
+      .map((entry) => formatCitationEntryLabel(entry.target, entry.source))
+      .join("\n");
+  } else {
+    const entry = resolution.entries[0];
+    const label = citationLabel(page, citation);
+    const rawQuote = (entry?.source ? sourceQuote(entry.source) : "")
+      || entry?.target.quote?.trim()
+      || citation.quote?.trim()
+      || "";
+    value = label;
+    if (rawQuote) {
+      const compact = compactQuoteText(rawQuote);
+      const clipped = compact.length > 220 ? `${compact.slice(0, 219).trimEnd()}…` : compact;
+      value = `“${clipped}”\n${label}`;
+    }
   }
   citationTooltipCache.set(citation, { labels, value });
   return value;
@@ -741,22 +805,15 @@ function syncCitationSourceCache(): SourceIndex {
   const index = sourceIndex.value;
   if (citationCacheIndex !== index) {
     citationCacheIndex = index;
-    citationSourceCache = new WeakMap();
+    citationLabelCache = new WeakMap();
+    citationResolutionCache = new WeakMap();
     citationTooltipCache = new WeakMap();
   }
   return index;
 }
 
-function findSourceForCitation(citation: MarkdownCitationNode): AgentSourceDocumentPart | undefined {
-  const index = syncCitationSourceCache();
-  if (citationSourceCache.has(citation)) return citationSourceCache.get(citation);
-  const result = resolveSourceForCitation(citation, index);
-  citationSourceCache.set(citation, result);
-  return result;
-}
-
 function resolveSourceForCitation(
-  citation: MarkdownCitationNode,
+  citation: MarkdownCitationTarget,
   index: SourceIndex,
 ): AgentSourceDocumentPart | undefined {
   const candidates = index.sources;
@@ -840,6 +897,71 @@ function resolveSourceForCitation(
   return pagePool.length ? bestOf(pagePool) : undefined;
 }
 
+function focusTargetKey(target: AgentSourceFocusTarget): string {
+  if (target.rect) {
+    return [
+      target.pageIndex,
+      target.rect.x,
+      target.rect.y,
+      target.rect.width,
+      target.rect.height,
+    ].join("|");
+  }
+  return [
+    target.pageIndex,
+    target.kind ?? "",
+    target.figure ?? "",
+    target.quote?.replace(/\s+/g, " ").trim().toLowerCase() ?? "",
+  ].join("|");
+}
+
+function buildCitationFocusTarget(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): AgentSourceFocusTarget | null {
+  const pageNumber = validCitationPage(target, source);
+  if (pageNumber === undefined || pageNumber < 1) return null;
+  const payload: AgentSourceFocusTarget = {
+    pageIndex: source?.pageIndex !== undefined
+      ? Math.max(0, Math.floor(source.pageIndex))
+      : Math.floor(pageNumber) - 1,
+  };
+  const rect = validSourceRect(source?.rect);
+  if (rect) payload.rect = rect;
+  const quote = (source ? sourceQuote(source) : "") || target.quote?.trim();
+  if (quote) payload.quote = quote;
+  const kind = source?.kind ?? target.kind ?? "page";
+  if (kind) payload.kind = kind;
+  if (target.kind === "figure") {
+    const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
+    if (figure) payload.figure = figure;
+  }
+  return payload;
+}
+
+function resolveCitation(citation: MarkdownCitationNode): CitationResolution {
+  const index = syncCitationSourceCache();
+  const cached = citationResolutionCache.get(citation);
+  if (cached) return cached;
+  const rawTargets = citation.targets?.length ? citation.targets : [citation];
+  const entries: CitationFocusEntry[] = [];
+  const targets: AgentSourceFocusTarget[] = [];
+  const seen = new Set<string>();
+  for (const target of rawTargets) {
+    const source = resolveSourceForCitation(target, index);
+    const payload = buildCitationFocusTarget(target, source);
+    if (!payload) continue;
+    const key = focusTargetKey(payload);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ target, source, payload });
+    targets.push(payload);
+  }
+  const resolution = { entries, targets };
+  citationResolutionCache.set(citation, resolution);
+  return resolution;
+}
+
 function focusSource(part: AgentSourceDocumentPart): void {
   if (!canFocusSource(part) || part.pageIndex === undefined) return;
   const payload: AgentSourceFocusPayload = {
@@ -864,31 +986,17 @@ function forwardFocusSource(payload: AgentSourceFocusPayload): void {
 }
 
 function forwardCitation(citation: MarkdownCitationNode): void {
-  const source = findSourceForCitation(citation);
-  const citationPage = Number.isFinite(citation.page) && (citation.page ?? 0) >= 1
-    ? Math.floor(citation.page as number)
-    : undefined;
-  const pageNumber = source?.pageIndex !== undefined ? source.pageIndex + 1 : citationPage;
-  if (pageNumber === undefined || pageNumber < 1) return;
-  const payload: AgentSourceFocusPayload = { pageIndex: pageNumber - 1 };
-  if (source) {
-    payload.sourceId = source.sourceId;
-    if (source.pageIndex !== undefined) payload.pageIndex = source.pageIndex;
-    const rect = validSourceRect(source.rect);
-    if (rect) payload.rect = rect;
-    const quote = sourceQuote(source) || citation.quote?.trim();
-    if (quote) payload.quote = quote;
-    const kind = source.kind ?? citation.kind ?? "page";
-    if (kind) payload.kind = kind;
-    if (isHttpUrl(source.url)) payload.url = source.url;
-  } else {
-    if (citation.quote?.trim()) payload.quote = citation.quote.trim();
-    payload.kind = citation.kind ?? "page";
+  const resolution = resolveCitation(citation);
+  const primary = resolution.entries[0];
+  if (!primary) return;
+  const payload: AgentSourceFocusPayload = { ...primary.payload };
+  if (primary.source) {
+    payload.sourceId = primary.source.sourceId;
+    if (isHttpUrl(primary.source.url)) payload.url = primary.source.url;
   }
-  const figure = citation.kind === "figure"
-    ? (citation.figure ?? (source ? sourceFigureNumber(source) : undefined))
-    : undefined;
-  if (figure) payload.figure = figure;
+  if (resolution.targets.length > 1) {
+    payload.targets = resolution.targets.map((target) => ({ ...target }));
+  }
   emit("focus-source", payload);
 }
 

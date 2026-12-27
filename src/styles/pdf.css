@@ -232,8 +232,75 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   text-align: center;
 }
 
+.pdf-agent-focus-nav {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 5px 4px 12px;
+  border: 1px solid var(--pdf-line-soft);
+  border-radius: 999px;
+  background: var(--pdf-panel-bg);
+  color: var(--pdf-ink);
+  box-shadow: 0 6px 18px -12px rgb(15 23 42 / 0.35);
+  opacity: 0.9;
+  transform: translateX(-50%);
+  transition: opacity 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.pdf-agent-focus-nav:hover,
+.pdf-agent-focus-nav:focus-within {
+  opacity: 1;
+}
+
+.pdf-agent-focus-nav__count {
+  color: var(--pdf-body);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-agent-focus-nav__next {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pdf-control-hover);
+  color: var(--pdf-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.pdf-agent-focus-nav__next:hover,
+.pdf-agent-focus-nav__next:focus-visible {
+  background: var(--pdf-accent);
+  color: var(--pdf-accent-ink);
+}
+
+.pdf-agent-focus-nav__next:focus-visible {
+  outline: 2px solid var(--pdf-accent);
+  outline-offset: 2px;
+}
+
+.pdf-agent-focus-nav__next .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .pdf-zoom-dock {
+  .pdf-zoom-dock,
+  .pdf-agent-focus-nav,
+  .pdf-agent-focus-nav__next {
     transition: none;
   }
 }
@@ -446,6 +513,27 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
 
 .pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__page {
   fill: color-mix(in srgb, var(--green, #15803d) 7%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-multi {
+  opacity: 0.5;
+  transition: opacity 0.16s ease;
+}
+
+.pdf-agent-focus-highlight.is-multi.is-active {
+  opacity: 1;
+}
+
+.pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__glow,
+.pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__page {
+  animation: none;
+  opacity: 1;
+}
+
+.pdf-agent-focus-highlight.is-multi.is-active .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-multi.is-active .pdf-agent-focus-highlight__page {
+  stroke-width: 3;
 }
 
 @keyframes pdf-agent-focus-glow {

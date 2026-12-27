@@ -542,6 +542,72 @@ describe("AgentPanel", () => {
     });
   });
 
+  it("forwards multi-target citation links as a single PDF focus request with all locations", async () => {
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-multi", conversationId: "conv-multi" });
+      channel.emit({ type: "text-start", id: "text-multi" });
+      channel.emit({
+        type: "text-delta",
+        id: "text-multi",
+        delta: 'The [combined claim](dailypaper-cite:p.3:"Passage A"|fig.2,p.4) is supported.',
+      });
+      channel.emit({ type: "text-end", id: "text-multi" });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p2#passage-a",
+        title: "Passage A",
+        pageIndex: 2,
+        mediaType: "application/pdf",
+        rect: { x: 12, y: 24, width: 180, height: 36 },
+        quote: "Passage A",
+        kind: "passage",
+      });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p3#fig-2",
+        title: "Figure 2",
+        pageIndex: 3,
+        mediaType: "image/png",
+        rect: { x: 20, y: 300, width: 200, height: 150 },
+        quote: "Figure 2: Overview",
+        kind: "figure",
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel({ attachmentId: "att-1" });
+    await settle();
+
+    await submitComposer(wrapper, "What supports the combined claim?");
+    await settle();
+
+    const citation = wrapper.find(".agent-markdown__citation");
+    expect(citation.text()).toBe("combined claim");
+    await citation.trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 12, y: 24, width: 180, height: 36 },
+      quote: "Passage A",
+      kind: "passage",
+      targets: [
+        {
+          pageIndex: 2,
+          rect: { x: 12, y: 24, width: 180, height: 36 },
+          quote: "Passage A",
+          kind: "passage",
+        },
+        {
+          pageIndex: 3,
+          rect: { x: 20, y: 300, width: 200, height: 150 },
+          quote: "Figure 2: Overview",
+          kind: "figure",
+          figure: "2",
+        },
+      ],
+    });
+  });
+
   it("applies tool output side effects and resolves pending highlights", async () => {
     const pendingKeep = deferred<unknown>();
     const resolveCalls: Record<string, any>[] = [];

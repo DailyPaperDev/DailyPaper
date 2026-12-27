@@ -50,6 +50,7 @@ export type {
   AgentImageZoomPayload,
   AgentMessagePartSlotProps,
   AgentSourceFocusPayload,
+  AgentSourceFocusTarget,
   AgentToolActionPayload,
   AgentToolRendererProps,
   AgentToolRendererRegistry,

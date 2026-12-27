@@ -32,14 +32,18 @@ export interface AgentHighlightActionPayload extends AgentToolActionPayload {
   annotationId: string;
 }
 
-export interface AgentSourceFocusPayload {
-  sourceId?: string;
+export interface AgentSourceFocusTarget {
   pageIndex: number;
   rect?: AgentSnapshotRect;
   quote?: string;
   kind?: AgentSourceKind;
   figure?: string | number;
+}
+
+export interface AgentSourceFocusPayload extends AgentSourceFocusTarget {
+  sourceId?: string;
   url?: string;
+  targets?: AgentSourceFocusTarget[];
 }
 
 export interface AgentComposerContext {
