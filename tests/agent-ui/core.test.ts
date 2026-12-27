@@ -161,6 +161,39 @@ describe("agent-ui-core messages", () => {
     });
   });
 
+  it("preserves source document geometry, excerpts and kinds when storing and normalizing", () => {
+    const message: AgentUIMessage = {
+      id: "a-source",
+      role: "assistant",
+      parts: [
+        {
+          type: "source-document",
+          sourceId: "paper-1#p2",
+          title: "Figure 1",
+          pageIndex: 2,
+          rect: { x: 10, y: 20, width: 120, height: 80 },
+          quote: "Figure 1 shows the pipeline.",
+          kind: "figure",
+        },
+        {
+          type: "source-document",
+          sourceId: "broken-rect",
+          rect: { x: 1, y: 2, width: -3, height: 4 },
+        },
+      ],
+    };
+
+    const stored = serializeConversationForStorage([message]);
+    expect(stored[0].parts[0]).toEqual(message.parts[0]);
+
+    const normalized = normalizeAgentMessages(stored);
+    expect(normalized[0].parts[0]).toEqual(message.parts[0]);
+    expect(normalized[0].parts[1]).toEqual({
+      type: "source-document",
+      sourceId: "broken-rect",
+    });
+  });
+
   it("exposes small part and label helpers", () => {
     const toolPart: AgentMessagePart = {
       type: "dynamic-tool",
@@ -297,7 +330,14 @@ describe("agent-ui-core reducer", () => {
     expect(assistant.parts[0]).toMatchObject({ state: "input-available", input: { query: "y" } });
 
     assistant = applyAgentChunk(assistant, { type: "tool-output-available", toolCallId: "c1", toolName: "search_paper", output: { matches: 2 } });
-    assistant = applyAgentChunk(assistant, { type: "source-document", sourceId: "s1", title: "First" });
+    assistant = applyAgentChunk(assistant, {
+      type: "source-document",
+      sourceId: "s1",
+      title: "First",
+      rect: { x: 1, y: 2, width: 30, height: 40 },
+      quote: "Original quote",
+      kind: "passage",
+    });
     assistant = applyAgentChunk(assistant, { type: "source-document", sourceId: "s2", title: "Second" });
     assistant = applyAgentChunk(assistant, { type: "source-document", sourceId: "s1", title: "First updated", pageIndex: 4 });
 
@@ -307,6 +347,9 @@ describe("agent-ui-core reducer", () => {
       sourceId: "s1",
       title: "First updated",
       pageIndex: 4,
+      rect: { x: 1, y: 2, width: 30, height: 40 },
+      quote: "Original quote",
+      kind: "passage",
     });
     expect(assistant.parts[2]).toMatchObject({ sourceId: "s2", title: "Second" });
 

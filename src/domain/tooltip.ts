@@ -6,7 +6,7 @@
  * `title` attributes are intentionally not used for icon-only controls.
  */
 
-const HOVER_DELAY_MS = 1000;
+const DEFAULT_HOVER_DELAY_MS = 1000;
 
 let initialized = false;
 let tipEl: HTMLDivElement | null = null;
@@ -40,15 +40,29 @@ function hideTooltip(): void {
   activeTarget = null;
 }
 
+function tooltipDelay(target: HTMLElement): number {
+  const raw = target.dataset.tooltipDelay;
+  if (raw === undefined) return DEFAULT_HOVER_DELAY_MS;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return DEFAULT_HOVER_DELAY_MS;
+  return Math.min(5000, Math.max(0, value));
+}
+
 function scheduleTooltip(target: HTMLElement): void {
   if (target === activeTarget || target === pendingTarget) return;
   clearPending();
   pendingTarget = target;
+  const delay = tooltipDelay(target);
+  if (delay <= 0) {
+    pendingTarget = null;
+    if (target.isConnected) showTooltip(target);
+    return;
+  }
   pendingTimer = window.setTimeout(() => {
     pendingTimer = null;
     pendingTarget = null;
     if (target.isConnected) showTooltip(target);
-  }, HOVER_DELAY_MS);
+  }, delay);
 }
 
 function showTooltip(target: HTMLElement): void {

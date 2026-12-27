@@ -320,12 +320,14 @@ onBeforeUnmount(endResize);
   background: transparent;
   color: var(--agent-muted, #657083);
   cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .agent-sidebar__collapse:hover,
 .agent-sidebar__rail-button:hover {
   background: var(--agent-surface-hover, #eef1f5);
   color: var(--agent-text, #1c2430);
+  transform: scale(1.05);
 }
 
 .agent-sidebar__collapse:focus-visible,
@@ -337,7 +339,7 @@ onBeforeUnmount(endResize);
 .agent-sidebar__chevron {
   width: 16px;
   height: 16px;
-  transition: transform 120ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .agent-sidebar__chevron.is-pointing-left {
@@ -349,16 +351,27 @@ onBeforeUnmount(endResize);
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  scrollbar-color: var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35)) transparent;
+  scrollbar-color: transparent transparent;
   scrollbar-width: thin;
+  transition: scrollbar-color 160ms ease;
+}
+
+.agent-sidebar__body:hover,
+.agent-sidebar__body:focus-within {
+  scrollbar-color: var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35)) transparent;
 }
 
 .agent-sidebar__body::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 
 .agent-sidebar__body::-webkit-scrollbar-thumb {
   border-radius: 999px;
+  background: transparent;
+}
+
+.agent-sidebar__body:hover::-webkit-scrollbar-thumb,
+.agent-sidebar__body:focus-within::-webkit-scrollbar-thumb {
   background: var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35));
 }
 
@@ -371,5 +384,13 @@ onBeforeUnmount(endResize);
 .agent-sidebar.is-resizing,
 .agent-sidebar.is-resizing * {
   user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-sidebar__collapse,
+  .agent-sidebar__rail-button,
+  .agent-sidebar__chevron {
+    transition: none;
+  }
 }
 </style>

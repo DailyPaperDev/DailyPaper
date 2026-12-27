@@ -1,4 +1,11 @@
-export type AgentToolCategory = "read" | "search" | "vision" | "citation" | "annotate" | "navigation";
+export type AgentToolCategory =
+  | "read"
+  | "search"
+  | "vision"
+  | "citation"
+  | "annotate"
+  | "navigation"
+  | "conversation";
 
 export interface AgentToolDescriptor {
   name: string;
@@ -285,6 +292,42 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
       if (!isRecord(output)) return genericSummary(output);
       const artifactId = asString(output.artifactId);
       return artifactId ? `artifact ${truncate(artifactId, 32)}` : genericSummary(output);
+    },
+  },
+  {
+    name: "list_paper_conversations",
+    labelKey: "agentUi.tools.listPaperConversations.label",
+    descriptionKey: "agentUi.tools.listPaperConversations.description",
+    icon: "message-square",
+    category: "conversation",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return undefined;
+      const limit = asFiniteNumber(input.limit);
+      return limit === undefined ? undefined : `limit ${Math.floor(limit)}`;
+    },
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["conversations", "items"]);
+      return count === undefined ? genericSummary(output) : `${count} conversations`;
+    },
+  },
+  {
+    name: "read_paper_conversation",
+    labelKey: "agentUi.tools.readPaperConversation.label",
+    descriptionKey: "agentUi.tools.readPaperConversation.description",
+    icon: "book-open",
+    category: "conversation",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return undefined;
+      const id = asString(input.conversationId) ?? asString(input.id);
+      return id ? `conversation ${truncate(id, 32)}` : undefined;
+    },
+    summarizeOutput: (output) => {
+      if (!isRecord(output)) return genericSummary(output);
+      const count = countOf(output, ["messages", "returnedMessages"]);
+      if (count === undefined) return asString(output.title) ?? genericSummary(output);
+      return output.truncated === true ? `${count} messages · truncated` : `${count} messages`;
     },
   },
 ];

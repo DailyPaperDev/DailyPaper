@@ -48,6 +48,7 @@ export interface AgentTauriRunRequest {
   message?: AgentUIMessage;
   messages?: AgentUIMessage[];
   reasoning?: AgentReasoningEffort;
+  model?: string;
   context?: AgentTauriRunContext;
   [key: string]: unknown;
 }

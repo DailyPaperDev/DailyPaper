@@ -30,6 +30,14 @@ export interface AgentFilePart {
   previewUrl?: string;
 }
 
+export type AgentSourceKind =
+  | "page"
+  | "passage"
+  | "figure"
+  | "snapshot"
+  | "citation"
+  | (string & {});
+
 export interface AgentSourceDocumentPart {
   type: "source-document";
   sourceId: string;
@@ -37,6 +45,9 @@ export interface AgentSourceDocumentPart {
   title?: string;
   pageIndex?: number;
   url?: string;
+  rect?: AgentSnapshotRect;
+  quote?: string;
+  kind?: AgentSourceKind;
 }
 
 export const AGENT_TOOL_PART_STATES = [
@@ -188,6 +199,9 @@ export interface AgentSourceDocumentChunk {
   title?: string;
   pageIndex?: number;
   url?: string;
+  rect?: AgentSnapshotRect;
+  quote?: string;
+  kind?: AgentSourceKind;
 }
 
 export interface AgentSnapshotRequestChunk {

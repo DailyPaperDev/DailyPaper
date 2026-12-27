@@ -6,6 +6,7 @@ import type {
   AgentMessageRole,
   AgentReasoningPart,
   AgentSourceDocumentPart,
+  AgentSnapshotRect,
   AgentTextPart,
   AgentToolApproval,
   AgentToolPartState,
@@ -138,6 +139,10 @@ function serializePart(part: AgentMessagePart): AgentMessagePart {
       if (part.title !== undefined) next.title = part.title;
       if (part.pageIndex !== undefined) next.pageIndex = part.pageIndex;
       if (part.url !== undefined) next.url = part.url;
+      const rect = normalizeRect(part.rect);
+      if (rect !== undefined) next.rect = rect;
+      if (part.quote !== undefined) next.quote = part.quote;
+      if (part.kind !== undefined) next.kind = part.kind;
       return next;
     }
     case "dynamic-tool": {
@@ -223,6 +228,17 @@ function normalizeOptionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function normalizeRect(value: unknown): AgentSnapshotRect | undefined {
+  if (!isRecord(value)) return undefined;
+  const x = normalizeOptionalNumber(value.x);
+  const y = normalizeOptionalNumber(value.y);
+  const width = normalizeOptionalNumber(value.width);
+  const height = normalizeOptionalNumber(value.height);
+  if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+  if (width < 0 || height < 0) return undefined;
+  return { x, y, width, height };
+}
+
 function normalizeApproval(value: unknown): AgentToolApproval | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id) return undefined;
   return {
@@ -270,10 +286,16 @@ function normalizePart(raw: unknown): AgentMessagePart | undefined {
       const title = normalizeOptionalString(raw.title);
       const pageIndex = normalizeOptionalNumber(raw.pageIndex);
       const url = normalizeOptionalString(raw.url);
+      const rect = normalizeRect(raw.rect);
+      const quote = normalizeOptionalString(raw.quote);
+      const kind = normalizeOptionalString(raw.kind);
       if (mediaType !== undefined) part.mediaType = mediaType;
       if (title !== undefined) part.title = title;
       if (pageIndex !== undefined) part.pageIndex = pageIndex;
       if (url !== undefined) part.url = url;
+      if (rect !== undefined) part.rect = rect;
+      if (quote !== undefined) part.quote = quote;
+      if (kind !== undefined) part.kind = kind;
       return part;
     }
     case "dynamic-tool": {

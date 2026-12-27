@@ -2,6 +2,7 @@
 import { localEngine } from "@embedpdf/engine";
 import { interactionPlugin } from "@embedpdf/vue/interaction";
 import { renderPlugin } from "@embedpdf/vue/render";
+import { searchPlugin } from "@embedpdf/vue/search";
 import { selectionPlugin } from "@embedpdf/vue/selection";
 import { stagePlugin } from "@embedpdf/vue/stage";
 
@@ -17,6 +18,7 @@ const plugins = [
     }],
   }),
   renderPlugin(),
+  searchPlugin(),
   interactionPlugin(),
   selectionPlugin(),
 ];
@@ -29,6 +31,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { DocumentGate, Viewer } from "@embedpdf/vue/runtime";
 import type { Kernel, OpenInput } from "@embedpdf/vue/runtime";
 import { RenderLayer, RenderToken, type RenderCapability } from "@embedpdf/vue/render";
+import { SearchToken, type SearchCapability } from "@embedpdf/vue/search";
 import PdfPageInput from "./PdfPageInput.vue";
 import PdfToolbarControls from "./PdfToolbarControls.vue";
 import PdfMetadataDialog from "./PdfMetadataDialog.vue";
@@ -108,6 +111,16 @@ interface AgentFocusPdfPayload {
   pageIndex: number;
   rect?: AgentSnapshotRect;
   zoom?: number;
+  quote?: string;
+  kind?: string;
+  figure?: string | number;
+}
+
+interface AgentFocusHighlight {
+  token: number;
+  pageIndex: number;
+  rect: AgentSnapshotRect | null;
+  kind?: string;
 }
 
 const MAX_QUOTE_LENGTH = 4000;
@@ -342,6 +355,7 @@ function revealThumbnails(): void {
 }
 
 const agentOpen = ref(false);
+const agentFullscreen = ref(false);
 const agentWidth = ref(initialAgentWidth());
 let agentResizeDragging = false;
 
@@ -360,7 +374,7 @@ function initialAgentWidth(): number {
 }
 
 function startAgentResize(event: PointerEvent): void {
-  if (event.button !== 0 || !agentOpen.value) return;
+  if (event.button !== 0 || !agentOpen.value || agentFullscreen.value) return;
   event.preventDefault();
   agentResizeDragging = true;
   document.documentElement.classList.add("pdf-agent-resizing");
@@ -391,8 +405,17 @@ function resetAgentWidth(): void {
   persistAgentWidth();
 }
 
+function closeAgent(): void {
+  agentOpen.value = false;
+  agentFullscreen.value = false;
+}
+
 function toggleAgent(): void {
-  agentOpen.value = !agentOpen.value;
+  if (agentOpen.value) {
+    closeAgent();
+    return;
+  }
+  agentOpen.value = true;
 }
 
 interface PdfRouteViewState {
@@ -454,7 +477,12 @@ const loadFailure = ref("");
 let selectionStash: Promise<SelectionPayload | null> | null = null;
 const viewerContextTick = ref(0);
 const agentSelection = ref<AgentPanelSelection | null>(null);
+const agentFocusHighlight = ref<AgentFocusHighlight | null>(null);
 let agentSelectionSeq = 0;
+let agentFocusHighlightToken = 0;
+let agentFocusHighlightTimer: number | null = null;
+let agentFocusRequestSeq = 0;
+let agentFocusSearchController: AbortController | null = null;
 let boundStage: StageCapability | null = null;
 let boundSelection: SelectionCapability | null = null;
 let stageUnsubscribers: Array<() => void> = [];
@@ -463,6 +491,7 @@ let agentContextFrame: number | null = null;
 const agentSnapshotControllers = new Set<AbortController>();
 
 type RenderedPageImage = Awaited<ReturnType<RenderCapability["renderPage"]>>;
+type PdfPageContext = Parameters<typeof annotationQuadPolygon>[1];
 
 const agentPaperId = computed(() => activePaperId.value || paperId.value || "");
 
@@ -802,16 +831,167 @@ function validAgentFocusRect(rect: AgentSnapshotRect | undefined): AgentSnapshot
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
 }
 
-function handleAgentFocusPdf(payload: AgentFocusPdfPayload): void {
+function clearAgentFocusHighlight(): void {
+  if (agentFocusHighlightTimer !== null) {
+    window.clearTimeout(agentFocusHighlightTimer);
+    agentFocusHighlightTimer = null;
+  }
+  agentFocusHighlight.value = null;
+}
+
+function showAgentFocusHighlight(
+  pageIndex: number,
+  rect: AgentSnapshotRect | null,
+  kind?: string,
+): void {
+  clearAgentFocusHighlight();
+  const token = ++agentFocusHighlightToken;
+  agentFocusHighlight.value = {
+    token,
+    pageIndex,
+    rect: rect ? { ...rect } : null,
+    ...(kind ? { kind } : {}),
+  };
+  agentFocusHighlightTimer = window.setTimeout(() => {
+    agentFocusHighlightTimer = null;
+    if (agentFocusHighlight.value?.token === token) agentFocusHighlight.value = null;
+  }, 2200);
+}
+
+function agentFocusPolygon(rect: AgentSnapshotRect, pageContext: PdfPageContext): string {
+  return [
+    { x: rect.x, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y },
+    { x: rect.x + rect.width, y: rect.y + rect.height },
+    { x: rect.x, y: rect.y + rect.height },
+  ].map((corner) => {
+    const point = pageContext.transform.toPixels(corner);
+    return `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+  }).join(" ");
+}
+
+function agentFocusPolygonForPage(pageIndex: number, pageContext: PdfPageContext): string {
+  const highlight = agentFocusHighlight.value;
+  if (!highlight || highlight.pageIndex !== pageIndex || !highlight.rect) return "";
+  return agentFocusPolygon(highlight.rect, pageContext);
+}
+
+function cancelAgentFocusSearch(): void {
+  if (!agentFocusSearchController) return;
+  agentFocusSearchController.abort();
+  agentFocusSearchController = null;
+}
+
+function getSearch(): SearchCapability | null {
+  const kernel = kernelRef.value;
+  if (!kernel || !activePaperId.value) return null;
+  return kernel.tryCapability(SearchToken, documentId.value);
+}
+
+function rectFromSearchBounds(bounds: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): AgentSnapshotRect | null {
+  if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return null;
+  if (bounds.width < 0 || bounds.height < 0) return null;
+  return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+}
+
+function figureSearchQueries(figure: string | number): string[] {
+  const value = String(figure).trim();
+  if (!value) return [];
+  return [
+    `Figure ${value}`,
+    `Fig. ${value}`,
+    `Fig ${value}`,
+    `图 ${value}`,
+    `图${value}`,
+  ];
+}
+
+async function searchAgentTextRect(
+  search: SearchCapability,
+  pageIndex: number,
+  text: string,
+  signal: AbortSignal,
+): Promise<AgentSnapshotRect | null> {
+  const query = text.replace(/\s+/g, " ").trim();
+  if (!query) return null;
+  const attempts = [query];
+  const sentence = query.split(/(?<=[.!?。！？])\s+/)[0]?.trim();
+  if (sentence && sentence.length >= 8 && sentence.length < query.length) attempts.push(sentence);
+  if (query.length > 120) attempts.push(query.slice(0, 120).trim());
+  const words = query.split(/\s+/);
+  if (words.length > 12) attempts.push(words.slice(0, 12).join(" "));
+  const seen = new Set<string>();
+  for (const attempt of attempts) {
+    if (signal.aborted) return null;
+    const key = attempt.toLowerCase();
+    if (!attempt || seen.has(key)) continue;
+    seen.add(key);
+    try {
+      const hits = await search.findAll({ text: attempt }, { signal, snippets: false });
+      const hit = hits.find((item) => item.pageIndex === pageIndex && item.bounds);
+      if (hit?.bounds) {
+        const rect = rectFromSearchBounds(hit.bounds);
+        if (rect) return rect;
+      }
+    } catch {
+      if (signal.aborted) return null;
+    }
+  }
+  return null;
+}
+
+async function locateAgentFocusRect(
+  pageIndex: number,
+  payload: AgentFocusPdfPayload,
+  signal: AbortSignal,
+): Promise<AgentSnapshotRect | null> {
+  const search = getSearch();
+  if (!search) return null;
+  const quote = payload.quote?.trim();
+  if (quote) {
+    const found = await searchAgentTextRect(search, pageIndex, quote, signal);
+    if (found) return found;
+  }
+  if (payload.kind === "figure" && payload.figure !== undefined) {
+    for (const query of figureSearchQueries(payload.figure)) {
+      if (signal.aborted) return null;
+      const found = await searchAgentTextRect(search, pageIndex, query, signal);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+async function handleAgentFocusPdf(payload: AgentFocusPdfPayload): Promise<void> {
   if (!Number.isFinite(payload.pageIndex)) return;
-  const stage = getStage();
-  if (!stage) return;
+  const requestSeq = ++agentFocusRequestSeq;
+  cancelAgentFocusSearch();
+  if (!getStage()) return;
   const maxPage = Math.max(0, toolbar.pageCount - 1);
   const pageIndex = Math.max(0, Math.min(maxPage, Math.floor(payload.pageIndex)));
-  const rect = validAgentFocusRect(payload.rect);
+  const fixedRect = validAgentFocusRect(payload.rect);
   const zoom = typeof payload.zoom === "number" && Number.isFinite(payload.zoom) && payload.zoom > 0
     ? Math.min(4, Math.max(0.25, payload.zoom))
     : undefined;
+  let rect = fixedRect;
+  const wantsSearch = !rect && (Boolean(payload.quote?.trim())
+    || (payload.kind === "figure" && payload.figure !== undefined));
+  if (wantsSearch) {
+    const controller = new AbortController();
+    agentFocusSearchController = controller;
+    const found = await locateAgentFocusRect(pageIndex, payload, controller.signal);
+    if (agentFocusSearchController === controller) agentFocusSearchController = null;
+    if (controller.signal.aborted || requestSeq !== agentFocusRequestSeq) return;
+    rect = found;
+  }
+  if (requestSeq !== agentFocusRequestSeq) return;
+  const stage = getStage();
+  if (!stage) return;
   if (rect || zoom !== undefined) {
     stage.reveal(pageIndex, {
       ...(rect ? { rect } : {}),
@@ -822,6 +1002,7 @@ function handleAgentFocusPdf(payload: AgentFocusPdfPayload): void {
   } else {
     stage.goToPage(pageIndex, { behavior: "smooth" });
   }
+  showAgentFocusHighlight(pageIndex, rect, payload.kind);
   scheduleAgentContextSync();
 }
 
@@ -870,6 +1051,8 @@ async function loadPdfSource(signal: AbortSignal): Promise<OpenInput> {
 
 function teardownViewerBinding(): void {
   unbindViewerCapabilities();
+  agentFocusRequestSeq += 1;
+  cancelAgentFocusSearch();
   abortAgentSnapshots();
   clearAgentSelection();
   if (agentContextFrame !== null) {
@@ -1136,6 +1319,7 @@ function retryViewer(): void {
   toolbar.ready = false;
   toolbar.pageCount = 0;
   selectedId.value = null;
+  clearAgentFocusHighlight();
   editingNoteId.value = null;
   pendingView = readRouteView(activePaperId.value);
   pendingAnnotationId = pendingView.annotationId;
@@ -1538,6 +1722,7 @@ watch(activeSourceKey, () => {
   const initialView = restored ? restoredToViewState(restored) : readRouteView(id);
   pendingView = initialView;
   pendingAnnotationId = initialView.annotationId;
+  clearAgentFocusHighlight();
   viewRestored = !id;
   notesOpen.value = id ? (initialView.notes ?? false) : false;
   if (id) void pdf.loadAnnotations(id);
@@ -1665,6 +1850,11 @@ function onKey(event: KeyboardEvent): void {
       closeColorPalette(true);
       return;
     }
+    if (agentFullscreen.value) {
+      event.preventDefault();
+      agentFullscreen.value = false;
+      return;
+    }
     if (fullscreen.value) {
       event.preventDefault();
       void exitFullscreenIfNeeded();
@@ -1677,6 +1867,7 @@ function onKey(event: KeyboardEvent): void {
   }
   if (infoOpen.value || event.ctrlKey || event.metaKey || event.altKey) return;
   if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+  if (agentFullscreen.value) return;
   const action = KEY_ACTIONS[event.key];
   if (!action) return;
   event.preventDefault();
@@ -1688,15 +1879,21 @@ watch(overlayVisible, (visible) => {
     void refreshFullscreenState();
     return;
   }
+  clearAgentFocusHighlight();
   abortAgentSnapshots();
   flushAllNotes();
   colorPaletteOpen.value = false;
   infoOpen.value = false;
+  agentFullscreen.value = false;
   if (!props.standalone && fullscreen.value) void exitFullscreenIfNeeded();
 });
 
 watch(agentOpen, (open) => {
-  if (!open) abortAgentSnapshots();
+  if (!open) {
+    agentFullscreen.value = false;
+    clearAgentFocusHighlight();
+    abortAgentSnapshots();
+  }
 });
 
 onMounted(async () => {
@@ -1744,6 +1941,7 @@ onBeforeUnmount(() => {
     window.cancelAnimationFrame(agentContextFrame);
     agentContextFrame = null;
   }
+  clearAgentFocusHighlight();
   clearThumbnails();
   flushAllNotes();
   teardownViewerBinding();
@@ -2009,6 +2207,36 @@ onBeforeUnmount(() => {
                         <text text-anchor="middle" dominant-baseline="central" y="0.5">{{ t("pdfViewer.noteBadge") }}</text>
                       </g>
                     </g>
+                    <g
+                      v-if="agentFocusHighlight?.pageIndex === pageContext.pageIndex"
+                      class="pdf-agent-focus-highlight"
+                      :class="{
+                        'is-kind-figure': agentFocusHighlight?.kind === 'figure',
+                        'is-kind-passage': agentFocusHighlight?.kind === 'passage',
+                        'is-kind-page': agentFocusHighlight?.kind === 'page',
+                      }"
+                      aria-hidden="true"
+                    >
+                      <template v-if="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)">
+                        <polygon
+                          class="pdf-agent-focus-highlight__glow"
+                          :points="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)"
+                        />
+                        <polygon
+                          class="pdf-agent-focus-highlight__outline"
+                          :points="agentFocusPolygonForPage(pageContext.pageIndex, pageContext)"
+                        />
+                      </template>
+                      <rect
+                        v-else
+                        class="pdf-agent-focus-highlight__page"
+                        x="3"
+                        y="3"
+                        :width="Math.max(0, pageContext.transform.contentWidth - 6)"
+                        :height="Math.max(0, pageContext.transform.contentHeight - 6)"
+                        rx="6"
+                      />
+                    </g>
                   </svg>
                 </template>
                 <template #overlay>
@@ -2201,11 +2429,13 @@ onBeforeUnmount(() => {
         <aside
           v-if="agentOpen"
           class="pdf-agent-panel"
+          :class="{ 'is-fullscreen': agentFullscreen }"
           :id="domId('pdf-agent-panel')"
           :style="{ '--pdf-agent-width': `${agentWidth}px` }"
           :aria-label="t('agent.ui.sidebarLabel')"
         >
           <div
+            v-if="!agentFullscreen"
             class="pdf-agent-resizer"
             role="separator"
             aria-orientation="vertical"
@@ -2214,7 +2444,7 @@ onBeforeUnmount(() => {
             @dblclick="resetAgentWidth"
           ></div>
           <AgentPanel
-            :key="`${agentPaperId}:${attachmentId || 'local'}`"
+            :key="agentPaperId || 'local'"
             :paper-id="agentPaperId"
             :attachment-id="attachmentId"
             :page-index="page"
@@ -2223,8 +2453,10 @@ onBeforeUnmount(() => {
             :viewport="agentViewport"
             :selection="agentSelection"
             :focus="agentFocus"
+            :fullscreen="agentFullscreen"
             :capture-snapshot="captureAgentSnapshot"
-            @close="agentOpen = false"
+            @toggle-fullscreen="agentFullscreen = !agentFullscreen"
+            @close="closeAgent"
             @annotations-changed="reloadAnnotations"
             @focus-pdf="handleAgentFocusPdf"
           />

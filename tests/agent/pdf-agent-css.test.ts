@@ -27,6 +27,21 @@ describe("PDF Agent sidebar and pending marker styles", () => {
     });
   });
 
+  it("expands the agent sidebar into a fullscreen panel over the reading area", () => {
+    expectDecls(".pdf-agent-panel.is-fullscreen", {
+      position: "absolute",
+      inset: "0",
+      "z-index": "22",
+      flex: "1 1 auto",
+      width: "100%",
+      "min-width": "0",
+      "max-width": "none",
+    });
+    expectDecls(".pdf-agent-panel.is-fullscreen > .agent-panel", {
+      "border-left": "0",
+    });
+  });
+
   it("styles pending agent highlights and notes distinctly", () => {
     expectDecls(".pdf-mark.is-pending .pdf-mark-highlight", {
       stroke: "var(--amber)",
@@ -39,6 +54,58 @@ describe("PDF Agent sidebar and pending marker styles", () => {
     expectDecls(".pdf-note-pending", {
       color: "var(--amber)",
       "white-space": "nowrap",
+    });
+  });
+
+  it("animates source jumps with a reduced-motion fallback", () => {
+    expectDecls(".pdf-agent-focus-highlight", {
+      "pointer-events": "none",
+    });
+    expectDecls(".pdf-agent-focus-highlight__glow", {
+      "vector-effect": "non-scaling-stroke",
+      animation: "pdf-agent-focus-glow 2.2s cubic-bezier(0.22, 1, 0.36, 1) both",
+    });
+    for (const selector of [
+      ".pdf-agent-focus-highlight__outline",
+      ".pdf-agent-focus-highlight__page",
+    ]) {
+      expectDecls(selector, {
+        stroke: "var(--pdf-accent)",
+        "vector-effect": "non-scaling-stroke",
+        animation: "pdf-agent-focus-outline 2.2s cubic-bezier(0.22, 1, 0.36, 1) both",
+      });
+    }
+    expectDeclsInMedia("prefers-reduced-motion: reduce", ".pdf-agent-focus-highlight__glow", {
+      animation: "none",
+      opacity: "0.55",
+    });
+    for (const selector of [
+      ".pdf-agent-focus-highlight__outline",
+      ".pdf-agent-focus-highlight__page",
+    ]) {
+      expectDeclsInMedia("prefers-reduced-motion: reduce", selector, {
+        animation: "none",
+        opacity: "1",
+      });
+    }
+
+    expectDecls(".pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__glow", {
+      fill: "color-mix(in srgb, var(--amber, #b45309) 16%, transparent)",
+      stroke: "color-mix(in srgb, var(--amber, #b45309) 58%, transparent)",
+    });
+    expectDecls(".pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__outline", {
+      stroke: "var(--amber, #b45309)",
+    });
+    expectDecls(".pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__glow", {
+      fill: "color-mix(in srgb, var(--green, #15803d) 16%, transparent)",
+      stroke: "color-mix(in srgb, var(--green, #15803d) 58%, transparent)",
+    });
+    expectDecls(".pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__outline", {
+      stroke: "var(--green, #15803d)",
+    });
+    expectDecls("html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-card.is-pending", {
+      "border-color": "var(--line)",
+      background: "var(--surface-subtle)",
     });
   });
 });

@@ -70,6 +70,10 @@ export interface AgentConversationResponse {
   conversation: AgentConversationDetail;
 }
 
+export interface AgentDeleteConversationResponse {
+  ok: boolean;
+}
+
 export interface AgentSearchHit {
   conversationId: string;
   messageId: string;
@@ -119,7 +123,13 @@ export function submitAgentSnapshotApi(snapshot: AgentTauriSnapshotSubmission): 
   return invoke<void>("submit_agent_snapshot", { snapshot });
 }
 
-export function listAgentConversationsApi(): Promise<AgentConversationsResponse> {
+export function listAgentConversationsApi(
+  paperId?: string,
+): Promise<AgentConversationsResponse> {
+  const normalized = paperId?.trim();
+  if (normalized) {
+    return invoke<AgentConversationsResponse>("list_agent_conversations", { paperId: normalized });
+  }
   return invoke<AgentConversationsResponse>("list_agent_conversations");
 }
 
@@ -127,11 +137,27 @@ export function getAgentConversationApi(conversationId: string): Promise<AgentCo
   return invoke<AgentConversationResponse>("get_agent_conversation", { conversationId });
 }
 
+export function renameAgentConversationApi(
+  conversationId: string,
+  title: string,
+): Promise<AgentConversationResponse> {
+  return invoke<AgentConversationResponse>("rename_agent_conversation", { conversationId, title });
+}
+
+export function deleteAgentConversationApi(
+  conversationId: string,
+): Promise<AgentDeleteConversationResponse> {
+  return invoke<AgentDeleteConversationResponse>("delete_agent_conversation", { conversationId });
+}
+
 export function searchAgentConversationsApi(
   query: string,
+  paperId?: string,
   limit?: number,
 ): Promise<AgentSearchResponse> {
   const args: Record<string, unknown> = { query };
+  const normalizedPaperId = paperId?.trim();
+  if (normalizedPaperId) args.paperId = normalizedPaperId;
   if (limit !== undefined) args.limit = limit;
   return invoke<AgentSearchResponse>("search_agent_conversations", args);
 }

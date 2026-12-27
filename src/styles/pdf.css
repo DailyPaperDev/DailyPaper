@@ -394,6 +394,110 @@ html.pdf-viewer-open #app::-webkit-scrollbar {
   fill: color-mix(in srgb, var(--blue) 82%, var(--ink));
 }
 
+.pdf-agent-focus-highlight {
+  pointer-events: none;
+}
+
+.pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--pdf-accent) 16%, transparent);
+  stroke: color-mix(in srgb, var(--pdf-accent) 58%, transparent);
+  stroke-width: 14;
+  vector-effect: non-scaling-stroke;
+  animation: pdf-agent-focus-glow 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight__page {
+  fill: transparent;
+  stroke: var(--pdf-accent);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+  animation: pdf-agent-focus-outline 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--pdf-accent) 7%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--amber, #b45309) 16%, transparent);
+  stroke: color-mix(in srgb, var(--amber, #b45309) 58%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__page {
+  stroke: var(--amber, #b45309);
+}
+
+.pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--amber, #b45309) 7%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__glow {
+  fill: color-mix(in srgb, var(--green, #15803d) 16%, transparent);
+  stroke: color-mix(in srgb, var(--green, #15803d) 58%, transparent);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__outline,
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__page {
+  stroke: var(--green, #15803d);
+}
+
+.pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__page {
+  fill: color-mix(in srgb, var(--green, #15803d) 7%, transparent);
+}
+
+@keyframes pdf-agent-focus-glow {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  68% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pdf-agent-focus-outline {
+  0% {
+    opacity: 0;
+    stroke-width: 1.5;
+  }
+  12% {
+    opacity: 1;
+    stroke-width: 3;
+  }
+  68% {
+    opacity: 1;
+    stroke-width: 2.5;
+  }
+  100% {
+    opacity: 0;
+    stroke-width: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdf-agent-focus-highlight__glow,
+  .pdf-agent-focus-highlight__outline,
+  .pdf-agent-focus-highlight__page {
+    animation: none;
+  }
+
+  .pdf-agent-focus-highlight__glow {
+    opacity: 0.55;
+  }
+
+  .pdf-agent-focus-highlight__outline,
+  .pdf-agent-focus-highlight__page {
+    opacity: 1;
+  }
+}
+
 .pdf-selection-menu {
   display: flex;
   flex-wrap: wrap;
@@ -1231,6 +1335,32 @@ html.pdf-thumbnail-resizing * {
   min-width: 0;
 }
 
+.pdf-agent-panel.is-fullscreen {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  animation: pdf-agent-fullscreen-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pdf-agent-panel.is-fullscreen > .agent-panel {
+  border-left: 0;
+}
+
+@keyframes pdf-agent-fullscreen-in {
+  from {
+    opacity: 0.72;
+    transform: scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .pdf-agent-resizer {
   position: relative;
   z-index: 4;
@@ -1283,6 +1413,10 @@ html.pdf-agent-resizing * {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pdf-agent-panel.is-fullscreen {
+    animation: none;
+  }
+
   .pdf-agent-resizer::after {
     transition: none;
   }
@@ -1325,8 +1459,8 @@ html.pdf-agent-resizing * {
 }
 
 html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-card.is-pending {
-  border-color: color-mix(in srgb, var(--amber) 48%, var(--line-soft));
-  background: color-mix(in srgb, var(--amber-soft) 60%, var(--paper));
+  border-color: var(--line);
+  background: var(--surface-subtle);
 }
 
 .pdf-note-card-meta {

@@ -4,8 +4,10 @@ import { normalizeAgentMessages } from "@dailypaper/agent-ui-core";
 import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
 import { errorMessage } from "../domain";
 import {
+  deleteAgentConversationApi,
   getAgentConversationApi,
   listAgentConversationsApi,
+  renameAgentConversationApi,
   resolveAgentAnnotationsApi,
   searchAgentConversationsApi,
   type AgentAnnotation,
@@ -47,30 +49,65 @@ function normalizeConversationDetail(
   };
 }
 
+function normalizePaperId(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
 export const useAgentStore = defineStore("agent", () => {
   const conversations = ref<AgentConversationSummary[]>([]);
+  const conversationsPaperId = ref<string | null>(null);
   const conversationsLoading = ref(false);
   const conversationsLoaded = ref(false);
   const conversationsError = ref("");
   let listSeq = 0;
 
-  async function refreshConversations(silent = false): Promise<AgentConversationSummary[]> {
+  function switchConversationsPaper(paperId: string | null): void {
+    if (conversationsPaperId.value === paperId) return;
+    listSeq += 1;
+    conversationsPaperId.value = paperId;
+    conversations.value = [];
+    conversationsLoading.value = false;
+    conversationsLoaded.value = false;
+    conversationsError.value = "";
+  }
+
+  async function refreshConversations(
+    paperId?: string,
+    silent = false,
+  ): Promise<AgentConversationSummary[]> {
+    const requestedPaperId = normalizePaperId(paperId);
+    if (requestedPaperId && conversationsPaperId.value !== requestedPaperId) {
+      switchConversationsPaper(requestedPaperId);
+    }
+    const targetPaperId = requestedPaperId ?? conversationsPaperId.value;
+    if (!targetPaperId) {
+      switchConversationsPaper(null);
+      return conversations.value;
+    }
     const seq = ++listSeq;
     if (!silent) conversationsLoading.value = true;
     conversationsError.value = "";
     try {
-      const response = await listAgentConversationsApi();
-      if (seq !== listSeq) return conversations.value;
+      const response = await listAgentConversationsApi(targetPaperId);
+      if (seq !== listSeq || conversationsPaperId.value !== targetPaperId) {
+        return conversations.value;
+      }
       if (!response || response.ok === false) {
         throw new Error("Failed to load conversations");
       }
-      conversations.value = Array.isArray(response.conversations)
+      const items = Array.isArray(response.conversations)
         ? response.conversations.filter((item): item is AgentConversationSummary => Boolean(item?.id))
         : [];
+      conversations.value = items.filter(
+        (item) => normalizePaperId(item.paperId) === targetPaperId,
+      );
       conversationsLoaded.value = true;
       return conversations.value;
     } catch (error) {
-      if (seq !== listSeq) return conversations.value;
+      if (seq !== listSeq || conversationsPaperId.value !== targetPaperId) {
+        return conversations.value;
+      }
       conversationsError.value = errorMessage(error);
       return conversations.value;
     } finally {
@@ -78,9 +115,16 @@ export const useAgentStore = defineStore("agent", () => {
     }
   }
 
-  async function ensureConversations(): Promise<void> {
+  async function ensureConversations(paperId?: string): Promise<void> {
+    const requestedPaperId = normalizePaperId(paperId);
+    if (requestedPaperId && conversationsPaperId.value !== requestedPaperId) {
+      switchConversationsPaper(requestedPaperId);
+    }
+    const targetPaperId = requestedPaperId ?? conversationsPaperId.value;
+    if (!targetPaperId) return;
+    if (conversationsPaperId.value !== targetPaperId) return;
     if (conversationsLoaded.value || conversationsLoading.value) return;
-    await refreshConversations();
+    await refreshConversations(targetPaperId);
   }
 
   async function loadConversation(conversationId: string): Promise<AgentConversationDetail> {
@@ -91,10 +135,57 @@ export const useAgentStore = defineStore("agent", () => {
     return normalizeConversationDetail(response.conversation, conversationId);
   }
 
-  async function searchConversations(query: string, limit = 30): Promise<AgentSearchHit[]> {
+  async function renameConversation(
+    conversationId: string,
+    title: string,
+  ): Promise<AgentConversationDetail> {
+    const normalizedId = conversationId.trim();
+    const normalizedTitle = title.trim();
+    if (!normalizedId) throw new Error("Conversation id is required");
+    if (!normalizedTitle) throw new Error("Conversation title is required");
+    const response = await renameAgentConversationApi(normalizedId, normalizedTitle);
+    if (!response || response.ok === false || !response.conversation) {
+      throw new Error("Failed to rename conversation");
+    }
+    const detail = normalizeConversationDetail(response.conversation, normalizedId);
+    const nextTitle = detail.meta.title?.trim() || normalizedTitle;
+    const existing = conversations.value.find((item) => item.id === normalizedId);
+    const updated: AgentConversationSummary = {
+      ...(existing ?? { id: normalizedId }),
+      title: nextTitle,
+      ...(detail.meta.paperId ? { paperId: detail.meta.paperId } : {}),
+      ...(detail.meta.attachmentId ? { attachmentId: detail.meta.attachmentId } : {}),
+      ...(detail.meta.createdAt ? { createdAt: detail.meta.createdAt } : {}),
+      ...(detail.meta.updatedAt ? { updatedAt: detail.meta.updatedAt } : {}),
+      ...(detail.meta.messageCount !== undefined ? { messageCount: detail.meta.messageCount } : {}),
+      ...(detail.meta.compactedAt ? { compactedAt: detail.meta.compactedAt } : {}),
+    };
+    conversations.value = existing
+      ? conversations.value.map((item) => (item.id === normalizedId ? updated : item))
+      : [updated, ...conversations.value];
+    return detail;
+  }
+
+  async function deleteConversation(conversationId: string): Promise<void> {
+    const normalizedId = conversationId.trim();
+    if (!normalizedId) throw new Error("Conversation id is required");
+    const response = await deleteAgentConversationApi(normalizedId);
+    if (!response || response.ok === false) {
+      throw new Error("Failed to delete conversation");
+    }
+    conversations.value = conversations.value.filter((item) => item.id !== normalizedId);
+  }
+
+  async function searchConversations(
+    query: string,
+    paperId?: string,
+    limit = 30,
+  ): Promise<AgentSearchHit[]> {
     const normalized = query.trim();
     if (!normalized) return [];
-    const response = await searchAgentConversationsApi(normalized, limit);
+    const targetPaperId = normalizePaperId(paperId) ?? conversationsPaperId.value;
+    if (!targetPaperId) return [];
+    const response = await searchAgentConversationsApi(normalized, targetPaperId, limit);
     if (!response || response.ok === false) {
       throw new Error("Failed to search conversations");
     }
@@ -113,12 +204,15 @@ export const useAgentStore = defineStore("agent", () => {
 
   return {
     conversations,
+    conversationsPaperId,
     conversationsLoading,
     conversationsLoaded,
     conversationsError,
     refreshConversations,
     ensureConversations,
     loadConversation,
+    renameConversation,
+    deleteConversation,
     searchConversations,
     resolveAnnotations,
   };

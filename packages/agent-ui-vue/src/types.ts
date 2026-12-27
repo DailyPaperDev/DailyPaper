@@ -3,6 +3,8 @@ import type {
   AgentDynamicToolPart,
   AgentMessagePart,
   AgentReasoningEffort,
+  AgentSourceKind,
+  AgentSnapshotRect,
   AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
 import type { AgentUiLabels } from "./labels";
@@ -30,6 +32,16 @@ export interface AgentHighlightActionPayload extends AgentToolActionPayload {
   annotationId: string;
 }
 
+export interface AgentSourceFocusPayload {
+  sourceId?: string;
+  pageIndex: number;
+  rect?: AgentSnapshotRect;
+  quote?: string;
+  kind?: AgentSourceKind;
+  figure?: string | number;
+  url?: string;
+}
+
 export interface AgentComposerContext {
   id: string;
   label: string;
@@ -40,16 +52,25 @@ export interface AgentComposerContext {
 export interface AgentComposerSubmitPayload {
   text: string;
   reasoning: AgentReasoningEffort;
+  model?: string;
   contexts: AgentComposerContext[];
 }
 
 export interface AgentConversationSummary {
   id: string;
+  paperId?: string;
+  attachmentId?: string;
   title?: string;
   preview?: string;
   createdAt?: string;
   updatedAt?: string;
   messageCount?: number;
+  compactedAt?: string;
+}
+
+export interface AgentImageZoomPayload {
+  src: string;
+  alt?: string;
 }
 
 export type AgentMessagePartSlotProps = {

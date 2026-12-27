@@ -12,7 +12,25 @@ export interface AgentUiLabels {
   reasoningStreamingTitle: string;
   fileLabel: string;
   sourceLabel: string;
+  sourceKindPage: string;
+  sourceKindPassage: string;
+  sourceKindFigure: string;
+  sourceKindSnapshot: string;
+  sourceKindCitation: string;
   sourcePage: string;
+  sourceJump: string;
+  sourceJumpFigure: string;
+  sourceJumpPassage: string;
+  sourceOpenExternal: string;
+  citationJump: string;
+  citationJumpFigure: string;
+  citationJumpFigureNoPage: string;
+  citationJumpPassage: string;
+  svgPreview: string;
+  svgSource: string;
+  imageZoom: string;
+  imageZoomClose: string;
+  scrollToBottom: string;
   toolShowDetails: string;
   toolHideDetails: string;
   toolArguments: string;
@@ -37,6 +55,11 @@ export interface AgentUiLabels {
   composerSend: string;
   composerStop: string;
   composerHint: string;
+  modelLabel: string;
+  modelSelect: string;
+  modelSearchPlaceholder: string;
+  modelSearchClear: string;
+  modelSearchNoResults: string;
   reasoningLabel: string;
   reasoningOff: string;
   reasoningLow: string;
@@ -53,6 +76,11 @@ export interface AgentUiLabels {
   historyLoading: string;
   historyUntitled: string;
   historyMessageCount: string;
+  renameConversation: string;
+  renamePlaceholder: string;
+  renameSave: string;
+  renameCancel: string;
+  deleteConversation: string;
   sidebarLabel: string;
   sidebarCollapse: string;
   sidebarExpand: string;
@@ -71,7 +99,25 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   reasoningStreamingTitle: "Reasoning…",
   fileLabel: "Attachment",
   sourceLabel: "Source",
+  sourceKindPage: "Page",
+  sourceKindPassage: "Quote",
+  sourceKindFigure: "Figure",
+  sourceKindSnapshot: "Snapshot",
+  sourceKindCitation: "Citation",
   sourcePage: "Page {page}",
+  sourceJump: "Jump to {page} in PDF",
+  sourceJumpFigure: "Jump to figure on page {page} in PDF",
+  sourceJumpPassage: "Jump to quoted passage on page {page} in PDF",
+  sourceOpenExternal: "Open source link",
+  citationJump: "Jump to page {page} in PDF",
+  citationJumpFigure: "Jump to figure {figure} on page {page} in PDF",
+  citationJumpFigureNoPage: "Jump to figure {figure} in PDF",
+  citationJumpPassage: "Jump to quoted passage on page {page} in PDF",
+  svgPreview: "Image",
+  svgSource: "Source",
+  imageZoom: "Zoom image",
+  imageZoomClose: "Close image preview",
+  scrollToBottom: "Scroll to bottom",
   toolShowDetails: "Show details",
   toolHideDetails: "Hide details",
   toolArguments: "Arguments",
@@ -96,6 +142,11 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   composerSend: "Send",
   composerStop: "Stop",
   composerHint: "Enter to send · Shift+Enter for a new line",
+  modelLabel: "Model",
+  modelSelect: "Switch model: {model}",
+  modelSearchPlaceholder: "Search models",
+  modelSearchClear: "Clear model search",
+  modelSearchNoResults: "No matching models",
   reasoningLabel: "Reasoning effort",
   reasoningOff: "Off",
   reasoningLow: "Low",
@@ -112,6 +163,11 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   historyLoading: "Loading conversations…",
   historyUntitled: "Untitled conversation",
   historyMessageCount: "{count} messages",
+  renameConversation: "Rename conversation",
+  renamePlaceholder: "Conversation title",
+  renameSave: "Save title",
+  renameCancel: "Cancel rename",
+  deleteConversation: "Delete conversation",
   sidebarLabel: "Agent",
   sidebarCollapse: "Collapse agent panel",
   sidebarExpand: "Expand agent panel",

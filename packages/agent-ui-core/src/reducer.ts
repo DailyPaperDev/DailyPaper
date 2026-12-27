@@ -246,6 +246,9 @@ function upsertSourceDocument(
     if (chunk.title !== undefined) part.title = chunk.title;
     if (chunk.pageIndex !== undefined) part.pageIndex = chunk.pageIndex;
     if (chunk.url !== undefined) part.url = chunk.url;
+    if (chunk.rect !== undefined) part.rect = { ...chunk.rect };
+    if (chunk.quote !== undefined) part.quote = chunk.quote;
+    if (chunk.kind !== undefined) part.kind = chunk.kind;
     return [...parts, part];
   }
   const existing = parts[index] as AgentSourceDocumentPart;
@@ -255,6 +258,9 @@ function upsertSourceDocument(
     ...(chunk.title !== undefined ? { title: chunk.title } : {}),
     ...(chunk.pageIndex !== undefined ? { pageIndex: chunk.pageIndex } : {}),
     ...(chunk.url !== undefined ? { url: chunk.url } : {}),
+    ...(chunk.rect !== undefined ? { rect: { ...chunk.rect } } : {}),
+    ...(chunk.quote !== undefined ? { quote: chunk.quote } : {}),
+    ...(chunk.kind !== undefined ? { kind: chunk.kind } : {}),
   });
 }
 

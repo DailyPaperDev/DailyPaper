@@ -27,6 +27,8 @@
   --blue: #2d6289;
   --red: #bf4a3d;
   --red-soft: #fbeeea;
+  --green: #15803d;
+  --green-soft: #eaf5ee;
   --flower-red: #dc3e46;
   --flower-red-deep: #b3262f;
   --flower-yellow: #f2c14e;
@@ -81,6 +83,8 @@
   --blue: #8ab4f8;
   --red: #f28b82;
   --red-soft: #3b2528;
+  --green: #6ee7a8;
+  --green-soft: rgba(34, 197, 94, 0.16);
   --flower-red: #ef5159;
   --flower-red-deep: #c9343d;
   --flower-yellow: #f4ca67;

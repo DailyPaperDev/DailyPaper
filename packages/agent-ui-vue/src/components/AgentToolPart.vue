@@ -143,7 +143,11 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
     class="agent-tool"
     :class="[
       `is-${part.state}`,
-      { 'is-expanded': expanded, 'is-pending-highlight': Boolean(pendingHighlight) },
+      {
+        'is-expanded': expanded,
+        'is-running': part.state === 'input-streaming' || part.state === 'input-available',
+        'is-pending-highlight': Boolean(pendingHighlight),
+      },
     ]"
     :data-tool-name="part.toolName"
     :data-tool-call-id="part.toolCallId"
@@ -177,24 +181,26 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
         <span class="agent-tool__status" :class="`is-${part.state}`">{{ stateLabel }}</span>
       </div>
 
-      <div v-if="expanded" class="agent-tool__body">
-        <template v-if="hasDetails">
-          <section v-if="inputText" class="agent-tool__section">
-            <div class="agent-tool__section-label">{{ resolvedLabels.toolArguments }}</div>
-            <pre class="agent-tool__code">{{ inputText }}</pre>
-          </section>
-          <section v-if="outputText" class="agent-tool__section">
-            <div class="agent-tool__section-label">{{ resolvedLabels.toolOutput }}</div>
-            <pre class="agent-tool__code">{{ outputText }}</pre>
-          </section>
-          <section v-if="part.errorText" class="agent-tool__section is-error">
-            <div class="agent-tool__section-label">{{ resolvedLabels.toolError }}</div>
-            <p class="agent-tool__error" role="alert">{{ part.errorText }}</p>
-          </section>
-        </template>
-        <p v-else class="agent-tool__empty">{{ resolvedLabels.toolNoDetails }}</p>
-        <slot name="details" :part="part" :labels="resolvedLabels" />
-      </div>
+      <Transition name="agent-tool-body">
+        <div v-if="expanded" class="agent-tool__body">
+          <template v-if="hasDetails">
+            <section v-if="inputText" class="agent-tool__section">
+              <div class="agent-tool__section-label">{{ resolvedLabels.toolArguments }}</div>
+              <pre class="agent-tool__code">{{ inputText }}</pre>
+            </section>
+            <section v-if="outputText" class="agent-tool__section">
+              <div class="agent-tool__section-label">{{ resolvedLabels.toolOutput }}</div>
+              <pre class="agent-tool__code">{{ outputText }}</pre>
+            </section>
+            <section v-if="part.errorText" class="agent-tool__section is-error">
+              <div class="agent-tool__section-label">{{ resolvedLabels.toolError }}</div>
+              <p class="agent-tool__error" role="alert">{{ part.errorText }}</p>
+            </section>
+          </template>
+          <p v-else class="agent-tool__empty">{{ resolvedLabels.toolNoDetails }}</p>
+          <slot name="details" :part="part" :labels="resolvedLabels" />
+        </div>
+      </Transition>
 
       <div v-if="pendingHighlight" class="agent-tool__actions">
         <span class="agent-tool__action-note">{{ resolvedLabels.toolPendingHighlight }}</span>
@@ -246,66 +252,67 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 
 <style scoped>
 .agent-tool {
-  margin: 8px 0;
-  border: 1px solid var(--agent-border, #dfe3ea);
-  border-radius: var(--agent-radius, 10px);
-  background: var(--agent-surface, #f7f8fa);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
   color: var(--agent-text, #1c2430);
   font-family: var(--agent-font, inherit);
-  overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease;
 }
 
 .agent-tool.is-pending-highlight {
-  border-color: var(--agent-warning, #b45309);
-  background: var(--agent-warning-soft, rgba(180, 83, 9, 0.09));
-}
-
-.agent-tool.is-output-error {
-  border-color: var(--agent-danger, #dc2626);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 72%, transparent);
 }
 
 .agent-tool__header {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 4px 8px 4px 6px;
+  min-width: 0;
+  min-height: 24px;
 }
 
 .agent-tool__toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
-  padding: 4px 5px;
+  height: 24px;
+  padding: 0;
   border: 0;
-  border-radius: var(--agent-radius-sm, 6px);
+  border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: var(--agent-muted, #657083);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 24px;
   text-align: left;
   cursor: pointer;
+  transition: color 100ms ease;
 }
 
 .agent-tool__toggle:hover {
-  background: var(--agent-surface-hover, #eef1f5);
+  color: var(--agent-text, #1c2430);
 }
 
 .agent-tool__toggle:focus-visible,
 .agent-tool__action:focus-visible {
-  outline: 2px solid var(--agent-accent, #2563eb);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-accent, #2563eb) 58%, transparent);
 }
 
 .agent-tool__chevron {
-  width: 14px;
-  height: 14px;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
   flex: none;
-  transition: transform 120ms ease;
+  padding: 2px;
+  color: currentColor;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .agent-tool__chevron.is-open {
@@ -313,43 +320,97 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.agent-tool.is-running .agent-tool__title {
+  background: linear-gradient(
+    90deg,
+    var(--agent-muted, #657083),
+    var(--agent-text, #1c2430),
+    var(--agent-muted, #657083)
+  );
+  background-size: 200% 100%;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: agent-tool-title-shimmer 1.8s linear infinite;
+}
+
 .agent-tool__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--agent-surface-hover, #eef1f5);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--agent-muted, #657083);
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
   white-space: nowrap;
+  transition: color 160ms ease;
+}
+
+.agent-tool__status::before {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
 }
 
 .agent-tool__status.is-output-available {
-  background: var(--agent-success-soft, rgba(21, 128, 61, 0.12));
   color: var(--agent-success, #15803d);
 }
 
 .agent-tool__status.is-output-error {
-  background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
   color: var(--agent-danger, #dc2626);
 }
 
 .agent-tool__status.is-approval-requested,
-.agent-tool__status.is-input-streaming {
-  background: var(--agent-warning-soft, rgba(180, 83, 9, 0.12));
+.agent-tool__status.is-input-streaming,
+.agent-tool__status.is-input-available {
   color: var(--agent-warning, #b45309);
+}
+
+.agent-tool__status.is-approval-requested {
+  animation: agent-tool-status-blink 1.8s ease-in-out infinite;
+}
+
+.agent-tool.is-running .agent-tool__status::before {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  background: transparent;
+  animation: agent-tool-spin 0.78s linear infinite;
 }
 
 .agent-tool__body {
   display: grid;
   gap: 8px;
-  padding: 4px 10px 10px;
-  border-top: 1px solid var(--agent-border, #dfe3ea);
+  min-width: 0;
+  padding: 4px 0 4px 22px;
+}
+
+.agent-tool-body-enter-active,
+.agent-tool-body-leave-active {
+  max-height: 680px;
+  overflow: hidden;
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1), max-height 220ms ease;
+}
+
+.agent-tool-body-enter-from,
+.agent-tool-body-leave-to {
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-5px);
 }
 
 .agent-tool__section {
@@ -359,32 +420,40 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 
 .agent-tool__section-label {
   color: var(--agent-muted, #657083);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 
 .agent-tool__code {
   margin: 0;
-  padding: 8px 9px;
-  border: 1px solid var(--agent-border, #dfe3ea);
-  border-radius: var(--agent-radius-sm, 6px);
+  padding: 10px 12px;
+  border: 0.5px solid var(--agent-border, #dfe3ea);
+  border-radius: 12px;
   background: var(--agent-code-bg, #f1f3f6);
   color: var(--agent-text, #1c2430);
   font-family: var(--agent-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   font-size: 11.5px;
-  line-height: 1.5;
-  max-height: 220px;
+  line-height: 1.55;
+  max-height: 260px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  scrollbar-color: transparent transparent;
+  scrollbar-width: thin;
+  transition: scrollbar-color 160ms ease;
+}
+
+.agent-tool__code:hover,
+.agent-tool__code:focus-within {
+  scrollbar-color: var(--agent-scrollbar-thumb, rgba(100, 116, 139, 0.35)) transparent;
 }
 
 .agent-tool__error {
   margin: 0;
-  padding: 8px 9px;
-  border-radius: var(--agent-radius-sm, 6px);
+  padding: 8px 10px;
+  border-radius: 9px;
   background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
   color: var(--agent-danger, #dc2626);
   font-size: 12px;
@@ -393,9 +462,10 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__empty {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--agent-muted, #657083);
   font-size: 12px;
+  line-height: 18px;
 }
 
 .agent-tool__actions {
@@ -403,31 +473,37 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 10px 9px;
-  border-top: 1px solid var(--agent-border, #dfe3ea);
+  padding: 4px 0 6px 22px;
+  animation: agent-tool-actions-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .agent-tool__action-note {
   margin-right: auto;
   color: var(--agent-warning, #b45309);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .agent-tool__action {
-  padding: 5px 10px;
-  border: 1px solid var(--agent-border, #dfe3ea);
-  border-radius: var(--agent-radius-sm, 6px);
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--agent-border, #dfe3ea);
+  border-radius: 8px;
   background: var(--agent-bg, #ffffff);
   color: var(--agent-text, #1c2430);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
 .agent-tool__action:hover:not(:disabled) {
   background: var(--agent-surface-hover, #eef1f5);
+}
+
+.agent-tool__action:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .agent-tool__action:disabled {
@@ -446,18 +522,103 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__action.is-danger {
+  border-color: color-mix(in srgb, var(--agent-danger, #dc2626) 24%, var(--agent-border, #dfe3ea));
   color: var(--agent-danger, #dc2626);
 }
 
+.agent-tool__action.is-danger:hover:not(:disabled) {
+  background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
+}
+
+.agent-tool.is-pending-highlight .agent-tool__action-note {
+  color: var(--agent-muted, #657083);
+}
+
+.agent-tool.is-pending-highlight .agent-tool__action.is-primary {
+  border-color: color-mix(in srgb, var(--agent-border, #dfe3ea) 72%, var(--agent-text, #1c2430) 28%);
+  background: var(--agent-bg, #ffffff);
+  color: var(--agent-text, #1c2430);
+  font-weight: 600;
+}
+
+.agent-tool.is-pending-highlight .agent-tool__action.is-primary:hover:not(:disabled) {
+  background: var(--agent-surface-hover, #eef1f5);
+}
+
+.agent-tool.is-pending-highlight .agent-tool__action.is-danger {
+  background: var(--agent-bg, #ffffff);
+}
+
 .agent-tool__approval-result {
-  padding: 6px 10px 8px;
-  border-top: 1px solid var(--agent-border, #dfe3ea);
+  padding: 4px 0 6px 22px;
   color: var(--agent-danger, #dc2626);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
+  animation: agent-tool-actions-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .agent-tool__approval-result.is-approved {
   color: var(--agent-success, #15803d);
+}
+
+@keyframes agent-tool-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agent-tool-status-blink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes agent-tool-title-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes agent-tool-actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-tool,
+  .agent-tool__toggle,
+  .agent-tool__chevron,
+  .agent-tool__status,
+  .agent-tool__action,
+  .agent-tool__code,
+  .agent-tool-body-enter-active,
+  .agent-tool-body-leave-active {
+    transition: none;
+  }
+
+  .agent-tool.is-running .agent-tool__title,
+  .agent-tool__status,
+  .agent-tool__status::before,
+  .agent-tool__actions,
+  .agent-tool__approval-result {
+    animation: none;
+  }
+
+  .agent-tool.is-running .agent-tool__title {
+    background: none;
+    color: inherit;
+  }
 }
 </style>

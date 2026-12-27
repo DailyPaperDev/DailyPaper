@@ -14,8 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   cancelAgentRunApi,
+  deleteAgentConversationApi,
   getAgentConversationApi,
   listAgentConversationsApi,
+  renameAgentConversationApi,
   resolveAgentAnnotationsApi,
   searchAgentConversationsApi,
   startAgentRunApi,
@@ -75,6 +77,11 @@ describe("agent service IPC wrappers", () => {
 
     await expect(listAgentConversationsApi()).resolves.toEqual(response);
     expect(hoisted.invoke).toHaveBeenCalledWith("list_agent_conversations");
+
+    await listAgentConversationsApi("  paper-1  ");
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("list_agent_conversations", {
+      paperId: "paper-1",
+    });
   });
 
   it("loads a conversation by conversationId", async () => {
@@ -84,15 +91,31 @@ describe("agent service IPC wrappers", () => {
     });
   });
 
-  it("searches conversations with an optional limit", async () => {
+  it("renames a conversation by conversationId and title", async () => {
+    await renameAgentConversationApi("conv-7", "Renamed conversation");
+    expect(hoisted.invoke).toHaveBeenCalledWith("rename_agent_conversation", {
+      conversationId: "conv-7",
+      title: "Renamed conversation",
+    });
+  });
+
+  it("deletes a conversation by conversationId", async () => {
+    await deleteAgentConversationApi("conv-7");
+    expect(hoisted.invoke).toHaveBeenCalledWith("delete_agent_conversation", {
+      conversationId: "conv-7",
+    });
+  });
+
+  it("searches conversations with an optional paper filter and limit", async () => {
     await searchAgentConversationsApi("protein folding");
     expect(hoisted.invoke).toHaveBeenLastCalledWith("search_agent_conversations", {
       query: "protein folding",
     });
 
-    await searchAgentConversationsApi("protein folding", 15);
+    await searchAgentConversationsApi("protein folding", " paper-1 ", 15);
     expect(hoisted.invoke).toHaveBeenLastCalledWith("search_agent_conversations", {
       query: "protein folding",
+      paperId: "paper-1",
       limit: 15,
     });
   });

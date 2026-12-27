@@ -19,12 +19,14 @@ describe("agent-ui-tools descriptors", () => {
       "focus_pdf",
       "open_cited_paper",
       "request_snapshot",
+      "list_paper_conversations",
+      "read_paper_conversation",
     ]);
-    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(10);
+    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(12);
     const labelKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.labelKey);
     const descriptionKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.descriptionKey);
-    expect(new Set(labelKeys).size).toBe(10);
-    expect(new Set(descriptionKeys).size).toBe(10);
+    expect(new Set(labelKeys).size).toBe(12);
+    expect(new Set(descriptionKeys).size).toBe(12);
 
     const categories = Object.fromEntries(
       AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, descriptor.category]),
@@ -40,6 +42,8 @@ describe("agent-ui-tools descriptors", () => {
       focus_pdf: "navigation",
       open_cited_paper: "citation",
       request_snapshot: "vision",
+      list_paper_conversations: "conversation",
+      read_paper_conversation: "conversation",
     });
     for (const descriptor of AGENT_TOOL_DESCRIPTOR_LIST) {
       expect(descriptor.icon).toBeTruthy();
@@ -99,6 +103,15 @@ describe("agent-ui-tools summaries", () => {
       title: "Cited Method",
       status: "opened",
     })).toBe("doi:10.1/a → Cited Method");
+    expect(summarizeAgentToolCall("list_paper_conversations", { limit: 5 }, {
+      conversations: [{}, {}],
+    })).toBe("limit 5 → 2 conversations");
+    expect(summarizeAgentToolCall("read_paper_conversation", {
+      conversationId: "conv-earlier",
+    }, { messages: [{}, {}], truncated: false })).toBe("conversation conv-earlier → 2 messages");
+    expect(summarizeAgentToolCall("read_paper_conversation", {
+      conversationId: "conv-earlier",
+    }, { messages: [{}], truncated: true })).toBe("conversation conv-earlier → 1 messages · truncated");
   });
 
   it("falls back safely for unknown descriptors and opaque values", () => {

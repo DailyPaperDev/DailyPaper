@@ -32,6 +32,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import AgentPanel from "../../src/components/agent/AgentPanel.vue";
 import { i18n } from "../../src/i18n";
+import { useConfirmStore } from "../../src/stores/confirm";
 
 interface TestPanelProps {
   paperId: string;
@@ -42,6 +43,7 @@ interface TestPanelProps {
   viewport?: AgentSnapshotRect | null;
   selection?: { quote?: string; pageIndex?: number; rect?: AgentSnapshotRect } | null;
   focus?: unknown;
+  fullscreen?: boolean;
   captureSnapshot?: (
     request: AgentTauriSnapshotRequestChunk,
   ) => Promise<AgentTauriSnapshotCapture | null | undefined>;
@@ -77,6 +79,32 @@ function setHandler(command: string, handler: InvokeHandler): void {
   handlers.set(command, handler);
 }
 
+function configureProvider(
+  models: string[] = ["gpt-4o", "gpt-4o-mini"],
+  model: string = models[0],
+): void {
+  setHandler("get_ai_providers", () => ({
+    ok: true,
+    providers: [{
+      id: "provider-1",
+      name: "OpenAI",
+      providerType: "openai-compatible",
+      baseUrl: "https://api.openai.com/v1",
+      model,
+      models,
+      apiKeyHint: "sk-...",
+      configured: true,
+      isDefault: true,
+    }],
+    defaultId: "provider-1",
+    configured: true,
+  }));
+  setHandler("get_ai_features", () => ({
+    ok: true,
+    features: { translation: true, insights: true, recommendation: true },
+  }));
+}
+
 function callsOf(command: string): Invocation[] {
   return invocations.filter((invocation) => invocation.command === command);
 }
@@ -110,7 +138,12 @@ async function submitComposer(
 ): Promise<void> {
   await wrapper.find(".agent-composer__textarea").setValue(text);
   if (reasoning) {
-    await wrapper.find(".agent-composer__reasoning-select").setValue(reasoning);
+    const efforts = ["off", "low", "medium", "high"];
+    const index = efforts.indexOf(reasoning);
+    if (index < 0) throw new Error(`Unknown reasoning effort: ${reasoning}`);
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="effort"]').trigger("click");
+    await wrapper.findAll(".agent-composer__reasoning-option")[index].trigger("click");
   }
   await wrapper.find(".agent-composer__action").trigger("click");
 }
@@ -129,6 +162,14 @@ beforeEach(() => {
     conversation: { meta: {}, messages: [] },
   }));
   setHandler("search_agent_conversations", () => ({ ok: true, hits: [] }));
+  setHandler("rename_agent_conversation", (args) => ({
+    ok: true,
+    conversation: {
+      meta: { conversationId: args.conversationId, title: args.title },
+      messages: [],
+    },
+  }));
+  setHandler("delete_agent_conversation", () => ({ ok: true }));
   setHandler("resolve_agent_annotations", () => ({ ok: true, annotations: [] }));
   setHandler("start_agent_run", () => undefined);
   setHandler("cancel_agent_run", () => undefined);
@@ -146,16 +187,19 @@ afterEach(() => {
   while (wrappers.length) {
     wrappers.pop()?.unmount();
   }
+  window.localStorage.removeItem("dailypaper.agentModel");
   i18n.global.locale.value = "zh-CN";
 });
 
 describe("AgentPanel", () => {
   it("renders the localized shell, context chips, history drawer and close action", async () => {
+    configureProvider();
     setHandler("list_agent_conversations", () => ({
       ok: true,
       conversations: [
         {
           id: "conv-1",
+          paperId: "paper-1",
           title: "Paper notes",
           preview: "Figure 1 summary",
           createdAt: "2026-01-01T00:00:00Z",
@@ -174,8 +218,10 @@ describe("AgentPanel", () => {
     });
     await settle();
 
-    expect(wrapper.find(".agent-panel__title").text()).toBe("阅读 Agent");
+    expect(wrapper.find(".agent-panel__title").text()).toBe("新对话");
     expect(wrapper.find(".agent-panel__subtitle").text()).toBe("第 3 页");
+    expect(wrapper.find(".agent-composer").classes()).toContain("is-hero");
+    expect(wrapper.find(".agent-composer__model-trigger").exists()).toBe(true);
     expect(wrapper.findAll(".agent-composer__chip-label").map((chip) => chip.text())).toEqual([
       "第 3 页",
       "选中：Important result",
@@ -185,6 +231,7 @@ describe("AgentPanel", () => {
       "移除上下文：选中：Important result",
     ]);
     expect(callsOf("list_agent_conversations")).toHaveLength(1);
+    expect(callsOf("list_agent_conversations")[0]?.args).toEqual({ paperId: "paper-1" });
 
     await wrapper.find(".agent-panel__history-toggle").trigger("click");
     await settle();
@@ -203,12 +250,27 @@ describe("AgentPanel", () => {
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 
+  it("emits toggle-fullscreen from the header action and reflects fullscreen state", async () => {
+    const wrapper = mountPanel();
+    await settle();
+
+    const button = wrapper.find(".agent-panel__fullscreen");
+    expect(button.attributes("aria-label")).toBe("全屏显示 Agent");
+    expect(button.attributes("aria-pressed")).toBe("false");
+    await button.trigger("click");
+    expect(wrapper.emitted("toggle-fullscreen")).toHaveLength(1);
+
+    await wrapper.setProps({ fullscreen: true });
+    expect(wrapper.find(".agent-panel__fullscreen").attributes("aria-label")).toBe("退出全屏");
+    expect(wrapper.find(".agent-panel__fullscreen").attributes("aria-pressed")).toBe("true");
+  });
+
   it("uses English labels from vue-i18n", async () => {
     i18n.global.locale.value = "en-US";
     const wrapper = mountPanel({ pageIndex: 0, attachmentId: null, selection: null });
     await settle();
 
-    expect(wrapper.find(".agent-panel__title").text()).toBe("Reading agent");
+    expect(wrapper.find(".agent-panel__title").text()).toBe("New conversation");
     expect(wrapper.find(".agent-panel__subtitle").text()).toBe("Page 1");
     expect(wrapper.find(".agent-composer__chip-label").text()).toBe("Page 1");
     expect(wrapper.find(".agent-composer__textarea").attributes("placeholder"))
@@ -216,6 +278,7 @@ describe("AgentPanel", () => {
   });
 
   it("sends page and selection context with the serialized conversation and renders streamed output", async () => {
+    configureProvider(["gpt-4o"]);
     let startedArgs: Record<string, any> | undefined;
     setHandler("start_agent_run", (args) => {
       startedArgs = args;
@@ -259,6 +322,7 @@ describe("AgentPanel", () => {
     expect(request).toBeDefined();
     expect(request.conversationId).toBeUndefined();
     expect(request.reasoning).toBe("high");
+    expect(request.model).toBe("gpt-4o");
     expect(request.message).toMatchObject({
       role: "user",
       parts: [{ type: "text", text: "Explain this figure" }],
@@ -293,6 +357,7 @@ describe("AgentPanel", () => {
     expect(wrapper.find(".agent-message__source").text()).toContain("第 3 页");
     expect(wrapper.find(".agent-conversation__busy").exists()).toBe(false);
     expect(wrapper.find(".agent-panel__alert").exists()).toBe(false);
+    expect(wrapper.find(".agent-composer").classes()).not.toContain("is-hero");
     expect(callsOf("list_agent_conversations").length).toBeGreaterThanOrEqual(2);
   });
 
@@ -346,12 +411,116 @@ describe("AgentPanel", () => {
     ]);
   });
 
+  it("turns markdown citations and local source cards into PDF focus requests", async () => {
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-cite", conversationId: "conv-cite" });
+      channel.emit({ type: "text-start", id: "text-cite" });
+      channel.emit({ type: "text-delta", id: "text-cite", delta: "The **key claim** is in [p. 3]." });
+      channel.emit({ type: "text-end", id: "text-cite" });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p2",
+        title: "Figure and passage",
+        pageIndex: 2,
+        mediaType: "application/pdf",
+        rect: { x: 12, y: 24, width: 180, height: 60 },
+        quote: "Exact quoted passage",
+        kind: "passage",
+      });
+      channel.emit({
+        type: "source-document",
+        sourceId: "citation:other#p2",
+        title: "Cited paper",
+        pageIndex: 2,
+        url: "https://example.com/cited.pdf",
+        kind: "citation",
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel({ attachmentId: "att-1" });
+    await settle();
+
+    await submitComposer(wrapper, "Where is the key claim?");
+    await settle();
+
+    await wrapper.find(".agent-markdown__citation").trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 12, y: 24, width: 180, height: 60 },
+      quote: "Exact quoted passage",
+      kind: "passage",
+    });
+
+    expect(wrapper.findAll("button.agent-message__source-main")).toHaveLength(1);
+    await wrapper.find("button.agent-message__source-main").trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 12, y: 24, width: 180, height: 60 },
+      quote: "Exact quoted passage",
+      kind: "passage",
+    });
+    expect(wrapper.find(".agent-message__source.is-citation a").attributes("href"))
+      .toBe("https://example.com/cited.pdf");
+  });
+
+  it("forwards fine-grained figure and passage citation targets to the PDF viewer", async () => {
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-fine", conversationId: "conv-fine" });
+      channel.emit({ type: "text-start", id: "text-fine" });
+      channel.emit({
+        type: "text-delta",
+        id: "text-fine",
+        delta: 'See [fig. 2, p. 4] and [p. 4: "Exact quote"].',
+      });
+      channel.emit({ type: "text-end", id: "text-fine" });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p3#fig-2",
+        title: "Figure 2",
+        pageIndex: 3,
+        mediaType: "image/png",
+        rect: { x: 20, y: 30, width: 200, height: 150 },
+        quote: "Figure 2: Overview",
+        kind: "figure",
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel({ attachmentId: "att-1" });
+    await settle();
+
+    await submitComposer(wrapper, "Where is figure 2?");
+    await settle();
+
+    const citations = wrapper.findAll(".agent-markdown__citation");
+    expect(citations).toHaveLength(2);
+
+    await citations[0].trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 3,
+      rect: { x: 20, y: 30, width: 200, height: 150 },
+      quote: "Figure 2: Overview",
+      kind: "figure",
+      figure: "2",
+    });
+
+    await citations[1].trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 3,
+      quote: "Exact quote",
+      kind: "passage",
+    });
+  });
+
   it("applies tool output side effects and resolves pending highlights", async () => {
     const pendingKeep = deferred<unknown>();
     const resolveCalls: Record<string, any>[] = [];
     setHandler("list_agent_conversations", () => ({
       ok: true,
-      conversations: [{ id: "conv-tools", title: "Tools", messageCount: 2 }],
+      conversations: [{ id: "conv-tools", paperId: "paper-1", title: "Tools", messageCount: 2 }],
     }));
     setHandler("resolve_agent_annotations", (args) => {
       resolveCalls.push(args);
@@ -514,8 +683,8 @@ describe("AgentPanel", () => {
     setHandler("list_agent_conversations", () => ({
       ok: true,
       conversations: [
-        { id: "conv-1", title: "First", preview: "First preview", messageCount: 2 },
-        { id: "conv-2", title: "Second", preview: "Second preview", messageCount: 2 },
+        { id: "conv-1", paperId: "paper-1", title: "First", preview: "First preview", messageCount: 2 },
+        { id: "conv-2", paperId: "paper-1", title: "Second", preview: "Second preview", messageCount: 2 },
       ],
     }));
     setHandler("get_agent_conversation", (args) => ({
@@ -551,6 +720,7 @@ describe("AgentPanel", () => {
     expect(wrapper.findAll(".agent-message")).toHaveLength(2);
     expect(wrapper.text()).toContain("Explain protein folding");
     expect(wrapper.text()).toContain("Second answer");
+    expect(wrapper.find(".agent-panel__title").text()).toBe("Second");
 
     await submitComposer(wrapper, "Follow up");
     await settle();
@@ -563,11 +733,149 @@ describe("AgentPanel", () => {
     expect(wrapper.text()).toContain("Follow-up answer");
   });
 
-  it("keeps a conversation from another paper read-only until a new conversation starts", async () => {
+  it("renames the active conversation from the header and the history panel", async () => {
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{ id: "conv-1", paperId: "paper-1", title: "Initial title", messageCount: 2 }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: { conversationId: "conv-1", title: "Initial title", messageCount: 2 },
+        messages: [
+          { id: "u-1", role: "user", parts: [{ type: "text", text: "Question" }] },
+        ],
+      },
+    }));
+    const wrapper = mountPanel();
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle();
+    expect(wrapper.find(".agent-panel__title").text()).toBe("Initial title");
+
+    await wrapper.find(".agent-panel__title-rename").trigger("click");
+    const titleInput = wrapper.find(".agent-panel__title-input");
+    await titleInput.setValue("Renamed from header");
+    await titleInput.trigger("keydown", { key: "Enter" });
+    await settle();
+    expect(callsOf("rename_agent_conversation")[0].args).toEqual({
+      conversationId: "conv-1",
+      title: "Renamed from header",
+    });
+    expect(wrapper.find(".agent-panel__title").text()).toBe("Renamed from header");
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    const row = wrapper.find(".agent-history__row");
+    await row.find(".agent-history__rename-trigger").trigger("click");
+    const historyInput = wrapper.find(".agent-history__rename-input");
+    await historyInput.setValue("Renamed from history");
+    await historyInput.trigger("keydown.enter");
+    await settle();
+    expect(callsOf("rename_agent_conversation")[1].args).toEqual({
+      conversationId: "conv-1",
+      title: "Renamed from history",
+    });
+    expect(wrapper.find(".agent-panel__title").text()).toBe("Renamed from history");
+  });
+
+  it("confirms and deletes conversations, resetting the active one", async () => {
+    let serverConversations = [
+      { id: "conv-1", paperId: "paper-1", title: "First", messageCount: 2 },
+      { id: "conv-2", paperId: "paper-1", title: "Second", messageCount: 2 },
+    ];
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: serverConversations,
+    }));
+    setHandler("get_agent_conversation", (args) => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: args.conversationId,
+          title: args.conversationId === "conv-1" ? "First" : "Second",
+        },
+        messages: [
+          { id: "u-1", role: "user", parts: [{ type: "text", text: "Question" }] },
+        ],
+      },
+    }));
+    setHandler("delete_agent_conversation", (args) => {
+      serverConversations = serverConversations.filter(
+        (item) => item.id !== args.conversationId,
+      );
+      return { ok: true };
+    });
+    const wrapper = mountPanel();
+    await settle();
+    const confirm = useConfirmStore();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.findAll(".agent-history__item")[0].trigger("click");
+    await settle();
+    expect(wrapper.find(".agent-panel__title").text()).toBe("First");
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.findAll(".agent-history__delete-trigger")[0].trigger("click");
+    expect(confirm.current?.message).toContain("First");
+    confirm.cancel();
+    await settle();
+    expect(callsOf("delete_agent_conversation")).toHaveLength(0);
+
+    await wrapper.findAll(".agent-history__delete-trigger")[0].trigger("click");
+    confirm.accept();
+    await settle();
+    expect(callsOf("delete_agent_conversation")[0]?.args).toEqual({ conversationId: "conv-1" });
+    expect(wrapper.find(".agent-panel__title").text()).toBe("新对话");
+    expect(wrapper.findAll(".agent-message")).toHaveLength(0);
+    expect(wrapper.emitted("annotations-changed")).toHaveLength(1);
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    const rows = wrapper.findAll(".agent-history__row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain("Second");
+    await rows[0].find(".agent-history__delete-trigger").trigger("click");
+    confirm.accept();
+    await settle();
+    expect(callsOf("delete_agent_conversation")[1]?.args).toEqual({ conversationId: "conv-2" });
+    expect(wrapper.findAll(".agent-history__item")).toHaveLength(0);
+  });
+
+  it("shows only the current paper's conversations in the history panel", async () => {
     setHandler("list_agent_conversations", () => ({
       ok: true,
       conversations: [
-        { id: "conv-other", paperId: "paper-2", title: "Other paper", messageCount: 2 },
+        { id: "conv-p1", paperId: "paper-1", title: "Paper one notes", messageCount: 2 },
+        { id: "conv-p2", paperId: "paper-2", title: "Other paper", messageCount: 2 },
+        { id: "conv-legacy", title: "Legacy without paper", messageCount: 1 },
+      ],
+    }));
+    const wrapper = mountPanel({ paperId: "paper-1" });
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+
+    expect(callsOf("list_agent_conversations")[0]?.args).toEqual({ paperId: "paper-1" });
+    const items = wrapper.findAll(".agent-history__item");
+    expect(items).toHaveLength(1);
+    expect(items[0].text()).toContain("Paper one notes");
+    expect(wrapper.find(".agent-history").text()).not.toContain("Other paper");
+    expect(wrapper.find(".agent-history").text()).not.toContain("Legacy without paper");
+  });
+
+  it("keeps a mismatched-paper conversation read-only if opened", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [
+        { id: "conv-other", paperId: "paper-1", title: "Other paper", messageCount: 2 },
       ],
     }));
     setHandler("get_agent_conversation", () => ({
@@ -593,7 +901,7 @@ describe("AgentPanel", () => {
       "该对话属于另一篇论文，请新建对话后继续提问。",
     );
     expect(wrapper.find(".agent-composer__textarea").attributes("disabled")).toBeDefined();
-    expect(wrapper.find(".agent-composer__reasoning-select").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(".agent-composer__model-trigger").attributes("disabled")).toBeDefined();
     expect(wrapper.find(".agent-composer__action").attributes("disabled")).toBeDefined();
     expect(callsOf("start_agent_run")).toHaveLength(0);
 
@@ -603,10 +911,12 @@ describe("AgentPanel", () => {
     expect(wrapper.find(".agent-panel__foreign-note").exists()).toBe(false);
     expect(wrapper.findAll(".agent-message")).toHaveLength(0);
     expect(wrapper.find(".agent-composer__textarea").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(".agent-composer__model-trigger").attributes("disabled")).toBeUndefined();
     expect(wrapper.find(".agent-composer__action").attributes("disabled")).toBeDefined();
   });
 
-  it("keeps a conversation from another attachment of the same paper read-only", async () => {
+  it("continues a conversation from another PDF attachment of the same paper", async () => {
+    configureProvider();
     setHandler("list_agent_conversations", () => ({
       ok: true,
       conversations: [
@@ -634,6 +944,17 @@ describe("AgentPanel", () => {
         ],
       },
     }));
+    let startedArgs: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      startedArgs = args;
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-att", conversationId: "conv-att-1" });
+      channel.emit({ type: "text-start", id: "t-att" });
+      channel.emit({ type: "text-delta", id: "t-att", delta: "Still the same paper." });
+      channel.emit({ type: "text-end", id: "t-att" });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
     const wrapper = mountPanel({ paperId: "paper-1", attachmentId: "att-2" });
     await settle();
 
@@ -643,25 +964,27 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(wrapper.text()).toContain("First attachment answer");
-    expect(wrapper.find(".agent-panel__foreign-note").text()).toContain(
-      "该对话属于当前论文的另一份 PDF，请新建对话后继续提问。",
-    );
-    expect(wrapper.find(".agent-composer__textarea").attributes("disabled")).toBeDefined();
-    expect(wrapper.find(".agent-composer__action").attributes("disabled")).toBeDefined();
-
-    await wrapper.find(".agent-panel__foreign-note-action").trigger("click");
-    await settle();
-
     expect(wrapper.find(".agent-panel__foreign-note").exists()).toBe(false);
     expect(wrapper.find(".agent-composer__textarea").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(".agent-composer__model-trigger").attributes("disabled")).toBeUndefined();
+
+    await submitComposer(wrapper, "Follow up on the second PDF");
+    await settle();
+
+    expect(startedArgs?.request.conversationId).toBe("conv-att-1");
+    expect(startedArgs?.request.context).toMatchObject({
+      paperId: "paper-1",
+      attachmentId: "att-2",
+    });
+    expect(wrapper.text()).toContain("Still the same paper.");
   });
 
   it("searches conversations through the backend and highlights the matching message", async () => {
     setHandler("list_agent_conversations", () => ({
       ok: true,
       conversations: [
-        { id: "conv-1", title: "First", preview: "Unrelated" },
-        { id: "conv-2", title: "Second", preview: "Second preview" },
+        { id: "conv-1", paperId: "paper-1", title: "First", preview: "Unrelated" },
+        { id: "conv-2", paperId: "paper-1", title: "Second", preview: "Second preview" },
       ],
     }));
     setHandler("search_agent_conversations", () => ({
@@ -700,7 +1023,11 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(callsOf("search_agent_conversations")).toHaveLength(1);
-    expect(callsOf("search_agent_conversations")[0].args).toEqual({ query: "protein", limit: 30 });
+    expect(callsOf("search_agent_conversations")[0].args).toEqual({
+      query: "protein",
+      paperId: "paper-1",
+      limit: 30,
+    });
     const items = wrapper.findAll(".agent-history__item");
     expect(items).toHaveLength(1);
     expect(items[0].text()).toContain("Second");
@@ -746,6 +1073,40 @@ describe("AgentPanel", () => {
     await settle();
     expect(wrapper.find(".agent-composer__action.is-stop").exists()).toBe(false);
     expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("partial answer");
+  });
+
+  it("coalesces streamed text deltas before updating the rendered message", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      runChannel.emit({ type: "run-start", runId: "run-batch", conversationId: "conv-batch" });
+      runChannel.emit({ type: "text-start", id: "t-batch" });
+      return startDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Stream in batches");
+    await settle(1);
+
+    vi.useFakeTimers();
+    runChannel?.emit({ type: "text-delta", id: "t-batch", delta: "Hel" });
+    runChannel?.emit({ type: "text-delta", id: "t-batch", delta: "lo " });
+    runChannel?.emit({ type: "text-delta", id: "t-batch", delta: "world" });
+    await nextTick();
+    expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("");
+
+    await vi.advanceTimersByTimeAsync(40);
+    await nextTick();
+    expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("Hello world");
+
+    runChannel?.emit({ type: "text-end", id: "t-batch" });
+    runChannel?.emit({ type: "finish", finishReason: "stop" });
+    await nextTick();
+    expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("Hello world");
+    startDeferred.resolve();
+    await settle();
   });
 
   it("starts a new conversation without reusing the previous conversation id", async () => {
@@ -834,7 +1195,7 @@ describe("AgentPanel", () => {
     });
     setHandler("list_agent_conversations", () => ({
       ok: true,
-      conversations: [{ id: "conv-bad", title: "Broken" }],
+      conversations: [{ id: "conv-bad", paperId: "paper-1", title: "Broken" }],
     }));
     setHandler("get_agent_conversation", () => {
       throw new Error("missing file");
@@ -857,11 +1218,38 @@ describe("AgentPanel", () => {
   });
 
   it("disables the composer when paper context is missing", async () => {
+    configureProvider();
     const wrapper = mountPanel({ paperId: "" });
     await settle();
 
     expect(wrapper.find(".agent-composer__textarea").attributes("disabled")).toBeDefined();
-    expect(wrapper.find(".agent-composer__reasoning-select").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(".agent-composer__model-trigger").attributes("disabled")).toBeDefined();
     expect(wrapper.find(".agent-composer__action").attributes("disabled")).toBeDefined();
+  });
+
+  it("switches the active provider model and sends the selected model to the backend", async () => {
+    configureProvider();
+    let request: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      request = args.request;
+      channelOf(args)?.emit({ type: "finish", finishReason: "stop" });
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    const trigger = wrapper.find(".agent-composer__model-trigger");
+    expect(trigger.exists()).toBe(true);
+    await trigger.trigger("click");
+    expect(wrapper.find('[data-model-root-pane="model"]').exists()).toBe(true);
+    expect(wrapper.find('[data-model-root-pane="effort"]').exists()).toBe(true);
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    const options = wrapper.findAll(".agent-composer__model-option");
+    expect(options.map((option) => option.text())).toEqual(["gpt-4o", "gpt-4o-mini"]);
+    await options[1].trigger("click");
+    expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("gpt-4o-mini");
+
+    await submitComposer(wrapper, "Explain the method");
+    await settle();
+    expect(request?.model).toBe("gpt-4o-mini");
   });
 });
