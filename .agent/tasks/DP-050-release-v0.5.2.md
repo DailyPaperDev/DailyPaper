@@ -1,7 +1,7 @@
 ---
 id: DP-050
 title: 准备并发布 v0.5.2
-status: in_progress
+status: done
 priority: P1
 area: release
 created: 2026-12-27
@@ -35,8 +35,15 @@ claimed_at: 2026-12-27
 
 ## 实现记录
 
-（待补充）
+- `changelog.json` 顶部新增 v0.5.2 中英文条目，汇总 PDF/Library 修复、PDF 阅读 Agent、Agent UI 增强、多粒度引用、AI 多模型配置、性能优化与滚动条/标注修复。
+- 统一版本号至 `0.5.2`：`package.json`、`package-lock.json` 根包、`src-tauri/tauri.conf.json`、workspace 根与 11 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 中 12 个 `dailypaper-*` 工作区包，以及 `dailypaper-pdf` 的 PDF 解析 User-Agent；第三方依赖未改动。
+- 发布示例与索引用 `v0.5.2` 更新：`.github/workflows/release.yml`、`docs/workflows/verification.md`、`docs/README.md`、`AGENTS.md`、`.agent/tasks/README.md`；README 无版本示例，无需改动。
+- 已创建并准备 PR #45；未推送 `v0.5.2` 标签，未触发 Release 工作流或发布版本。
 
 ## 验证
 
-（待补充）
+- 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 11 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 中 12 个 `dailypaper-*` 包及 PDF 解析 User-Agent 均为 `0.5.2`；`cargo metadata --offline --no-deps` 确认工作区依赖版本一致；第三方依赖未改动。
+- 前端：`npm run typecheck`、`npm run build`、`npx vitest run --testTimeout=15000`（77 文件 / 1069 项）、`npm run test:css`（8 文件 / 135 项）全部通过；`changelog.json` 经 JSON 解析校验且 v0.5.2 中英文条目位于顶部。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline --locked`、`cargo test -p dailypaper-pdf --offline --locked`（69 项）全部通过。
+- 代码检查：`git diff --check` 通过。
+- 发布：PR #45 待合并；合并到 `main` 后推送 `v0.5.2` 标签即可触发 Release 工作流。
