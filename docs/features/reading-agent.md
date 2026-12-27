@@ -12,8 +12,9 @@
 
 ## Agent 运行与工具
 
-- **上下文**：`AgentRunRequest` 携带当前 `paperId`/`attachmentId`、0-based 当前页 `pageIndex`、页面尺寸、`rotation`、可见视口、选区（引文与 `page-v1` rect）、焦点元素，以及可选的前端页面快照（base64 + media type + 尺寸/区域）。Agent 只读取当前论文或附件对应的预解析索引；切换论文/附件时前端重置页上下文。
+- **上下文**：`AgentRunRequest` 携带当前 `paperId`/`attachmentId`、应用回复语言 `language`（`zh-CN`/`en-US`）、0-based 当前页 `pageIndex`、页面尺寸、`rotation`、可见视口、选区（引文与 `page-v1` rect）、焦点元素，以及可选的前端页面快照（base64 + media type + 尺寸/区域）。Agent 只读取当前论文或附件对应的预解析索引；切换论文/附件时前端重置页上下文。
 - **模型流式事件**：`dailypaper-ai::completion_model` 只负责按当前 Provider 构建共享 Rig 模型；`dailypaper-agent::runner` 直接驱动多轮工具循环，并通过 `RunEventSink` 统一更新消息 parts、输出 `run-start`、`step-start`、`text-*`、`reasoning-*`、`tool-input-*`、`tool-output-*`、`source-document`、`snapshot-request`、`finish`、`error` 事件，不再经过 AI 层重复事件桥接。支持 `off`/`low`/`medium`/`high` 思考强度、图片输入与取消信号。Agent 运行默认最多 12 轮、总超时 300 秒，快照等待超时 25 秒。正常结束推送 `finish`（`finishReason=stop`），取消推送 `finish`（`finishReason=cancelled`），模型或运行错误推送 `error` 后收尾（不把错误伪装成正常 finish）。
+- **回复语言与产物提示**：`AgentPanel` 从当前 `vue-i18n` locale（由设置中的 `general.language` 同步）向 `AgentRunContext.language` 传递 `zh-CN` 或 `en-US`；后端 `response_language` 对缺失/未知值默认 `zh-CN`，系统提示词明确用户可见正文使用配置语言、仅在用户显式要求时切换，代码、标识符、文件路径、论文原标题与逐字引文保持原文。提示词同时说明 SVG/HTML 产物的安全边界：HTML 代码块在隔离 iframe 中渲染（允许脚本、表单与弹窗，但不授予 same-origin，无法访问宿主应用或 Tauri API），支持 Preview/Source、全屏、复制与下载；SVG 保持安全静态图规则并支持复制与下载。
 - **工具**：
   - `read_page`：按 `readingOrder` 的图文交错顺序读取指定页的元素、Markdown 与图片。
   - `search_paper`：在当前论文的预解析索引中检索段落、术语或图表。
@@ -53,6 +54,15 @@
 - **页面接入**：`AgentPanel.vue` 组合 UI Kit 组件，管理当前会话、新对话、当前论文的历史抽屉/跨对话搜索与消息定位、历史删除确认（`ConfirmDialog`，删除当前会话时取消运行并重置）、当前页/选区上下文 chip、思考强度、发送/停止、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed` 事件；`AgentPanel` 头部提供全屏/退出全屏按钮（`toggle-fullscreen`），全屏时 `PdfViewer` 隐藏拖拽条并让侧栏覆盖阅读区，Escape 优先退出全屏并屏蔽 PDF 快捷键；`stores/agent.ts` 封装按论文缓存的会话列表/加载/重命名/删除/搜索/标注确认 API 状态（`conversationsPaperId` 切换时清理旧列表并忽略过期响应），`services/agent.ts` 封装 9 个 typed IPC。PDF 阅读器通过工具栏 Agent 图标 `#pdf-agent-toggle` 打开/折叠右侧可调宽侧栏（`dailypaper.pdfAgentWidth`，默认 380px，300–640px，≤900px 覆盖式），`AgentPanel` 仅按当前论文 `agentPaperId` 作为 key（同一论文切换 PDF 不卸载），历史只显示当前论文对话，并在主窗口与独立 PDF 窗口保持一致。
 - **长对话渲染性能**：`AgentPanel` 将连续的 `text-delta`/`reasoning-delta`/`tool-input-delta` 合并并按 32ms 定时批量 flush 为一次 reducer 更新，`run-start`、`*-end`、工具输入/输出、来源、`finish`、`error` 以及停止/收尾前强制 flush，保证事件顺序与取消时不丢文本；`IncrementalAgentMarkdownParser` 对 append-only 流仅规范化新增片段，缓存并返回稳定的 frozen 公开快照，非 append 重写才重置；`AgentMarkdown` 对每个 block 使用 `v-memo`（含 `svgModes` 依赖）跳过未变 frozen block 的整棵子树更新，`AgentConversation` 对 `AgentMessage` 使用 `v-memo`，长距离自动滚动使用 `auto` 而非 `smooth`；`AgentMessage` 缓存 source 索引、引用匹配、tooltip 与引文规范化文本，并对消息启用 `content-visibility: auto` + `contain-intrinsic-size: auto 120px`，避免长对话滚动/流式更新时全量重排与重绘。
 
+## 长内容交互、HTML 沙箱与全屏布局（DP-049）
+
+- **表格横向滚动**：`AgentMarkdown` 的 `.agent-markdown__table-wrap` 使用 `overflow-x: auto`，表格 `width: max-content; min-width: 100%`，单元格设置 `min-width: 96px`、`max-width: 280px`（compact 为 72/220px）与 `overflow-wrap: break-word`，避免窄侧栏把表头与内容压成竖排；滚动条沿用全站窄滚动条并在 hover/focus 时显示半透明 thumb。
+- **粘性折叠头**：`AgentMessage` 的 reasoning `summary` 与 `AgentToolPart` 的 `.agent-tool__header` 使用 `position: sticky; top: 0` 与主题背景 `var(--agent-bg)`；`AgentToolPart` 容器保持 `overflow: visible`。`AgentMarkdown` 的 SVG/HTML 代码块使用 `overflow: clip`，工具栏 sticky 吸顶，支持按 block 独立折叠/展开（`aria-expanded` 与旋转 chevron）并保持主题背景/圆角。
+- **HTML 沙箱与产物工具**：新增 `packages/agent-ui-vue/src/html.ts`，识别 `html`/`htm`/`xhtml`/`text/html` 以及 XML/无语言但以 `<!DOCTYPE html>`/`<html>` 开头的代码块；`buildHtmlDocument` 将 HTML 片段包装为带基础样式的完整文档，拒绝空内容、NUL 与超过 1MB 的源码。`AgentMarkdown` 默认以 `<iframe sandbox="allow-scripts allow-forms allow-modals">` 渲染（不含 `allow-same-origin`，不授予宿主同源访问），支持 Preview/Source 切换、Teleport 全屏对话框（Escape/关闭按钮退出并恢复焦点）；SVG/HTML 工具栏和 HTML 全屏顶栏均提供复制与下载按钮，复制优先 `navigator.clipboard.writeText` 并回退 `execCommand`，按 block 显示 copied/copy failed 状态，下载分别为 `diagram.svg`（`image/svg+xml;charset=utf-8`）与 `preview.html`（`text/html;charset=utf-8`）。
+- **图片预览缩放**：Markdown 行内图片、SVG 图片与 file 图片共用的 `AgentMessage` lightbox 支持 25%–400% 缩放、放大/缩小/重置按钮、`+`/`=`、`-`/`_`、`0`、`Escape` 快捷键与 Ctrl/⌘+滚轮缩放，图片放大后可在 stage 内滚动查看。lightbox 在 capture 阶段阻断键盘事件并停止滚轮冒泡，`LIGHTBOX_PDF_KEYS` 覆盖 PDF 翻页/缩放/全屏键，确保不触发 `PdfViewer` 的页面缩放或翻页；关闭或卸载时移除监听并恢复焦点。
+- **全屏列宽**：`AgentConversation` 新增 `columnWidth`/`resizable` props 与 `column-width-change`/`column-width-reset` 事件，提供右侧 `.agent-conversation__column-resizer`（role separator，双击重置），拖拽宽度夹取在 320–1200px 且不超过滚动容器可用宽度。`AgentPanel` 仅在 `fullscreen` 时传入列宽并持久化到独立 key `dailypaper.agentFullscreenColumnWidth`（默认 748px），不读写侧栏宽度 `dailypaper.pdfAgentWidth`；退出全屏后 `columnWidth=null`，恢复侧栏面板宽度规则。
+- **全屏工具栏隐藏**：`PdfViewer` 同步 `html.pdf-agent-fullscreen` 根类，在关闭/隐藏/卸载时清理；`src/styles/pdf.css` 在该状态下隐藏主窗口 `.pdf-overlay-bar` 与独立窗口标题栏中的 `#desktop-titlebar-pdf-tools`/`#desktop-titlebar-pdf-status`，只保留应用标题栏与 Agent 头部两层，退出全屏后恢复。
+
 ## 安全与本地优先
 
 - 对话 JSONL、artifacts、PDF 索引与被引论文缓存都位于受保护的本机数据目录；不提交 Git，不写入日志/错误信息，不返回未掩码 API Key。
@@ -63,7 +73,7 @@
 
 - `dailypaper-pdf`：索引目录结构、缓存复用、按 PDF 哈希隔离、图片去重、文字/图片交错阅读顺序与 `page-v1` 几何映射测试。
 - `dailypaper-storage`：Agent 会话 JSONL 索引/FTS 搜索、pending 标注生命周期、旧标注兼容与数据目录迁移（`agent/`、递归 `pdfs/library/`）。
-- `dailypaper-agent`：Rig 多轮工具循环与流式 part/事件 reducer、思考强度映射、取消/配置校验、图片消息构建、JSONL 回放/compact/删除（清理 artifacts 与索引）、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话。
+- `dailypaper-agent`：Rig 多轮工具循环与流式 part/事件 reducer、思考强度映射、取消/配置校验、图片消息构建、JSONL 回放/compact/删除（清理 artifacts 与索引）、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话、系统提示词响应语言与 HTML/SVG 产物规则。
 - `dailypaper-ai`：provider 校验/脱敏/错误分类与共享 `completion_model`（Responses/Anthropic/Gemini），不含 Agent 循环或重复事件类型；由 `dailypaper-agent` 复用。
 - `dailypaper-api`：Agent 9 个命令的集成测试、按论文过滤的会话读取/搜索、pending 标注保留/丢弃与旧附件标注兼容。
-- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、Markdown/引用 tooltip/图片放大/SVG 图片与源码切换与工具摘要、`AgentPanel` 当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/流式 delta 合并测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。
+- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、Markdown/引用 tooltip/表格滚动/HTML 沙箱与全屏/复制下载/SVG 图片与源码切换/图片缩放快捷键/粘性折叠/工具摘要、`AgentConversation` 全屏列宽拖拽与持久化、`AgentPanel` 当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/流式 delta 合并/响应语言上下文测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。

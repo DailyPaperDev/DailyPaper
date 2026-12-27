@@ -1,7 +1,7 @@
 ---
 id: DP-049
-title: Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱与全屏工具栏
-status: in_progress
+title: Agent UI 交互增强：表格滚动、全屏列宽、粘性折叠、图片缩放、HTML 沙箱、复制下载与回复语言
+status: done
 priority: P1
 area: ai
 created: 2026-12-27
@@ -26,6 +26,8 @@ claimed_at: 2026-12-27
 4. 图片缩放：图片 lightbox 支持缩放按钮、`+`/`=`/`-`/`_`/`0` 快捷键与 Ctrl/⌘+滚轮缩放；事件阻止冒泡，不触发 PDF 缩放，PDF 键盘处理忽略已 `defaultPrevented` 的事件。
 5. HTML 沙箱：识别 ```html/htm 等代码块，提供渲染（sandboxed iframe，`allow-scripts allow-forms allow-modals`，无 `allow-same-origin`）与源码切换、全屏展示；SVG/HTML 共用右上角运行态切换与折叠体验；后端提示词告知模型可生成自包含 HTML（含内联 CSS/JS）代码块。
 6. 全屏工具栏：Agent 全屏时隐藏主窗口 `.pdf-overlay-bar`；独立窗口隐藏标题栏内 PDF 工具集群，确保只剩应用标题栏与 Agent 头部两层；退出全屏恢复。
+7. 产物复制/下载：SVG 与 HTML 工具栏（以及 HTML 全屏顶栏）提供复制与下载按钮，复制包含剪贴板 API + `execCommand` 回退与 `copied`/`copy failed` 状态反馈，下载为 `diagram.svg` 与 `preview.html` 并释放 Blob URL。
+8. 回复语言：`AgentRunContext.language` 从应用语言设置传递 `zh-CN`/`en-US`；后端系统提示词体现中文/英文回复规则，仅用户显式要求时切换语言，代码、路径、原论文标题和逐字引文保持原文。
 
 ## 验收标准
 
@@ -35,9 +37,20 @@ claimed_at: 2026-12-27
 - 图片预览中 `+`/`-`/`0`、按钮与 Ctrl+滚轮缩放生效且不改变 PDF 页面缩放；Escape 仅关闭当前层。
 - HTML 代码块可渲染、切回源码、全屏查看并在全屏中正常运行脚本；SVG 行为保持兼容。
 - Agent 全屏时主窗口与独立 PDF 窗口均只显示应用标题栏 + Agent 头部两层。
+- SVG/HTML 可复制源码并在 1.5 秒后恢复图标状态，剪贴板与回退均失败时显示错误提示；SVG/HTML 下载得到正确文件名与 MIME，全屏 HTML 内也可复制/下载。
+- 应用语言为中文或英文时，Agent 运行上下文分别携带 `zh-CN`/`en-US`，系统提示词同步体现对应回复语言规则。
 
 ## 验证
 
 - 前端：`npx vue-tsc --noEmit --pretty false`、`npm test`、`npm run test:css`、`npm run build`、`git diff --check`。
 - Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test -p dailypaper-agent --offline --locked`。
 - 文档：同步 `docs/features/reading-agent.md`、`docs/architecture/frontend.md`、`AGENTS.md`、任务索引与验证记录。
+
+## 验证结果
+
+- 前端类型检查与构建：`npm run typecheck`、`npm run build` 通过。
+- 前端测试：`npm test` 通过（77 个文件 / 1048 项）；`npm run test:css` 通过（8 个文件 / 135 项）。并行运行 Clippy 时 Vite CSS 测试曾因 5 秒超时失败一次，单独串行重跑通过。
+- Rust 格式与静态检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过。
+- Rust Agent 测试：`cargo test -p dailypaper-agent --offline --locked` 通过（45 单元 + 5 conversation + 3 pdf_context + 13 service = 66 项）。
+- 代码检查：`git diff --check` 通过。
+- 真实桌面手动验收（待用户检查）：本任务未运行 `npm run tauri:dev`；需确认表格横向滚动、粘性折叠头、全屏列宽拖拽与退出全屏恢复侧栏宽度、全屏隐藏 PDF 工具栏、图片缩放不影响 PDF、HTML 预览/源码/全屏/沙箱及复制下载、SVG 复制下载和中英文回复语言。
