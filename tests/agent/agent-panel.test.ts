@@ -219,7 +219,8 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(wrapper.find(".agent-panel__title").text()).toBe("新对话");
-    expect(wrapper.find(".agent-panel__subtitle").text()).toBe("第 3 页");
+    expect(wrapper.find(".agent-panel__mark").exists()).toBe(false);
+    expect(wrapper.find(".agent-panel__subtitle").exists()).toBe(false);
     expect(wrapper.find(".agent-composer").classes()).toContain("is-hero");
     expect(wrapper.find(".agent-composer__model-trigger").exists()).toBe(true);
     expect(wrapper.findAll(".agent-composer__chip-label").map((chip) => chip.text())).toEqual([
@@ -271,10 +272,34 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(wrapper.find(".agent-panel__title").text()).toBe("New conversation");
-    expect(wrapper.find(".agent-panel__subtitle").text()).toBe("Page 1");
+    expect(wrapper.find(".agent-panel__mark").exists()).toBe(false);
+    expect(wrapper.find(".agent-panel__subtitle").exists()).toBe(false);
     expect(wrapper.find(".agent-composer__chip-label").text()).toBe("Page 1");
     expect(wrapper.find(".agent-composer__textarea").attributes("placeholder"))
       .toBe("Ask about this page, figure, or paper…");
+  });
+
+  it("sends the configured UI language with each agent run", async () => {
+    configureProvider(["gpt-4o"]);
+    let startedArgs: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      startedArgs = args;
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-lang", conversationId: "conv-lang" });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    i18n.global.locale.value = "en-US";
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Summarize the method");
+    await settle();
+
+    expect(startedArgs?.request.context).toMatchObject({
+      paperId: "paper-1",
+      language: "en-US",
+    });
   });
 
   it("sends page and selection context with the serialized conversation and renders streamed output", async () => {
@@ -331,6 +356,7 @@ describe("AgentPanel", () => {
     expect(request.messages[0]).toEqual(request.message);
     expect(request.context).toEqual({
       paperId: "paper-1",
+      language: "zh-CN",
       attachmentId: "att-1",
       pageIndex: 2,
       pageSize: { width: 612, height: 792 },
@@ -391,6 +417,7 @@ describe("AgentPanel", () => {
 
     expect(startedArgs?.request.context).toEqual({
       paperId: "paper-1",
+      language: "zh-CN",
       attachmentId: "att-1",
       focus: { elementId: "fig-1" },
     });
@@ -515,6 +542,72 @@ describe("AgentPanel", () => {
     });
   });
 
+  it("forwards multi-target citation links as a single PDF focus request with all locations", async () => {
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-multi", conversationId: "conv-multi" });
+      channel.emit({ type: "text-start", id: "text-multi" });
+      channel.emit({
+        type: "text-delta",
+        id: "text-multi",
+        delta: 'The [combined claim](dailypaper-cite:p.3:"Passage A"|fig.2,p.4) is supported.',
+      });
+      channel.emit({ type: "text-end", id: "text-multi" });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p2#passage-a",
+        title: "Passage A",
+        pageIndex: 2,
+        mediaType: "application/pdf",
+        rect: { x: 12, y: 24, width: 180, height: 36 },
+        quote: "Passage A",
+        kind: "passage",
+      });
+      channel.emit({
+        type: "source-document",
+        sourceId: "attachment:att-1#p3#fig-2",
+        title: "Figure 2",
+        pageIndex: 3,
+        mediaType: "image/png",
+        rect: { x: 20, y: 300, width: 200, height: 150 },
+        quote: "Figure 2: Overview",
+        kind: "figure",
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel({ attachmentId: "att-1" });
+    await settle();
+
+    await submitComposer(wrapper, "What supports the combined claim?");
+    await settle();
+
+    const citation = wrapper.find(".agent-markdown__citation");
+    expect(citation.text()).toBe("combined claim");
+    await citation.trigger("click");
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 12, y: 24, width: 180, height: 36 },
+      quote: "Passage A",
+      kind: "passage",
+      targets: [
+        {
+          pageIndex: 2,
+          rect: { x: 12, y: 24, width: 180, height: 36 },
+          quote: "Passage A",
+          kind: "passage",
+        },
+        {
+          pageIndex: 3,
+          rect: { x: 20, y: 300, width: 200, height: 150 },
+          quote: "Figure 2: Overview",
+          kind: "figure",
+          figure: "2",
+        },
+      ],
+    });
+  });
+
   it("applies tool output side effects and resolves pending highlights", async () => {
     const pendingKeep = deferred<unknown>();
     const resolveCalls: Record<string, any>[] = [];
@@ -543,7 +636,18 @@ describe("AgentPanel", () => {
         type: "tool-output-available",
         toolCallId: "tc-h1",
         toolName: "highlight_passage",
-        output: { annotationId: "ann-1", status: "pending", annotation: { id: "ann-1", status: "pending" } },
+        output: {
+          annotationId: "ann-1",
+          status: "pending",
+          pageIndex: 2,
+          bbox: [10, 20, 110, 50],
+          annotation: {
+            id: "ann-1",
+            status: "pending",
+            pageIndex: 2,
+            quote: "Important result",
+          },
+        },
       });
       channel.emit({ type: "tool-input-available", toolCallId: "tc-h2", toolName: "highlight_passage", input: { pageIndex: 2 } });
       channel.emit({
@@ -576,6 +680,16 @@ describe("AgentPanel", () => {
 
     let highlights = wrapper.findAll(".agent-tool[data-tool-name='highlight_passage']");
     expect(highlights).toHaveLength(2);
+    const jumpButton = highlights[0].find(".agent-tool__action-note");
+    expect(jumpButton.attributes("aria-label")).toBe("跳转到 PDF 第 3 页的引文");
+    await jumpButton.trigger("click");
+    expect(wrapper.emitted("focus-pdf")).toHaveLength(2);
+    expect(wrapper.emitted("focus-pdf")?.at(-1)?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
     const keepButton = highlights[0].findAll(".agent-tool__action")[0];
     await keepButton.trigger("click");
     await nextTick();
@@ -1107,6 +1221,59 @@ describe("AgentPanel", () => {
     expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("Hello world");
     startDeferred.resolve();
     await settle();
+  });
+
+  it("streams message deltas without re-rendering the panel shell", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      return startDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Stream quietly");
+    await settle(1);
+
+    const instance = (wrapper.vm as unknown as {
+      $: { render: (...args: unknown[]) => unknown };
+    }).$;
+    const originalRender = instance.render;
+    let panelRenders = 0;
+    instance.render = function (this: unknown, ...args: unknown[]) {
+      panelRenders += 1;
+      return originalRender.apply(this, args);
+    };
+    try {
+      vi.useFakeTimers();
+      runChannel?.emit({ type: "run-start", runId: "run-quiet", conversationId: "conv-quiet" });
+      runChannel?.emit({ type: "text-start", id: "t-quiet" });
+      await nextTick();
+      panelRenders = 0;
+
+      runChannel?.emit({ type: "text-delta", id: "t-quiet", delta: "Quiet " });
+      runChannel?.emit({ type: "text-delta", id: "t-quiet", delta: "update" });
+      await vi.advanceTimersByTimeAsync(40);
+      await nextTick();
+      await nextTick();
+
+      expect(wrapper.find(".agent-message.is-assistant .agent-message__text").text()).toBe("Quiet update");
+      expect(panelRenders).toBe(0);
+
+      await wrapper.setProps({ pageIndex: 3 });
+      await nextTick();
+      expect(panelRenders).toBeGreaterThan(0);
+
+      runChannel?.emit({ type: "text-end", id: "t-quiet" });
+      runChannel?.emit({ type: "finish", finishReason: "stop" });
+      await nextTick();
+      startDeferred.resolve();
+      await settle();
+    } finally {
+      instance.render = originalRender;
+      vi.useRealTimers();
+    }
   });
 
   it("starts a new conversation without reusing the previous conversation id", async () => {

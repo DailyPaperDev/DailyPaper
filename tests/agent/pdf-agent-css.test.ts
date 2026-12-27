@@ -108,4 +108,47 @@ describe("PDF Agent sidebar and pending marker styles", () => {
       background: "var(--surface-subtle)",
     });
   });
+
+  it("keeps multi-location highlights visible and styles the next-citation control", () => {
+    expectDecls(".pdf-agent-focus-highlight.is-multi", {
+      opacity: "0.5",
+      transition: "opacity 0.16s ease",
+    });
+    expectDecls(".pdf-agent-focus-highlight.is-multi.is-active", {
+      opacity: "1",
+    });
+    for (const selector of [
+      ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__glow",
+      ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__outline",
+      ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__page",
+    ]) {
+      expectDecls(selector, {
+        animation: "none",
+        opacity: "1",
+      });
+    }
+    expectDecls(".pdf-agent-focus-highlight.is-multi.is-active .pdf-agent-focus-highlight__outline", {
+      "stroke-width": "3",
+    });
+    expectDecls(".pdf-agent-focus-nav", {
+      position: "absolute",
+      top: "14px",
+      left: "50%",
+      "z-index": "14",
+      display: "inline-flex",
+      "border-radius": "999px",
+      background: "var(--pdf-panel-bg)",
+      transform: "translateX(-50%)",
+    });
+    expectDecls(".pdf-agent-focus-nav__next", {
+      display: "inline-flex",
+      "align-items": "center",
+      "border-radius": "999px",
+      background: "var(--pdf-control-hover)",
+      cursor: "pointer",
+    });
+    expectDeclsInMedia("prefers-reduced-motion: reduce", ".pdf-agent-focus-nav", {
+      transition: "none",
+    });
+  });
 });

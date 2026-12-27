@@ -158,6 +158,74 @@ describe("agent markdown parser", () => {
       },
     ]);
   });
+
+  it("parses inline citation links with custom labels and multiple targets", () => {
+    const inline = parseAgentMarkdownInline([
+      "The [key claim](dailypaper-cite:p.3) is supported.",
+      'See [combined evidence](dailypaper-cite:p.3: "Quote; with | symbols (and parens)"|fig.2,p.4).',
+      "Also [中文结论](dailypaper-cite:第 3 页; 图 2, 第 4 页).",
+      "Encoded [encoded](dailypaper-cite:p.3%7Cp.7).",
+      'Preserve [at sign](dailypaper-cite:p.5: "Costs @ 10").',
+      "Bad [bad](dailypaper-cite:nowhere).",
+    ].join(" "));
+
+    const citations = inline.filter((node) => node.type === "citation");
+    expect(citations).toHaveLength(5);
+    expect(citations[0]).toEqual({
+      type: "citation",
+      label: "key claim",
+      children: [{ type: "text", text: "key claim" }],
+      targets: [{ label: "p.3", page: 3 }],
+      page: 3,
+    });
+    expect(citations[1]).toEqual({
+      type: "citation",
+      label: "combined evidence",
+      children: [{ type: "text", text: "combined evidence" }],
+      targets: [
+        {
+          label: 'p.3: "Quote; with | symbols (and parens)"',
+          kind: "passage",
+          page: 3,
+          quote: "Quote; with | symbols (and parens)",
+        },
+        { label: "fig.2,p.4", kind: "figure", page: 4, figure: "2" },
+      ],
+      kind: "passage",
+      page: 3,
+      quote: "Quote; with | symbols (and parens)",
+    });
+    expect(citations[2]).toEqual({
+      type: "citation",
+      label: "中文结论",
+      children: [{ type: "text", text: "中文结论" }],
+      targets: [
+        { label: "第 3 页", page: 3 },
+        { label: "图 2, 第 4 页", kind: "figure", page: 4, figure: "2" },
+      ],
+      page: 3,
+    });
+    expect(citations[3]).toEqual({
+      type: "citation",
+      label: "encoded",
+      children: [{ type: "text", text: "encoded" }],
+      targets: [
+        { label: "p.3", page: 3 },
+        { label: "p.7", page: 7 },
+      ],
+      page: 3,
+    });
+    expect(citations[4]).toEqual({
+      type: "citation",
+      label: "at sign",
+      children: [{ type: "text", text: "at sign" }],
+      targets: [{ label: 'p.5: "Costs @ 10"', kind: "passage", page: 5, quote: "Costs @ 10" }],
+      kind: "passage",
+      page: 5,
+      quote: "Costs @ 10",
+    });
+    expect(inline.some((node) => node.type === "citation" && node.label === "bad")).toBe(false);
+  });
 });
 
 describe("incremental agent markdown parser", () => {
@@ -265,5 +333,19 @@ describe("incremental agent markdown parser", () => {
     const next = parser.update(nextSource);
     expect(blocksOf(next)).toEqual(parseAgentMarkdown(nextSource));
     expect(next.frozen).toHaveLength(1);
+  });
+
+  it("tracks the currently open fenced code block until its closing fence arrives", () => {
+    const parser = new IncrementalAgentMarkdownParser();
+    const opening = parser.update("Intro.\n\n```svg");
+    expect(opening.openFenceKey).not.toBeNull();
+    expect(opening.tail.at(-1)?.key).toBe(opening.openFenceKey);
+
+    const partial = parser.update("Intro.\n\n```svg\n<svg viewBox=\"0 0 1 1\">");
+    expect(partial.openFenceKey).toBe(partial.tail.at(-1)?.key);
+
+    const closed = parser.update("Intro.\n\n```svg\n<svg viewBox=\"0 0 1 1\">\n</svg>\n```");
+    expect(closed.openFenceKey).toBeNull();
+    expect(closed.frozen.length + closed.tail.length).toBe(2);
   });
 });

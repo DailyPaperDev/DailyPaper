@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   createUserMessage,
@@ -9,7 +9,6 @@ import {
   updateAgentToolPart,
   type AgentReasoningEffort,
   type AgentSnapshotRect,
-  type AgentSourceKind,
   type AgentStreamChunk,
   type AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
@@ -23,13 +22,13 @@ import {
 } from "@dailypaper/agent-ui-tauri";
 import {
   AgentComposer,
-  AgentConversation,
   AgentHistoryPanel,
   type AgentComposerContext,
   type AgentComposerSubmitPayload,
   type AgentConversationSummary,
   type AgentHighlightActionPayload,
   type AgentSourceFocusPayload,
+  type AgentSourceFocusTarget,
   type AgentUiLabels,
 } from "@dailypaper/agent-ui-vue";
 import { errorMessage } from "../../domain";
@@ -37,8 +36,8 @@ import { useAgentStore } from "../../stores/agent";
 import { useConfirmStore } from "../../stores/confirm";
 import { useSettingsStore } from "../../stores/settings";
 import type { AgentResolveAction, AgentSearchHit } from "../../services/agent";
-import AppIcon from "../ui/AppIcon.vue";
 import IconButton from "../ui/IconButton.vue";
+import AgentMessageFeed from "./AgentMessageFeed.vue";
 
 interface AgentPanelSelection {
   quote?: string;
@@ -46,13 +45,9 @@ interface AgentPanelSelection {
   rect?: AgentSnapshotRect;
 }
 
-interface FocusPdfPayload {
-  pageIndex: number;
-  rect?: AgentSnapshotRect;
+interface FocusPdfPayload extends AgentSourceFocusTarget {
   zoom?: number;
-  quote?: string;
-  kind?: AgentSourceKind;
-  figure?: string | number;
+  targets?: AgentSourceFocusTarget[];
 }
 
 const props = withDefaults(defineProps<{
@@ -94,6 +89,10 @@ const confirmDialog = useConfirmStore();
 const settingsStore = useSettingsStore();
 const transport = createTauriAgentTransport();
 const AGENT_MODEL_STORAGE_KEY = "dailypaper.agentModel";
+const AGENT_FULLSCREEN_COLUMN_STORAGE_KEY = "dailypaper.agentFullscreenColumnWidth";
+const AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH = 748;
+const AGENT_FULLSCREEN_COLUMN_MIN_WIDTH = 320;
+const AGENT_FULLSCREEN_COLUMN_MAX_WIDTH = 1200;
 
 function storedAgentModel(): string {
   try {
@@ -103,8 +102,28 @@ function storedAgentModel(): string {
   }
 }
 
+function clampFullscreenColumnWidth(value: number): number {
+  return Math.min(
+    AGENT_FULLSCREEN_COLUMN_MAX_WIDTH,
+    Math.max(AGENT_FULLSCREEN_COLUMN_MIN_WIDTH, Math.round(value)),
+  );
+}
+
+function storedFullscreenColumnWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(AGENT_FULLSCREEN_COLUMN_STORAGE_KEY);
+    if (!raw?.trim()) return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+    const stored = Number(raw);
+    if (Number.isFinite(stored)) return clampFullscreenColumnWidth(stored);
+  } catch {
+    return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+  }
+  return AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+}
+
 const panelRoot = ref<HTMLElement | null>(null);
-const messages = ref<AgentUIMessage[]>([]);
+const messages = shallowRef<AgentUIMessage[]>([]);
+const getMessages = (): AgentUIMessage[] => messages.value;
 const activeConversationId = ref<string | null>(null);
 const activeConversationPaperId = ref<string | null>(null);
 const activeConversationTitle = ref("");
@@ -118,6 +137,7 @@ const conversationLoading = ref(false);
 const conversationError = ref("");
 const draft = ref("");
 const selectedModel = ref(storedAgentModel());
+const fullscreenColumnWidth = ref(storedFullscreenColumnWidth());
 const reasoning = ref<AgentReasoningEffort>("medium");
 const busy = ref(false);
 const runId = ref<string | null>(null);
@@ -147,6 +167,28 @@ const STREAM_FLUSH_INTERVAL_MS = 32;
 let pendingStreamChunks: AgentStreamChunk[] = [];
 let pendingStreamToken = 0;
 let streamFlushTimer: number | null = null;
+
+function persistFullscreenColumnWidth(): void {
+  try {
+    window.localStorage.setItem(
+      AGENT_FULLSCREEN_COLUMN_STORAGE_KEY,
+      String(fullscreenColumnWidth.value),
+    );
+  } catch {
+    return;
+  }
+}
+
+function onFullscreenColumnWidthChange(width: number): void {
+  if (!Number.isFinite(width)) return;
+  fullscreenColumnWidth.value = clampFullscreenColumnWidth(width);
+  persistFullscreenColumnWidth();
+}
+
+function resetFullscreenColumnWidth(): void {
+  fullscreenColumnWidth.value = AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH;
+  persistFullscreenColumnWidth();
+}
 
 function isDeltaStreamChunk(chunk: AgentStreamChunk): boolean {
   return chunk.type === "text-delta"
@@ -257,10 +299,32 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   citationJumpFigure: t("agent.ui.citationJumpFigure", { figure: "{figure}", page: "{page}" }),
   citationJumpFigureNoPage: t("agent.ui.citationJumpFigureNoPage", { figure: "{figure}" }),
   citationJumpPassage: t("agent.ui.citationJumpPassage", { page: "{page}" }),
+  citationJumpMultiple: t("agent.ui.citationJumpMultiple", { count: "{count}" }),
   svgPreview: t("agent.ui.svgPreview"),
   svgSource: t("agent.ui.svgSource"),
+  svgGenerating: t("agent.ui.svgGenerating"),
+  htmlPreview: t("agent.ui.htmlPreview"),
+  htmlSource: t("agent.ui.htmlSource"),
+  htmlGenerating: t("agent.ui.htmlGenerating"),
+  htmlFullscreen: t("agent.ui.htmlFullscreen"),
+  htmlFullscreenClose: t("agent.ui.htmlFullscreenClose"),
+  blockCollapse: t("agent.ui.blockCollapse"),
+  blockExpand: t("agent.ui.blockExpand"),
+  processCompleted: t("agent.ui.processCompleted"),
+  processStepCount: t("agent.ui.processStepCount", { count: "{count}" }),
+  processShow: t("agent.ui.processShow"),
+  processHide: t("agent.ui.processHide"),
   imageZoom: t("agent.ui.imageZoom"),
   imageZoomClose: t("agent.ui.imageZoomClose"),
+  imageZoomIn: t("agent.ui.imageZoomIn"),
+  imageZoomOut: t("agent.ui.imageZoomOut"),
+  imageZoomReset: t("agent.ui.imageZoomReset"),
+  copy: t("agent.ui.copy"),
+  copied: t("agent.ui.copied"),
+  copyFailed: t("agent.ui.copyFailed"),
+  downloadSvg: t("agent.ui.downloadSvg"),
+  downloadHtml: t("agent.ui.downloadHtml"),
+  conversationResize: t("agent.ui.conversationResize"),
   scrollToBottom: t("agent.ui.scrollToBottom"),
   toolShowDetails: t("agent.ui.toolShowDetails"),
   toolHideDetails: t("agent.ui.toolHideDetails"),
@@ -275,6 +339,7 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   toolKeep: t("agent.ui.toolKeep"),
   toolDiscard: t("agent.ui.toolDiscard"),
   toolPendingHighlight: t("agent.ui.toolPendingHighlight"),
+  toolPendingHighlightJump: t("agent.ui.toolPendingHighlightJump"),
   toolStateInputStreaming: t("agent.ui.toolStateInputStreaming"),
   toolStateInputAvailable: t("agent.ui.toolStateInputAvailable"),
   toolStateOutputAvailable: t("agent.ui.toolStateOutputAvailable"),
@@ -711,7 +776,10 @@ function isAbortError(error: unknown): boolean {
 }
 
 function buildContext(): AgentTauriRunContext {
-  const context: AgentTauriRunContext = { paperId: props.paperId };
+  const context: AgentTauriRunContext = {
+    paperId: props.paperId,
+    language: locale.value === "en-US" ? "en-US" : "zh-CN",
+  };
   if (props.attachmentId) context.attachmentId = props.attachmentId;
   if (!pageContextDismissed.value) {
     context.pageIndex = normalizedPageIndex.value;
@@ -1037,15 +1105,9 @@ function currentAgentSourceId(): string {
   return attachmentId ? `attachment:${attachmentId}` : props.paperId;
 }
 
-function onFocusSource(payload: AgentSourceFocusPayload): void {
-  if (!Number.isFinite(payload.pageIndex)) return;
-  if (payload.kind === "citation") return;
-  if (payload.sourceId) {
-    if (payload.sourceId.startsWith("citation:")) return;
-    const sourceBase = payload.sourceId.split("#")[0];
-    if (sourceBase !== currentAgentSourceId()) return;
-  }
-  const target: FocusPdfPayload = {
+function normalizeFocusTarget(payload: AgentSourceFocusTarget): AgentSourceFocusTarget | null {
+  if (!Number.isFinite(payload.pageIndex)) return null;
+  const target: AgentSourceFocusTarget = {
     pageIndex: Math.max(0, Math.floor(payload.pageIndex)),
   };
   const rect = payload.rect;
@@ -1065,6 +1127,25 @@ function onFocusSource(payload: AgentSourceFocusPayload): void {
   } else if (typeof payload.figure === "string" && payload.figure.trim()) {
     target.figure = payload.figure.trim();
   }
+  return target;
+}
+
+function onFocusSource(payload: AgentSourceFocusPayload): void {
+  if (!Number.isFinite(payload.pageIndex)) return;
+  if (payload.kind === "citation") return;
+  if (payload.sourceId) {
+    if (payload.sourceId.startsWith("citation:")) return;
+    const sourceBase = payload.sourceId.split("#")[0];
+    if (sourceBase !== currentAgentSourceId()) return;
+  }
+  const candidates = payload.targets?.length ? payload.targets : [payload];
+  const targets = candidates
+    .map(normalizeFocusTarget)
+    .filter((item): item is AgentSourceFocusTarget => item !== null);
+  const primary = targets[0];
+  if (!primary) return;
+  const target: FocusPdfPayload = { ...primary };
+  if (targets.length > 1) target.targets = targets;
   emit("focus-pdf", target);
 }
 
@@ -1249,9 +1330,6 @@ onBeforeUnmount(() => {
   <section ref="panelRoot" class="agent-panel">
     <header class="agent-panel__header">
       <div class="agent-panel__heading">
-        <span class="agent-panel__mark" aria-hidden="true">
-          <AppIcon name="sparkles" />
-        </span>
         <div class="agent-panel__title-group">
           <div v-if="titleRenaming" class="agent-panel__title-edit">
             <input
@@ -1308,7 +1386,6 @@ onBeforeUnmount(() => {
               </svg>
             </button>
           </div>
-          <span class="agent-panel__subtitle">{{ pageChipLabel }}</span>
         </div>
       </div>
       <div class="agent-panel__actions">
@@ -1362,14 +1439,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="agent-panel__body">
-      <AgentConversation
-        :messages="messages"
+      <AgentMessageFeed
+        :get-messages="getMessages"
         :busy="busy"
         :labels="uiLabels"
         :tool-titles="toolTitles"
+        :column-width="fullscreen ? fullscreenColumnWidth : null"
+        :resizable="fullscreen"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"
         @focus-source="onFocusSource"
+        @column-width-change="onFullscreenColumnWidthChange"
+        @column-width-reset="resetFullscreenColumnWidth"
       >
         <template #composer="{ hero }">
           <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">
@@ -1400,7 +1481,7 @@ onBeforeUnmount(() => {
             @remove-context="removeContext"
           />
         </template>
-      </AgentConversation>
+      </AgentMessageFeed>
 
       <div v-if="conversationLoading" class="agent-panel__loading" role="status">
         {{ t("agent.panel.loadingConversation") }}
@@ -1521,27 +1602,9 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.agent-panel__mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--blue);
-  font-size: 13px;
-  animation: agent-panel-mark-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-
-.agent-panel__mark :deep(.icon-svg) {
-  width: 14px;
-  height: 14px;
-}
-
 .agent-panel__title-group {
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 
@@ -1580,7 +1643,9 @@ onBeforeUnmount(() => {
 }
 
 .agent-panel__title-rename {
-  opacity: 0.58;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-2px);
 }
 
 .agent-panel__title-rename svg,
@@ -1589,12 +1654,19 @@ onBeforeUnmount(() => {
   height: 12px;
 }
 
+.agent-panel__title-row:hover .agent-panel__title-rename,
+.agent-panel__title-row:focus-within .agent-panel__title-rename,
+.agent-panel__title-rename:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
 .agent-panel__title-rename:hover,
 .agent-panel__title-rename:focus-visible {
   background: var(--surface-hover);
   color: var(--blue);
-  opacity: 1;
-  transform: scale(1.05);
+  transform: translateX(0) scale(1.05);
 }
 
 .agent-panel__title-edit {
@@ -1642,17 +1714,6 @@ onBeforeUnmount(() => {
 .agent-panel__title-action:disabled {
   cursor: default;
   opacity: 0.5;
-}
-
-.agent-panel__subtitle {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 550;
-  line-height: 1.2;
-  white-space: nowrap;
 }
 
 .agent-panel__actions {
@@ -1873,17 +1934,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@keyframes agent-panel-mark-in {
-  from {
-    opacity: 0;
-    transform: scale(0.68) rotate(-14deg);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
 @keyframes agent-panel-alert-in {
   from {
     opacity: 0;
@@ -1918,7 +1968,6 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .agent-panel,
-  .agent-panel__mark,
   .agent-panel__alert,
   .agent-panel__loading,
   .agent-panel__foreign-note,
@@ -1933,6 +1982,14 @@ onBeforeUnmount(() => {
   .agent-panel :deep(.agent-message.is-search-highlight),
   .agent-panel__foreign-note-action {
     transition: none;
+  }
+}
+
+@media (hover: none) {
+  .agent-panel__title-rename {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
   }
 }
 </style>

@@ -114,3 +114,10 @@
 - **待确认标注**：`0011_agent.sql` 扩展 `pdf_annotations`；`resolve_agent_annotations` 只处理指定论文的 agent 标注并支持持久化 `confirmed`/`discarded`，同时将状态回写到 JSONL 中对应 `highlight_passage` 工具输出并同步搜索索引；读取附件标注时同时返回当前附件与 `attachment_id IS NULL` 的旧标注。
 - **API 与迁移**：`dailypaper-api/src/agent.rs` 接入 9 个命令（`start_agent_run`/`cancel_agent_run`/`submit_agent_snapshot`/`list_agent_conversations`/`get_agent_conversation`/`rename_agent_conversation`/`delete_agent_conversation`/`search_agent_conversations`/`resolve_agent_annotations`），其中列表与搜索接受可选 `paperId` 并校验非空 ID；`dailypaper-storage/src/migration.rs` 递归复制 `pdfs/`（含 `pdfs/library/`）并复制 `agent/`，`pdf-index/`、`agent-citations/`、`fulltext-cache/` 作为可重建缓存不迁移。
 - **测试**：`dailypaper-pdf/tests/pdf_index.rs`、`dailypaper-storage/tests/{agent,annotations,migration}.rs`、`dailypaper-agent/tests/{conversation,pdf_context,service}.rs`、`dailypaper-agent/src/{prompt,runner}.rs` 单元测试与 `dailypaper-api/tests/agent.rs`；API/Library 测试按约定单线程执行。`dailypaper-ai/tests/{client,provider,errors,tasks,recommendation}.rs` 覆盖 Provider/模型层。
+
+## DP-049：回复语言、HTML 沙箱与产物提示
+
+- **运行上下文语言**：`AgentRunContext` 新增 `#[serde(default)] language: Option<String>`，保持对旧客户端和已有请求的向后兼容；前端从当前应用语言设置（`general.language` 同步的 `vue-i18n` locale）传递 `en-US`/`zh-CN`。
+- **系统提示词**：`dailypaper-agent/src/prompt.rs` 新增 `response_language(context)`，将 `en-US`/`en_us`/`en` 映射为 `English (en-US)`，其余缺失或未知值回退 `Simplified Chinese (zh-CN)`；系统提示词写入 `Response language` 字段与规则，要求用户可见正文遵循应用语言、仅在用户显式要求时切换，并保留代码、标识符、文件路径、论文原标题和逐字引文的原始语言。
+- **HTML/SVG 产物提示**：系统提示词说明 `html`/`htm`/`xhtml`/`text/html` 代码块由前端隔离 sandbox iframe 渲染，允许脚本、表单与弹窗但不授予 same-origin、无法访问宿主应用或 Tauri API；模型可生成自包含 HTML/CSS/JS 文档，但不得读取本地文件或尝试逃逸沙箱。提示词同时说明前端支持 SVG/HTML 的 Preview/Source、全屏、复制与下载，并要求输出整洁可读源码。
+- **测试**：`dailypaper-agent/src/prompt.rs` 的 `system_prompt_contains_document_boundaries` 扩展 HTML 沙箱与自包含文档断言，新增 `system_prompt_reflects_configured_response_language` 覆盖默认中文与 `en-US` 切换；`cargo test -p dailypaper-agent --offline --locked` 共 66 项通过（45 单元 + 5 conversation + 3 pdf_context + 13 service）。

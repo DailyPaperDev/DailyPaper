@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from "vue";
 import {
   formatAgentToolName,
   isToolPart,
@@ -19,10 +19,11 @@ import type {
   AgentHighlightActionPayload,
   AgentImageZoomPayload,
   AgentSourceFocusPayload,
+  AgentSourceFocusTarget,
   AgentToolActionPayload,
   AgentToolRendererRegistry,
 } from "../types";
-import type { MarkdownCitationNode } from "../markdown";
+import type { MarkdownCitationNode, MarkdownCitationTarget } from "../markdown";
 import { isSvgMediaType, safeSvgImageSrc } from "../svg";
 import { reasoningPreview, reasoningText } from "../reasoning";
 import AgentMarkdown from "./AgentMarkdown.vue";
@@ -44,39 +45,342 @@ const emit = defineEmits<{
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
+const IMAGE_SCALE_MIN = 0.25;
+const IMAGE_SCALE_MAX = 4;
+const IMAGE_SCALE_STEP = 0.1;
+const IMAGE_SCALE_RESET = 1;
+const LIGHTBOX_PDF_KEYS = new Set([
+  "PageUp",
+  "PageDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "F11",
+]);
+
 const zoomedImage = ref<AgentImageZoomPayload | null>(null);
 const zoomedImageClose = ref<HTMLButtonElement | null>(null);
+const zoomedImageStage = ref<HTMLDivElement | null>(null);
+const zoomedImageElement = ref<HTMLImageElement | null>(null);
+const imageScale = ref(IMAGE_SCALE_RESET);
+const imageNaturalSize = ref<{ width: number; height: number } | null>(null);
+const lightboxStageSize = ref({ width: 0, height: 0 });
+const imagePannable = ref(false);
+const imagePanning = ref(false);
 let previousFocus: HTMLElement | null = null;
+
+interface ImagePanState {
+  pointerId: number | undefined;
+  startX: number;
+  startY: number;
+  scrollLeft: number;
+  scrollTop: number;
+}
+
+let imagePan: ImagePanState | null = null;
+const IMAGE_STAGE_PADDING = 24;
+
+function clampImageScale(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return Math.min(IMAGE_SCALE_MAX, Math.max(IMAGE_SCALE_MIN, rounded));
+}
+
+const imageZoomPercent = computed(() => `${Math.round(imageScale.value * 100)}%`);
+
+const zoomedImageStyle = computed<CSSProperties | undefined>(() => {
+  if (!zoomedImage.value) return undefined;
+  const natural = imageNaturalSize.value;
+  if (!natural) {
+    return {
+      maxWidth: "100%",
+      maxHeight: "calc(min(72vh, 100vh - 168px) - 24px)",
+      transform: `scale(${imageScale.value})`,
+      transformOrigin: "center center",
+    };
+  }
+  const stage = lightboxStageSize.value;
+  const availableWidth = Math.max(1, stage.width - IMAGE_STAGE_PADDING);
+  const availableHeight = Math.max(1, stage.height - IMAGE_STAGE_PADDING);
+  const fitScale = Math.min(
+    1,
+    availableWidth > 0 ? availableWidth / natural.width : 1,
+    availableHeight > 0 ? availableHeight / natural.height : 1,
+  );
+  const scale = fitScale * imageScale.value;
+  return {
+    width: `${Math.max(1, Math.round(natural.width * scale))}px`,
+    height: `${Math.max(1, Math.round(natural.height * scale))}px`,
+    maxWidth: "none",
+    maxHeight: "none",
+    transform: "none",
+  };
+});
+
+function updateLightboxStageSize(): void {
+  const stage = zoomedImageStage.value;
+  const fallbackWidth = typeof window === "undefined"
+    ? 0
+    : Math.min(window.innerWidth * 0.92, 1280) - IMAGE_STAGE_PADDING;
+  const fallbackHeight = typeof window === "undefined"
+    ? 0
+    : Math.min(window.innerHeight * 0.72, window.innerHeight - 168) - IMAGE_STAGE_PADDING;
+  const width = stage?.clientWidth || fallbackWidth;
+  const height = stage?.clientHeight || fallbackHeight;
+  lightboxStageSize.value = {
+    width: Math.max(0, Math.round(width)),
+    height: Math.max(0, Math.round(height)),
+  };
+  syncImagePanMode();
+}
+
+function captureZoomedImageSize(image: HTMLImageElement | null): void {
+  if (!image || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
+  imageNaturalSize.value = { width: image.naturalWidth, height: image.naturalHeight };
+}
+
+function resetLightboxScroll(): void {
+  const stage = zoomedImageStage.value;
+  if (!stage) return;
+  stage.scrollLeft = 0;
+  stage.scrollTop = 0;
+}
+
+function syncImagePanMode(): void {
+  const stage = zoomedImageStage.value;
+  if (!stage || !zoomedImage.value) {
+    imagePannable.value = false;
+    stopImagePan();
+    return;
+  }
+  const pannable = stage.scrollWidth > stage.clientWidth + 1
+    || stage.scrollHeight > stage.clientHeight + 1;
+  imagePannable.value = pannable;
+  if (!pannable) stopImagePan();
+}
+
+function imageScaleAnchor(clientX?: number, clientY?: number): {
+  xRatio: number;
+  yRatio: number;
+  clientX: number;
+  clientY: number;
+} | null {
+  const stage = zoomedImageStage.value;
+  const image = zoomedImageElement.value;
+  if (!stage || !image) return null;
+  const stageRect = stage.getBoundingClientRect();
+  const imageRect = image.getBoundingClientRect();
+  if (imageRect.width <= 0 || imageRect.height <= 0) return null;
+  const anchorX = clientX ?? stageRect.left + stage.clientWidth / 2;
+  const anchorY = clientY ?? stageRect.top + stage.clientHeight / 2;
+  return {
+    xRatio: (anchorX - imageRect.left) / imageRect.width,
+    yRatio: (anchorY - imageRect.top) / imageRect.height,
+    clientX: anchorX,
+    clientY: anchorY,
+  };
+}
+
+function restoreImageScaleAnchor(anchor: ReturnType<typeof imageScaleAnchor>): void {
+  const stage = zoomedImageStage.value;
+  const image = zoomedImageElement.value;
+  if (!anchor || !stage || !image) {
+    syncImagePanMode();
+    return;
+  }
+  const stageRect = stage.getBoundingClientRect();
+  const imageRect = image.getBoundingClientRect();
+  if (imageRect.width > 0 && imageRect.height > 0) {
+    const desiredLeft = anchor.clientX - anchor.xRatio * imageRect.width;
+    const desiredTop = anchor.clientY - anchor.yRatio * imageRect.height;
+    stage.scrollLeft = Math.max(0, desiredLeft - stageRect.left);
+    stage.scrollTop = Math.max(0, desiredTop - stageRect.top);
+  }
+  syncImagePanMode();
+}
+
+function setImageScale(value: number, clientX?: number, clientY?: number): void {
+  const next = clampImageScale(value);
+  if (next === imageScale.value) return;
+  const anchor = imageScaleAnchor(clientX, clientY);
+  imageScale.value = next;
+  void nextTick(() => restoreImageScaleAnchor(anchor));
+}
+
+function adjustImageScale(delta: number, clientX?: number, clientY?: number): void {
+  setImageScale(imageScale.value + delta, clientX, clientY);
+}
+
+function resetImageScale(): void {
+  stopImagePan();
+  imageScale.value = IMAGE_SCALE_RESET;
+  void nextTick(() => {
+    resetLightboxScroll();
+    syncImagePanMode();
+  });
+}
+
+function onZoomedImageLoad(event: Event): void {
+  captureZoomedImageSize(event.currentTarget as HTMLImageElement | null);
+  updateLightboxStageSize();
+  void nextTick(syncImagePanMode);
+}
+
+function onZoomedImagePointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  const stage = zoomedImageStage.value;
+  if (!stage) return;
+  const pannable = stage.scrollWidth > stage.clientWidth + 1
+    || stage.scrollHeight > stage.clientHeight + 1;
+  imagePannable.value = pannable;
+  if (!pannable) return;
+  event.preventDefault();
+  const pointerId = typeof event.pointerId === "number" ? event.pointerId : undefined;
+  imagePan = {
+    pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    scrollLeft: stage.scrollLeft,
+    scrollTop: stage.scrollTop,
+  };
+  imagePanning.value = true;
+  if (pointerId !== undefined) {
+    try {
+      zoomedImageElement.value?.setPointerCapture?.(pointerId);
+    } catch {}
+  }
+  window.addEventListener("pointermove", onZoomedImagePointerMove);
+  window.addEventListener("pointerup", stopImagePan);
+  window.addEventListener("pointercancel", stopImagePan);
+  window.addEventListener("blur", stopImagePan);
+}
+
+function imagePanPointerMatches(pan: ImagePanState, event: PointerEvent): boolean {
+  return pan.pointerId === undefined
+    || typeof event.pointerId !== "number"
+    || event.pointerId === pan.pointerId;
+}
+
+function onZoomedImagePointerMove(event: PointerEvent): void {
+  const pan = imagePan;
+  const stage = zoomedImageStage.value;
+  if (!pan || !stage || !imagePanPointerMatches(pan, event)) return;
+  event.preventDefault();
+  const maxLeft = Math.max(0, stage.scrollWidth - stage.clientWidth);
+  const maxTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+  stage.scrollLeft = Math.min(
+    maxLeft,
+    Math.max(0, pan.scrollLeft - (event.clientX - pan.startX)),
+  );
+  stage.scrollTop = Math.min(
+    maxTop,
+    Math.max(0, pan.scrollTop - (event.clientY - pan.startY)),
+  );
+}
+
+function stopImagePan(event?: Event): void {
+  const pan = imagePan;
+  if (!pan) return;
+  if (
+    event
+    && "pointerId" in event
+    && typeof (event as PointerEvent).pointerId === "number"
+    && pan.pointerId !== undefined
+    && (event as PointerEvent).pointerId !== pan.pointerId
+  ) {
+    return;
+  }
+  imagePan = null;
+  imagePanning.value = false;
+  window.removeEventListener("pointermove", onZoomedImagePointerMove);
+  window.removeEventListener("pointerup", stopImagePan);
+  window.removeEventListener("pointercancel", stopImagePan);
+  window.removeEventListener("blur", stopImagePan);
+  const image = zoomedImageElement.value;
+  if (image && pan.pointerId !== undefined) {
+    try {
+      if (image.hasPointerCapture?.(pan.pointerId)) image.releasePointerCapture?.(pan.pointerId);
+    } catch {}
+  }
+}
 
 function openImage(payload: AgentImageZoomPayload): void {
   const src = payload.src?.trim();
   if (!src) return;
+  stopImagePan();
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  imageScale.value = IMAGE_SCALE_RESET;
+  imageNaturalSize.value = null;
+  imagePannable.value = false;
+  imagePanning.value = false;
   zoomedImage.value = { src, alt: payload.alt?.trim() ?? "" };
-  void nextTick(() => zoomedImageClose.value?.focus());
+  void nextTick(() => {
+    zoomedImageClose.value?.focus();
+    updateLightboxStageSize();
+    resetLightboxScroll();
+    captureZoomedImageSize(zoomedImageElement.value);
+    syncImagePanMode();
+  });
 }
 
 function closeImage(): void {
+  stopImagePan();
   zoomedImage.value = null;
+  imageScale.value = IMAGE_SCALE_RESET;
+  imageNaturalSize.value = null;
+  imagePannable.value = false;
   const target = previousFocus;
   previousFocus = null;
   if (target?.isConnected) void nextTick(() => target.focus());
 }
 
 function onZoomImageKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || !zoomedImage.value) return;
+  if (!zoomedImage.value) return;
+  const key = event.key;
+  const isCloseKey = key === "Escape";
+  const isZoomKey = key === "+" || key === "=" || key === "-" || key === "_" || key === "0";
+  if (!isCloseKey && !isZoomKey && !LIGHTBOX_PDF_KEYS.has(key)) return;
   event.preventDefault();
   event.stopPropagation();
-  closeImage();
+  event.stopImmediatePropagation();
+  if (isCloseKey) closeImage();
+  else if (key === "+" || key === "=") adjustImageScale(IMAGE_SCALE_STEP);
+  else if (key === "-" || key === "_") adjustImageScale(-IMAGE_SCALE_STEP);
+  else if (key === "0") resetImageScale();
+}
+
+function onImageLightboxWheel(event: WheelEvent): void {
+  if (!zoomedImage.value) return;
+  if (event.ctrlKey || event.metaKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (event.deltaY === 0) return;
+    adjustImageScale(
+      event.deltaY < 0 ? IMAGE_SCALE_STEP : -IMAGE_SCALE_STEP,
+      event.clientX,
+      event.clientY,
+    );
+    return;
+  }
+  event.stopPropagation();
 }
 
 watch(zoomedImage, (image) => {
-  if (image) window.addEventListener("keydown", onZoomImageKeydown, true);
-  else window.removeEventListener("keydown", onZoomImageKeydown, true);
+  if (image) {
+    window.addEventListener("keydown", onZoomImageKeydown, true);
+    window.addEventListener("resize", updateLightboxStageSize);
+  } else {
+    stopImagePan();
+    window.removeEventListener("keydown", onZoomImageKeydown, true);
+    window.removeEventListener("resize", updateLightboxStageSize);
+  }
 });
 
 onBeforeUnmount(() => {
+  stopImagePan();
   window.removeEventListener("keydown", onZoomImageKeydown, true);
+  window.removeEventListener("resize", updateLightboxStageSize);
 });
 
 const roleLabel = computed(() => {
@@ -90,6 +394,95 @@ const messageError = computed(() => {
   const value = props.message.metadata?.errorText;
   return typeof value === "string" && value.trim() ? value.trim() : "";
 });
+
+const processOpenOverride = ref<boolean | null>(null);
+
+watch(() => props.message.id, () => {
+  processOpenOverride.value = null;
+});
+
+function hasActivePart(parts: readonly AgentMessagePart[]): boolean {
+  return parts.some((part) => {
+    if (part.type === "text" || part.type === "reasoning") return part.state === "streaming";
+    if (part.type === "dynamic-tool") {
+      return part.state === "input-streaming"
+        || part.state === "input-available"
+        || part.state === "approval-requested";
+    }
+    return false;
+  });
+}
+
+function isPendingHighlightPart(part: AgentMessagePart): boolean {
+  if (part.type !== "dynamic-tool" || part.toolName !== "highlight_passage") return false;
+  const output = asRecord(part.output);
+  if (!output || output.status !== "pending") return false;
+  const annotation = asRecord(output.annotation);
+  return Boolean(asString(output.annotationId) ?? (annotation ? asString(annotation.id) : undefined));
+}
+
+function isPinnedProcessPart(part: AgentMessagePart): boolean {
+  if (part.type !== "dynamic-tool") return false;
+  return isPendingHighlightPart(part) || part.state === "approval-requested";
+}
+
+const finalAnswerIndex = computed(() => {
+  if (props.message.role !== "assistant") return -1;
+  for (let index = props.message.parts.length - 1; index >= 0; index -= 1) {
+    const part = props.message.parts[index];
+    if (part?.type === "text" && part.text.trim()) return index;
+  }
+  return -1;
+});
+
+const processPartIndexes = computed<ReadonlySet<number>>(() => {
+  const answerIndex = finalAnswerIndex.value;
+  if (answerIndex <= 0 || hasActivePart(props.message.parts)) return new Set();
+  const indexes = new Set<number>();
+  for (let index = 0; index < answerIndex; index += 1) {
+    const part = props.message.parts[index];
+    if (part && !isPinnedProcessPart(part)) indexes.add(index);
+  }
+  return indexes;
+});
+
+const firstProcessIndex = computed(() => {
+  let first = -1;
+  for (const index of processPartIndexes.value) {
+    if (first < 0 || index < first) first = index;
+  }
+  return first;
+});
+
+const processStepCount = computed(() => {
+  let count = 0;
+  for (const index of processPartIndexes.value) {
+    if (props.message.parts[index]?.type !== "step-start") count += 1;
+  }
+  return count;
+});
+
+const processFoldable = computed(() => processStepCount.value > 0);
+const processOpen = computed(() => processOpenOverride.value ?? false);
+const processToggleLabel = computed(() => {
+  const labels = resolvedLabels.value;
+  return `${labels.processCompleted} · ${formatAgentUiLabel(labels.processStepCount, { count: processStepCount.value })}`;
+});
+const processToggleActionLabel = computed(() => (
+  processOpen.value ? resolvedLabels.value.processHide : resolvedLabels.value.processShow
+));
+
+function showProcessToggle(index: number): boolean {
+  return processFoldable.value && index === firstProcessIndex.value;
+}
+
+function isPartHidden(index: number): boolean {
+  return processFoldable.value && !processOpen.value && processPartIndexes.value.has(index);
+}
+
+function toggleProcess(): void {
+  processOpenOverride.value = !processOpen.value;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -129,7 +522,7 @@ function formatSourcePage(pageIndex: number): string {
   return formatAgentUiLabel(resolvedLabels.value.sourcePage, { page: pageIndex + 1 });
 }
 
-const citationLabelCache = new WeakMap<
+let citationLabelCache = new WeakMap<
   MarkdownCitationNode,
   { labels: AgentUiLabels; value: string }
 >();
@@ -137,9 +530,18 @@ let citationTooltipCache = new WeakMap<
   MarkdownCitationNode,
   { labels: AgentUiLabels; value: string }
 >();
-let citationSourceCache = new WeakMap<
+interface CitationFocusEntry {
+  target: MarkdownCitationTarget;
+  source?: AgentSourceDocumentPart;
+  payload: AgentSourceFocusTarget;
+}
+interface CitationResolution {
+  entries: CitationFocusEntry[];
+  targets: AgentSourceFocusTarget[];
+}
+let citationResolutionCache = new WeakMap<
   MarkdownCitationNode,
-  AgentSourceDocumentPart | undefined
+  CitationResolution
 >();
 let citationCacheIndex: SourceIndex | null = null;
 const compactQuoteCache = new Map<string, string>();
@@ -162,44 +564,98 @@ function compactQuoteText(value: string): string {
   return cachedString(compactQuoteCache, value, () => value.replace(/\s+/g, " ").trim());
 }
 
-function formatCitationLabel(page: number, citation?: MarkdownCitationNode): string {
-  const labels = resolvedLabels.value;
-  const validPage = Number.isFinite(page) && page >= 1;
-  if (citation?.kind === "figure" && citation.figure) {
-    return validPage
-      ? formatAgentUiLabel(labels.citationJumpFigure, { figure: citation.figure, page })
-      : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure: citation.figure });
+function validCitationPage(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): number | undefined {
+  if (source?.pageIndex !== undefined && Number.isFinite(source.pageIndex) && source.pageIndex >= 0) {
+    return Math.floor(source.pageIndex) + 1;
   }
-  if (citation?.kind === "passage" && validPage) {
+  if (Number.isFinite(target.page) && (target.page ?? 0) >= 1) {
+    return Math.floor(target.page as number);
+  }
+  return undefined;
+}
+
+function formatCitationEntryLabel(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): string {
+  const labels = resolvedLabels.value;
+  const targetPage = Number.isFinite(target.page) && (target.page ?? 0) >= 1
+    ? Math.floor(target.page as number)
+    : undefined;
+  const sourcePage = source?.pageIndex !== undefined && Number.isFinite(source.pageIndex)
+    ? Math.floor(source.pageIndex) + 1
+    : undefined;
+  const page = targetPage ?? sourcePage;
+  const validPage = page !== undefined && page >= 1;
+  if (target.kind === "figure") {
+    const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
+    if (figure) {
+      return targetPage !== undefined
+        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page: targetPage })
+        : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure });
+    }
+  }
+  if (target.kind === "passage" && validPage) {
     return formatAgentUiLabel(labels.citationJumpPassage, { page });
   }
-  return formatAgentUiLabel(labels.citationJump, { page });
+  return validPage
+    ? formatAgentUiLabel(labels.citationJump, { page })
+    : target.label;
 }
 
 function citationLabel(page: number, citation?: MarkdownCitationNode): string {
-  if (!citation) return formatCitationLabel(page, citation);
+  if (!citation) {
+    const labels = resolvedLabels.value;
+    return Number.isFinite(page) && page >= 1
+      ? formatAgentUiLabel(labels.citationJump, { page })
+      : "";
+  }
   const labels = resolvedLabels.value;
+  syncCitationSourceCache();
   const cached = citationLabelCache.get(citation);
   if (cached && cached.labels === labels) return cached.value;
-  const value = formatCitationLabel(page, citation);
+  const resolution = resolveCitation(citation);
+  let value: string;
+  if (resolution.entries.length > 1) {
+    value = formatAgentUiLabel(labels.citationJumpMultiple, { count: resolution.entries.length });
+  } else if (resolution.entries[0]) {
+    const entry = resolution.entries[0];
+    value = formatCitationEntryLabel(entry.target, entry.source);
+  } else {
+    value = formatCitationEntryLabel(citation);
+  }
   citationLabelCache.set(citation, { labels, value });
   return value;
 }
 
 function citationTooltip(page: number, citation?: MarkdownCitationNode): string {
-  if (!citation) return formatCitationLabel(page);
+  if (!citation) return citationLabel(page);
   const labels = resolvedLabels.value;
   syncCitationSourceCache();
   const cached = citationTooltipCache.get(citation);
   if (cached && cached.labels === labels) return cached.value;
-  const label = citationLabel(page, citation);
-  const source = findSourceForCitation(citation);
-  const rawQuote = (source ? sourceQuote(source) : "") || citation.quote?.trim() || "";
-  let value = label;
-  if (rawQuote) {
-    const compact = compactQuoteText(rawQuote);
-    const clipped = compact.length > 220 ? `${compact.slice(0, 219).trimEnd()}…` : compact;
-    value = `“${clipped}”\n${label}`;
+  const resolution = resolveCitation(citation);
+  let value: string;
+  if (resolution.entries.length > 1) {
+    value = resolution.entries
+      .map((entry) => formatCitationEntryLabel(entry.target, entry.source))
+      .join("\n");
+  } else {
+    const entry = resolution.entries[0];
+    const label = citationLabel(page, citation);
+    const rawQuote = (entry?.source ? sourceQuote(entry.source) : "")
+      || entry?.target.quote?.trim()
+      || citation.quote?.trim()
+      || "";
+    value = label;
+    if (rawQuote) {
+      const compact = compactQuoteText(rawQuote);
+      const clipped = compact.length > 220 ? `${compact.slice(0, 219).trimEnd()}…` : compact;
+      value = `“${clipped}”\n${label}`;
+    }
   }
   citationTooltipCache.set(citation, { labels, value });
   return value;
@@ -349,22 +805,15 @@ function syncCitationSourceCache(): SourceIndex {
   const index = sourceIndex.value;
   if (citationCacheIndex !== index) {
     citationCacheIndex = index;
-    citationSourceCache = new WeakMap();
+    citationLabelCache = new WeakMap();
+    citationResolutionCache = new WeakMap();
     citationTooltipCache = new WeakMap();
   }
   return index;
 }
 
-function findSourceForCitation(citation: MarkdownCitationNode): AgentSourceDocumentPart | undefined {
-  const index = syncCitationSourceCache();
-  if (citationSourceCache.has(citation)) return citationSourceCache.get(citation);
-  const result = resolveSourceForCitation(citation, index);
-  citationSourceCache.set(citation, result);
-  return result;
-}
-
 function resolveSourceForCitation(
-  citation: MarkdownCitationNode,
+  citation: MarkdownCitationTarget,
   index: SourceIndex,
 ): AgentSourceDocumentPart | undefined {
   const candidates = index.sources;
@@ -448,6 +897,71 @@ function resolveSourceForCitation(
   return pagePool.length ? bestOf(pagePool) : undefined;
 }
 
+function focusTargetKey(target: AgentSourceFocusTarget): string {
+  if (target.rect) {
+    return [
+      target.pageIndex,
+      target.rect.x,
+      target.rect.y,
+      target.rect.width,
+      target.rect.height,
+    ].join("|");
+  }
+  return [
+    target.pageIndex,
+    target.kind ?? "",
+    target.figure ?? "",
+    target.quote?.replace(/\s+/g, " ").trim().toLowerCase() ?? "",
+  ].join("|");
+}
+
+function buildCitationFocusTarget(
+  target: MarkdownCitationTarget,
+  source?: AgentSourceDocumentPart,
+): AgentSourceFocusTarget | null {
+  const pageNumber = validCitationPage(target, source);
+  if (pageNumber === undefined || pageNumber < 1) return null;
+  const payload: AgentSourceFocusTarget = {
+    pageIndex: source?.pageIndex !== undefined
+      ? Math.max(0, Math.floor(source.pageIndex))
+      : Math.floor(pageNumber) - 1,
+  };
+  const rect = validSourceRect(source?.rect);
+  if (rect) payload.rect = rect;
+  const quote = (source ? sourceQuote(source) : "") || target.quote?.trim();
+  if (quote) payload.quote = quote;
+  const kind = source?.kind ?? target.kind ?? "page";
+  if (kind) payload.kind = kind;
+  if (target.kind === "figure") {
+    const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
+    if (figure) payload.figure = figure;
+  }
+  return payload;
+}
+
+function resolveCitation(citation: MarkdownCitationNode): CitationResolution {
+  const index = syncCitationSourceCache();
+  const cached = citationResolutionCache.get(citation);
+  if (cached) return cached;
+  const rawTargets = citation.targets?.length ? citation.targets : [citation];
+  const entries: CitationFocusEntry[] = [];
+  const targets: AgentSourceFocusTarget[] = [];
+  const seen = new Set<string>();
+  for (const target of rawTargets) {
+    const source = resolveSourceForCitation(target, index);
+    const payload = buildCitationFocusTarget(target, source);
+    if (!payload) continue;
+    const key = focusTargetKey(payload);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ target, source, payload });
+    targets.push(payload);
+  }
+  const resolution = { entries, targets };
+  citationResolutionCache.set(citation, resolution);
+  return resolution;
+}
+
 function focusSource(part: AgentSourceDocumentPart): void {
   if (!canFocusSource(part) || part.pageIndex === undefined) return;
   const payload: AgentSourceFocusPayload = {
@@ -467,32 +981,22 @@ function focusSource(part: AgentSourceDocumentPart): void {
   emit("focus-source", payload);
 }
 
+function forwardFocusSource(payload: AgentSourceFocusPayload): void {
+  emit("focus-source", payload);
+}
+
 function forwardCitation(citation: MarkdownCitationNode): void {
-  const source = findSourceForCitation(citation);
-  const citationPage = Number.isFinite(citation.page) && (citation.page ?? 0) >= 1
-    ? Math.floor(citation.page as number)
-    : undefined;
-  const pageNumber = source?.pageIndex !== undefined ? source.pageIndex + 1 : citationPage;
-  if (pageNumber === undefined || pageNumber < 1) return;
-  const payload: AgentSourceFocusPayload = { pageIndex: pageNumber - 1 };
-  if (source) {
-    payload.sourceId = source.sourceId;
-    if (source.pageIndex !== undefined) payload.pageIndex = source.pageIndex;
-    const rect = validSourceRect(source.rect);
-    if (rect) payload.rect = rect;
-    const quote = sourceQuote(source) || citation.quote?.trim();
-    if (quote) payload.quote = quote;
-    const kind = source.kind ?? citation.kind ?? "page";
-    if (kind) payload.kind = kind;
-    if (isHttpUrl(source.url)) payload.url = source.url;
-  } else {
-    if (citation.quote?.trim()) payload.quote = citation.quote.trim();
-    payload.kind = citation.kind ?? "page";
+  const resolution = resolveCitation(citation);
+  const primary = resolution.entries[0];
+  if (!primary) return;
+  const payload: AgentSourceFocusPayload = { ...primary.payload };
+  if (primary.source) {
+    payload.sourceId = primary.source.sourceId;
+    if (isHttpUrl(primary.source.url)) payload.url = primary.source.url;
   }
-  const figure = citation.kind === "figure"
-    ? (citation.figure ?? (source ? sourceFigureNumber(source) : undefined))
-    : undefined;
-  if (figure) payload.figure = figure;
+  if (resolution.targets.length > 1) {
+    payload.targets = resolution.targets.map((target) => ({ ...target }));
+  }
   emit("focus-source", payload);
 }
 
@@ -586,6 +1090,7 @@ interface ToolSlotHandlers {
   reject: (payload?: unknown) => void;
   keep: (payload?: unknown) => void;
   discard: (payload?: unknown) => void;
+  focusSource: (payload: AgentSourceFocusPayload) => void;
 }
 
 function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
@@ -594,6 +1099,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
     reject: (payload?: unknown) => forwardReject(part, payload),
     keep: (payload?: unknown) => forwardKeep(part, payload),
     discard: (payload?: unknown) => forwardDiscard(part, payload),
+    focusSource: (payload) => forwardFocusSource(payload),
   };
 }
 </script>
@@ -610,8 +1116,25 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
     <div class="agent-message__parts">
       <template v-for="(part, index) in message.parts" :key="partKey(part, index)">
+        <button
+          v-if="showProcessToggle(index)"
+          type="button"
+          class="agent-message__process-toggle"
+          :class="{ 'is-open': processOpen }"
+          :aria-expanded="processOpen ? 'true' : 'false'"
+          :aria-label="processToggleActionLabel"
+          :title="processToggleActionLabel"
+          @click="toggleProcess"
+        >
+          <span class="agent-message__process-toggle-label">{{ processToggleLabel }}</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+
         <div
           v-if="part.type === 'text'"
+          v-show="!isPartHidden(index)"
           class="agent-message__text"
           :class="{ 'is-streaming': part.state === 'streaming', 'is-markdown': message.role === 'assistant' }"
         >
@@ -622,7 +1145,20 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             :citation-tooltip="citationTooltip"
             :svg-preview-label="resolvedLabels.svgPreview"
             :svg-source-label="resolvedLabels.svgSource"
+            :html-preview-label="resolvedLabels.htmlPreview"
+            :html-source-label="resolvedLabels.htmlSource"
+            :html-fullscreen-label="resolvedLabels.htmlFullscreen"
+            :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+            :block-collapse-label="resolvedLabels.blockCollapse"
+            :block-expand-label="resolvedLabels.blockExpand"
+            :copy-label="resolvedLabels.copy"
+            :copied-label="resolvedLabels.copied"
+            :copy-failed-label="resolvedLabels.copyFailed"
+            :download-svg-label="resolvedLabels.downloadSvg"
+            :download-html-label="resolvedLabels.downloadHtml"
             :image-zoom-label="resolvedLabels.imageZoom"
+            :svg-generating-label="resolvedLabels.svgGenerating"
+            :html-generating-label="resolvedLabels.htmlGenerating"
             :streaming="part.state === 'streaming'"
             @focus-citation="forwardCitation"
             @zoom-image="openImage"
@@ -632,6 +1168,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
         <details
           v-else-if="part.type === 'reasoning' && reasoningDisplay(part)"
+          v-show="!isPartHidden(index)"
           class="agent-reasoning"
           :class="{ 'is-streaming': part.state === 'streaming' }"
         >
@@ -658,14 +1195,31 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               :citations="false"
               :svg-preview-label="resolvedLabels.svgPreview"
               :svg-source-label="resolvedLabels.svgSource"
+              :html-preview-label="resolvedLabels.htmlPreview"
+              :html-source-label="resolvedLabels.htmlSource"
+              :html-fullscreen-label="resolvedLabels.htmlFullscreen"
+              :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+              :block-collapse-label="resolvedLabels.blockCollapse"
+              :block-expand-label="resolvedLabels.blockExpand"
+              :copy-label="resolvedLabels.copy"
+              :copied-label="resolvedLabels.copied"
+              :copy-failed-label="resolvedLabels.copyFailed"
+              :download-svg-label="resolvedLabels.downloadSvg"
+              :download-html-label="resolvedLabels.downloadHtml"
               :image-zoom-label="resolvedLabels.imageZoom"
+              :svg-generating-label="resolvedLabels.svgGenerating"
+              :html-generating-label="resolvedLabels.htmlGenerating"
               compact
               @zoom-image="openImage"
             />
           </div>
         </details>
 
-        <div v-else-if="part.type === 'file'" class="agent-message__card agent-message__file">
+        <div
+          v-else-if="part.type === 'file'"
+          v-show="!isPartHidden(index)"
+          class="agent-message__card agent-message__file"
+        >
           <button
             v-if="filePreviewSrc(part)"
             type="button"
@@ -700,6 +1254,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
         <div
           v-else-if="part.type === 'source-document'"
+          v-show="!isPartHidden(index)"
           class="agent-message__card agent-message__source"
           :class="{
             'is-clickable': canFocusSource(part),
@@ -766,7 +1321,11 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           </a>
         </div>
 
-        <template v-else-if="isToolPart(part)">
+        <div
+          v-else-if="isToolPart(part)"
+          v-show="!isPartHidden(index)"
+          class="agent-message__tool-part"
+        >
           <slot
             v-if="$slots.tool"
             name="tool"
@@ -786,6 +1345,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             @reject="forwardReject(part, $event)"
             @keep="forwardKeep(part, $event)"
             @discard="forwardDiscard(part, $event)"
+            @focus-source="forwardFocusSource"
           />
           <AgentToolPart
             v-else
@@ -796,10 +1356,16 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             @reject="forwardReject(part, $event)"
             @keep="forwardKeep(part, $event)"
             @discard="forwardDiscard(part, $event)"
+            @focus-source="forwardFocusSource"
           />
-        </template>
+        </div>
 
-        <div v-else-if="part.type === 'step-start'" class="agent-message__step" aria-hidden="true" />
+        <div
+          v-else-if="part.type === 'step-start'"
+          v-show="!isPartHidden(index)"
+          class="agent-message__step"
+          aria-hidden="true"
+        />
       </template>
     </div>
 
@@ -814,6 +1380,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
         role="dialog"
         aria-modal="true"
         :aria-label="zoomedImage.alt || resolvedLabels.imageZoom"
+        @wheel="onImageLightboxWheel"
       >
         <button
           type="button"
@@ -835,14 +1402,62 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </button>
-          <img
-            :src="zoomedImage.src"
-            :alt="zoomedImage.alt"
-            class="agent-image-lightbox__image"
-            draggable="false"
+          <div ref="zoomedImageStage" class="agent-image-lightbox__stage">
+            <img
+              ref="zoomedImageElement"
+              :src="zoomedImage.src"
+              :alt="zoomedImage.alt"
+              class="agent-image-lightbox__image"
+              :style="zoomedImageStyle"
+              :data-pan="imagePannable ? (imagePanning ? 'active' : 'available') : 'none'"
+              draggable="false"
+              @load="onZoomedImageLoad"
+              @pointerdown.stop="onZoomedImagePointerDown"
+              @dragstart.prevent
+              @click.stop
+            >
+          </div>
+          <figcaption v-if="zoomedImage.alt" class="agent-image-lightbox__caption">{{ zoomedImage.alt }}</figcaption>
+          <div
+            class="agent-image-lightbox__controls"
+            role="group"
+            :aria-label="resolvedLabels.imageZoom"
             @click.stop
           >
-          <figcaption v-if="zoomedImage.alt" class="agent-image-lightbox__caption">{{ zoomedImage.alt }}</figcaption>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-button"
+              :aria-label="resolvedLabels.imageZoomOut"
+              :title="resolvedLabels.imageZoomOut"
+              :disabled="imageScale <= IMAGE_SCALE_MIN"
+              @click="adjustImageScale(-IMAGE_SCALE_STEP)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 8h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-value"
+              :aria-label="resolvedLabels.imageZoomReset"
+              :title="resolvedLabels.imageZoomReset"
+              @click="resetImageScale"
+            >
+              <span aria-live="polite">{{ imageZoomPercent }}</span>
+            </button>
+            <button
+              type="button"
+              class="agent-image-lightbox__zoom-button"
+              :aria-label="resolvedLabels.imageZoomIn"
+              :title="resolvedLabels.imageZoomIn"
+              :disabled="imageScale >= IMAGE_SCALE_MAX"
+              @click="adjustImageScale(IMAGE_SCALE_STEP)"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 4v8M4 8h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
         </figure>
       </div>
     </Transition>
@@ -916,6 +1531,62 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
   margin-bottom: 0;
 }
 
+.agent-message__process-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--agent-border, #dfe3ea);
+  background: transparent;
+  color: var(--agent-muted, #657083);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: color 140ms ease;
+}
+
+.agent-message__process-toggle:hover,
+.agent-message__process-toggle:focus-visible {
+  color: var(--agent-text, #1c2430);
+}
+
+.agent-message__process-toggle:focus-visible {
+  outline: none;
+  border-bottom-color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, transparent);
+}
+
+.agent-message__process-toggle-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-message__process-toggle svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-message__process-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+.agent-message__tool-part {
+  min-width: 0;
+}
+
 .agent-message__text {
   min-width: 0;
   font-size: 14px;
@@ -960,10 +1631,16 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 }
 
 .agent-reasoning__summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  height: 24px;
+  box-sizing: border-box;
+  height: 32px;
   min-width: 0;
+  padding: 4px 0;
+  background: var(--agent-bg, #ffffff);
   cursor: pointer;
   list-style: none;
   user-select: none;
@@ -1320,6 +1997,7 @@ a.agent-message__card-title:hover {
   display: grid;
   place-items: center;
   padding: 32px;
+  overflow: hidden;
 }
 
 .agent-image-lightbox__scrim {
@@ -1339,23 +2017,62 @@ a.agent-message__card-title:hover {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  max-width: min(92vw, 1280px);
+  width: min(92vw, 1280px);
   max-height: 90vh;
   margin: 0;
 }
 
+.agent-image-lightbox__stage {
+  display: flex;
+  width: 100%;
+  height: min(72vh, calc(100vh - 168px));
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  scrollbar-color: rgb(255 255 255 / 0.3) transparent;
+  scrollbar-width: thin;
+}
+
+.agent-image-lightbox__stage::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.agent-image-lightbox__stage::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.agent-image-lightbox__stage::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.3);
+}
+
+.agent-image-lightbox__stage::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.45);
+}
+
 .agent-image-lightbox__image {
   display: block;
-  width: auto;
-  height: auto;
-  max-width: min(92vw, 1280px);
-  max-height: 82vh;
+  flex: none;
+  margin: auto;
+  max-width: none;
+  max-height: none;
   border-radius: 12px;
   background: #ffffff;
   object-fit: contain;
   box-shadow: 0 24px 70px -24px rgb(0 0 0 / 0.7);
   cursor: default;
   user-select: none;
+}
+
+.agent-image-lightbox__image[data-pan="available"] {
+  cursor: grab;
+}
+
+.agent-image-lightbox__image[data-pan="active"] {
+  cursor: grabbing;
 }
 
 .agent-image-lightbox__close {
@@ -1401,6 +2118,74 @@ a.agent-message__card-title:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
   text-align: center;
+}
+
+.agent-image-lightbox__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 999px;
+  background: rgb(15 23 42 / 0.72);
+  color: #f8fafc;
+  box-shadow: 0 8px 24px -14px rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.agent-image-lightbox__zoom-button,
+.agent-image-lightbox__zoom-value {
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 140ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.agent-image-lightbox__zoom-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+.agent-image-lightbox__zoom-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-image-lightbox__zoom-value {
+  min-width: 58px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.agent-image-lightbox__zoom-button:hover:not(:disabled),
+.agent-image-lightbox__zoom-value:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.agent-image-lightbox__zoom-button:active:not(:disabled),
+.agent-image-lightbox__zoom-value:active {
+  transform: scale(0.95);
+}
+
+.agent-image-lightbox__zoom-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.agent-image-lightbox__zoom-button:focus-visible,
+.agent-image-lightbox__zoom-value:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
 }
 
 .agent-image-lightbox-enter-active,
@@ -1494,7 +2279,9 @@ a.agent-message__card-title:hover {
   .agent-message__source-external,
   .agent-reasoning,
   .agent-reasoning__summary,
-  .agent-reasoning__chevron {
+  .agent-reasoning__chevron,
+  .agent-message__process-toggle,
+  .agent-message__process-toggle svg {
     transition: none;
   }
 
@@ -1502,7 +2289,9 @@ a.agent-message__card-title:hover {
   .agent-image-lightbox-leave-active,
   .agent-image-lightbox-enter-active .agent-image-lightbox__frame,
   .agent-image-lightbox-leave-active .agent-image-lightbox__frame,
-  .agent-image-lightbox__close {
+  .agent-image-lightbox__close,
+  .agent-image-lightbox__zoom-button,
+  .agent-image-lightbox__zoom-value {
     transition: none;
   }
 }

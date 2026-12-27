@@ -140,6 +140,92 @@ describe("AgentMessage", () => {
     expect(wrapper.find(".agent-tool__body").exists()).toBe(false);
   });
 
+  it("folds completed process parts before the final answer while keeping pending highlights visible", async () => {
+    const pendingHighlight = toolPart({
+      toolName: "highlight_passage",
+      toolCallId: "tc-highlight",
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 1,
+        annotation: { id: "ann-1", status: "pending", quote: "Key result" },
+      },
+    });
+    const message = assistantWith([
+      { type: "reasoning", text: "Inspect the page first", state: "done" },
+      toolPart(),
+      pendingHighlight,
+      { type: "text", text: "Final answer", state: "done" },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const toggle = wrapper.find(".agent-message__process-toggle");
+
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(toggle.attributes("aria-label")).toBe("Show thinking and tools");
+    expect(toggle.find(".agent-message__process-toggle-label").text()).toBe("Completed · 2 steps");
+    expect(wrapper.find(".agent-message__text").text()).toBe("Final answer");
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("none");
+
+    const toolWrappers = wrapper.findAll(".agent-message__tool-part");
+    expect(toolWrappers).toHaveLength(2);
+    expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("none");
+    expect((toolWrappers[1]!.element as HTMLElement).style.display).toBe("");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(toggle.attributes("aria-label")).toBe("Hide thinking and tools");
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("");
+    expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("");
+  });
+
+  it("waits until the final answer and active tools settle before folding", async () => {
+    const streaming = assistantWith([
+      { type: "reasoning", text: "Thinking", state: "done" },
+      toolPart(),
+      { type: "text", text: "Partial answer", state: "streaming" },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message: streaming } });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+
+    await wrapper.setProps({
+      message: assistantWith([
+        { type: "reasoning", text: "Thinking", state: "done" },
+        toolPart(),
+        { type: "text", text: "Finished answer", state: "done" },
+      ]),
+    });
+    expect(wrapper.find(".agent-message__process-toggle").attributes("aria-expanded")).toBe("false");
+
+    const activeTool = assistantWith([
+      toolPart({ state: "input-available" }),
+      { type: "text", text: "Answer", state: "done" },
+    ]);
+    await wrapper.setProps({ message: activeTool });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+
+    await wrapper.setProps({
+      message: assistantWith([
+        toolPart({ state: "output-available" }),
+        { type: "text", text: "Answer", state: "done" },
+      ]),
+    });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(true);
+  });
+
+  it("does not fold messages without a final answer", () => {
+    const wrapper = mountTracked(AgentMessage, {
+      props: {
+        message: assistantWith([
+          { type: "reasoning", text: "Thinking", state: "done" },
+          toolPart(),
+        ]),
+      },
+    });
+    expect(wrapper.find(".agent-message__process-toggle").exists()).toBe(false);
+    expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("");
+  });
+
   it("renders user messages, streaming reasoning labels and metadata errors", () => {
     const wrapper = mountTracked(AgentMessage, {
       props: {
@@ -230,8 +316,8 @@ describe("AgentMessage", () => {
     expect(wrapper.find(".agent-markdown__caret").exists()).toBe(true);
 
     const citation = wrapper.find(".agent-markdown__citation");
-    expect(citation.text()).toBe("c");
-    expect(citation.find(".agent-markdown__citation-glyph").text()).toBe("c");
+    expect(citation.text()).toBe("[p. 3]");
+    expect(citation.find(".agent-markdown__citation-glyph").exists()).toBe(false);
     expect(citation.attributes("aria-label")).toBe("Jump to page 3 in PDF");
     expect(citation.attributes("data-tooltip")).toBe(
       "“Exact quote from page three”\nJump to page 3 in PDF",
@@ -288,7 +374,12 @@ describe("AgentMessage", () => {
     const wrapper = mountTracked(AgentMessage, { props: { message } });
     const citations = wrapper.findAll(".agent-markdown__citation");
     expect(citations).toHaveLength(4);
-    expect(citations.map((item) => item.text())).toEqual(["c", "c", "c", "c"]);
+    expect(citations.map((item) => item.text())).toEqual([
+      "[p. 3]",
+      "[fig. 2]",
+      "[fig. 2, p. 3]",
+      "[p. 3]",
+    ]);
     expect(citations[0].attributes("data-tooltip")).toBe(
       "“We train the model with contrastive loss.”\nJump to quoted passage on page 3 in PDF",
     );
@@ -329,6 +420,83 @@ describe("AgentMessage", () => {
 
     expect(wrapper.find(".agent-message__source.is-kind-passage .agent-message__source-badge").text()).toBe("Quote");
     expect(wrapper.find(".agent-message__source.is-kind-figure .agent-message__source-badge").text()).toBe("Figure");
+  });
+
+  it("renders multi-target citation links as underlined claims and emits all resolved locations", async () => {
+    const message = assistantWith([
+      {
+        type: "text",
+        state: "done",
+        text: 'The [key claim](dailypaper-cite:p.3:"We train the model with contrastive loss."|fig.2,p.4) combines evidence.',
+      },
+      {
+        type: "source-document",
+        sourceId: "paper-1#p2#passage-method",
+        title: "Method passage",
+        pageIndex: 2,
+        mediaType: "application/pdf",
+        rect: { x: 30, y: 40, width: 200, height: 18 },
+        quote: "We train the model with contrastive loss.",
+        kind: "passage",
+      },
+      {
+        type: "source-document",
+        sourceId: "paper-1#p3#fig-2",
+        title: "Figure 2",
+        pageIndex: 3,
+        mediaType: "image/png",
+        rect: { x: 100, y: 300, width: 300, height: 180 },
+        quote: "Figure 2: Pipeline overview",
+        kind: "figure",
+      },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const citation = wrapper.find(".agent-markdown__citation");
+
+    expect(citation.text()).toBe("key claim");
+    expect(citation.find(".agent-markdown__citation-glyph").exists()).toBe(false);
+    expect(citation.attributes("aria-label")).toBe("Jump to 2 locations in PDF");
+    expect(citation.attributes("data-tooltip")).toBe(
+      "Jump to quoted passage on page 3 in PDF\nJump to figure 2 on page 4 in PDF",
+    );
+
+    await citation.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      sourceId: "paper-1#p2#passage-method",
+      pageIndex: 2,
+      rect: { x: 30, y: 40, width: 200, height: 18 },
+      quote: "We train the model with contrastive loss.",
+      kind: "passage",
+      targets: [
+        {
+          pageIndex: 2,
+          rect: { x: 30, y: 40, width: 200, height: 18 },
+          quote: "We train the model with contrastive loss.",
+          kind: "passage",
+        },
+        {
+          pageIndex: 3,
+          rect: { x: 100, y: 300, width: 300, height: 180 },
+          quote: "Figure 2: Pipeline overview",
+          kind: "figure",
+          figure: "2",
+        },
+      ],
+    });
+  });
+
+  it("keeps rich citation labels non-interactive inside the citation button", () => {
+    const message = assistantWith([{
+      type: "text",
+      state: "done",
+      text: "See [**bold** and [nested](https://example.com)](dailypaper-cite:p.3).",
+    }]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const citation = wrapper.find(".agent-markdown__citation");
+
+    expect(citation.find("strong").text()).toBe("bold");
+    expect(citation.find("a").exists()).toBe(false);
+    expect(citation.text()).toBe("bold and nested");
   });
 
   it("keeps cited-paper sources as external cards instead of local PDF jumps", () => {
@@ -545,9 +713,23 @@ describe("AgentMessage", () => {
   it("forwards pending highlight keep and discard events with annotation ids", async () => {
     const part = toolPart({
       toolName: "highlight_passage",
-      output: { annotationId: "ann-1", status: "pending" },
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 2,
+        bbox: [10, 20, 110, 50],
+        annotation: { id: "ann-1", status: "pending", quote: "Important result" },
+      },
     });
     const wrapper = mountTracked(AgentMessage, { props: { message: assistantWith([part]) } });
+    await wrapper.find(".agent-tool__action-note").trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
+
     const buttons = wrapper.findAll(".agent-tool__action");
     expect(buttons.map((button) => button.text())).toEqual(["Keep", "Discard"]);
 
@@ -683,16 +865,67 @@ describe("AgentToolPart", () => {
   it("shows pending highlight confirmation only while status is pending", async () => {
     const part = toolPart({
       toolName: "highlight_passage",
-      output: { annotationId: "ann-1", status: "pending" },
+      output: {
+        annotationId: "ann-1",
+        status: "pending",
+        pageIndex: 2,
+        bbox: [10, 20, 110, 50],
+        annotation: { id: "ann-1", status: "pending", quote: "Important result" },
+      },
     });
     const wrapper = mountTracked(AgentToolPart, { props: { part } });
     expect(wrapper.find(".agent-tool").classes()).toContain("is-pending-highlight");
-    expect(wrapper.find(".agent-tool__action-note").text()).toBe("Pending highlight");
+    const note = wrapper.find(".agent-tool__action-note");
+    expect(note.text()).toContain("Pending highlight");
+    expect(note.find(".agent-tool__action-note-hint").text()).toBe("View in PDF");
+    expect(note.attributes("aria-label")).toBe("Jump to quoted passage on page 3 in PDF");
+    await note.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 2,
+      rect: { x: 10, y: 20, width: 100, height: 30 },
+      quote: "Important result",
+      kind: "passage",
+    });
     await wrapper.findAll(".agent-tool__action")[0].trigger("click");
     expect(wrapper.emitted("keep")?.[0]?.[0]).toMatchObject({ annotationId: "ann-1", toolCallId: "tc-1" });
 
     await wrapper.setProps({ part: { ...part, output: { annotationId: "ann-1", status: "confirmed" } } });
     expect(wrapper.find(".agent-tool__actions").exists()).toBe(false);
+  });
+
+  it("derives pending highlight jump bounds from quads and disables missing locations", async () => {
+    const fallback = toolPart({
+      toolName: "highlight_passage",
+      output: {
+        annotationId: "ann-quad",
+        status: "pending",
+        annotation: {
+          id: "ann-quad",
+          status: "pending",
+          pageNumber: 4,
+          quote: "Quad passage",
+          quads: [[5, 10, 25, 10, 25, 30, 5, 30]],
+        },
+      },
+    });
+    const wrapper = mountTracked(AgentToolPart, { props: { part: fallback } });
+    const note = wrapper.find(".agent-tool__action-note");
+    expect(note.attributes("disabled")).toBeUndefined();
+    await note.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 3,
+      rect: { x: 5, y: 10, width: 20, height: 20 },
+      quote: "Quad passage",
+      kind: "passage",
+    });
+
+    const missing = toolPart({
+      toolName: "highlight_passage",
+      output: { annotationId: "ann-missing", status: "pending" },
+    });
+    await wrapper.setProps({ part: missing });
+    expect(wrapper.find(".agent-tool__action-note").attributes("disabled")).toBeDefined();
+    expect(wrapper.emitted("focus-source")).toHaveLength(1);
   });
 });
 
@@ -756,6 +989,48 @@ describe("AgentConversation", () => {
       expect(scrollTo).toHaveBeenCalled();
     } finally {
       HTMLElement.prototype.scrollTo = original;
+    }
+  });
+
+  it("coalesces streaming auto-scroll updates into one animation frame", async () => {
+    const scrollTo = vi.fn();
+    const originalScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = scrollTo as unknown as typeof HTMLElement.prototype.scrollTo;
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+    try {
+      const baseMessage: AgentUIMessage = {
+        id: "a1",
+        role: "assistant",
+        parts: [{ type: "text", state: "streaming", text: "Hel" }],
+      };
+      const wrapper = mountTracked(AgentConversation, { props: { messages: [baseMessage] } });
+      await nextTick();
+      await nextTick();
+      scrollTo.mockClear();
+      frames.length = 0;
+
+      await wrapper.setProps({
+        messages: [{ ...baseMessage, parts: [{ type: "text", state: "streaming", text: "Hello" }] }],
+      });
+      await nextTick();
+      await wrapper.setProps({
+        messages: [{ ...baseMessage, parts: [{ type: "text", state: "streaming", text: "Hello world" }] }],
+      });
+      await nextTick();
+
+      expect(frames).toHaveLength(1);
+      expect(scrollTo).not.toHaveBeenCalled();
+      frames[0]!(16);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      HTMLElement.prototype.scrollTo = originalScrollTo;
     }
   });
 

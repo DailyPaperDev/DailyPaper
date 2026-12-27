@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { formatAgentToolName } from "@dailypaper/agent-ui-core";
-import type { AgentDynamicToolPart } from "@dailypaper/agent-ui-core";
+import type {
+  AgentDynamicToolPart,
+  AgentSnapshotRect,
+} from "@dailypaper/agent-ui-core";
 import {
   AGENT_TOOL_STATE_LABEL_FIELDS,
+  formatAgentUiLabel,
   resolveAgentUiLabels,
   type AgentUiLabels,
 } from "../labels";
 import type {
   AgentHighlightActionPayload,
+  AgentSourceFocusPayload,
   AgentToolActionPayload,
 } from "../types";
 
@@ -28,6 +33,7 @@ const emit = defineEmits<{
   (event: "reject", payload: AgentToolActionPayload): void;
   (event: "keep", payload: AgentHighlightActionPayload): void;
   (event: "discard", payload: AgentHighlightActionPayload): void;
+  (event: "focus-source", payload: AgentSourceFocusPayload): void;
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
@@ -74,6 +80,82 @@ function prettyValue(value: unknown): string {
   }
 }
 
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function snapshotRectFromUnknown(value: unknown): AgentSnapshotRect | undefined {
+  const record = asRecord(value);
+  if (record) {
+    const x = finiteNumber(record.x);
+    const y = finiteNumber(record.y);
+    const width = finiteNumber(record.width);
+    const height = finiteNumber(record.height);
+    if (
+      x !== undefined
+      && y !== undefined
+      && width !== undefined
+      && height !== undefined
+      && width >= 0
+      && height >= 0
+    ) {
+      return { x, y, width, height };
+    }
+  }
+  if (!Array.isArray(value) || value.length < 4) return undefined;
+  const x0 = finiteNumber(value[0]);
+  const y0 = finiteNumber(value[1]);
+  const x1 = finiteNumber(value[2]);
+  const y1 = finiteNumber(value[3]);
+  if (x0 === undefined || y0 === undefined || x1 === undefined || y1 === undefined) {
+    return undefined;
+  }
+  const minX = Math.min(x0, x1);
+  const minY = Math.min(y0, y1);
+  const maxX = Math.max(x0, x1);
+  const maxY = Math.max(y0, y1);
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+function quadsBoundingRect(value: unknown): AgentSnapshotRect | undefined {
+  if (!Array.isArray(value)) return undefined;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const quad of value) {
+    if (!Array.isArray(quad) || quad.length < 8) continue;
+    for (let index = 0; index + 1 < quad.length; index += 2) {
+      const x = finiteNumber(quad[index]);
+      const y = finiteNumber(quad[index + 1]);
+      if (x === undefined || y === undefined) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+    return undefined;
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+function pendingHighlightPage(
+  output: Record<string, unknown>,
+  annotation: Record<string, unknown> | undefined,
+): number | undefined {
+  for (const value of [output.pageIndex, annotation?.pageIndex]) {
+    const page = finiteNumber(value);
+    if (page !== undefined && page >= 0) return Math.floor(page);
+  }
+  for (const value of [output.pageNumber, annotation?.pageNumber]) {
+    const page = finiteNumber(value);
+    if (page !== undefined && page >= 1) return Math.floor(page - 1);
+  }
+  return undefined;
+}
+
 const inputText = computed(() => prettyValue(props.part.input));
 const outputText = computed(() => prettyValue(props.part.output));
 const hasDetails = computed(() => Boolean(
@@ -93,6 +175,36 @@ const pendingHighlight = computed<AgentHighlightActionPayload | null>(() => {
     annotationId,
   };
 });
+
+const pendingHighlightTarget = computed<AgentSourceFocusPayload | null>(() => {
+  if (!pendingHighlight.value) return null;
+  const output = asRecord(props.part.output);
+  if (!output) return null;
+  const annotation = asRecord(output.annotation);
+  const pageIndex = pendingHighlightPage(output, annotation);
+  if (pageIndex === undefined) return null;
+  const target: AgentSourceFocusPayload = { pageIndex, kind: "passage" };
+  const rect = snapshotRectFromUnknown(output.bbox)
+    ?? quadsBoundingRect(output.quads)
+    ?? quadsBoundingRect(annotation?.quads);
+  if (rect) target.rect = rect;
+  const quote = asString(annotation?.quote) ?? asString(output.quote);
+  if (quote) target.quote = quote;
+  return target;
+});
+
+const pendingHighlightJumpLabel = computed(() => {
+  const target = pendingHighlightTarget.value;
+  if (!target) return resolvedLabels.value.toolPendingHighlight;
+  return formatAgentUiLabel(resolvedLabels.value.sourceJumpPassage, {
+    page: target.pageIndex + 1,
+  });
+});
+
+function focusPendingHighlight(): void {
+  const target = pendingHighlightTarget.value;
+  if (target) emit("focus-source", target);
+}
 
 function toggle(): void {
   expanded.value = !expanded.value;
@@ -203,7 +315,27 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
       </Transition>
 
       <div v-if="pendingHighlight" class="agent-tool__actions">
-        <span class="agent-tool__action-note">{{ resolvedLabels.toolPendingHighlight }}</span>
+        <button
+          type="button"
+          class="agent-tool__action-note"
+          :class="{ 'is-jumpable': Boolean(pendingHighlightTarget) }"
+          :disabled="!pendingHighlightTarget"
+          :aria-label="pendingHighlightJumpLabel"
+          :title="pendingHighlightJumpLabel"
+          @click="focusPendingHighlight"
+        >
+          <svg class="agent-tool__action-note-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.75" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <path d="M8 2.25v2M8 11.75v2M2.25 8h2M11.75 8h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+          <span>{{ resolvedLabels.toolPendingHighlight }}</span>
+          <span v-if="pendingHighlightTarget" class="agent-tool__action-note-hint">
+            {{ resolvedLabels.toolPendingHighlightJump }}
+          </span>
+          <svg v-if="pendingHighlightTarget" class="agent-tool__action-note-arrow" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4.5 11.5 11.5 4.5M6 4.5h5.5V10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
         <button
           type="button"
           class="agent-tool__action is-primary"
@@ -256,6 +388,7 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: visible;
   margin: 0;
   color: var(--agent-text, #1c2430);
   font-family: var(--agent-font, inherit);
@@ -267,11 +400,17 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
   min-width: 0;
-  min-height: 24px;
+  min-height: 32px;
+  padding: 4px 0;
+  background: var(--agent-bg, #ffffff);
 }
 
 .agent-tool__toggle {
@@ -478,10 +617,59 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 }
 
 .agent-tool__action-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
   margin-right: auto;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--agent-warning, #b45309);
+  font: inherit;
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 24px;
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.agent-tool__action-note.is-jumpable {
+  cursor: pointer;
+}
+
+.agent-tool__action-note.is-jumpable:hover {
+  background: var(--agent-surface-hover, #eef1f5);
+  color: var(--agent-text, #1c2430);
+}
+
+.agent-tool__action-note:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-accent, #2563eb) 58%, transparent);
+}
+
+.agent-tool__action-note:disabled {
+  opacity: 1;
+}
+
+.agent-tool__action-note-icon,
+.agent-tool__action-note-arrow {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.agent-tool__action-note-hint {
+  color: var(--agent-text, #1c2430);
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
+.agent-tool__action-note.is-jumpable:hover .agent-tool__action-note-hint {
+  opacity: 1;
 }
 
 .agent-tool__action {
@@ -532,6 +720,10 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
 
 .agent-tool.is-pending-highlight .agent-tool__action-note {
   color: var(--agent-muted, #657083);
+}
+
+.agent-tool.is-pending-highlight .agent-tool__action-note.is-jumpable:hover {
+  color: var(--agent-text, #1c2430);
 }
 
 .agent-tool.is-pending-highlight .agent-tool__action.is-primary {
@@ -601,6 +793,7 @@ function isHighlightPayload(value: unknown): value is AgentHighlightActionPayloa
   .agent-tool__toggle,
   .agent-tool__chevron,
   .agent-tool__status,
+  .agent-tool__action-note,
   .agent-tool__action,
   .agent-tool__code,
   .agent-tool-body-enter-active,

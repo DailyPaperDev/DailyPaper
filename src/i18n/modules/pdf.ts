@@ -53,6 +53,8 @@ export const pdfMessages = {
       deleteAnnotation: "删除标注",
       missingPaper: "未找到要打开的 PDF 论文。",
       loadingViewer: "正在加载 PDF 阅读器…",
+      agentCitationNavAria: "多位置引用导航",
+      agentCitationNext: "下一个",
       metadata: {
         panelTitle: "PDF 元信息",
         loading: "正在读取元信息…",
@@ -146,6 +148,8 @@ export const pdfMessages = {
       deleteAnnotation: "Delete annotation",
       missingPaper: "The requested PDF paper was not found.",
       loadingViewer: "Loading PDF viewer…",
+      agentCitationNavAria: "Multi-location citation navigation",
+      agentCitationNext: "Next",
       metadata: {
         panelTitle: "PDF metadata",
         loading: "Loading metadata…",

@@ -26,10 +26,32 @@ export interface AgentUiLabels {
   citationJumpFigure: string;
   citationJumpFigureNoPage: string;
   citationJumpPassage: string;
+  citationJumpMultiple: string;
   svgPreview: string;
   svgSource: string;
+  svgGenerating: string;
+  htmlPreview: string;
+  htmlSource: string;
+  htmlGenerating: string;
+  htmlFullscreen: string;
+  htmlFullscreenClose: string;
+  blockCollapse: string;
+  blockExpand: string;
+  processCompleted: string;
+  processStepCount: string;
+  processShow: string;
+  processHide: string;
   imageZoom: string;
   imageZoomClose: string;
+  imageZoomIn: string;
+  imageZoomOut: string;
+  imageZoomReset: string;
+  copy: string;
+  copied: string;
+  copyFailed: string;
+  downloadSvg: string;
+  downloadHtml: string;
+  conversationResize: string;
   scrollToBottom: string;
   toolShowDetails: string;
   toolHideDetails: string;
@@ -44,6 +66,7 @@ export interface AgentUiLabels {
   toolKeep: string;
   toolDiscard: string;
   toolPendingHighlight: string;
+  toolPendingHighlightJump: string;
   toolStateInputStreaming: string;
   toolStateInputAvailable: string;
   toolStateOutputAvailable: string;
@@ -113,10 +136,32 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   citationJumpFigure: "Jump to figure {figure} on page {page} in PDF",
   citationJumpFigureNoPage: "Jump to figure {figure} in PDF",
   citationJumpPassage: "Jump to quoted passage on page {page} in PDF",
+  citationJumpMultiple: "Jump to {count} locations in PDF",
   svgPreview: "Image",
   svgSource: "Source",
+  svgGenerating: "Generating SVG…",
+  htmlPreview: "Preview",
+  htmlSource: "Source",
+  htmlGenerating: "Generating HTML…",
+  htmlFullscreen: "Fullscreen HTML preview",
+  htmlFullscreenClose: "Exit fullscreen",
+  blockCollapse: "Collapse",
+  blockExpand: "Expand",
+  processCompleted: "Completed",
+  processStepCount: "{count} steps",
+  processShow: "Show thinking and tools",
+  processHide: "Hide thinking and tools",
   imageZoom: "Zoom image",
   imageZoomClose: "Close image preview",
+  imageZoomIn: "Zoom in",
+  imageZoomOut: "Zoom out",
+  imageZoomReset: "Reset zoom",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
+  downloadSvg: "Download SVG",
+  downloadHtml: "Download HTML",
+  conversationResize: "Resize conversation width",
   scrollToBottom: "Scroll to bottom",
   toolShowDetails: "Show details",
   toolHideDetails: "Hide details",
@@ -131,6 +176,7 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   toolKeep: "Keep",
   toolDiscard: "Discard",
   toolPendingHighlight: "Pending highlight",
+  toolPendingHighlightJump: "View in PDF",
   toolStateInputStreaming: "Preparing input",
   toolStateInputAvailable: "Running",
   toolStateOutputAvailable: "Completed",

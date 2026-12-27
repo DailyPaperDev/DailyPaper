@@ -4,14 +4,19 @@ export type MarkdownAlign = "left" | "center" | "right" | null;
 
 export type MarkdownCitationKind = "page" | "passage" | "figure";
 
-export interface MarkdownCitationNode {
-  type: "citation";
+export interface MarkdownCitationTarget {
   kind?: MarkdownCitationKind;
   page?: number;
   pageEnd?: number;
   figure?: string;
   quote?: string;
   label: string;
+}
+
+export interface MarkdownCitationNode extends MarkdownCitationTarget {
+  type: "citation";
+  children?: MarkdownInlineNode[];
+  targets?: MarkdownCitationTarget[];
 }
 
 export type MarkdownInlineNode =
@@ -57,6 +62,7 @@ const PAGE_CITATION_RE = /^\[(pp?)\.\s*(\d+)(?:\s*[-–—]\s*(\d+))?(?:\s*[,;:]
 const FIGURE_FIRST_CITATION_RE = /^\[(?:(?:fig(?:ure)?\.?)|图)\s*#?([A-Za-z]?\d+(?:\.\d+)?[A-Za-z]?)(?:\s*[,，;]?\s*(?:(?:pp?|pages?)\.?|第)\s*(\d+)\s*页?)?\]/i;
 const FIGURE_AFTER_PAGE_CITATION_RE = /^\[(?:(?:pp?|pages?)\.?|第)\s*(\d+)\s*页?\s*[,，;]\s*(?:(?:fig(?:ure)?\.?)|图)\s*#?([A-Za-z]?\d+(?:\.\d+)?[A-Za-z]?)\]/i;
 const ZH_PAGE_CITATION_RE = /^\[第\s*(\d+)\s*(?:[-–—至到]\s*(\d+)\s*)?页(?:\s*[,，:：]\s*(?:(?:引文|引用|q|quote)\s*[:：]?\s*)?(?:"([^"]+)"|'([^']+)'|“([^”]+)”|「([^」]+)」))?\]/i;
+const CITATION_LINK_PREFIX = "dailypaper-cite:";
 const ESCAPABLE = new Set([..."\\`*_{}[]()#+-.!~>|"]);
 const TABLE_DELIMITER_CELL_RE = /^:?-{3,}:?$/;
 
@@ -427,6 +433,7 @@ export interface IncrementalAgentMarkdownBlocks {
   frozen: readonly PositionedAgentMarkdownBlock[];
   tail: readonly PositionedAgentMarkdownBlock[];
   generation: number;
+  openFenceKey: number | null;
 }
 
 interface PositionedBlockInternal extends PositionedAgentMarkdownBlock {
@@ -491,6 +498,24 @@ function containsClosingFence(text: string, marker: string): boolean {
     if (isClosingFence(line, fence)) return true;
   }
   return false;
+}
+
+function unclosedFenceKey(
+  fullText: string,
+  tail: PositionedBlockInternal[],
+): number | null {
+  const entry = tail[tail.length - 1];
+  if (!entry || entry.block.type !== "code" || entry.endOffset !== fullText.length) return null;
+  const openingLineEnd = fullText.indexOf("\n", entry.startOffset);
+  const openingLine = openingLineEnd < 0
+    ? fullText.slice(entry.startOffset)
+    : fullText.slice(entry.startOffset, openingLineEnd);
+  if (!matchFence(openingLine)) return null;
+  if (openingLineEnd < 0) return entry.key;
+  const fence = matchFence(openingLine) as FenceMarker;
+  return containsClosingFence(fullText.slice(openingLineEnd + 1), fence.marker)
+    ? null
+    : entry.key;
 }
 
 function parseFenceFragment(
@@ -626,6 +651,7 @@ export class IncrementalAgentMarkdownParser {
           frozen: this.frozenPublic,
           tail: incremental.tail.map(publicBlock),
           generation: this.generation,
+          openFenceKey: unclosedFenceKey(normalized, incremental.tail),
         };
         return this.cached;
       }
@@ -636,7 +662,7 @@ export class IncrementalAgentMarkdownParser {
       this.tailStartOffset = 0;
       this.frozenBlocks = [];
       this.frozenPublic = [];
-      this.cached = { frozen: [], tail: [], generation: this.generation };
+      this.cached = { frozen: [], tail: [], generation: this.generation, openFenceKey: null };
       return this.cached;
     }
 
@@ -655,6 +681,7 @@ export class IncrementalAgentMarkdownParser {
       frozen: this.frozenPublic,
       tail: tail.map(publicBlock),
       generation: this.generation,
+      openFenceKey: unclosedFenceKey(normalized, tail),
     };
     this.openFence = detectOpenFence(normalized, tail);
     return this.cached;
@@ -834,6 +861,157 @@ function matchCitation(text: string, index: number): { node: MarkdownCitationNod
   }, quote !== undefined ? baseCitationLabel(pageCitation) : undefined);
 }
 
+function citationQuoteClose(character: string): string | null {
+  switch (character) {
+    case '"':
+      return '"';
+    case "'":
+      return "'";
+    case "“":
+      return "”";
+    case "「":
+      return "」";
+    default:
+      return null;
+  }
+}
+
+function findClosingCitationParen(text: string, start: number): number {
+  let depth = 1;
+  let quoteClose: string | null = null;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const character = text[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (quoteClose) {
+      if (character === quoteClose) quoteClose = null;
+      continue;
+    }
+    const openedQuote = citationQuoteClose(character);
+    if (openedQuote) {
+      quoteClose = openedQuote;
+      continue;
+    }
+    if (character === "(") {
+      depth += 1;
+      continue;
+    }
+    if (character === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+      continue;
+    }
+    if (character === "\n") return -1;
+  }
+  return -1;
+}
+
+function splitCitationTargetSpecs(source: string): string[] {
+  const specs: string[] = [];
+  let buffer = "";
+  let quoteClose: string | null = null;
+  let escaped = false;
+  const flush = (): void => {
+    const value = buffer.trim();
+    if (value) specs.push(value);
+    buffer = "";
+  };
+  for (const character of source) {
+    if (escaped) {
+      buffer += character;
+      escaped = false;
+      continue;
+    }
+    if (character === "\\") {
+      buffer += character;
+      escaped = true;
+      continue;
+    }
+    if (quoteClose) {
+      buffer += character;
+      if (character === quoteClose) quoteClose = null;
+      continue;
+    }
+    const openedQuote = citationQuoteClose(character);
+    if (openedQuote) {
+      quoteClose = openedQuote;
+      buffer += character;
+      continue;
+    }
+    if (character === ";" || character === "|") {
+      flush();
+      continue;
+    }
+    buffer += character;
+  }
+  flush();
+  return specs;
+}
+
+function normalizeCitationTargetSpec(spec: string): string {
+  let value = spec.trim();
+  if (!value) return "";
+  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1).trim();
+  if (/^pages\b/i.test(value)) value = value.replace(/^pages\b\.?\s*/i, "pp. ");
+  else if (/^page\b/i.test(value)) value = value.replace(/^page\b\.?\s*/i, "p. ");
+  else if (/^pp\.?\s*/i.test(value)) value = value.replace(/^pp\.?\s*/i, "pp. ");
+  else if (/^p\.?\s*/i.test(value)) value = value.replace(/^p\.?\s*/i, "p. ");
+  else if (/^(?:fig(?:ure)?\.?)\s*/i.test(value)) value = value.replace(/^(?:fig(?:ure)?\.?)\s*/i, "fig. ");
+  else if (/^图\s*#?/.test(value)) value = value.replace(/^图\s*#?/, "图 ");
+  else if (/^第\s*/.test(value)) value = value.replace(/^第\s*/, "第 ");
+  else if (/^\d+$/.test(value)) value = `p. ${value}`;
+  return value;
+}
+
+function parseCitationTargetSpec(spec: string): MarkdownCitationTarget | null {
+  const normalized = normalizeCitationTargetSpec(spec);
+  if (!normalized) return null;
+  const wrapped = `[${normalized}]`;
+  const parsed = matchCitation(wrapped, 0);
+  if (!parsed || parsed.next !== wrapped.length) return null;
+  const node = parsed.node;
+  const target: MarkdownCitationTarget = { label: spec.trim() };
+  if (node.kind !== undefined) target.kind = node.kind;
+  if (node.page !== undefined) target.page = node.page;
+  if (node.pageEnd !== undefined) target.pageEnd = node.pageEnd;
+  if (node.figure !== undefined) target.figure = node.figure;
+  if (node.quote !== undefined) target.quote = node.quote;
+  return target;
+}
+
+function parseCitationLinkTargets(destination: string): MarkdownCitationTarget[] | null {
+  if (!destination.trimStart().toLowerCase().startsWith(CITATION_LINK_PREFIX)) return null;
+  const body = destination.trimStart().slice(CITATION_LINK_PREFIX.length).trim();
+  if (!body) return null;
+  const parse = (value: string): MarkdownCitationTarget[] => {
+    const targets: MarkdownCitationTarget[] = [];
+    for (const spec of splitCitationTargetSpecs(value)) {
+      const target = parseCitationTargetSpec(spec);
+      if (target) targets.push(target);
+    }
+    return targets;
+  };
+  const candidates = [body];
+  if (/%[0-9a-f]{2}/i.test(body)) {
+    try {
+      const decoded = decodeURIComponent(body);
+      if (decoded !== body) candidates.unshift(decoded);
+    } catch {}
+  }
+  for (const candidate of candidates) {
+    const targets = parse(candidate);
+    if (targets.length) return targets;
+  }
+  return null;
+}
+
 function parseLinkAt(
   text: string,
   index: number,
@@ -842,9 +1020,33 @@ function parseLinkAt(
   const labelStart = image ? index + 2 : index + 1;
   const labelEnd = findClosingBracket(text, labelStart);
   if (labelEnd < 0 || text[labelEnd + 1] !== "(") return null;
-  const close = findClosingParen(text, labelEnd + 2);
+  const destinationStart = labelEnd + 2;
+  const citationLink = !image
+    && text.slice(destinationStart).trimStart().toLowerCase().startsWith(CITATION_LINK_PREFIX);
+  const close = citationLink
+    ? findClosingCitationParen(text, destinationStart)
+    : findClosingParen(text, destinationStart);
   if (close < 0) return null;
-  let destination = text.slice(labelEnd + 2, close).trim();
+  let destination = text.slice(destinationStart, close).trim();
+  const label = text.slice(labelStart, labelEnd);
+  if (citationLink) {
+    const targets = parseCitationLinkTargets(destination);
+    if (!targets?.length) return null;
+    const primary = targets[0];
+    if (!primary) return null;
+    const node: MarkdownCitationNode = {
+      type: "citation",
+      label: label.trim() || targets.map((target) => target.label).join("; "),
+      children: parseInlineInternal(label, false),
+      targets,
+    };
+    if (primary.kind !== undefined) node.kind = primary.kind;
+    if (primary.page !== undefined) node.page = primary.page;
+    if (primary.pageEnd !== undefined) node.pageEnd = primary.pageEnd;
+    if (primary.figure !== undefined) node.figure = primary.figure;
+    if (primary.quote !== undefined) node.quote = primary.quote;
+    return { node, next: close + 1 };
+  }
   if (destination.startsWith("<")) {
     const end = destination.indexOf(">");
     if (end < 0) return null;
@@ -854,7 +1056,6 @@ function parseLinkAt(
     if (!match) return null;
     destination = match[1];
   }
-  const label = text.slice(labelStart, labelEnd);
   if (image) {
     const svgSrc = safeSvgImageSrc(destination);
     if (svgSrc) {

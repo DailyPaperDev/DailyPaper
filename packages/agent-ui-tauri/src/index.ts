@@ -33,6 +33,7 @@ export const DEFAULT_AGENT_TAURI_COMMANDS: Readonly<AgentTauriCommandNames> = Ob
 
 export interface AgentTauriRunContext {
   paperId?: string;
+  language?: string;
   attachmentId?: string;
   pageIndex?: number;
   pageSize?: { width: number; height: number };
