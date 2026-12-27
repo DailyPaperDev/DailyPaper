@@ -162,6 +162,6 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 ## DP-048：Library 附件与阅读 Agent 兼容
 
 - **附件级索引**：每个 Library 附件以 `attachment:<attachmentId>` 作为独立 source 构建预解析索引（`<dataDir>/pdf-index/attachment:<attachmentId>/<pdfSha1>/`），与论文本地 PDF（`paper_id`）及被引论文缓存（`citation:<sha1>`）隔离；Library 导入 PDF、追加/替换附件、DOI 添加自动下载与复制已有本地 PDF 完成后均异步触发附件索引，重复打开复用已有索引。
-- **附件上下文解析**：Agent 打开 Library 附件时优先使用显式 `attachmentId`（后端校验附件属于当前论文），切换论文或附件会重置 PDF 侧栏上下文；未显式指定附件时先尝试论文本地 PDF，再依次尝试该论文的 Library 附件，多附件不会互相覆盖索引或标注。
-- **会话附件隔离**：Agent 会话元数据同时记录 `paperId` 与 `attachmentId`，同论文不同附件之间的历史会话不能互相续问或修改；切换附件后加载旧会话时只读展示、显示附件不匹配提示并禁用 composer，点击“新建对话”后恢复，后端 `AgentService::run` 同样拒绝同论文跨附件续问。
+- **附件上下文解析**：Agent 打开 Library 附件时优先使用显式 `attachmentId`（后端校验附件属于当前论文），切换论文会重置 PDF 侧栏上下文；同一论文切换附件时保留侧栏与历史，但更新当前附件索引/标注上下文；未显式指定附件时先尝试论文本地 PDF，再依次尝试该论文的 Library 附件，多附件不会互相覆盖索引或标注。
+- **会话按论文隔离**：Agent 会话元数据同时记录 `paperId` 与创建时的 `attachmentId`，但历史域按 `paperId` 划分；同一论文下的多份 Library 附件共用同一套历史并可从当前 PDF 继续提问（运行请求携带当前 `attachmentId` 作为工具上下文），历史列表与搜索只显示当前论文；跨论文会话只读展示、显示论文不匹配提示并禁用 composer，后端 `AgentService::run` 同样拒绝跨论文续问。
 - **标注兼容与生命周期**：`pdf_annotations` 经 `0011_agent.sql` 增加 `attachment_id`/`source`/`status`/`conversation_id`/`run_id`/`tool_call_id`；读取某篇论文的附件标注时，指定 `attachmentId` 返回该附件标注并同时保留 `attachment_id IS NULL` 的升级前论文级旧标注，不混入其它附件标注；不指定附件时返回论文全部未丢弃标注。旧标注默认 `source=user`、`status=confirmed`；Agent 标注初始 `source=agent`、`status=pending`，保留后为 `confirmed`、丢弃后为 `discarded` 且默认读取隐藏。后端创建/读取附件标注时校验附件归属与安全文件，Library 详情与附件打开路径保持兼容。

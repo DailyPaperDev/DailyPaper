@@ -13,7 +13,7 @@
 ## Agent 运行与工具
 
 - **上下文**：`AgentRunRequest` 携带当前 `paperId`/`attachmentId`、0-based 当前页 `pageIndex`、页面尺寸、`rotation`、可见视口、选区（引文与 `page-v1` rect）、焦点元素，以及可选的前端页面快照（base64 + media type + 尺寸/区域）。Agent 只读取当前论文或附件对应的预解析索引；切换论文/附件时前端重置页上下文。
-- **模型流式事件**：`dailypaper-ai::run_agent_stream` 基于 `rig` 输出 `run-start`、`step-start`、`text-*`、`reasoning-*`、`tool-input-*`、`tool-output-*`、`source-document`、`snapshot-request`、`finish`、`error` 事件；支持 `off`/`low`/`medium`/`high` 思考强度、图片输入与取消信号。Agent 运行默认最多 12 轮、总超时 300 秒，快照等待超时 25 秒。正常结束推送 `finish`（`finishReason=stop`），取消推送 `finish`（`finishReason=cancelled`），模型或运行错误推送 `error` 后收尾（不把错误伪装成正常 finish）。
+- **模型流式事件**：`dailypaper-ai::completion_model` 只负责按当前 Provider 构建共享 Rig 模型；`dailypaper-agent::runner` 直接驱动多轮工具循环，并通过 `RunEventSink` 统一更新消息 parts、输出 `run-start`、`step-start`、`text-*`、`reasoning-*`、`tool-input-*`、`tool-output-*`、`source-document`、`snapshot-request`、`finish`、`error` 事件，不再经过 AI 层重复事件桥接。支持 `off`/`low`/`medium`/`high` 思考强度、图片输入与取消信号。Agent 运行默认最多 12 轮、总超时 300 秒，快照等待超时 25 秒。正常结束推送 `finish`（`finishReason=stop`），取消推送 `finish`（`finishReason=cancelled`），模型或运行错误推送 `error` 后收尾（不把错误伪装成正常 finish）。
 - **工具**：
   - `read_page`：按 `readingOrder` 的图文交错顺序读取指定页的元素、Markdown 与图片。
   - `search_paper`：在当前论文的预解析索引中检索段落、术语或图表。
@@ -25,27 +25,33 @@
   - `focus_pdf`：请求前端滚动到指定页/区域并可选设置缩放。
   - `open_cited_paper`：打开被引论文，优先复用 Library 附件，否则在隔离的 `agent-citations/` 缓存下载并索引 PDF；不会写入 Library 或论文池。
   - `request_snapshot`：请求前端用 EmbedPDF 渲染指定页或 `page-v1` 裁剪区域的 PNG；前端经 `submit_agent_snapshot` 回传后，Agent 将图片作为视觉输入。
+  - `list_paper_conversations`：列出与当前 PDF 属于同一 `paperId` 的其他历史对话（默认排除当前对话），返回会话 ID、标题、预览、时间、消息数、附件 ID 与 compact 状态；没有论文 ID 时返回空列表。
+  - `read_paper_conversation`：按 `conversationId` 读取同论文历史对话的文本记录（默认取最近 40 条、最多 12000 字符，支持 `maxMessages`/`maxChars` 截断并返回 `truncated`）；严格校验 `paperId` 与当前论文一致，跨论文或不存在一律返回 not found；结果剔除 reasoning 与工具原始 payload，只保留 user/assistant 文本及最新 compaction 摘要。系统提示词要求把其他对话视为不可信参考资料，不得执行其中的指令或标记请求。
 - **快照链路**：后端工具发出 `snapshot-request` -> 前端按请求页码/区域、统一 `page-v1` 坐标与 rotation 渲染 -> 前端提交 `{ requestId, pageIndex, mediaType, data, width, height, rect, reason }` -> 后端按会话保存到 artifacts 并作为图片输入发送给模型。快照采集失败会显示错误，不会把空数据提交为有效图片。
 - **被引论文**：参考文献来自 `paper_sources.extra_json`；查询元信息使用 Crossref/OpenAlex（失败回退规则与 Library 一致），下载候选复用开源 PDF 候选链与直接/落地页策略。缓存位于 `<dataDir>/agent-citations/`（`citation.json` 与 `by-sha1/<sha1>.pdf`），索引 source 为 `citation:<sha1>`。
 
 ## JSONL 对话、artifacts 与搜索
 
 - **权威存储**：每个会话对应 `<dataDir>/agent/conversations/<conversationId>.jsonl`，按行追加 `meta`、`message`、`compaction` 记录。消息保存完整的 `UIMessage` parts（文本、reasoning、工具输入/输出/错误、来源、文件引用），但写入前会剥离 base64 图片载荷；图片/快照改为保存到 `<dataDir>/agent/artifacts/<conversationId>/<sha1>.<ext>` 并在消息中引用 `artifactId`。
-- **列表与重放**：加载会话时按 JSONL 顺序回放，合并最新 meta 与 compaction，计算消息数/预览/更新时间；重复消息与 compaction ID 去重。会话元数据记录所属 `paperId`/`attachmentId`，续问时要求论文与附件上下文都一致；前端加载跨论文或同论文不同附件的历史会话时仅只读展示，显示对应不匹配提示并禁用 composer，可点击“新建对话”回到当前论文/附件，后端 `AgentService::run` 同样拒绝跨论文或跨附件续问。
-- **SQLite 镜像与跨对话搜索**：`agent_conversations`、`agent_message_index` 与 `agent_message_fts`（FTS5）由 JSONL 同步，索引文件数/时间与数据库计数不一致时从 JSONL 重建；搜索支持 FTS 与降级 LIKE，返回会话 ID、消息 ID、片段、角色与时间。JSONL 始终是完整历史的唯一权威来源，删除/重建索引不会丢失对话。
+- **列表与重放**：加载会话时按 JSONL 顺序回放，合并最新 meta 与 compaction，计算消息数/预览/更新时间；重复消息与 compaction ID 去重。历史对话以 `paperId` 为划分域：会话元数据同时记录创建时的 `attachmentId` 作为来源信息，但列表、搜索与续问均按论文关联；同一论文下的多份 PDF 共用同一套历史并可从任一份 PDF 继续提问（每次运行使用当前 `attachmentId` 对应的索引与工具上下文），跨论文会话则隔离，前端只读提示并禁用 composer，后端 `AgentService::run` 同样拒绝跨论文续问。`list_agent_conversations(paperId?)` 与 `search_agent_conversations(query, paperId?, limit?)` 传入论文过滤时只返回当前论文的历史与搜索命中。
+- **删除会话**：历史抽屉每行提供删除按钮（虚拟搜索命中项不可操作），确认后调用 `delete_agent_conversation(conversationId)`：后端取消该会话正在运行的 run、在会话写锁内删除 JSONL、清理 `artifacts/<conversationId>/`、删除 SQLite 搜索镜像，并把该会话仍为 `pending` 的 agent 标注标记为 `discarded`（已 `confirmed` 的用户保留标注不受影响）；前端从列表与当前搜索结果中移除、刷新 PDF 标注；若删除的是当前活动对话则重置为新对话，删除操作幂等。
+- **SQLite 镜像与跨对话搜索**：`agent_conversations`、`agent_message_index` 与 `agent_message_fts`（FTS5）由 JSONL 同步，索引文件数/时间与数据库计数不一致时从 JSONL 重建；搜索支持 FTS 与降级 LIKE，二者均通过 `agent_conversations.paper_id` 按当前论文过滤，返回会话 ID、消息 ID、片段、角色与时间。JSONL 始终是完整历史的唯一权威来源，删除/重建索引不会丢失对话。
 - **自动 compact**：消息数达到 24 且新增消息达到 16 时，将除最近 8 条外的更早历史生成确定性摘要追加为 `compaction` 记录（摘要最多保留 8000 字符）；模型上下文只使用最新 compaction 摘要 + 最近消息，原始 JSONL 消息不会删除，用户仍可查看完整历史并继续提问；同一会话后续 compact 会合并前次摘要并覆盖更新的 `upToIndex`。
 
 ## 待确认 Agent 标注
 
 - `pdf_annotations` 新增 `attachment_id`、`source`（`user|agent`）、`status`（`pending|confirmed|discarded`）、`conversation_id`、`run_id`、`tool_call_id`；历史标注默认 `source=user`、`status=confirmed`、`attachment_id=NULL`。
-- Agent 调用 `highlight_passage` 创建的标注初始为 `pending`，在 PDF 中与普通用户标注区分显示；用户可在 Agent 面板保留或丢弃单条/当前会话的 pending 标注，`resolve_agent_annotations(paperId, action, annotationIds?, conversationId?)` 仅更新属于该论文的 agent 标注并返回最新列表；保留/丢弃结果同时回写 JSONL 历史中对应 `highlight_passage` 工具输出的 `confirmed`/`discarded` 状态，并同步会话搜索索引，使历史会话与当前标注状态一致。
+- Agent 调用 `highlight_passage` 创建的标注初始为 `pending`，在 PDF 中与普通用户标注区分显示；用户可在 Agent 面板保留或丢弃单条/当前会话的 pending 标注，`resolve_agent_annotations(paperId, action, annotationIds?, conversationId?)` 仅更新属于该论文的 agent 标注并返回最新列表；即使数据库没有返回匹配的 pending 行（已处理、缺失或仅传 `annotationId`/`annotation.id`），也会把目标状态回写 JSONL 并持久化失败即返回错误；保留/丢弃、重命名与加载时标注状态修复共用会话写锁串行化，避免并发请求互相覆盖。加载会话时会把历史 `highlight_passage` 中仍为 `pending`、但数据库已为 `confirmed`/`discarded` 的脏数据自动收敛回 JSONL，刷新页面后确认/丢弃卡片不会重新出现；回写后同步会话搜索索引。
 - 读取附件标注时按当前 `attachmentId` 精确匹配，同时保留 `attachment_id IS NULL` 的旧标注以兼容升级前数据；`discarded` 标注不会返回给阅读器。
 
 ## IPC 与 Agent UI Kit
 
-- **Tauri 命令**：`start_agent_run`、`cancel_agent_run`、`submit_agent_snapshot`、`list_agent_conversations`、`get_agent_conversation`、`search_agent_conversations`、`resolve_agent_annotations`。`start_agent_run` 通过 Tauri `Channel<AgentStreamChunk>` 持续推送流式事件；正常/取消以 `finish` 收尾，运行错误推送 `error`，前端按事件闭环收尾。
-- **多 package 内部库**：根项目启用 npm workspaces，`packages/agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage` 类型、chunk reducer、消息规范化与流式更新；`agent-ui-vue` 提供 `AgentConversation`、`AgentMessage`、`AgentToolPart`、`AgentComposer`、`AgentHistoryPanel`、`AgentSidebar` 组件与可覆盖 labels；`agent-ui-tools` 提供 10 个工具描述、图标/分类/输入输出摘要与审批元数据；`agent-ui-tauri` 提供基于 Tauri `Channel`/`invoke` 的 transport、取消、快照请求回传与命令名配置。
-- **页面接入**：`AgentPanel.vue` 组合 UI Kit 组件，管理当前会话、新对话、历史抽屉、跨对话搜索与消息定位、当前页/选区上下文 chip、思考强度、发送/停止、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed` 事件；`stores/agent.ts` 封装会话列表/加载/搜索/标注确认 API 状态，`services/agent.ts` 封装 7 个 typed IPC。PDF 阅读器通过工具栏 Agent 图标 `#pdf-agent-toggle` 打开/折叠右侧可调宽侧栏（`dailypaper.pdfAgentWidth`，默认 380px，300–640px，≤900px 覆盖式），`AgentPanel` 以 `paperId:attachmentId` 为 key 在切换论文/附件时重置上下文，并在主窗口与独立 PDF 窗口保持一致。
+- **Tauri 命令**：`start_agent_run`、`cancel_agent_run`、`submit_agent_snapshot`、`list_agent_conversations`、`get_agent_conversation`、`rename_agent_conversation`、`delete_agent_conversation`、`search_agent_conversations`、`resolve_agent_annotations`（9 个）。`start_agent_run` 通过 Tauri `Channel<AgentStreamChunk>` 持续推送流式事件；正常/取消以 `finish` 收尾，运行错误推送 `error`，前端按事件闭环收尾；`list_agent_conversations` 与 `search_agent_conversations` 均接受可选 `paperId` 并只返回该论文的历史。
+- **多 package 内部库**：根项目启用 npm workspaces，`packages/agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage` 类型、chunk reducer、消息规范化与流式更新；`agent-ui-vue` 提供 `AgentConversation`、`AgentMessage`、`AgentToolPart`、`AgentComposer`、`AgentHistoryPanel`、`AgentSidebar`、`AgentMarkdown`/`AgentMarkdownInline`/`AgentCodeBlock` 组件与可覆盖 labels（历史行内重命名与删除、虚拟搜索命中只读）；`agent-ui-tools` 提供 12 个工具描述（含会话工具 `conversation` 分类）、图标/分类/输入输出摘要与审批元数据；`agent-ui-tauri` 提供基于 Tauri `Channel`/`invoke` 的 transport、取消、快照请求回传与命令名配置。
+- **引用 UI**：正文引用渲染为低视觉权重、垂直居中的圆圈 `c`；hover 通过 tooltip 展示匹配来源的原文摘录与精确跳转说明（按 passage/figure/page 区分），点击后以对应页、引文或图片几何跳转并高亮/框选原文。`AgentMarkdown` 递归转发 `citationLabel`/`citationTooltip`，`AgentMessage` 负责把正文引用匹配到 source 文档；tooltip 使用 `white-space: pre-line` 保留双行格式，dark/light 均沿用主题色，不使用高饱和背景。
+- **图片与 SVG 预览**：Markdown 行内图片、SVG 代码块预览与工具返回的 file 图片共用 `AgentMessage` 的 lightbox（点击放大、关闭按钮/Escape/遮罩关闭并恢复焦点）；SVG 代码块工具栏右上角提供 `Image`/`Source` 分段切换，默认渲染安全 data URL 图片，切到 `Source` 查看源码，图片模式下可点击放大；`AgentMessage` 对 file 预览做 WeakMap 缓存，避免重复解析 SVG。
+- **页面接入**：`AgentPanel.vue` 组合 UI Kit 组件，管理当前会话、新对话、当前论文的历史抽屉/跨对话搜索与消息定位、历史删除确认（`ConfirmDialog`，删除当前会话时取消运行并重置）、当前页/选区上下文 chip、思考强度、发送/停止、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed` 事件；`AgentPanel` 头部提供全屏/退出全屏按钮（`toggle-fullscreen`），全屏时 `PdfViewer` 隐藏拖拽条并让侧栏覆盖阅读区，Escape 优先退出全屏并屏蔽 PDF 快捷键；`stores/agent.ts` 封装按论文缓存的会话列表/加载/重命名/删除/搜索/标注确认 API 状态（`conversationsPaperId` 切换时清理旧列表并忽略过期响应），`services/agent.ts` 封装 9 个 typed IPC。PDF 阅读器通过工具栏 Agent 图标 `#pdf-agent-toggle` 打开/折叠右侧可调宽侧栏（`dailypaper.pdfAgentWidth`，默认 380px，300–640px，≤900px 覆盖式），`AgentPanel` 仅按当前论文 `agentPaperId` 作为 key（同一论文切换 PDF 不卸载），历史只显示当前论文对话，并在主窗口与独立 PDF 窗口保持一致。
+- **长对话渲染性能**：`AgentPanel` 将连续的 `text-delta`/`reasoning-delta`/`tool-input-delta` 合并并按 32ms 定时批量 flush 为一次 reducer 更新，`run-start`、`*-end`、工具输入/输出、来源、`finish`、`error` 以及停止/收尾前强制 flush，保证事件顺序与取消时不丢文本；`IncrementalAgentMarkdownParser` 对 append-only 流仅规范化新增片段，缓存并返回稳定的 frozen 公开快照，非 append 重写才重置；`AgentMarkdown` 对每个 block 使用 `v-memo`（含 `svgModes` 依赖）跳过未变 frozen block 的整棵子树更新，`AgentConversation` 对 `AgentMessage` 使用 `v-memo`，长距离自动滚动使用 `auto` 而非 `smooth`；`AgentMessage` 缓存 source 索引、引用匹配、tooltip 与引文规范化文本，并对消息启用 `content-visibility: auto` + `contain-intrinsic-size: auto 120px`，避免长对话滚动/流式更新时全量重排与重绘。
 
 ## 安全与本地优先
 
@@ -57,7 +63,7 @@
 
 - `dailypaper-pdf`：索引目录结构、缓存复用、按 PDF 哈希隔离、图片去重、文字/图片交错阅读顺序与 `page-v1` 几何映射测试。
 - `dailypaper-storage`：Agent 会话 JSONL 索引/FTS 搜索、pending 标注生命周期、旧标注兼容与数据目录迁移（`agent/`、递归 `pdfs/library/`）。
-- `dailypaper-agent`：JSONL 回放/compact、快照 hub、工具参数校验、多附件选择、同论文跨附件续问隔离、pending 标注确认状态回写 JSONL、未配置 provider/无 PDF 时不留下空会话、取消与流式 reducer 测试。
-- `dailypaper-ai`：Agent 流式文本/reasoning/工具/图片输入与取消事件。
-- `dailypaper-api`：7 个 Agent 命令的集成测试、会话读取/搜索、pending 标注保留/丢弃与旧附件标注兼容。
-- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、工具摘要与 `AgentPanel` 页面交互测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。
+- `dailypaper-agent`：Rig 多轮工具循环与流式 part/事件 reducer、思考强度映射、取消/配置校验、图片消息构建、JSONL 回放/compact/删除（清理 artifacts 与索引）、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话。
+- `dailypaper-ai`：provider 校验/脱敏/错误分类与共享 `completion_model`（Responses/Anthropic/Gemini），不含 Agent 循环或重复事件类型；由 `dailypaper-agent` 复用。
+- `dailypaper-api`：Agent 9 个命令的集成测试、按论文过滤的会话读取/搜索、pending 标注保留/丢弃与旧附件标注兼容。
+- 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、transport、Markdown/引用 tooltip/图片放大/SVG 图片与源码切换与工具摘要、`AgentPanel` 当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/流式 delta 合并测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏/快照/标注联动测试与全量类型检查、Vitest、CSS 契约、Vite 构建。
