@@ -65,6 +65,8 @@ pub struct AgentRunContext {
     #[serde(default)]
     pub paper_id: Option<String>,
     #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
     pub attachment_id: Option<String>,
     #[serde(default)]
     pub page_index: Option<usize>,
