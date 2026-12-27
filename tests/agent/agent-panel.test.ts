@@ -219,7 +219,8 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(wrapper.find(".agent-panel__title").text()).toBe("新对话");
-    expect(wrapper.find(".agent-panel__subtitle").text()).toBe("第 3 页");
+    expect(wrapper.find(".agent-panel__mark").exists()).toBe(false);
+    expect(wrapper.find(".agent-panel__subtitle").exists()).toBe(false);
     expect(wrapper.find(".agent-composer").classes()).toContain("is-hero");
     expect(wrapper.find(".agent-composer__model-trigger").exists()).toBe(true);
     expect(wrapper.findAll(".agent-composer__chip-label").map((chip) => chip.text())).toEqual([
@@ -271,7 +272,8 @@ describe("AgentPanel", () => {
     await settle();
 
     expect(wrapper.find(".agent-panel__title").text()).toBe("New conversation");
-    expect(wrapper.find(".agent-panel__subtitle").text()).toBe("Page 1");
+    expect(wrapper.find(".agent-panel__mark").exists()).toBe(false);
+    expect(wrapper.find(".agent-panel__subtitle").exists()).toBe(false);
     expect(wrapper.find(".agent-composer__chip-label").text()).toBe("Page 1");
     expect(wrapper.find(".agent-composer__textarea").attributes("placeholder"))
       .toBe("Ask about this page, figure, or paper…");

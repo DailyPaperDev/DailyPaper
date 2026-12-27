@@ -37,7 +37,6 @@ import { useAgentStore } from "../../stores/agent";
 import { useConfirmStore } from "../../stores/confirm";
 import { useSettingsStore } from "../../stores/settings";
 import type { AgentResolveAction, AgentSearchHit } from "../../services/agent";
-import AppIcon from "../ui/AppIcon.vue";
 import IconButton from "../ui/IconButton.vue";
 
 interface AgentPanelSelection {
@@ -1314,9 +1313,6 @@ onBeforeUnmount(() => {
   <section ref="panelRoot" class="agent-panel">
     <header class="agent-panel__header">
       <div class="agent-panel__heading">
-        <span class="agent-panel__mark" aria-hidden="true">
-          <AppIcon name="sparkles" />
-        </span>
         <div class="agent-panel__title-group">
           <div v-if="titleRenaming" class="agent-panel__title-edit">
             <input
@@ -1373,7 +1369,6 @@ onBeforeUnmount(() => {
               </svg>
             </button>
           </div>
-          <span class="agent-panel__subtitle">{{ pageChipLabel }}</span>
         </div>
       </div>
       <div class="agent-panel__actions">
@@ -1590,27 +1585,9 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.agent-panel__mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--blue);
-  font-size: 13px;
-  animation: agent-panel-mark-in 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-
-.agent-panel__mark :deep(.icon-svg) {
-  width: 14px;
-  height: 14px;
-}
-
 .agent-panel__title-group {
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 
@@ -1649,7 +1626,9 @@ onBeforeUnmount(() => {
 }
 
 .agent-panel__title-rename {
-  opacity: 0.58;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-2px);
 }
 
 .agent-panel__title-rename svg,
@@ -1658,12 +1637,19 @@ onBeforeUnmount(() => {
   height: 12px;
 }
 
+.agent-panel__title-row:hover .agent-panel__title-rename,
+.agent-panel__title-row:focus-within .agent-panel__title-rename,
+.agent-panel__title-rename:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
 .agent-panel__title-rename:hover,
 .agent-panel__title-rename:focus-visible {
   background: var(--surface-hover);
   color: var(--blue);
-  opacity: 1;
-  transform: scale(1.05);
+  transform: translateX(0) scale(1.05);
 }
 
 .agent-panel__title-edit {
@@ -1711,17 +1697,6 @@ onBeforeUnmount(() => {
 .agent-panel__title-action:disabled {
   cursor: default;
   opacity: 0.5;
-}
-
-.agent-panel__subtitle {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 550;
-  line-height: 1.2;
-  white-space: nowrap;
 }
 
 .agent-panel__actions {
@@ -1942,17 +1917,6 @@ onBeforeUnmount(() => {
   }
 }
 
-@keyframes agent-panel-mark-in {
-  from {
-    opacity: 0;
-    transform: scale(0.68) rotate(-14deg);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) rotate(0deg);
-  }
-}
-
 @keyframes agent-panel-alert-in {
   from {
     opacity: 0;
@@ -1987,7 +1951,6 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .agent-panel,
-  .agent-panel__mark,
   .agent-panel__alert,
   .agent-panel__loading,
   .agent-panel__foreign-note,
@@ -2002,6 +1965,14 @@ onBeforeUnmount(() => {
   .agent-panel :deep(.agent-message.is-search-highlight),
   .agent-panel__foreign-note-action {
     transition: none;
+  }
+}
+
+@media (hover: none) {
+  .agent-panel__title-rename {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
   }
 }
 </style>
