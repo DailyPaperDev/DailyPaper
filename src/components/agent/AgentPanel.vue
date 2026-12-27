@@ -1162,8 +1162,8 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
           runError.value = "";
         }
         if (chunk.type === "finish" || chunk.type === "error") terminalReceived = true;
-        handleChunkSideEffects(chunk, seenToolOutputs);
         enqueueStreamChunk(chunk, token);
+        handleChunkSideEffects(chunk, seenToolOutputs);
       },
       onSnapshotRequest: (requestChunk) => {
         if (token !== activeRunToken) return null;
