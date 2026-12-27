@@ -70,7 +70,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.1`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.2`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -233,3 +233,10 @@ git diff --check
 - 前端静态与构建：`npm run typecheck`、`npm run build`、`git diff --check` 通过。
 - 前端测试：`npx vitest run --testTimeout=15000` 通过（77 个文件 / 1069 项）；`npm run test:css` 通过（8 个文件 / 135 项）。新增 `tests/agent-ui/artifacts.test.ts`（HTML sandbox/Preview-Source/全屏/折叠/复制失败与恢复/下载/表格）、`tests/agent-ui/message-interactions.test.ts`（图片缩放快捷键与事件阻断/labels 透传/sticky 契约）、`tests/agent/fullscreen-layout.test.ts`（列宽拖拽夹取/持久化隔离/工具栏隐藏 CSS）与多粒度引用测试（`tests/agent-ui/{markdown,vue}.test.ts`、`tests/agent/{agent-panel,pdf-agent-css}.test.ts` 覆盖 `dailypaper-cite:` 解析、多目标去重、单/多目标 payload、高亮与导航 CSS），并补充 `tests/agent/agent-panel.test.ts` 中英文响应语言上下文断言。
 - 真实桌面手动验收（待用户检查）：本任务未运行 `npm run tauri:dev`。需手动确认：窄 Agent 侧栏内宽表格可横向滚动且单元格不被挤成竖排；长 reasoning、工具输出、SVG/HTML 滚动时折叠头吸附顶部并可随时收起；Agent 全屏列宽可拖拽、双击重置且退出全屏后恢复 `dailypaper.pdfAgentWidth` 侧栏宽度；主窗口与独立 PDF 窗口全屏时隐藏 PDF 工具栏只保留应用标题栏与 Agent header；图片 lightbox 缩放快捷方式正常且不改变 PDF 缩放；HTML 可自包含运行、切换源码与全屏、脚本在 sandbox 内正常且无法访问宿主；SVG/HTML 复制与下载及全屏顶栏操作正常；中英文设置下 Agent 回复语言与系统提示一致；正文引用为下划线超链接，hover 可看原文/目的地，单目标点击后高亮并于 2.2 秒淡出，多目标同时高亮且顶部“当前/总数 + 下一个”可循环跳转并在关闭侧栏或切换 PDF 后清理。
+
+## DP-050 发布准备验证
+
+- 版本号核对：`package.json`、`package-lock.json`（仅根包）、`src-tauri/tauri.conf.json`、workspace 与 11 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 中 12 个 `dailypaper-*` 包及 PDF 解析 User-Agent 均为 `0.5.2`；`cargo metadata --offline --no-deps` 确认工作区依赖版本一致；第三方依赖未改动。
+- 前端：`npm run typecheck`、`npm run build`、`npx vitest run --testTimeout=15000`（77 文件 / 1069 项）、`npm run test:css`（8 文件 / 135 项）通过；`changelog.json` v0.5.2 中英文条目经 JSON 解析校验。
+- Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline --locked`、`cargo test -p dailypaper-pdf --offline --locked`（69 项）通过。
+- 发布：PR #45 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.2` 标签触发 Release 工作流。

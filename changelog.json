@@ -1,6 +1,48 @@
 {
   "releases": [
     {
+      "version": "0.5.2",
+      "date": "2026-12-27",
+      "title": {
+        "zh-CN": "PDF 阅读 Agent、多粒度引用与 Library 完善",
+        "en-US": "PDF reading Agent, multi-target citations & Library refinements"
+      },
+      "items": [
+        {
+          "zh-CN": "新增 PDF 阅读 Agent：按页预解析文本、图片与阅读顺序，工具栏可打开可调宽侧栏并切换全屏，支持当前页/选区上下文、页面快照、按论文保存的 JSONL 历史对话、重命名/删除/跨对话搜索、自动 compact、被引论文追问与待确认高亮",
+          "en-US": "Added a PDF reading Agent with pre-parsed per-page text, images and reading order; a resizable sidebar and fullscreen mode opened from the PDF toolbar; support for current-page/selection context, page snapshots, per-paper JSONL conversation history, rename/delete/cross-conversation search, automatic compaction, cited-paper follow-up and pending highlight confirmation"
+        },
+        {
+          "zh-CN": "Agent UI 全面升级：Markdown/SVG/沙箱 HTML 渲染与全屏、流式产物占位动画、最终回答后自动折叠中间过程、表格横向滚动、粘性折叠头、图片缩放与拖拽平移、SVG/HTML 复制下载以及跟随应用设置的中英文回复语言",
+          "en-US": "Overhauled the Agent UI with Markdown, SVG and sandboxed HTML rendering plus fullscreen preview, streaming placeholder animation, automatic collapsing of intermediate steps after the final answer, horizontally scrollable tables, sticky collapsed headers, image zoom/pan, SVG/HTML copy and download, and response language following the app setting"
+        },
+        {
+          "zh-CN": "正文引用改为基线对齐的柔和下划线超链接，支持页、原文段落与图表级引用及一个结论关联多个位置；点击同时高亮所有目标并在 PDF 顶部提供“当前/总数 + 下一个”循环导航，悬停显示原文与目标说明",
+          "en-US": "Replaced inline citation glyphs with baseline-aligned underlined links supporting page, passage and figure targets, including multiple locations per claim; clicking highlights all targets together and adds a current/total counter with a looping Next control at the top of the PDF, while hover reveals quotes and destinations"
+        },
+        {
+          "zh-CN": "AI provider 支持多模型配置与默认模型，Agent 聊天框内可搜索切换模型并直接设置思考强度；对话历史支持按论文隔离、重命名、删除、跨对话搜索和继续追问",
+          "en-US": "AI providers now support multi-model configuration and a default model, while the Agent composer can search/switch models and set reasoning strength directly; conversation history is scoped per paper with rename, delete, cross-conversation search and follow-up questions"
+        },
+        {
+          "zh-CN": "优化长对话与面板调宽性能：增量 Markdown 解析、流式增量合并、独立消息 feed 渲染与消息/块级 memo，全屏列宽和 PDF Agent 侧栏拖拽按帧合并并避免整页重排",
+          "en-US": "Improved long-conversation and panel-resize performance with incremental Markdown parsing, coalesced streaming deltas, an isolated message feed, message/block memoization, frame-coalesced fullscreen and Agent sidebar resizing, and fewer whole-page reflows"
+        },
+        {
+          "zh-CN": "Library 缺少 PDF 时自动多轮重试下载，并支持行右键手动启动；详情页按期刊优先展示去重后的 PDF 来源，可复制链接或自选来源下载为新增附件",
+          "en-US": "Library now retries missing PDF downloads automatically and offers a row right-click action to start manually; the details panel shows deduplicated, journal-first PDF sources with copy-link and add-as-attachment actions"
+        },
+        {
+          "zh-CN": "完善 Library 与论文池边界：论文池仅展示采集来源，论文卡片加入 Library 后禁用重复发送，多分组时先选分组；行右键与详情页可直接选择已有标签，分组/标签改为就地编辑",
+          "en-US": "Refined Library and paper-pool boundaries: the pool shows collector papers only, paper cards disable duplicate Send to Library actions, and multi-collection papers prompt for a collection; row menus and details can pick existing tags, with inline collection/tag editing"
+        },
+        {
+          "zh-CN": "统一全局滚动条样式；PDF 缩略图滚动条默认隐藏，在悬停或聚焦时以更窄的半透明样式显示；修复 PDF 选区标记与 Library 附件标注不生效的问题",
+          "en-US": "Unified global scrollbars; PDF thumbnail scrollbars stay hidden until hover/focus and appear narrower and translucent; fixed PDF selection annotations and Library attachment annotation actions"
+        }
+      ]
+    },
+    {
       "version": "0.5.1",
       "date": "2026-12-25",
       "title": {
