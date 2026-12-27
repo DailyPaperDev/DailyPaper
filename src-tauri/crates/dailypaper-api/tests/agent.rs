@@ -100,13 +100,29 @@ async fn indexes_jsonl_history_searches_across_conversations_and_resolves_annota
         .unwrap();
 
     let service = AgentService::new(Arc::clone(&storage), pdf);
-    let listed = service.list_conversations().await.unwrap();
+    let listed = service.list_conversations(None).await.unwrap();
     assert_eq!(
         listed
             .iter()
             .map(|item| item.id.as_str())
             .collect::<Vec<_>>(),
         vec!["conv-b", "conv-a"]
+    );
+    let paper_one = service.list_conversations(Some("paper-1")).await.unwrap();
+    assert_eq!(
+        paper_one
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["conv-a"]
+    );
+    let paper_two = service.list_conversations(Some("paper-2")).await.unwrap();
+    assert_eq!(
+        paper_two
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["conv-b"]
     );
     assert_eq!(
         service
@@ -118,18 +134,32 @@ async fn indexes_jsonl_history_searches_across_conversations_and_resolves_annota
         2
     );
     let hits = service
-        .search_conversations("kinase inhibitor", Some(10))
+        .search_conversations("kinase inhibitor", Some("paper-1"), Some(10))
         .await
         .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].conversation_id, "conv-a");
     assert_eq!(hits[0].message_id, "a1");
+    assert!(
+        service
+            .search_conversations("kinase inhibitor", Some("paper-2"), Some(10))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let chinese_hits = service
-        .search_conversations("这张图", Some(10))
+        .search_conversations("这张图", Some("paper-2"), Some(10))
         .await
         .unwrap();
     assert_eq!(chinese_hits.len(), 1);
     assert_eq!(chinese_hits[0].conversation_id, "conv-b");
+    assert!(
+        service
+            .search_conversations("这张图", Some("paper-1"), Some(10))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let created = storage
         .upsert_library_paper(LibraryPaperInput {

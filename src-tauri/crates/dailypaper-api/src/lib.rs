@@ -22,9 +22,11 @@ mod storage;
 mod validation;
 
 pub use agent::{
-    AgentConversationResponse, AgentConversationsResponse, AgentResolveAnnotationsResponse,
-    AgentSearchResponse, cancel_agent_run, get_agent_conversation, list_agent_conversations,
-    resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
+    AgentConversationResponse, AgentConversationsResponse, AgentDeleteConversationResponse,
+    AgentResolveAnnotationsResponse, AgentSearchResponse, cancel_agent_run,
+    delete_agent_conversation, get_agent_conversation, list_agent_conversations,
+    rename_agent_conversation, resolve_agent_annotations, search_agent_conversations,
+    start_agent_run, submit_agent_snapshot,
 };
 pub use ai::{
     AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,

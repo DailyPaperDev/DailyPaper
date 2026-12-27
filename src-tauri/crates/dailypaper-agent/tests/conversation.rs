@@ -95,7 +95,7 @@ async fn conversation_jsonl_roundtrip_list_and_search_index_sync() {
         Some("2026-01-01T00:00:03.000Z")
     );
 
-    let summaries = service.list_conversations().await.expect("list");
+    let summaries = service.list_conversations(None).await.expect("list");
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].id, "conv-roundtrip");
     assert_eq!(summaries[0].preview, "What is protein folding?");
@@ -106,7 +106,7 @@ async fn conversation_jsonl_roundtrip_list_and_search_index_sync() {
     );
 
     let mut folding_ids = service
-        .search_conversations("folding", None)
+        .search_conversations("folding", None, None)
         .await
         .expect("search")
         .into_iter()
@@ -115,17 +115,159 @@ async fn conversation_jsonl_roundtrip_list_and_search_index_sync() {
     folding_ids.sort();
     assert_eq!(folding_ids, vec!["m1", "m2"]);
     let reasoning_hits = service
-        .search_conversations("internal reasoning", None)
+        .search_conversations("internal reasoning", None, None)
         .await
         .expect("search reasoning");
     assert_eq!(reasoning_hits.len(), 1);
     assert_eq!(reasoning_hits[0].message_id, "m2");
     assert!(
         service
-            .search_conversations("   ", None)
+            .search_conversations("   ", None, None)
             .await
             .expect("blank search")
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn conversation_history_and_search_are_scoped_to_paper() {
+    let context = test_context().await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let conversations_dir = context.agent_root.join("conversations");
+    fs::create_dir_all(&conversations_dir).expect("conversations dir");
+    let write_conversation = |id: &str, paper_id: &str, attachment_id: &str, text: &str| {
+        let path = conversations_dir.join(format!("{id}.jsonl"));
+        write_jsonl(
+            &path,
+            &[
+                json!({
+                    "type": "meta",
+                    "meta": {
+                        "conversationId": id,
+                        "paperId": paper_id,
+                        "attachmentId": attachment_id,
+                        "title": format!("Conversation {id}"),
+                        "createdAt": "2026-01-01T00:00:00.000Z",
+                        "updatedAt": "2026-01-01T00:00:01.000Z",
+                        "messageCount": 1
+                    }
+                }),
+                message_line(
+                    &format!("m-{id}"),
+                    "user",
+                    vec![json!({"type": "text", "text": text})],
+                    "2026-01-01T00:00:01.000Z",
+                ),
+            ],
+        );
+    };
+    write_conversation("conv-p1-att1", "paper-1", "att-1", "shared alpha on paper one");
+    write_conversation("conv-p1-att2", "paper-1", "att-2", "shared alpha second pdf");
+    write_conversation("conv-p2-att3", "paper-2", "att-3", "shared alpha on paper two");
+
+    let paper_one = service
+        .list_conversations(Some("paper-1"))
+        .await
+        .expect("paper one list");
+    assert_eq!(paper_one.len(), 2);
+    assert!(paper_one
+        .iter()
+        .all(|item| item.paper_id.as_deref() == Some("paper-1")));
+    assert!(paper_one.iter().any(|item| item.attachment_id.as_deref() == Some("att-1")));
+    assert!(paper_one.iter().any(|item| item.attachment_id.as_deref() == Some("att-2")));
+
+    let paper_two = service
+        .list_conversations(Some("paper-2"))
+        .await
+        .expect("paper two list");
+    assert_eq!(paper_two.len(), 1);
+    assert_eq!(paper_two[0].id, "conv-p2-att3");
+    assert!(
+        service
+            .list_conversations(Some("paper-missing"))
+            .await
+            .expect("missing paper list")
+            .is_empty()
+    );
+
+    let paper_one_hits = service
+        .search_conversations("alpha", Some("paper-1"), Some(10))
+        .await
+        .expect("paper one search");
+    assert_eq!(paper_one_hits.len(), 2);
+    assert!(paper_one_hits
+        .iter()
+        .all(|hit| hit.conversation_id.starts_with("conv-p1-")));
+    let paper_two_hits = service
+        .search_conversations("alpha", Some("paper-2"), Some(10))
+        .await
+        .expect("paper two search");
+    assert_eq!(paper_two_hits.len(), 1);
+    assert_eq!(paper_two_hits[0].conversation_id, "conv-p2-att3");
+    assert!(
+        service
+            .search_conversations("alpha", Some("paper-missing"), Some(10))
+            .await
+            .expect("missing paper search")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn rename_conversation_updates_title_without_reordering_history() {
+    let context = test_context().await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let conversations_dir = context.agent_root.join("conversations");
+    fs::create_dir_all(&conversations_dir).expect("conversations dir");
+    write_jsonl(
+        &conversations_dir.join("conv-old.jsonl"),
+        &[
+            meta_line("conv-old", "Old title"),
+            message_line(
+                "old-1",
+                "user",
+                vec![json!({"type": "text", "text": "Older question"})],
+                "2026-01-01T00:00:01.000Z",
+            ),
+        ],
+    );
+    write_jsonl(
+        &conversations_dir.join("conv-new.jsonl"),
+        &[
+            meta_line("conv-new", "Newer title"),
+            message_line(
+                "new-1",
+                "user",
+                vec![json!({"type": "text", "text": "Newer question"})],
+                "2026-01-02T00:00:01.000Z",
+            ),
+        ],
+    );
+
+    let renamed = service
+        .rename_conversation("conv-old", "  Renamed\n title  ")
+        .await
+        .expect("rename");
+    assert_eq!(renamed.meta.title, "Renamed title");
+    assert_eq!(renamed.messages.len(), 1);
+    assert!(service.rename_conversation("conv-old", "  ").await.is_err());
+
+    let listed = service.list_conversations(None).await.expect("list");
+    assert_eq!(
+        listed
+            .iter()
+            .map(|item| (item.id.as_str(), item.title.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("conv-new", "Newer title"), ("conv-old", "Renamed title")]
+    );
+    assert_eq!(
+        service
+            .get_conversation("conv-old")
+            .await
+            .expect("get")
+            .meta
+            .title,
+        "Renamed title"
     );
 }
 
@@ -149,12 +291,15 @@ async fn list_conversations_rebuilds_stale_search_index_with_equal_counts() {
         ],
     );
 
-    let summaries = service.list_conversations().await.expect("initial list");
+    let summaries = service
+        .list_conversations(None)
+        .await
+        .expect("initial list");
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].message_count, 1);
     assert_eq!(
         service
-            .search_conversations("alpha", None)
+            .search_conversations("alpha", None, None)
             .await
             .expect("search alpha")
             .len(),
@@ -162,7 +307,7 @@ async fn list_conversations_rebuilds_stale_search_index_with_equal_counts() {
     );
     assert!(
         service
-            .search_conversations("beta", None)
+            .search_conversations("beta", None, None)
             .await
             .expect("search beta")
             .is_empty()
@@ -183,11 +328,11 @@ async fn list_conversations_rebuilds_stale_search_index_with_equal_counts() {
     content.push('\n');
     fs::write(&path, content).expect("append jsonl");
 
-    let summaries = service.list_conversations().await.expect("stale list");
+    let summaries = service.list_conversations(None).await.expect("stale list");
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].message_count, 2);
     let hits = service
-        .search_conversations("beta", None)
+        .search_conversations("beta", None, None)
         .await
         .expect("search beta after rebuild");
     assert_eq!(hits.len(), 1);
@@ -196,16 +341,148 @@ async fn list_conversations_rebuilds_stale_search_index_with_equal_counts() {
     fs::remove_file(&path).expect("remove jsonl");
     assert!(
         service
-            .list_conversations()
+            .list_conversations(None)
             .await
             .expect("list after delete")
             .is_empty()
     );
     assert!(
         service
-            .search_conversations("beta", None)
+            .search_conversations("beta", None, None)
             .await
             .expect("search after delete")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn delete_conversation_removes_jsonl_artifacts_index_and_discards_pending_annotations() {
+    use dailypaper_storage::{AgentAnnotationInput, AnnotationPage};
+
+    let context = test_context().await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let conversations_dir = context.agent_root.join("conversations");
+    fs::create_dir_all(&conversations_dir).expect("conversations dir");
+    write_jsonl(
+        &conversations_dir.join("conv-delete.jsonl"),
+        &[
+            meta_line("conv-delete", "Delete me"),
+            message_line(
+                "m1",
+                "user",
+                vec![json!({"type": "text", "text": "unique-delete-token"})],
+                "2026-01-01T00:00:01.000Z",
+            ),
+        ],
+    );
+    let artifact_dir = context.agent_root.join("artifacts").join("conv-delete");
+    fs::create_dir_all(&artifact_dir).expect("artifact dir");
+    fs::write(artifact_dir.join("snapshot.png"), [137u8, 80, 78, 71]).expect("artifact");
+
+    // Populate the search index before deletion.
+    assert_eq!(
+        service
+            .list_conversations(None)
+            .await
+            .expect("list")
+            .len(),
+        1
+    );
+    assert_eq!(
+        service
+            .search_conversations("unique-delete-token", None, None)
+            .await
+            .expect("search")
+            .len(),
+        1
+    );
+
+    let paper_id = support::create_paper(
+        &context.storage,
+        "10.1000/agent-delete",
+        "Agent Delete Paper",
+    )
+    .await;
+    let quad = vec![10.0, 20.0, 120.0, 20.0, 120.0, 36.0, 10.0, 36.0];
+    let input = |page_index: i64| AgentAnnotationInput {
+        attachment_id: None,
+        page_index,
+        kind: "highlight".to_owned(),
+        color: "#ffd84d".to_owned(),
+        quads: vec![quad.clone()],
+        pages: Some(vec![AnnotationPage {
+            page_index,
+            quads: vec![quad.clone()],
+        }]),
+        quote: "Agent highlighted passage".to_owned(),
+        note: "Agent note".to_owned(),
+        conversation_id: Some("conv-delete".to_owned()),
+        run_id: Some("run-1".to_owned()),
+        tool_call_id: None,
+    };
+    let confirmed = context
+        .storage
+        .create_agent_annotation(&paper_id, &input(0))
+        .await
+        .expect("confirmed annotation");
+    let pending = context
+        .storage
+        .create_agent_annotation(&paper_id, &input(1))
+        .await
+        .expect("pending annotation");
+    context
+        .storage
+        .resolve_agent_annotations(
+            &paper_id,
+            "keep",
+            Some(std::slice::from_ref(&confirmed.id)),
+            Some("conv-delete"),
+        )
+        .await
+        .expect("confirm annotation");
+
+    service
+        .delete_conversation("conv-delete")
+        .await
+        .expect("delete conversation");
+
+    assert!(!conversations_dir.join("conv-delete.jsonl").exists());
+    assert!(!artifact_dir.exists());
+    assert!(
+        service
+            .list_conversations(None)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    assert!(
+        service
+            .search_conversations("unique-delete-token", None, None)
+            .await
+            .expect("search")
+            .is_empty()
+    );
+    let annotations = context
+        .storage
+        .list_annotations_filtered(&paper_id, None, true)
+        .await
+        .expect("annotations");
+    let confirmed = annotations
+        .iter()
+        .find(|item| item.id == confirmed.id)
+        .expect("confirmed annotation kept");
+    assert_eq!(confirmed.status, "confirmed");
+    let pending = annotations
+        .iter()
+        .find(|item| item.id == pending.id)
+        .expect("pending annotation kept as discarded");
+    assert_eq!(pending.status, "discarded");
+
+    // Deletion is idempotent for an already-removed conversation.
+    service
+        .delete_conversation("conv-delete")
+        .await
+        .expect("delete again");
+    assert!(service.delete_conversation("   ").await.is_err());
+    assert!(service.delete_conversation("../escape").await.is_err());
 }

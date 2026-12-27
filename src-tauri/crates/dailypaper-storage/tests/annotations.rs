@@ -1040,3 +1040,62 @@ async fn pending_agent_annotations_are_ordered_and_resolution_respects_filters()
         vec![other]
     );
 }
+
+#[tokio::test]
+async fn discards_only_pending_agent_annotations_for_a_deleted_conversation() {
+    let (_temp, storage, _pool) = seeded_storage().await;
+    let mut first = agent_input(Some("conv-delete"), Some("att-1"));
+    first.page_index = 0;
+    let mut second = agent_input(Some("conv-delete"), Some("att-1"));
+    second.page_index = 1;
+    let mut other = agent_input(Some("conv-keep"), Some("att-1"));
+    other.page_index = 2;
+
+    let confirmed = storage
+        .create_agent_annotation("paper-1", &first)
+        .await
+        .unwrap();
+    let pending = storage
+        .create_agent_annotation("paper-1", &second)
+        .await
+        .unwrap();
+    let untouched = storage
+        .create_agent_annotation("paper-1", &other)
+        .await
+        .unwrap();
+    storage
+        .resolve_agent_annotations(
+            "paper-1",
+            "keep",
+            Some(std::slice::from_ref(&confirmed.id)),
+            Some("conv-delete"),
+        )
+        .await
+        .unwrap();
+
+    let affected = storage
+        .discard_pending_agent_annotations("conv-delete")
+        .await
+        .unwrap();
+    assert_eq!(affected, 1);
+    assert_eq!(
+        storage
+            .discard_pending_agent_annotations("   ")
+            .await
+            .unwrap(),
+        0
+    );
+
+    let all = storage
+        .list_annotations_filtered("paper-1", None, true)
+        .await
+        .unwrap();
+    let status_of = |id: &str| {
+        all.iter()
+            .find(|annotation| annotation.id == id)
+            .map(|annotation| annotation.status.as_str())
+    };
+    assert_eq!(status_of(&confirmed.id), Some("confirmed"));
+    assert_eq!(status_of(&pending.id), Some("discarded"));
+    assert_eq!(status_of(&untouched.id), Some("pending"));
+}

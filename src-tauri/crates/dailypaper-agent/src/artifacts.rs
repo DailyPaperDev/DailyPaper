@@ -39,6 +39,18 @@ impl ArtifactStore {
         self.root.join(safe_component(conversation_id, 96))
     }
 
+    pub async fn delete_conversation(&self, conversation_id: &str) -> Result<(), AgentError> {
+        if conversation_id.trim().is_empty() {
+            return Err(AgentError::validation("会话 ID 不能为空"));
+        }
+        let directory = self.conversation_dir(conversation_id);
+        match tokio::fs::remove_dir_all(&directory).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(AgentError::Io(error)),
+        }
+    }
+
     pub async fn save_bytes(
         &self,
         conversation_id: &str,
@@ -108,7 +120,7 @@ impl ArtifactStore {
         {
             candidates.push(directory.join(hint));
         }
-        for extension in ["png", "jpg", "jpeg", "webp", "gif", "bin"] {
+        for extension in ["png", "jpg", "jpeg", "webp", "gif", "svg", "bin"] {
             candidates.push(directory.join(format!("{artifact_id}.{extension}")));
         }
         for path in candidates {
@@ -169,6 +181,25 @@ mod tests {
         assert!(matches!(error, AgentError::Validation(_)));
     }
 
+    #[tokio::test]
+    async fn saves_and_reads_svg_artifacts() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ArtifactStore::new(root.path().join("artifacts"));
+        let bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>";
+        let artifact = store
+            .save_bytes("conv-svg", bytes, "image/svg+xml", None, None)
+            .await
+            .expect("save svg");
+        assert_eq!(artifact.media_type, "image/svg+xml");
+        assert!(artifact.file_name.ends_with(".svg"));
+        let (stored, media_type) = store
+            .read("conv-svg", &artifact.artifact_id, Some(&artifact.file_name))
+            .await
+            .expect("read svg");
+        assert_eq!(stored, bytes);
+        assert_eq!(media_type, "image/svg+xml");
+    }
+
     #[test]
     fn rejects_invalid_artifact_ids() {
         let root = tempfile::tempdir().expect("tempdir");
@@ -178,5 +209,24 @@ mod tests {
             .block_on(store.read("conv", "../bad", None))
             .expect_err("invalid id");
         assert!(matches!(error, AgentError::Validation(_)));
+    }
+
+    #[tokio::test]
+    async fn deletes_conversation_artifacts_and_ignores_missing_directory() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ArtifactStore::new(root.path().join("artifacts"));
+        store
+            .save_bytes("conv-1", &[137, 80, 78, 71], "image/png", None, None)
+            .await
+            .expect("save");
+        let directory = store.conversation_dir("conv-1");
+        assert!(directory.exists());
+        store.delete_conversation("conv-1").await.expect("delete");
+        assert!(!directory.exists());
+        store
+            .delete_conversation("conv-1")
+            .await
+            .expect("delete missing");
+        assert!(store.delete_conversation("   ").await.is_err());
     }
 }

@@ -137,9 +137,14 @@ pub fn normalize_image_media_type(value: &str) -> String {
         "image/png" | "png" => "image/png".to_owned(),
         "image/webp" | "webp" => "image/webp".to_owned(),
         "image/gif" | "gif" => "image/gif".to_owned(),
+        "image/svg" | "image/svg+xml" | "svg" => "image/svg+xml".to_owned(),
         other if other.starts_with("image/") => other.to_owned(),
         _ => "image/png".to_owned(),
     }
+}
+
+pub fn is_svg_media_type(value: &str) -> bool {
+    matches!(normalize_image_media_type(value).as_str(), "image/svg+xml")
 }
 
 pub fn image_extension(media_type: &str) -> &'static str {
@@ -147,6 +152,7 @@ pub fn image_extension(media_type: &str) -> &'static str {
         "image/jpeg" => "jpg",
         "image/webp" => "webp",
         "image/gif" => "gif",
+        "image/svg+xml" => "svg",
         "image/png" => "png",
         _ => "bin",
     }
@@ -157,6 +163,7 @@ pub fn media_type_from_extension(extension: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "svg" => "image/svg+xml",
         _ => "image/png",
     }
 }
@@ -180,6 +187,15 @@ mod tests {
             decode_base64_image(&format!("data:image/png;base64,{encoded}")).expect("decode");
         assert_eq!(bytes, vec![1, 2, 3, 4]);
         assert_eq!(media.as_deref(), Some("image/png"));
+    }
+
+    #[test]
+    fn normalizes_svg_media_types_and_extensions() {
+        assert_eq!(normalize_image_media_type("image/svg+xml"), "image/svg+xml");
+        assert_eq!(normalize_image_media_type("svg"), "image/svg+xml");
+        assert!(is_svg_media_type("image/svg"));
+        assert_eq!(image_extension("image/svg+xml"), "svg");
+        assert_eq!(media_type_from_extension("svg"), "image/svg+xml");
     }
 
     #[test]

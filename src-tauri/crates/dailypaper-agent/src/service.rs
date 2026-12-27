@@ -4,11 +4,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use dailypaper_ai::{AgentPromptImage, AiProviderConfig, AiProviderType, build_prompt_message};
+use dailypaper_ai::{AiProviderConfig, AiProviderType};
 use dailypaper_pdf::PdfService;
 use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage};
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Mutex as TokioMutex, watch};
 
 use crate::{
     artifacts::ArtifactStore,
@@ -19,11 +19,17 @@ use crate::{
     },
     error::AgentError,
     pdf_context::{paper_references, resolve_active_pdf},
-    prompt::{build_system_prompt, build_user_prompt, history_messages},
+    prompt::{
+        AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
+        history_messages, user_requests_highlight,
+    },
     protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
     runner::{RunEventSink, execute_agent_run},
     tools::{SnapshotHub, ToolRuntime, build_tools},
-    util::{decode_base64_image, encode_base64, truncate_chars, unique_id, utc_now_rfc3339},
+    util::{
+        decode_base64_image, encode_base64, is_svg_media_type, truncate_chars, unique_id,
+        utc_now_rfc3339,
+    },
 };
 
 const MAX_SEARCH_LIMIT: usize = 100;
@@ -31,15 +37,21 @@ const AUTOMATIC_COMPACT_AFTER: usize = 24;
 const COMPACT_KEEP_RECENT: usize = 8;
 const COMPACT_MIN_NEW_MESSAGES: usize = 16;
 
+struct ActiveRun {
+    conversation_id: String,
+    cancel: watch::Sender<bool>,
+}
+
 pub struct AgentService {
     storage: Arc<Storage>,
     pdf: Arc<PdfService>,
     snapshots: Arc<SnapshotHub>,
-    runs: Mutex<HashMap<String, watch::Sender<bool>>>,
+    runs: Mutex<HashMap<String, ActiveRun>>,
+    conversation_writes: TokioMutex<()>,
 }
 
 struct RunGuard<'a> {
-    runs: &'a Mutex<HashMap<String, watch::Sender<bool>>>,
+    runs: &'a Mutex<HashMap<String, ActiveRun>>,
     snapshots: &'a SnapshotHub,
     run_id: String,
 }
@@ -61,6 +73,7 @@ impl AgentService {
             pdf,
             snapshots: Arc::new(SnapshotHub::new()),
             runs: Mutex::new(HashMap::new()),
+            conversation_writes: TokioMutex::new(()),
         }
     }
 
@@ -82,13 +95,13 @@ impl AgentService {
         if trimmed.is_empty() {
             return Err(AgentError::validation("runId 不能为空"));
         }
-        if let Some(sender) = self
+        if let Some(run) = self
             .runs
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(trimmed)
         {
-            let _ = sender.send(true);
+            let _ = run.cancel.send(true);
         }
         Ok(())
     }
@@ -106,22 +119,83 @@ impl AgentService {
         self.snapshots.submit(submission)
     }
 
-    pub async fn list_conversations(&self) -> Result<Vec<AgentConversationSummary>, AgentError> {
+    pub async fn list_conversations(
+        &self,
+        paper_id: Option<&str>,
+    ) -> Result<Vec<AgentConversationSummary>, AgentError> {
         let store = self.conversation_store();
         ensure_search_index_ready(&self.storage, &store).await?;
-        store.list().await
+        let summaries = store.list().await?;
+        let Some(paper_id) = paper_id.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(summaries);
+        };
+        Ok(summaries
+            .into_iter()
+            .filter(|summary| summary.paper_id.as_deref().map(str::trim) == Some(paper_id))
+            .collect())
     }
 
     pub async fn get_conversation(
         &self,
         conversation_id: &str,
     ) -> Result<AgentConversationDetail, AgentError> {
-        self.conversation_store().load(conversation_id).await
+        let detail = self.conversation_store().load(conversation_id).await?;
+        self.reconcile_annotation_resolutions(conversation_id, detail)
+            .await
+    }
+
+    pub async fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<AgentConversationDetail, AgentError> {
+        let _guard = self.conversation_writes.lock().await;
+        let store = self.conversation_store();
+        let detail = store.rename(conversation_id, title).await?;
+        sync_conversation_index(&self.storage, &detail).await?;
+        Ok(detail)
+    }
+
+    pub async fn delete_conversation(&self, conversation_id: &str) -> Result<(), AgentError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Err(AgentError::validation("conversationId 不能为空"));
+        }
+        let store = self.conversation_store();
+        store.conversation_path(conversation_id)?;
+        {
+            let runs = self
+                .runs
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            for run in runs.values() {
+                if run.conversation_id == conversation_id {
+                    let _ = run.cancel.send(true);
+                }
+            }
+        }
+        let _guard = self.conversation_writes.lock().await;
+        store.delete(conversation_id).await?;
+        self.artifact_store()
+            .delete_conversation(conversation_id)
+            .await?;
+        self.storage
+            .agent_delete_conversation(conversation_id)
+            .await?;
+        if let Err(error) = self
+            .storage
+            .discard_pending_agent_annotations(conversation_id)
+            .await
+        {
+            tracing::warn!("discarding pending agent annotations failed: {error}");
+        }
+        Ok(())
     }
 
     pub async fn search_conversations(
         &self,
         query: &str,
+        paper_id: Option<&str>,
         limit: Option<usize>,
     ) -> Result<Vec<AgentSearchHit>, AgentError> {
         let query = query.trim();
@@ -131,7 +205,11 @@ impl AgentService {
         let store = self.conversation_store();
         ensure_search_index_ready(&self.storage, &store).await?;
         let limit = limit.unwrap_or(30).clamp(1, MAX_SEARCH_LIMIT);
-        Ok(self.storage.agent_search_messages(query, limit).await?)
+        let paper_id = paper_id.map(str::trim).filter(|value| !value.is_empty());
+        Ok(self
+            .storage
+            .agent_search_messages(query, paper_id, limit)
+            .await?)
     }
 
     pub async fn resolve_annotations(
@@ -141,6 +219,7 @@ impl AgentService {
         annotation_ids: Option<&[String]>,
         conversation_id: Option<&str>,
     ) -> Result<Vec<PdfAnnotation>, AgentError> {
+        let _guard = self.conversation_writes.lock().await;
         let fallback_conversation_id = conversation_id
             .map(str::trim)
             .filter(|value| !value.is_empty());
@@ -148,8 +227,13 @@ impl AgentService {
             .storage
             .resolve_agent_annotations(paper_id, action, annotation_ids, fallback_conversation_id)
             .await?;
-        let Some(status) = resolved.first().map(|annotation| annotation.status.clone()) else {
-            return Ok(resolved);
+        let status = match resolved.first() {
+            Some(annotation) => annotation.status.clone(),
+            None => match action.trim() {
+                "keep" => "confirmed".to_owned(),
+                "discard" => "discarded".to_owned(),
+                _ => return Ok(resolved),
+            },
         };
         let mut ids_by_conversation: HashMap<String, HashSet<String>> = HashMap::new();
         for annotation in &resolved {
@@ -166,17 +250,96 @@ impl AgentService {
                     .insert(annotation.id.clone());
             }
         }
-        for (target_conversation, annotation_ids) in ids_by_conversation {
-            if let Err(error) = self
-                .persist_annotation_resolution(&target_conversation, &annotation_ids, &status)
-                .await
-            {
-                tracing::warn!(
-                    "agent annotation resolution was not written to conversation {target_conversation}: {error}"
-                );
+        if let (Some(ids), Some(fallback_conversation_id)) =
+            (annotation_ids, fallback_conversation_id)
+        {
+            let target_ids = ids_by_conversation
+                .entry(fallback_conversation_id.to_owned())
+                .or_default();
+            for id in ids {
+                let id = id.trim();
+                if !id.is_empty() {
+                    target_ids.insert(id.to_owned());
+                }
             }
         }
+        for (target_conversation, annotation_ids) in ids_by_conversation {
+            if annotation_ids.is_empty() {
+                continue;
+            }
+            self.persist_annotation_resolution(&target_conversation, &annotation_ids, &status)
+                .await?;
+        }
         Ok(resolved)
+    }
+
+    async fn reconcile_annotation_resolutions(
+        &self,
+        conversation_id: &str,
+        initial: AgentConversationDetail,
+    ) -> Result<AgentConversationDetail, AgentError> {
+        if !initial.messages.iter().any(message_has_pending_highlight) {
+            return Ok(initial);
+        }
+        let Some(paper_id) = initial
+            .meta
+            .paper_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(initial);
+        };
+        let annotations = match self
+            .storage
+            .list_annotations_filtered(paper_id, None, true)
+            .await
+        {
+            Ok(annotations) => annotations,
+            Err(error) => {
+                tracing::warn!("agent conversation annotation lookup failed: {error}");
+                return Ok(initial);
+            }
+        };
+        let mut ids_by_status: HashMap<String, HashSet<String>> = HashMap::new();
+        for annotation in annotations {
+            if annotation.status != "confirmed" && annotation.status != "discarded" {
+                continue;
+            }
+            ids_by_status
+                .entry(annotation.status)
+                .or_default()
+                .insert(annotation.id);
+        }
+        if ids_by_status.is_empty() {
+            return Ok(initial);
+        }
+
+        let _guard = self.conversation_writes.lock().await;
+        let store = self.conversation_store();
+        let mut detail = store.load(conversation_id).await?;
+        let mut updated_messages = Vec::new();
+        for message in &mut detail.messages {
+            let mut changed = false;
+            for (status, annotation_ids) in &ids_by_status {
+                changed |= update_message_annotation_status(message, annotation_ids, status);
+            }
+            if changed {
+                updated_messages.push(message.clone());
+            }
+        }
+        if updated_messages.is_empty() {
+            return Ok(detail);
+        }
+        for message in &updated_messages {
+            store.append_message(conversation_id, message).await?;
+        }
+        detail.meta.updated_at = utc_now_rfc3339();
+        store.append_meta(&detail.meta).await?;
+        if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
+            tracing::warn!("agent conversation search index sync failed: {error}");
+        }
+        Ok(detail)
     }
 
     async fn persist_annotation_resolution(
@@ -184,65 +347,31 @@ impl AgentService {
         conversation_id: &str,
         annotation_ids: &HashSet<String>,
         status: &str,
-    ) -> Result<(), AgentError> {
+    ) -> Result<bool, AgentError> {
         let store = self.conversation_store();
         let mut detail = match store.load(conversation_id).await {
             Ok(detail) => detail,
-            Err(AgentError::NotFound(_)) => return Ok(()),
+            Err(AgentError::NotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
         let mut updated_messages = Vec::new();
         for message in &mut detail.messages {
-            let mut changed = false;
-            for part in &mut message.parts {
-                let Some(part) = part.as_object_mut() else {
-                    continue;
-                };
-                if part.get("type").and_then(Value::as_str) != Some("dynamic-tool")
-                    || part.get("toolName").and_then(Value::as_str) != Some("highlight_passage")
-                {
-                    continue;
-                }
-                let Some(output) = part.get_mut("output").and_then(Value::as_object_mut) else {
-                    continue;
-                };
-                let Some(annotation) = output.get_mut("annotation").and_then(Value::as_object_mut)
-                else {
-                    continue;
-                };
-                let Some(annotation_id) = annotation
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
-                else {
-                    continue;
-                };
-                if !annotation_ids.contains(&annotation_id) {
-                    continue;
-                }
-                if annotation.get("status").and_then(Value::as_str) != Some(status) {
-                    annotation.insert("status".to_owned(), Value::String(status.to_owned()));
-                    changed = true;
-                }
-                if output.get("status").and_then(Value::as_str) != Some(status) {
-                    output.insert("status".to_owned(), Value::String(status.to_owned()));
-                    changed = true;
-                }
-            }
-            if changed {
+            if update_message_annotation_status(message, annotation_ids, status) {
                 updated_messages.push(message.clone());
             }
         }
         if updated_messages.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         for message in &updated_messages {
             store.append_message(conversation_id, message).await?;
         }
         detail.meta.updated_at = utc_now_rfc3339();
         store.append_meta(&detail.meta).await?;
-        sync_conversation_index(&self.storage, &detail).await?;
-        Ok(())
+        if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
+            tracing::warn!("agent conversation search index sync failed: {error}");
+        }
+        Ok(true)
     }
 
     fn emit_error(emit: &Arc<dyn Fn(AgentStreamChunk) + Send + Sync>, error: &AgentError) {
@@ -252,16 +381,37 @@ impl AgentService {
         });
     }
 
-    async fn active_provider(&self) -> Result<AiProviderConfig, AgentError> {
+    async fn active_provider(
+        &self,
+        requested_model: Option<&str>,
+    ) -> Result<AiProviderConfig, AgentError> {
         let secret = self
             .storage
             .get_active_ai_provider()
             .await?
             .ok_or_else(|| AgentError::validation("请先在“设置”中配置 AI Provider"))?;
+        let requested_model = requested_model
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let model = match requested_model {
+            Some(requested) => {
+                let available = if secret.models.is_empty() {
+                    std::slice::from_ref(&secret.model)
+                } else {
+                    secret.models.as_slice()
+                };
+                if requested != secret.model && !available.iter().any(|item| item == requested) {
+                    return Err(AgentError::validation(
+                        "所选模型不在当前 Provider 的模型列表中",
+                    ));
+                }
+                requested.to_owned()
+            }
+            None => secret.model.clone(),
+        };
         let provider_type = AiProviderType::parse(&secret.provider_type)
             .map_err(|error| AgentError::validation(error.message))?;
-        let config =
-            AiProviderConfig::new(provider_type, secret.base_url, secret.model, secret.api_key);
+        let config = AiProviderConfig::new(provider_type, secret.base_url, model, secret.api_key);
         config.validate()?;
         Ok(config)
     }
@@ -298,13 +448,15 @@ impl AgentService {
                 )
                 .await?;
             snapshot_artifact_id = Some(artifact.artifact_id.clone());
-            images.push(AgentPromptImage {
-                data_base64: encode_base64(&bytes),
-                media_type: artifact.media_type.clone(),
-                label: snapshot
-                    .page_index
-                    .map(|page| format!("Page {} snapshot", page + 1)),
-            });
+            if !is_svg_media_type(&artifact.media_type) {
+                images.push(AgentPromptImage {
+                    data_base64: encode_base64(&bytes),
+                    media_type: artifact.media_type.clone(),
+                    label: snapshot
+                        .page_index
+                        .map(|page| format!("Page {} snapshot", page + 1)),
+                });
+            }
             let file_part = json!({
                 "type": "file",
                 "mediaType": artifact.media_type,
@@ -330,19 +482,27 @@ impl AgentService {
                     .map(ToOwned::to_owned)
                 {
                     let hint = part.get("filename").and_then(Value::as_str);
+                    let mut resolved_media_type = part
+                        .get("mediaType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("image/png")
+                        .to_owned();
                     if snapshot_artifact_id.as_deref() != Some(artifact_id.as_str())
                         && let Ok((bytes, media_type)) =
                             artifacts.read(conversation_id, &artifact_id, hint).await
                     {
-                        images.push(AgentPromptImage {
-                            data_base64: encode_base64(&bytes),
-                            media_type,
-                            label: hint.map(ToOwned::to_owned),
-                        });
+                        resolved_media_type = media_type.clone();
+                        if !is_svg_media_type(&media_type) {
+                            images.push(AgentPromptImage {
+                                data_base64: encode_base64(&bytes),
+                                media_type,
+                                label: hint.map(ToOwned::to_owned),
+                            });
+                        }
                     }
                     cleaned_parts.push(json!({
                         "type": "file",
-                        "mediaType": part.get("mediaType").and_then(Value::as_str).unwrap_or("image/png"),
+                        "mediaType": resolved_media_type,
                         "filename": part.get("filename").and_then(Value::as_str),
                         "artifactId": artifact_id,
                     }));
@@ -370,14 +530,16 @@ impl AgentService {
                         .save_bytes(conversation_id, &bytes, media_type, None, None)
                         .await
                     {
-                        images.push(AgentPromptImage {
-                            data_base64: encode_base64(&bytes),
-                            media_type: artifact.media_type.clone(),
-                            label: part
-                                .get("filename")
-                                .and_then(Value::as_str)
-                                .map(ToOwned::to_owned),
-                        });
+                        if !is_svg_media_type(&artifact.media_type) {
+                            images.push(AgentPromptImage {
+                                data_base64: encode_base64(&bytes),
+                                media_type: artifact.media_type.clone(),
+                                label: part
+                                    .get("filename")
+                                    .and_then(Value::as_str)
+                                    .map(ToOwned::to_owned),
+                            });
+                        }
                         cleaned_parts.push(json!({
                             "type": "file",
                             "mediaType": artifact.media_type,
@@ -498,7 +660,13 @@ impl AgentService {
         self.runs
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .insert(run_id.clone(), cancel_sender);
+            .insert(
+                run_id.clone(),
+                ActiveRun {
+                    conversation_id: conversation_id.clone(),
+                    cancel: cancel_sender,
+                },
+            );
         let _guard = RunGuard {
             runs: &self.runs,
             snapshots: &self.snapshots,
@@ -537,25 +705,7 @@ impl AgentService {
             Self::emit_error(&emit, &error);
             return Ok(());
         }
-        if let Some(detail) = existing_detail.as_ref() {
-            let existing_attachment = detail
-                .meta
-                .attachment_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            let current_attachment = attachment_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            if existing_attachment != current_attachment {
-                let error = AgentError::validation("该对话属于当前论文的另一份 PDF，请新建对话");
-                Self::emit_error(&emit, &error);
-                return Ok(());
-            }
-        }
-
-        let config = match self.active_provider().await {
+        let config = match self.active_provider(request.model.as_deref()).await {
             Ok(config) => config,
             Err(error) => {
                 Self::emit_error(&emit, &error);
@@ -610,23 +760,39 @@ impl AgentService {
         if detail.meta.title.trim().is_empty() {
             detail.meta.title = truncate_chars(question.trim(), 48);
         }
-        if is_new_conversation {
-            store.create(&detail.meta).await?;
-        }
-
-        if !detail
-            .messages
-            .iter()
-            .any(|message| message.id == user_message.id)
+        let mut conversation_persisted = true;
         {
-            if let Err(error) = store.append_message(&conversation_id, &user_message).await {
-                if is_new_conversation && let Ok(path) = store.conversation_path(&conversation_id) {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
-                Self::emit_error(&emit, &error);
-                return Ok(());
+            let _write_guard = self.conversation_writes.lock().await;
+            if is_new_conversation {
+                store.create(&detail.meta).await?;
+            } else if !store.exists(&conversation_id).await? {
+                conversation_persisted = false;
             }
-            detail.messages.push(user_message.clone());
+            if conversation_persisted
+                && !detail
+                    .messages
+                    .iter()
+                    .any(|message| message.id == user_message.id)
+            {
+                if let Err(error) = store.append_message(&conversation_id, &user_message).await {
+                    if is_new_conversation
+                        && let Ok(path) = store.conversation_path(&conversation_id)
+                    {
+                        let _ = tokio::fs::remove_file(path).await;
+                    }
+                    Self::emit_error(&emit, &error);
+                    return Ok(());
+                }
+                detail.messages.push(user_message.clone());
+            }
+        }
+        if !conversation_persisted {
+            emit(AgentStreamChunk::Finish {
+                message_id: None,
+                finish_reason: Some("cancelled".to_owned()),
+                usage: None,
+            });
+            return Ok(());
         }
         detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
         detail.meta.updated_at = utc_now_rfc3339();
@@ -647,11 +813,13 @@ impl AgentService {
             storage: Arc::clone(&self.storage),
             pdf: Arc::clone(&self.pdf),
             artifacts,
+            conversation_store: store.clone(),
             active_pdf: active_pdf.clone(),
             references,
             conversation_id: conversation_id.clone(),
             run_id: run_id.clone(),
             default_page_index,
+            allow_highlight: user_requests_highlight(&question),
             context: request.context.clone(),
             emit: sink.emitter(),
             snapshots: Arc::clone(&self.snapshots),
@@ -671,27 +839,43 @@ impl AgentService {
         )
         .await;
 
-        if let Some(assistant_message) = output.message.as_ref() {
-            if let Err(error) = store
-                .append_message(&conversation_id, assistant_message)
-                .await
-            {
-                Self::emit_error(&emit, &error);
-                return Ok(());
+        {
+            let _write_guard = self.conversation_writes.lock().await;
+            if !store.exists(&conversation_id).await? {
+                conversation_persisted = false;
+            } else {
+                if let Some(assistant_message) = output.message.as_ref() {
+                    if let Err(error) = store
+                        .append_message(&conversation_id, assistant_message)
+                        .await
+                    {
+                        Self::emit_error(&emit, &error);
+                        return Ok(());
+                    }
+                    detail.messages.push(assistant_message.clone());
+                }
+                detail.meta.message_count =
+                    u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
+                detail.meta.updated_at = utc_now_rfc3339();
+                if let Err(error) = self.maybe_compact(&store, &mut detail, &config.model).await {
+                    tracing::warn!("agent conversation compaction failed: {error}");
+                }
+                if let Err(error) = store.append_meta(&detail.meta).await {
+                    Self::emit_error(&emit, &error);
+                    return Ok(());
+                }
+                if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
+                    tracing::warn!("agent conversation search index sync failed: {error}");
+                }
             }
-            detail.messages.push(assistant_message.clone());
         }
-        detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
-        detail.meta.updated_at = utc_now_rfc3339();
-        if let Err(error) = self.maybe_compact(&store, &mut detail, &config.model).await {
-            tracing::warn!("agent conversation compaction failed: {error}");
-        }
-        if let Err(error) = store.append_meta(&detail.meta).await {
-            Self::emit_error(&emit, &error);
+        if !conversation_persisted {
+            emit(AgentStreamChunk::Finish {
+                message_id: None,
+                finish_reason: Some("cancelled".to_owned()),
+                usage: Some(output.usage),
+            });
             return Ok(());
-        }
-        if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
-            tracing::warn!("agent conversation search index sync failed: {error}");
         }
 
         if let Some(error) = output.error {
@@ -713,6 +897,94 @@ impl AgentService {
         });
         Ok(())
     }
+}
+
+fn message_has_pending_highlight(message: &AgentStoredMessage) -> bool {
+    message.parts.iter().any(|part| {
+        part.get("type").and_then(Value::as_str) == Some("dynamic-tool")
+            && part.get("toolName").and_then(Value::as_str) == Some("highlight_passage")
+            && part
+                .get("output")
+                .and_then(|output| output.get("status"))
+                .and_then(Value::as_str)
+                == Some("pending")
+    })
+}
+
+fn update_message_annotation_status(
+    message: &mut AgentStoredMessage,
+    annotation_ids: &HashSet<String>,
+    status: &str,
+) -> bool {
+    let mut changed = false;
+    for part in &mut message.parts {
+        let Some(part) = part.as_object_mut() else {
+            continue;
+        };
+        if part.get("type").and_then(Value::as_str) != Some("dynamic-tool")
+            || part.get("toolName").and_then(Value::as_str) != Some("highlight_passage")
+        {
+            continue;
+        }
+        let Some(output) = part.get_mut("output") else {
+            continue;
+        };
+        changed |= apply_annotation_status(output, annotation_ids, status);
+    }
+    changed
+}
+
+fn output_annotation_id(output: &Value) -> Option<&str> {
+    output
+        .get("annotationId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            output
+                .get("annotation")
+                .and_then(|annotation| annotation.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+}
+
+fn apply_annotation_status(
+    output: &mut Value,
+    annotation_ids: &HashSet<String>,
+    status: &str,
+) -> bool {
+    let Some(annotation_id) = output_annotation_id(output) else {
+        return false;
+    };
+    if !annotation_ids.contains(annotation_id) {
+        return false;
+    }
+    let Some(output) = output.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    if output.get("status").and_then(Value::as_str) != Some(status) {
+        output.insert("status".to_owned(), Value::String(status.to_owned()));
+        changed = true;
+    }
+    if let Some(annotation) = output.get_mut("annotation").and_then(Value::as_object_mut)
+        && annotation.get("status").and_then(Value::as_str) != Some(status)
+    {
+        annotation.insert("status".to_owned(), Value::String(status.to_owned()));
+        changed = true;
+    }
+    if output.contains_key("annotationStatus")
+        && output.get("annotationStatus").and_then(Value::as_str) != Some(status)
+    {
+        output.insert(
+            "annotationStatus".to_owned(),
+            Value::String(status.to_owned()),
+        );
+        changed = true;
+    }
+    changed
 }
 
 fn user_question_text(message: &AgentStoredMessage) -> String {
@@ -751,7 +1023,8 @@ fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::AgentContextSnapshot;
+    use crate::{pdf_context::IndexedPdf, protocol::AgentContextSnapshot};
+    use dailypaper_storage::AiProviderPatch;
 
     async fn test_service() -> (tempfile::TempDir, AgentService) {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -910,5 +1183,368 @@ mod tests {
             .filter(|part| part.get("type").and_then(Value::as_str) == Some("file"))
             .collect::<Vec<_>>();
         assert_eq!(file_parts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn active_provider_uses_a_model_from_the_provider_list() {
+        let (_temp, service) = test_service().await;
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Multi Model".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://api.example.com/v1".to_owned()),
+                model: Some("model-x".to_owned()),
+                models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+                api_key: Some("sk-test".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create provider");
+
+        let default_config = service.active_provider(None).await.expect("default model");
+        assert_eq!(default_config.model, "model-x");
+        let selected = service
+            .active_provider(Some("  model-b  "))
+            .await
+            .expect("selected model");
+        assert_eq!(selected.model, "model-b");
+
+        let error = service
+            .active_provider(Some("missing-model"))
+            .await
+            .expect_err("unknown model");
+        assert!(matches!(error, AgentError::Validation(_)));
+    }
+
+    #[tokio::test]
+    async fn collect_prompt_images_saves_svg_without_attaching_it_to_the_model() {
+        let (temp, service) = test_service().await;
+        let artifacts = ArtifactStore::new(temp.path().join("artifacts"));
+        let encoded = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
+        );
+        let context = AgentRunContext {
+            snapshot: Some(AgentContextSnapshot {
+                page_index: Some(0),
+                data: format!("data:image/svg+xml;base64,{encoded}"),
+                media_type: Some("image/svg+xml".to_owned()),
+                width: Some(200),
+                height: Some(120),
+                rect: None,
+                reason: None,
+            }),
+            ..AgentRunContext::default()
+        };
+        let mut message = AgentStoredMessage {
+            id: "user-1".to_owned(),
+            role: "user".to_owned(),
+            parts: vec![json!({"type": "text", "text": "Describe the figure"})],
+            metadata: None,
+            created_at: None,
+        };
+
+        let images = service
+            .collect_prompt_images("conv-svg", &mut message, &context, &artifacts)
+            .await
+            .expect("collect");
+        assert!(
+            images.is_empty(),
+            "SVG must not be sent as a vision prompt image"
+        );
+        let file_part = message
+            .parts
+            .iter()
+            .find(|part| part.get("type").and_then(Value::as_str) == Some("file"))
+            .expect("svg file part");
+        assert_eq!(
+            file_part.get("mediaType").and_then(Value::as_str),
+            Some("image/svg+xml")
+        );
+        assert!(
+            file_part
+                .get("filename")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.ends_with(".svg"))
+        );
+    }
+
+    fn test_tool_runtime(
+        service: &AgentService,
+        temp: &tempfile::TempDir,
+        allow_highlight: bool,
+    ) -> Arc<ToolRuntime> {
+        let active_pdf = IndexedPdf {
+            source_id: "paper-1".to_owned(),
+            pdf_sha1: "a".repeat(40),
+            manifest: dailypaper_pdf::PdfIndexManifest {
+                schema_version: 1,
+                parser: "pdf_oxide".to_owned(),
+                parser_version: "test".to_owned(),
+                config_hash: "test".to_owned(),
+                source_id: "paper-1".to_owned(),
+                pdf_sha1: "a".repeat(40),
+                page_count: 1,
+                width: 612.0,
+                height: 792.0,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+            },
+            index_store: dailypaper_pdf::PdfIndexStore::new(temp.path().join("index")),
+            paper_id: Some("paper-1".to_owned()),
+            attachment_id: None,
+            title: Some("Example".to_owned()),
+            doi: None,
+            in_library: true,
+            cached: true,
+        };
+        let (_cancel_sender, cancel) = watch::channel(false);
+        Arc::new(ToolRuntime {
+            storage: Arc::clone(&service.storage),
+            pdf: Arc::clone(&service.pdf),
+            artifacts: ArtifactStore::new(temp.path().join("artifacts")),
+            conversation_store: service.conversation_store(),
+            active_pdf,
+            references: Vec::new(),
+            conversation_id: "conv".to_owned(),
+            run_id: "run".to_owned(),
+            default_page_index: 0,
+            allow_highlight,
+            context: AgentRunContext::default(),
+            emit: Arc::new(|_| {}),
+            snapshots: Arc::new(SnapshotHub::new()),
+            cancel,
+        })
+    }
+
+    #[tokio::test]
+    async fn highlight_tool_is_only_registered_for_explicit_current_turn_requests() {
+        let (temp, service) = test_service().await;
+        let ordinary = test_tool_runtime(
+            &service,
+            &temp,
+            user_requests_highlight("这张图讲的是什么？"),
+        );
+        let names = build_tools(ordinary)
+            .iter()
+            .map(|tool| tool.name().to_string())
+            .collect::<Vec<_>>();
+        assert!(!names.iter().any(|name| name == "highlight_passage"));
+        assert!(names.iter().any(|name| name == "read_page"));
+        assert!(names.iter().any(|name| name == "list_paper_conversations"));
+        assert!(names.iter().any(|name| name == "read_paper_conversation"));
+
+        let explicit = test_tool_runtime(
+            &service,
+            &temp,
+            user_requests_highlight("请帮我标记关键点"),
+        );
+        let names = build_tools(explicit)
+            .iter()
+            .map(|tool| tool.name().to_string())
+            .collect::<Vec<_>>();
+        assert!(names.iter().any(|name| name == "highlight_passage"));
+    }
+
+    fn dynamic_tool<'a>(
+        tools: &'a [rig::tool::DynamicTool],
+        name: &str,
+    ) -> &'a rig::tool::DynamicTool {
+        tools
+            .iter()
+            .find(|tool| tool.name().as_str() == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))
+    }
+
+    fn conversation_meta(
+        conversation_id: &str,
+        paper_id: &str,
+        title: &str,
+        updated_at: &str,
+    ) -> AgentConversationMeta {
+        AgentConversationMeta {
+            conversation_id: conversation_id.to_owned(),
+            paper_id: Some(paper_id.to_owned()),
+            attachment_id: Some("att-1".to_owned()),
+            title: title.to_owned(),
+            created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            updated_at: updated_at.to_owned(),
+            message_count: 0,
+            compacted_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn paper_conversation_tools_list_and_read_only_same_paper_history() {
+        let (temp, service) = test_service().await;
+        let store = service.conversation_store();
+        store
+            .create(&conversation_meta(
+                "conv",
+                "paper-1",
+                "Current",
+                "2026-01-04T00:00:00.000Z",
+            ))
+            .await
+            .expect("current");
+        store
+            .create(&conversation_meta(
+                "conv-other",
+                "paper-1",
+                "Earlier methods",
+                "2026-01-03T00:00:00.000Z",
+            ))
+            .await
+            .expect("other");
+        store
+            .append_message(
+                "conv-other",
+                &AgentStoredMessage {
+                    id: "o1".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "What method did they use?"})],
+                    metadata: None,
+                    created_at: Some("2026-01-03T00:00:01.000Z".to_owned()),
+                },
+            )
+            .await
+            .expect("append user");
+        store
+            .append_message(
+                "conv-other",
+                &AgentStoredMessage {
+                    id: "o2".to_owned(),
+                    role: "assistant".to_owned(),
+                    parts: vec![
+                        json!({"type": "reasoning", "text": "SECRET_REASONING"}),
+                        json!({"type": "text", "text": "They used a sparse attention kernel."}),
+                        json!({
+                            "type": "dynamic-tool",
+                            "toolName": "read_page",
+                            "input": {},
+                            "output": {"secret": "TOOL_PAYLOAD"}
+                        }),
+                    ],
+                    metadata: None,
+                    created_at: Some("2026-01-03T00:00:02.000Z".to_owned()),
+                },
+            )
+            .await
+            .expect("append assistant");
+        store
+            .create(&conversation_meta(
+                "conv-foreign",
+                "paper-2",
+                "Other paper",
+                "2026-01-05T00:00:00.000Z",
+            ))
+            .await
+            .expect("foreign");
+        store
+            .append_message(
+                "conv-foreign",
+                &stored_message("f1", "user", "foreign secret"),
+            )
+            .await
+            .expect("append foreign");
+        store
+            .create(&conversation_meta(
+                "conv-long",
+                "paper-1",
+                "Long answer",
+                "2026-01-02T00:00:00.000Z",
+            ))
+            .await
+            .expect("long");
+        store
+            .append_message(
+                "conv-long",
+                &stored_message("l1", "assistant", &"x".repeat(600)),
+            )
+            .await
+            .expect("append long");
+
+        let runtime = test_tool_runtime(&service, &temp, false);
+        let tools = build_tools(runtime);
+
+        let listed = dynamic_tool(&tools, "list_paper_conversations")
+            .run(json!({}))
+            .await
+            .expect("list");
+        let listed = listed.as_json().expect("json").clone();
+        assert_eq!(listed["paperId"], "paper-1");
+        assert_eq!(listed["total"], 2);
+        let ids = listed["conversations"]
+            .as_array()
+            .expect("conversations")
+            .iter()
+            .map(|item| item["conversationId"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["conv-other", "conv-long"]);
+        assert!(
+            !ids.contains(&"conv"),
+            "current conversation is excluded by default"
+        );
+        assert!(
+            !ids.contains(&"conv-foreign"),
+            "foreign paper conversation is excluded"
+        );
+
+        let listed = dynamic_tool(&tools, "list_paper_conversations")
+            .run(json!({"includeCurrent": true, "limit": 1}))
+            .await
+            .expect("list include current");
+        let listed = listed.as_json().expect("json").clone();
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["total"], 3);
+        assert_eq!(listed["conversations"][0]["conversationId"], "conv");
+
+        let read = dynamic_tool(&tools, "read_paper_conversation")
+            .run(json!({"conversationId": "conv-other"}))
+            .await
+            .expect("read other");
+        let read = read.as_json().expect("json").clone();
+        assert_eq!(read["title"], "Earlier methods");
+        assert_eq!(read["messageCount"], 2);
+        assert_eq!(read["returnedMessages"], 2);
+        assert_eq!(read["truncated"], false);
+        assert_eq!(read["isCurrent"], false);
+        let serialized = read.to_string();
+        assert!(serialized.contains("sparse attention kernel"));
+        assert!(!serialized.contains("SECRET_REASONING"));
+        assert!(!serialized.contains("TOOL_PAYLOAD"));
+
+        let trimmed = dynamic_tool(&tools, "read_paper_conversation")
+            .run(json!({"conversationId": "conv-other", "maxMessages": 1}))
+            .await
+            .expect("read latest");
+        let trimmed = trimmed.as_json().expect("json").clone();
+        assert_eq!(trimmed["returnedMessages"], 1);
+        assert_eq!(trimmed["truncated"], true);
+        assert_eq!(trimmed["messages"][0]["role"], "assistant");
+
+        let clipped = dynamic_tool(&tools, "read_paper_conversation")
+            .run(json!({"conversationId": "conv-long", "maxChars": 500}))
+            .await
+            .expect("read clipped");
+        let clipped = clipped.as_json().expect("json").clone();
+        assert_eq!(clipped["returnedMessages"], 1);
+        assert_eq!(clipped["truncated"], true);
+        let text = clipped["messages"][0]["text"].as_str().expect("text");
+        assert_eq!(text.chars().count(), 501);
+        assert!(text.ends_with('…'));
+
+        let error = dynamic_tool(&tools, "read_paper_conversation")
+            .run(json!({"conversationId": "conv-foreign"}))
+            .await
+            .expect_err("foreign conversation");
+        assert_eq!(error.kind(), rig::tool::ToolErrorKind::NotFound);
+
+        let error = dynamic_tool(&tools, "read_paper_conversation")
+            .run(json!({"conversationId": "conv-missing"}))
+            .await
+            .expect_err("missing conversation");
+        assert_eq!(error.kind(), rig::tool::ToolErrorKind::NotFound);
     }
 }

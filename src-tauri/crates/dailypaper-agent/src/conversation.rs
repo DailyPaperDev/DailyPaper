@@ -15,6 +15,7 @@ use crate::{
 };
 
 const MAX_CONVERSATION_ID_CHARS: usize = 128;
+const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 120;
 const MAX_SEARCH_TEXT_CHARS: usize = 12_000;
 
@@ -128,6 +129,18 @@ impl ConversationStore {
         .await
     }
 
+    pub async fn rename(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<AgentConversationDetail, AgentError> {
+        let title = normalize_conversation_title(title)?;
+        let mut detail = self.load(conversation_id).await?;
+        detail.meta.title = title;
+        self.append_meta(&detail.meta).await?;
+        Ok(detail)
+    }
+
     pub async fn append_message(
         &self,
         conversation_id: &str,
@@ -186,6 +199,24 @@ impl ConversationStore {
             Err(error) => return Err(AgentError::Io(error)),
         };
         conversation_from_jsonl(conversation_id, &content)
+    }
+
+    pub async fn exists(&self, conversation_id: &str) -> Result<bool, AgentError> {
+        let path = self.conversation_path(conversation_id)?;
+        match tokio::fs::metadata(&path).await {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(AgentError::Io(error)),
+        }
+    }
+
+    pub async fn delete(&self, conversation_id: &str) -> Result<bool, AgentError> {
+        let path = self.conversation_path(conversation_id)?;
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(AgentError::Io(error)),
+        }
     }
 
     pub async fn list(&self) -> Result<Vec<AgentConversationSummary>, AgentError> {
@@ -320,6 +351,14 @@ fn derive_title(messages: &[AgentStoredMessage]) -> String {
     } else {
         title
     }
+}
+
+fn normalize_conversation_title(title: &str) -> Result<String, AgentError> {
+    let collapsed = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return Err(AgentError::validation("对话标题不能为空"));
+    }
+    Ok(truncate_chars(&collapsed, MAX_CONVERSATION_TITLE_CHARS))
 }
 
 fn conversation_preview(messages: &[AgentStoredMessage]) -> String {
@@ -466,7 +505,7 @@ pub async fn ensure_search_index_ready(
     store: &ConversationStore,
 ) -> Result<(), AgentError> {
     let summaries = store.list().await?;
-    let db_rows = storage.agent_list_conversations().await?;
+    let db_rows = storage.agent_list_conversations(None).await?;
     if !search_index_matches(&summaries, &db_rows) {
         rebuild_search_index(storage, store).await?;
     }
@@ -687,6 +726,22 @@ mod tests {
         assert_eq!(summaries[0].preview, "first question");
     }
 
+    #[tokio::test]
+    async fn store_renames_conversation_and_persists_latest_title() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(root.path().join("conversations"));
+        store.create(&sample_meta("conv-1")).await.expect("create");
+
+        let renamed = store
+            .rename("conv-1", "  New\n title  ")
+            .await
+            .expect("rename");
+        assert_eq!(renamed.meta.title, "New title");
+        assert_eq!(store.load("conv-1").await.expect("load").meta.title, "New title");
+        assert_eq!(store.list().await.expect("list")[0].title, "New title");
+        assert!(store.rename("conv-1", "   ").await.is_err());
+    }
+
     #[test]
     fn sanitize_parts_removes_base64_payloads() {
         let parts = vec![json!({
@@ -697,5 +752,18 @@ mod tests {
         let cleaned = sanitize_parts(&parts);
         assert_eq!(cleaned[0]["url"], "[inline-data-omitted]");
         assert_eq!(cleaned[0]["data"], "[base64-omitted]");
+    }
+
+    #[tokio::test]
+    async fn store_reports_existence_and_deletes_conversation() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(root.path().join("conversations"));
+        store.create(&sample_meta("conv-1")).await.expect("create");
+        assert!(store.exists("conv-1").await.expect("exists"));
+        assert!(store.delete("conv-1").await.expect("delete"));
+        assert!(!store.exists("conv-1").await.expect("exists after delete"));
+        assert!(!store.delete("conv-1").await.expect("delete missing"));
+        assert!(store.load("conv-1").await.is_err());
+        assert!(store.exists("../bad").await.is_err());
     }
 }

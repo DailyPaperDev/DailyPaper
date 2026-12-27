@@ -1,8 +1,17 @@
-use dailypaper_ai::AgentReasoningLevel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::conversation::AgentStoredMessage;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentReasoningLevel {
+    Off,
+    #[default]
+    Low,
+    Medium,
+    High,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +93,8 @@ pub struct AgentRunRequest {
     pub messages: Vec<AgentStoredMessage>,
     #[serde(default)]
     pub reasoning: AgentReasoningLevel,
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub context: AgentRunContext,
 }
@@ -175,6 +186,12 @@ pub enum AgentStreamChunk {
         page_index: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rect: Option<AgentRect>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        quote: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
     },
     SnapshotRequest {
         request_id: String,

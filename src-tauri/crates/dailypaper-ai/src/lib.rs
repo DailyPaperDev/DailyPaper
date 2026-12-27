@@ -1,8 +1,7 @@
-//! AI capability crate: provider configuration validation, safe error
-//! classification, `rig`-backed completions and the translation / full-text
-//! insight / recommendation-profile AI tasks.
+//! AI provider layer: configuration validation, safe error classification,
+//! shared `rig` model construction, one-shot completions and the translation /
+//! full-text insight / recommendation-profile AI tasks.
 
-mod agent;
 mod client;
 mod errors;
 mod prompts;
@@ -10,13 +9,9 @@ mod provider;
 mod recommendation;
 mod tasks;
 
-pub use agent::{
-    AgentAiEvent, AgentPromptImage, AgentReasoningLevel, AgentRunResult, build_prompt_message,
-    run_agent_stream,
-};
 #[doc(hidden)]
 pub use client::complete_with_http_client;
-pub use client::{AiProviderConfig, complete};
+pub use client::{AiProviderConfig, complete, completion_model, map_provider_error};
 pub use errors::{
     AiError, AiErrorCategory, classify_provider_error, missing_input_error, missing_key_error,
     missing_provider_error,

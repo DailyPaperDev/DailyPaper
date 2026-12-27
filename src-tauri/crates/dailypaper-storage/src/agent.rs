@@ -189,24 +189,31 @@ fn build_snippet(text: &str, tokens: &[&str]) -> String {
 async fn search_fts(
     pool: &SqlitePool,
     fts_query: &str,
+    paper_id: Option<&str>,
     limit: usize,
     tokens: &[&str],
 ) -> Result<Vec<AgentSearchHit>, StorageError> {
-    let rows = sqlx::query(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT m.conversation_id, m.message_id, m.role, m.text, m.created_at, \
                 bm25(agent_message_fts) AS score \
          FROM agent_message_fts \
          JOIN agent_message_index AS m \
            ON m.conversation_id = agent_message_fts.conversation_id \
           AND m.message_id = agent_message_fts.message_id \
-         WHERE agent_message_fts MATCH ? \
-         ORDER BY score ASC, m.created_at DESC, m.conversation_id ASC, m.message_id ASC \
-         LIMIT ?",
-    )
-    .bind(fts_query)
-    .bind(limit as i64)
-    .fetch_all(pool)
-    .await?;
+         JOIN agent_conversations AS c \
+           ON c.conversation_id = agent_message_fts.conversation_id \
+         WHERE agent_message_fts MATCH ",
+    );
+    builder.push_bind(fts_query);
+    if let Some(paper_id) = paper_id {
+        builder.push(" AND c.paper_id = ");
+        builder.push_bind(paper_id);
+    }
+    builder.push(
+        " ORDER BY score ASC, m.created_at DESC, m.conversation_id ASC, m.message_id ASC LIMIT ",
+    );
+    builder.push_bind(limit as i64);
+    let rows = builder.build().fetch_all(pool).await?;
     rows.iter()
         .map(|row| {
             let text: String = row.try_get("text")?;
@@ -225,18 +232,25 @@ async fn search_fts(
 async fn search_like(
     pool: &SqlitePool,
     tokens: &[&str],
+    paper_id: Option<&str>,
     limit: usize,
 ) -> Result<Vec<AgentSearchHit>, StorageError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT conversation_id, message_id, role, text, created_at \
-         FROM agent_message_index WHERE 1 = 1",
+        "SELECT m.conversation_id, m.message_id, m.role, m.text, m.created_at \
+         FROM agent_message_index AS m \
+         JOIN agent_conversations AS c ON c.conversation_id = m.conversation_id \
+         WHERE 1 = 1",
     );
+    if let Some(paper_id) = paper_id {
+        builder.push(" AND c.paper_id = ");
+        builder.push_bind(paper_id);
+    }
     for token in tokens {
-        builder.push(" AND text LIKE ");
+        builder.push(" AND m.text LIKE ");
         builder.push_bind(format!("%{}%", escape_like_token(token)));
         builder.push(" ESCAPE '!'");
     }
-    builder.push(" ORDER BY created_at DESC, conversation_id ASC, message_id ASC LIMIT ");
+    builder.push(" ORDER BY m.created_at DESC, m.conversation_id ASC, m.message_id ASC LIMIT ");
     builder.push_bind(limit as i64);
     let rows = builder.build().fetch_all(pool).await?;
     rows.iter()
@@ -296,21 +310,26 @@ impl Storage {
 
     pub async fn agent_list_conversations(
         &self,
+        paper_id: Option<&str>,
     ) -> Result<Vec<AgentConversationIndexRow>, StorageError> {
         let pool = self.pool();
-        let rows = sqlx::query(
+        let mut builder = QueryBuilder::<Sqlite>::new(
             "SELECT conversation_id, paper_id, attachment_id, title, created_at, updated_at, \
-                    message_count, compacted_at FROM agent_conversations \
-             ORDER BY updated_at DESC, conversation_id DESC",
-        )
-        .fetch_all(&pool)
-        .await?;
+                    message_count, compacted_at FROM agent_conversations WHERE 1 = 1",
+        );
+        if let Some(paper_id) = paper_id {
+            builder.push(" AND paper_id = ");
+            builder.push_bind(paper_id);
+        }
+        builder.push(" ORDER BY updated_at DESC, conversation_id DESC");
+        let rows = builder.build().fetch_all(&pool).await?;
         rows.iter().map(conversation_from_row).collect()
     }
 
     pub async fn agent_search_messages(
         &self,
         query: &str,
+        paper_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<AgentSearchHit>, StorageError> {
         let tokens = query.split_whitespace().collect::<Vec<_>>();
@@ -320,9 +339,9 @@ impl Storage {
         let limit = limit.clamp(1, MAX_SEARCH_LIMIT);
         let fts_query = build_fts_query(&tokens);
         let pool = self.pool();
-        match search_fts(&pool, &fts_query, limit, &tokens).await {
+        match search_fts(&pool, &fts_query, paper_id, limit, &tokens).await {
             Ok(hits) if !hits.is_empty() => Ok(hits),
-            Ok(_) | Err(_) => search_like(&pool, &tokens, limit).await,
+            Ok(_) | Err(_) => search_like(&pool, &tokens, paper_id, limit).await,
         }
     }
 

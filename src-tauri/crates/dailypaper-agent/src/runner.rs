@@ -1,20 +1,29 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use dailypaper_ai::{
-    AgentAiEvent, AgentReasoningLevel, AiErrorCategory, AiProviderConfig, run_agent_stream,
+    AiError, AiErrorCategory, AiProviderConfig, completion_model, map_provider_error,
 };
-use rig::{completion::Message, tool::DynamicTool};
+use futures::StreamExt;
+use rig::{
+    Agent, AgentBuilder,
+    agent::{CompletionCall, MultiTurnStreamItem},
+    completion::{Effort, GenerationOptions, Message, OnUnsupported, PromptError, Reasoning},
+    message::{AssistantContent, MimeType, ToolCall, ToolResultContent},
+    operation::Completion,
+    streaming::{Item, PartKind, StreamEvent},
+    tool::DynamicTool,
+};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
     conversation::AgentStoredMessage,
     error::AgentError,
-    protocol::AgentStreamChunk,
+    protocol::{AgentReasoningLevel, AgentStreamChunk},
     util::{unique_id, utc_now_rfc3339},
 };
 
@@ -27,6 +36,25 @@ pub struct RunOutput {
     pub finish_reason: String,
     pub final_text: String,
     pub error: Option<AgentError>,
+}
+
+struct RunResult {
+    final_text: String,
+    usage: Value,
+}
+
+impl AgentReasoningLevel {
+    fn to_generation_options(self) -> GenerationOptions {
+        let reasoning = match self {
+            Self::Off => Reasoning::Off,
+            Self::Low => Reasoning::Effort(Effort::Low),
+            Self::Medium => Reasoning::Effort(Effort::Medium),
+            Self::High => Reasoning::Effort(Effort::High),
+        };
+        GenerationOptions::default()
+            .reasoning(reasoning)
+            .on_unsupported(OnUnsupported::Ignore)
+    }
 }
 
 #[derive(Default)]
@@ -172,14 +200,36 @@ impl PartAccumulator {
             title,
             page_index,
             url,
+            rect,
+            quote,
+            kind,
         } = chunk
         else {
             return;
         };
+        let existing_index = self.parts.iter().rposition(|item| {
+            item.get("type").and_then(Value::as_str) == Some("source-document")
+                && item.get("sourceId").and_then(Value::as_str) == Some(source_id.as_str())
+        });
         let mut part = json!({
             "type": "source-document",
             "sourceId": source_id,
         });
+        if let Some(existing) = existing_index.and_then(|index| self.parts.get(index)) {
+            for key in [
+                "mediaType",
+                "title",
+                "pageIndex",
+                "url",
+                "rect",
+                "quote",
+                "kind",
+            ] {
+                if let Some(value) = existing.get(key) {
+                    part[key] = value.clone();
+                }
+            }
+        }
         if let Some(media_type) = media_type {
             part["mediaType"] = Value::String(media_type.clone());
         }
@@ -192,19 +242,25 @@ impl PartAccumulator {
         if let Some(url) = url {
             part["url"] = Value::String(url.clone());
         }
-        if let Some(index) = self.parts.iter().rposition(|item| {
-            item.get("type").and_then(Value::as_str) == Some("source-document")
-                && item.get("sourceId").and_then(Value::as_str) == Some(source_id.as_str())
-        }) {
+        if let Some(rect) = rect {
+            part["rect"] = json!(rect);
+        }
+        if let Some(quote) = quote {
+            part["quote"] = Value::String(quote.clone());
+        }
+        if let Some(kind) = kind {
+            part["kind"] = Value::String(kind.clone());
+        }
+        if let Some(index) = existing_index {
             self.parts[index] = part;
         } else {
             self.parts.push(part);
         }
     }
 
-    fn apply_ai_event(&mut self, event: &AgentAiEvent) -> Option<AgentStreamChunk> {
-        match event {
-            AgentAiEvent::StepStart => {
+    fn apply_chunk(&mut self, chunk: &AgentStreamChunk) {
+        match chunk {
+            AgentStreamChunk::StepStart => {
                 if self
                     .parts
                     .last()
@@ -214,91 +270,60 @@ impl PartAccumulator {
                 {
                     self.parts.push(json!({"type": "step-start"}));
                 }
-                Some(AgentStreamChunk::StepStart)
             }
-            AgentAiEvent::TextStart { id } => {
+            AgentStreamChunk::TextStart { id } => {
                 self.ensure_text_part(id, "text");
-                Some(AgentStreamChunk::TextStart { id: id.clone() })
             }
-            AgentAiEvent::TextDelta { id, delta } => {
+            AgentStreamChunk::TextDelta { id, delta } => {
                 self.append_text_delta(id, "text", delta);
-                Some(AgentStreamChunk::TextDelta {
-                    id: id.clone(),
-                    delta: delta.clone(),
-                })
             }
-            AgentAiEvent::TextEnd { id } => {
+            AgentStreamChunk::TextEnd { id } => {
                 self.finish_text_part(id);
-                Some(AgentStreamChunk::TextEnd { id: id.clone() })
             }
-            AgentAiEvent::ReasoningStart { id } => {
+            AgentStreamChunk::ReasoningStart { id } => {
                 self.ensure_text_part(id, "reasoning");
-                Some(AgentStreamChunk::ReasoningStart { id: id.clone() })
             }
-            AgentAiEvent::ReasoningDelta { id, delta } => {
+            AgentStreamChunk::ReasoningDelta { id, delta } => {
                 self.append_text_delta(id, "reasoning", delta);
-                Some(AgentStreamChunk::ReasoningDelta {
-                    id: id.clone(),
-                    delta: delta.clone(),
-                })
             }
-            AgentAiEvent::ReasoningEnd { id } => {
+            AgentStreamChunk::ReasoningEnd { id } => {
                 self.finish_text_part(id);
-                Some(AgentStreamChunk::ReasoningEnd { id: id.clone() })
             }
-            AgentAiEvent::ToolInputStart {
+            AgentStreamChunk::ToolInputStart {
                 tool_call_id,
                 tool_name,
             } => {
                 self.tool_input_start(tool_call_id, tool_name);
-                Some(AgentStreamChunk::ToolInputStart {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                })
             }
-            AgentAiEvent::ToolInputDelta {
-                tool_call_id,
-                delta,
-            } => Some(AgentStreamChunk::ToolInputDelta {
-                tool_call_id: tool_call_id.clone(),
-                delta: delta.clone(),
-            }),
-            AgentAiEvent::ToolInputAvailable {
+            AgentStreamChunk::ToolInputDelta { .. } => {}
+            AgentStreamChunk::ToolInputAvailable {
                 tool_call_id,
                 tool_name,
                 input,
             } => {
                 self.tool_input_available(tool_call_id, tool_name, input.clone());
-                Some(AgentStreamChunk::ToolInputAvailable {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    input: input.clone(),
-                })
             }
-            AgentAiEvent::ToolOutputAvailable {
+            AgentStreamChunk::ToolOutputAvailable {
                 tool_call_id,
                 tool_name,
                 output,
             } => {
                 self.tool_output_available(tool_call_id, tool_name, output.clone());
-                Some(AgentStreamChunk::ToolOutputAvailable {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    output: output.clone(),
-                })
             }
-            AgentAiEvent::ToolOutputError {
+            AgentStreamChunk::ToolOutputError {
                 tool_call_id,
                 tool_name,
                 error_text,
             } => {
                 self.tool_output_error(tool_call_id, tool_name, error_text);
-                Some(AgentStreamChunk::ToolOutputError {
-                    tool_call_id: tool_call_id.clone(),
-                    tool_name: tool_name.clone(),
-                    error_text: error_text.clone(),
-                })
             }
+            AgentStreamChunk::SourceDocument { .. } => {
+                self.upsert_source_document(chunk);
+            }
+            AgentStreamChunk::RunStart { .. }
+            | AgentStreamChunk::SnapshotRequest { .. }
+            | AgentStreamChunk::Finish { .. }
+            | AgentStreamChunk::Error { .. } => {}
         }
     }
 
@@ -350,28 +375,11 @@ impl RunEventSink {
     pub fn emitter(&self) -> Arc<dyn Fn(AgentStreamChunk) + Send + Sync> {
         let accumulator = Arc::clone(&self.accumulator);
         let emit = Arc::clone(&self.emit);
-        Arc::new(move |chunk: AgentStreamChunk| {
-            if matches!(chunk, AgentStreamChunk::SourceDocument { .. }) {
-                let mut accumulator = accumulator
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                accumulator.upsert_source_document(&chunk);
-            }
-            emit(chunk);
-        })
+        Arc::new(move |chunk| record_and_emit(&accumulator, &emit, chunk))
     }
 
-    fn on_ai_event(&self, event: AgentAiEvent) {
-        let chunk = {
-            let mut accumulator = self
-                .accumulator
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            accumulator.apply_ai_event(&event)
-        };
-        if let Some(chunk) = chunk {
-            (self.emit)(chunk);
-        }
+    fn emit_chunk(&self, chunk: AgentStreamChunk) {
+        record_and_emit(&self.accumulator, &self.emit, chunk);
     }
 
     pub fn abort_reason(error: &AgentError) -> &'static str {
@@ -423,6 +431,96 @@ impl RunEventSink {
     }
 }
 
+fn record_and_emit(
+    accumulator: &Arc<Mutex<PartAccumulator>>,
+    emit: &Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
+    chunk: AgentStreamChunk,
+) {
+    {
+        let mut accumulator = accumulator
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        accumulator.apply_chunk(&chunk);
+    }
+    emit(chunk);
+}
+
+fn build_agent(
+    model: impl Into<rig::DynModel<Completion>>,
+    preamble: &str,
+    tools: Vec<DynamicTool>,
+    reasoning: AgentReasoningLevel,
+) -> Agent {
+    AgentBuilder::new(model)
+        .preamble(preamble.to_owned())
+        .dynamic_tools(tools)
+        .options(reasoning.to_generation_options())
+        .temperature(0.2)
+        .build()
+}
+
+fn cancelled_error() -> AiError {
+    AiError::new(AiErrorCategory::Cancelled, "已取消生成")
+}
+
+fn map_prompt_error(error: &PromptError) -> AiError {
+    match error {
+        PromptError::Provider(error) => map_provider_error(error, "论文阅读 Agent"),
+        PromptError::Cancelled { .. } => cancelled_error(),
+        PromptError::MaxTurns { max_turns, .. } => AiError::new(
+            AiErrorCategory::Input,
+            format!("Agent 已达到最大步数限制（{max_turns} 步）"),
+        ),
+        other => AiError::new(
+            AiErrorCategory::Unknown,
+            format!("论文阅读 Agent 执行失败：{}", other),
+        ),
+    }
+}
+
+fn tool_output_value(content: &[ToolResultContent]) -> Value {
+    let mut values = Vec::new();
+    for item in content {
+        match item {
+            ToolResultContent::Json { value } => values.push(value.clone()),
+            ToolResultContent::Text(text) => values.push(Value::String(text.text.clone())),
+            ToolResultContent::Image(image) => values.push(json!({
+                "type": "image",
+                "mediaType": image.media_type.as_ref().map(MimeType::to_mime_type),
+            })),
+        }
+    }
+    match values.len() {
+        0 => Value::Null,
+        1 => values.pop().unwrap_or(Value::Null),
+        _ => Value::Array(values),
+    }
+}
+
+fn emit_tool_call(call: &ToolCall, emitted: &mut HashSet<String>, sink: &RunEventSink) {
+    let call_id = call.id.to_string();
+    if !emitted.insert(call_id.clone()) {
+        return;
+    }
+    let tool_name = call.function.name.to_string();
+    let raw_arguments = call.function.raw_arguments();
+    sink.emit_chunk(AgentStreamChunk::ToolInputStart {
+        tool_call_id: call_id.clone(),
+        tool_name: tool_name.clone(),
+    });
+    if !raw_arguments.is_empty() {
+        sink.emit_chunk(AgentStreamChunk::ToolInputDelta {
+            tool_call_id: call_id.clone(),
+            delta: raw_arguments,
+        });
+    }
+    sink.emit_chunk(AgentStreamChunk::ToolInputAvailable {
+        tool_call_id: call_id,
+        tool_name,
+        input: Value::Object(call.function.arguments.clone()),
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_agent_run(
     config: &AiProviderConfig,
@@ -435,8 +533,6 @@ pub async fn execute_agent_run(
     sink: Arc<RunEventSink>,
     cancel: watch::Receiver<bool>,
 ) -> RunOutput {
-    let event_sink = Arc::clone(&sink);
-    let on_event = move |event: AgentAiEvent| event_sink.on_ai_event(event);
     let result = run_agent_stream(
         config,
         preamble,
@@ -447,7 +543,7 @@ pub async fn execute_agent_run(
         MAX_AGENT_TURNS,
         Some(Duration::from_secs(AGENT_RUN_TIMEOUT_SECONDS)),
         cancel,
-        &on_event,
+        Arc::clone(&sink),
     )
     .await;
     match result {
@@ -462,38 +558,261 @@ pub async fn execute_agent_run(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_agent_stream(
+    config: &AiProviderConfig,
+    preamble: &str,
+    history: Vec<Message>,
+    prompt: Message,
+    tools: Vec<DynamicTool>,
+    reasoning: AgentReasoningLevel,
+    max_turns: usize,
+    timeout: Option<Duration>,
+    mut cancel: watch::Receiver<bool>,
+    sink: Arc<RunEventSink>,
+) -> Result<RunResult, AiError> {
+    let future = run_agent_stream_inner(
+        config,
+        preamble,
+        history,
+        prompt,
+        tools,
+        reasoning,
+        max_turns,
+        &mut cancel,
+        sink,
+    );
+    match timeout {
+        Some(timeout) => tokio::time::timeout(timeout, future)
+            .await
+            .map_err(|_| AiError::new(AiErrorCategory::Connection, "论文阅读 Agent 运行超时"))?,
+        None => future.await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_agent_stream_inner(
+    config: &AiProviderConfig,
+    preamble: &str,
+    history: Vec<Message>,
+    prompt: Message,
+    tools: Vec<DynamicTool>,
+    reasoning: AgentReasoningLevel,
+    max_turns: usize,
+    cancel: &mut watch::Receiver<bool>,
+    sink: Arc<RunEventSink>,
+) -> Result<RunResult, AiError> {
+    let model = completion_model(config)?;
+    if *cancel.borrow() {
+        return Err(cancelled_error());
+    }
+    let agent = build_agent(model, preamble, tools, reasoning);
+    let mut stream = agent
+        .prompt(prompt)
+        .history(history)
+        .max_turns(max_turns.max(1))
+        .stream();
+
+    let mut turn = 0usize;
+    let mut current_turn_started = false;
+    let mut part_ids: HashMap<(usize, usize), String> = HashMap::new();
+    let mut emitted_calls: HashSet<String> = HashSet::new();
+    let mut final_result: Option<RunResult> = None;
+
+    loop {
+        let item = tokio::select! {
+            biased;
+            changed = cancel.changed() => {
+                if changed.is_err() || *cancel.borrow() {
+                    return Err(cancelled_error());
+                }
+                continue;
+            }
+            item = stream.next() => item,
+        };
+        let Some(item) = item else {
+            break;
+        };
+        let item = item.map_err(|error| map_prompt_error(&error))?;
+        match item {
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(event)) => {
+                if !current_turn_started {
+                    current_turn_started = true;
+                    sink.emit_chunk(AgentStreamChunk::StepStart);
+                }
+                match event {
+                    StreamEvent::Start { part, kind, .. } => match kind {
+                        PartKind::Text => {
+                            let id = format!("text-{turn}-{}", part.index());
+                            part_ids.insert((turn, part.index()), id.clone());
+                            sink.emit_chunk(AgentStreamChunk::TextStart { id });
+                        }
+                        PartKind::Reasoning => {
+                            let id = format!("reasoning-{turn}-{}", part.index());
+                            part_ids.insert((turn, part.index()), id.clone());
+                            sink.emit_chunk(AgentStreamChunk::ReasoningStart { id });
+                        }
+                        _ => {}
+                    },
+                    StreamEvent::Text { part, text } => {
+                        if let Some(id) = part_ids.get(&(turn, part.index())) {
+                            sink.emit_chunk(AgentStreamChunk::TextDelta {
+                                id: id.clone(),
+                                delta: text,
+                            });
+                        }
+                    }
+                    StreamEvent::Reasoning { part, text } => {
+                        if let Some(id) = part_ids.get(&(turn, part.index())) {
+                            sink.emit_chunk(AgentStreamChunk::ReasoningDelta {
+                                id: id.clone(),
+                                delta: text,
+                            });
+                        }
+                    }
+                    StreamEvent::End { part, content } => match content {
+                        AssistantContent::Text(_) => {
+                            if let Some(id) = part_ids.remove(&(turn, part.index())) {
+                                sink.emit_chunk(AgentStreamChunk::TextEnd { id });
+                            }
+                        }
+                        AssistantContent::Reasoning(_) => {
+                            if let Some(id) = part_ids.remove(&(turn, part.index())) {
+                                sink.emit_chunk(AgentStreamChunk::ReasoningEnd { id });
+                            }
+                        }
+                        AssistantContent::ToolCall(call) => {
+                            emit_tool_call(&call, &mut emitted_calls, &sink);
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            MultiTurnStreamItem::ToolCall { tool_call } => {
+                emit_tool_call(&tool_call, &mut emitted_calls, &sink);
+            }
+            MultiTurnStreamItem::ToolResult { tool_result } => {
+                let call_id = tool_result.call.to_string();
+                let tool_name = tool_result.name.to_string();
+                let output = tool_output_value(&tool_result.content);
+                if tool_result.is_error {
+                    sink.emit_chunk(AgentStreamChunk::ToolOutputError {
+                        tool_call_id: call_id,
+                        tool_name,
+                        error_text: output
+                            .as_str()
+                            .map(ToOwned::to_owned)
+                            .unwrap_or_else(|| output.to_string()),
+                    });
+                } else {
+                    sink.emit_chunk(AgentStreamChunk::ToolOutputAvailable {
+                        tool_call_id: call_id,
+                        tool_name,
+                        output,
+                    });
+                }
+            }
+            MultiTurnStreamItem::CompletionCall(CompletionCall { call_index, .. }) => {
+                turn = call_index + 1;
+                current_turn_started = false;
+                part_ids.clear();
+            }
+            MultiTurnStreamItem::FinalResponse(response) => {
+                let usage = serde_json::to_value(response.usage).unwrap_or_else(|_| json!({}));
+                final_result = Some(RunResult {
+                    final_text: response.output(),
+                    usage,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    final_result
+        .ok_or_else(|| AiError::new(AiErrorCategory::Unknown, "论文阅读 Agent 未返回最终结果"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dailypaper_ai::AiError;
 
-    fn text_event(id: &str, delta: &str) -> AgentAiEvent {
-        AgentAiEvent::TextDelta {
+    fn text_chunk(id: &str, delta: &str) -> AgentStreamChunk {
+        AgentStreamChunk::TextDelta {
             id: id.to_owned(),
             delta: delta.to_owned(),
         }
     }
 
+    fn empty_sink() -> Arc<RunEventSink> {
+        Arc::new(RunEventSink::new(Arc::new(|_| {})))
+    }
+
+    fn test_config(api_key: &str) -> AiProviderConfig {
+        AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompatible,
+            "https://api.example.org/v1",
+            "test-model",
+            api_key,
+        )
+    }
+
+    #[test]
+    fn reasoning_levels_map_to_generation_options() {
+        let cases = [
+            (AgentReasoningLevel::Off, Reasoning::Off),
+            (AgentReasoningLevel::Low, Reasoning::Effort(Effort::Low)),
+            (
+                AgentReasoningLevel::Medium,
+                Reasoning::Effort(Effort::Medium),
+            ),
+            (AgentReasoningLevel::High, Reasoning::Effort(Effort::High)),
+        ];
+        for (level, expected) in cases {
+            let options = level.to_generation_options();
+            assert_eq!(options.reasoning, Some(expected));
+            assert_eq!(options.on_unsupported, Some(OnUnsupported::Ignore));
+        }
+    }
+
+    #[test]
+    fn prompt_errors_classify_cancellation_and_max_turns() {
+        let cancelled = map_prompt_error(&PromptError::Cancelled {
+            chat_history: Vec::new(),
+            reason: "user stopped".to_owned(),
+        });
+        assert_eq!(cancelled.category, AiErrorCategory::Cancelled);
+        assert_eq!(cancelled.message, "已取消生成");
+
+        let max_turns = map_prompt_error(&PromptError::MaxTurns {
+            max_turns: 7,
+            chat_history: Vec::new(),
+            prompt: Message::user("continue"),
+        });
+        assert_eq!(max_turns.category, AiErrorCategory::Input);
+        assert!(max_turns.message.contains("7"));
+    }
+
     #[test]
     fn accumulates_text_and_reasoning_parts_until_finalize() {
         let mut accumulator = PartAccumulator::default();
-        accumulator.apply_ai_event(&AgentAiEvent::StepStart);
-        accumulator.apply_ai_event(&AgentAiEvent::TextStart {
+        accumulator.apply_chunk(&AgentStreamChunk::StepStart);
+        accumulator.apply_chunk(&AgentStreamChunk::TextStart {
             id: "text-0".to_owned(),
         });
-        accumulator.apply_ai_event(&text_event("text-0", "Hello "));
-        accumulator.apply_ai_event(&text_event("text-0", "world"));
-        accumulator.apply_ai_event(&AgentAiEvent::TextEnd {
+        accumulator.apply_chunk(&text_chunk("text-0", "Hello "));
+        accumulator.apply_chunk(&text_chunk("text-0", "world"));
+        accumulator.apply_chunk(&AgentStreamChunk::TextEnd {
             id: "text-0".to_owned(),
         });
-        accumulator.apply_ai_event(&AgentAiEvent::ReasoningStart {
+        accumulator.apply_chunk(&AgentStreamChunk::ReasoningStart {
             id: "reasoning-0".to_owned(),
         });
-        accumulator.apply_ai_event(&AgentAiEvent::ReasoningDelta {
+        accumulator.apply_chunk(&AgentStreamChunk::ReasoningDelta {
             id: "reasoning-0".to_owned(),
             delta: "thinking".to_owned(),
         });
-        accumulator.apply_ai_event(&AgentAiEvent::ReasoningEnd {
+        accumulator.apply_chunk(&AgentStreamChunk::ReasoningEnd {
             id: "reasoning-0".to_owned(),
         });
 
@@ -516,7 +835,7 @@ mod tests {
     #[test]
     fn tool_parts_transition_through_input_and_output_states() {
         let mut accumulator = PartAccumulator::default();
-        accumulator.apply_ai_event(&AgentAiEvent::ToolInputStart {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolInputStart {
             tool_call_id: "call-1".to_owned(),
             tool_name: "read_page".to_owned(),
         });
@@ -527,7 +846,7 @@ mod tests {
             .expect("started tool part");
         assert_eq!(started["state"], "input-streaming");
 
-        accumulator.apply_ai_event(&AgentAiEvent::ToolInputAvailable {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolInputAvailable {
             tool_call_id: "call-1".to_owned(),
             tool_name: "read_page".to_owned(),
             input: json!({"pageIndex": 2}),
@@ -540,7 +859,7 @@ mod tests {
         assert_eq!(available["state"], "input-available");
         assert_eq!(available["input"]["pageIndex"], 2);
 
-        accumulator.apply_ai_event(&AgentAiEvent::ToolOutputAvailable {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolOutputAvailable {
             tool_call_id: "call-1".to_owned(),
             tool_name: "read_page".to_owned(),
             output: json!({"pageIndex": 2, "markdown": "text"}),
@@ -558,16 +877,16 @@ mod tests {
     #[test]
     fn finalize_marks_unfinished_tools_as_aborted_errors() {
         let mut accumulator = PartAccumulator::default();
-        accumulator.apply_ai_event(&AgentAiEvent::ToolInputStart {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolInputStart {
             tool_call_id: "call-1".to_owned(),
             tool_name: "read_page".to_owned(),
         });
-        accumulator.apply_ai_event(&AgentAiEvent::ToolInputAvailable {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolInputAvailable {
             tool_call_id: "call-2".to_owned(),
             tool_name: "search_paper".to_owned(),
             input: json!({"query": "x"}),
         });
-        accumulator.apply_ai_event(&AgentAiEvent::ToolOutputAvailable {
+        accumulator.apply_chunk(&AgentStreamChunk::ToolOutputAvailable {
             tool_call_id: "call-3".to_owned(),
             tool_name: "get_references".to_owned(),
             output: json!({"count": 0}),
@@ -603,26 +922,40 @@ mod tests {
     #[test]
     fn source_documents_are_upserted_by_source_id() {
         let mut accumulator = PartAccumulator::default();
-        accumulator.upsert_source_document(&AgentStreamChunk::SourceDocument {
+        accumulator.apply_chunk(&AgentStreamChunk::SourceDocument {
             source_id: "paper#p0".to_owned(),
             media_type: Some("application/pdf".to_owned()),
             title: Some("Paper".to_owned()),
             page_index: Some(0),
             url: None,
+            rect: Some(crate::protocol::AgentRect {
+                x: 10.0,
+                y: 20.0,
+                width: 120.0,
+                height: 40.0,
+            }),
+            quote: Some("Original passage".to_owned()),
+            kind: Some("passage".to_owned()),
         });
-        accumulator.upsert_source_document(&AgentStreamChunk::SourceDocument {
+        accumulator.apply_chunk(&AgentStreamChunk::SourceDocument {
             source_id: "paper#p1".to_owned(),
             media_type: Some("application/pdf".to_owned()),
             title: Some("Paper".to_owned()),
             page_index: Some(1),
             url: None,
+            rect: None,
+            quote: None,
+            kind: Some("page".to_owned()),
         });
-        accumulator.upsert_source_document(&AgentStreamChunk::SourceDocument {
+        accumulator.apply_chunk(&AgentStreamChunk::SourceDocument {
             source_id: "paper#p0".to_owned(),
             media_type: Some("application/pdf".to_owned()),
             title: Some("Updated".to_owned()),
             page_index: Some(0),
             url: Some("https://example.org/paper".to_owned()),
+            rect: None,
+            quote: None,
+            kind: None,
         });
         let sources = accumulator
             .parts
@@ -632,7 +965,11 @@ mod tests {
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0]["title"], "Updated");
         assert_eq!(sources[0]["url"], "https://example.org/paper");
+        assert_eq!(sources[0]["rect"]["x"], 10.0);
+        assert_eq!(sources[0]["quote"], "Original passage");
+        assert_eq!(sources[0]["kind"], "passage");
         assert_eq!(sources[1]["pageIndex"], 1);
+        assert_eq!(sources[1]["kind"], "page");
     }
 
     #[test]
@@ -642,10 +979,10 @@ mod tests {
         let sink = RunEventSink::new(Arc::new(move |chunk| {
             sink_chunks.lock().unwrap().push(chunk);
         }));
-        sink.on_ai_event(AgentAiEvent::TextStart {
+        sink.emit_chunk(AgentStreamChunk::TextStart {
             id: "text-0".to_owned(),
         });
-        sink.on_ai_event(text_event("text-0", "final answer"));
+        sink.emit_chunk(text_chunk("text-0", "final answer"));
         let output = sink.finish("run-1", "stop", json!({"totalTokens": 3}));
         let message = output.message.expect("assistant message");
         assert_eq!(message.role, "assistant");
@@ -668,5 +1005,55 @@ mod tests {
             ))),
             "error"
         );
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_returns_cancelled_when_already_cancelled() {
+        let (_sender, cancel) = watch::channel(true);
+        let output = execute_agent_run(
+            &test_config("test-key"),
+            "preamble",
+            Vec::new(),
+            Message::user("hello"),
+            Vec::new(),
+            AgentReasoningLevel::Low,
+            "run-1",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+        assert_eq!(output.finish_reason, "cancelled");
+        assert!(matches!(
+            output.error,
+            Some(AgentError::Ai(AiError {
+                category: AiErrorCategory::Cancelled,
+                ..
+            }))
+        ));
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_validates_config_before_starting() {
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &test_config(""),
+            "preamble",
+            Vec::new(),
+            Message::user("hello"),
+            Vec::new(),
+            AgentReasoningLevel::Low,
+            "run-1",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+        assert_eq!(output.finish_reason, "error");
+        assert!(matches!(
+            output.error,
+            Some(AgentError::Ai(AiError {
+                category: AiErrorCategory::Key,
+                ..
+            }))
+        ));
     }
 }

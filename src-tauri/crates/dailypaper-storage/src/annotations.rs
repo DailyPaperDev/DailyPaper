@@ -859,6 +859,29 @@ impl Storage {
         Ok(resolved)
     }
 
+    pub async fn discard_pending_agent_annotations(
+        &self,
+        conversation_id: &str,
+    ) -> Result<u64, AnnotationError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Ok(0);
+        }
+        let pool = self.pool();
+        let mut transaction = pool.begin().await?;
+        let now = sqlite_utc_now(&mut transaction).await?;
+        let result = sqlx::query(
+            "UPDATE pdf_annotations SET status = 'discarded', updated_at = ? \
+             WHERE source = 'agent' AND status = 'pending' AND conversation_id = ?",
+        )
+        .bind(&now)
+        .bind(conversation_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(result.rows_affected())
+    }
+
     pub async fn delete_annotation(
         &self,
         paper_id: &str,

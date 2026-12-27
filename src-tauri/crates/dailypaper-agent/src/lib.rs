@@ -19,8 +19,8 @@ pub use conversation::{
 pub use error::AgentError;
 pub use pdf_context::{IndexedPdf, paper_references, resolve_active_pdf};
 pub use protocol::{
-    AgentContextSnapshot, AgentPageSize, AgentRect, AgentRunContext, AgentRunRequest,
-    AgentSnapshotSubmission, AgentStreamChunk,
+    AgentContextSnapshot, AgentPageSize, AgentReasoningLevel, AgentRect, AgentRunContext,
+    AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk,
 };
 pub use service::AgentService;
 pub use tools::SnapshotHub;

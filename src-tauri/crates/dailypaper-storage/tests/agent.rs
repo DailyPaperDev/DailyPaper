@@ -48,7 +48,7 @@ async fn upserts_lists_and_deletes_conversations() {
 
     storage.agent_upsert_conversation(&conv_a).await.unwrap();
     storage.agent_upsert_conversation(&conv_b).await.unwrap();
-    let listed = storage.agent_list_conversations().await.unwrap();
+    let listed = storage.agent_list_conversations(None).await.unwrap();
     assert_eq!(
         listed
             .iter()
@@ -64,7 +64,7 @@ async fn upserts_lists_and_deletes_conversations() {
     updated_a.compacted_at = Some("2026-12-03T00:00:00Z".to_owned());
     storage.agent_upsert_conversation(&updated_a).await.unwrap();
 
-    let listed = storage.agent_list_conversations().await.unwrap();
+    let listed = storage.agent_list_conversations(None).await.unwrap();
     assert_eq!(listed, vec![updated_a, conv_b]);
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM agent_conversations WHERE conversation_id = 'conv-a'",
@@ -77,7 +77,7 @@ async fn upserts_lists_and_deletes_conversations() {
     storage.agent_delete_conversation("conv-a").await.unwrap();
     assert_eq!(
         storage
-            .agent_list_conversations()
+            .agent_list_conversations(None)
             .await
             .unwrap()
             .iter()
@@ -149,7 +149,10 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     assert_eq!(index_count, 6);
     assert_eq!(fts_count, 6);
 
-    let protein = storage.agent_search_messages("protein", 10).await.unwrap();
+    let protein = storage
+        .agent_search_messages("protein", None, 10)
+        .await
+        .unwrap();
     assert_eq!(protein.len(), 2);
     assert!(protein.iter().all(|hit| {
         hit.conversation_id == "conv-search"
@@ -159,7 +162,7 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     }));
     assert_eq!(
         storage
-            .agent_search_messages("PROTEIN", 10)
+            .agent_search_messages("PROTEIN", None, 10)
             .await
             .unwrap()
             .len(),
@@ -167,7 +170,7 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     );
 
     let phrase = storage
-        .agent_search_messages("protein folding", 10)
+        .agent_search_messages("protein folding", None, 10)
         .await
         .unwrap();
     assert_eq!(phrase.len(), 1);
@@ -175,21 +178,27 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     assert_eq!(phrase[0].role, "user");
 
     let chinese = storage
-        .agent_search_messages("蛋白质折叠机制", 10)
+        .agent_search_messages("蛋白质折叠机制", None, 10)
         .await
         .unwrap();
     assert_eq!(chinese.len(), 1);
     assert_eq!(chinese[0].message_id, "m2");
     assert_eq!(chinese[0].role, "assistant");
-    let chinese_space = storage.agent_search_messages("图表", 10).await.unwrap();
+    let chinese_space = storage
+        .agent_search_messages("图表", None, 10)
+        .await
+        .unwrap();
     assert_eq!(chinese_space.len(), 1);
     assert_eq!(chinese_space[0].message_id, "m3");
-    let chinese_partial = storage.agent_search_messages("这张图", 10).await.unwrap();
+    let chinese_partial = storage
+        .agent_search_messages("这张图", None, 10)
+        .await
+        .unwrap();
     assert_eq!(chinese_partial.len(), 1);
     assert_eq!(chinese_partial[0].message_id, "m3b");
 
     let snippet = storage
-        .agent_search_messages("needleword", 10)
+        .agent_search_messages("needleword", None, 10)
         .await
         .unwrap();
     assert_eq!(snippet.len(), 1);
@@ -198,7 +207,7 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
 
     assert_eq!(
         storage
-            .agent_search_messages("protein", 0)
+            .agent_search_messages("protein", None, 0)
             .await
             .unwrap()
             .len(),
@@ -206,7 +215,7 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     );
     assert!(
         storage
-            .agent_search_messages("protein", 1000)
+            .agent_search_messages("protein", None, 1000)
             .await
             .unwrap()
             .len()
@@ -214,14 +223,14 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
     );
     assert!(
         storage
-            .agent_search_messages("", 10)
+            .agent_search_messages("", None, 10)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
         storage
-            .agent_search_messages("   \t\n", 10)
+            .agent_search_messages("   \t\n", None, 10)
             .await
             .unwrap()
             .is_empty()
@@ -233,7 +242,7 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
         "material (OR) \"unbalanced * - :",
         "%_!",
     ] {
-        storage.agent_search_messages(query, 10).await.unwrap();
+        storage.agent_search_messages(query, None, 10).await.unwrap();
     }
 
     storage
@@ -250,12 +259,15 @@ async fn replaces_messages_and_searches_english_and_unicode_via_fts() {
         .unwrap();
     assert!(
         storage
-            .agent_search_messages("protein", 10)
+            .agent_search_messages("protein", None, 10)
             .await
             .unwrap()
             .is_empty()
     );
-    let replacement = storage.agent_search_messages("kinase", 10).await.unwrap();
+    let replacement = storage
+        .agent_search_messages("kinase", None, 10)
+        .await
+        .unwrap();
     assert_eq!(replacement.len(), 1);
     assert_eq!(replacement[0].message_id, "replacement");
 }
@@ -279,7 +291,7 @@ async fn rebuilds_mirror_atomically_and_clears_deleted_conversation() {
         .unwrap();
     assert_eq!(
         storage
-            .agent_search_messages("legacy", 10)
+            .agent_search_messages("legacy", None, 10)
             .await
             .unwrap()
             .len(),
@@ -296,30 +308,38 @@ async fn rebuilds_mirror_atomically_and_clears_deleted_conversation() {
         .await
         .unwrap();
     assert_eq!(
-        storage.agent_list_conversations().await.unwrap(),
+        storage.agent_list_conversations(None).await.unwrap(),
         vec![conv_new]
     );
     assert!(
         storage
-            .agent_search_messages("legacy", 10)
+            .agent_search_messages("legacy", None, 10)
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        storage.agent_search_messages("alpha", 10).await.unwrap()[0].message_id,
+        storage
+            .agent_search_messages("alpha", None, 10)
+            .await
+            .unwrap()[0]
+            .message_id,
         "n1"
     );
     assert_eq!(
-        storage.agent_search_messages("中文", 10).await.unwrap()[0].message_id,
+        storage
+            .agent_search_messages("中文", None, 10)
+            .await
+            .unwrap()[0]
+            .message_id,
         "n2"
     );
 
     storage.agent_delete_conversation("conv-new").await.unwrap();
-    assert!(storage.agent_list_conversations().await.unwrap().is_empty());
+    assert!(storage.agent_list_conversations(None).await.unwrap().is_empty());
     assert!(
         storage
-            .agent_search_messages("alpha", 10)
+            .agent_search_messages("alpha", None, 10)
             .await
             .unwrap()
             .is_empty()
@@ -368,12 +388,12 @@ async fn rebuild_rolls_back_when_entries_are_invalid() {
         .unwrap_err();
     assert!(matches!(error, StorageError::Database(_)));
     assert_eq!(
-        storage.agent_list_conversations().await.unwrap(),
+        storage.agent_list_conversations(None).await.unwrap(),
         vec![conv]
     );
     assert_eq!(
         storage
-            .agent_search_messages("stable", 10)
+            .agent_search_messages("stable", None, 10)
             .await
             .unwrap()
             .len(),
@@ -381,7 +401,7 @@ async fn rebuild_rolls_back_when_entries_are_invalid() {
     );
     assert!(
         storage
-            .agent_search_messages("duplicate", 10)
+            .agent_search_messages("duplicate", None, 10)
             .await
             .unwrap()
             .is_empty()
@@ -424,29 +444,40 @@ async fn falls_back_to_like_search_without_fts_table() {
         .await
         .unwrap();
 
-    let protein = storage.agent_search_messages("protein", 10).await.unwrap();
+    let protein = storage
+        .agent_search_messages("protein", None, 10)
+        .await
+        .unwrap();
     assert_eq!(protein.len(), 1);
     assert_eq!(protein[0].message_id, "l1");
     assert_eq!(protein[0].rank, 0.0);
     assert_eq!(
         storage
-            .agent_search_messages("protein folding", 10)
+            .agent_search_messages("protein folding", None, 10)
             .await
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
-        storage.agent_search_messages("蛋白质", 10).await.unwrap()[0].message_id,
+        storage
+            .agent_search_messages("蛋白质", None, 10)
+            .await
+            .unwrap()[0]
+            .message_id,
         "l2"
     );
     assert_eq!(
-        storage.agent_search_messages("100%", 10).await.unwrap()[0].message_id,
+        storage
+            .agent_search_messages("100%", None, 10)
+            .await
+            .unwrap()[0]
+            .message_id,
         "l1"
     );
     assert_eq!(
         storage
-            .agent_search_messages("escape_underscore", 10)
+            .agent_search_messages("escape_underscore", None, 10)
             .await
             .unwrap()[0]
             .message_id,
@@ -454,24 +485,112 @@ async fn falls_back_to_like_search_without_fts_table() {
     );
     assert!(
         storage
-            .agent_search_messages("missing-token", 10)
+            .agent_search_messages("missing-token", None, 10)
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
         storage
-            .agent_search_messages("   ", 10)
+            .agent_search_messages("   ", None, 10)
             .await
             .unwrap()
             .is_empty()
     );
     assert_eq!(
         storage
-            .agent_search_messages("protein", 0)
+            .agent_search_messages("protein", None, 0)
             .await
             .unwrap()
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn filters_conversation_lists_and_searches_by_paper() {
+    let (_temp, storage, pool) = test_storage().await;
+    let mut first = conversation("conv-paper-1", "2026-12-02T00:00:00Z");
+    first.paper_id = Some("paper-1".to_owned());
+    let mut second = conversation("conv-paper-2", "2026-12-03T00:00:00Z");
+    second.paper_id = Some("paper-2".to_owned());
+    storage.agent_upsert_conversation(&first).await.unwrap();
+    storage.agent_upsert_conversation(&second).await.unwrap();
+    storage
+        .agent_replace_messages(
+            "conv-paper-1",
+            &[message(
+                "p1",
+                "user",
+                "shared kinase token on paper one",
+                "2026-12-02T00:00:01Z",
+            )],
+        )
+        .await
+        .unwrap();
+    storage
+        .agent_replace_messages(
+            "conv-paper-2",
+            &[message(
+                "p2",
+                "user",
+                "shared kinase token on paper two",
+                "2026-12-03T00:00:01Z",
+            )],
+        )
+        .await
+        .unwrap();
+
+    let listed = storage
+        .agent_list_conversations(Some("paper-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|row| row.conversation_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["conv-paper-1"]
+    );
+
+    let hits = storage
+        .agent_search_messages("kinase", Some("paper-1"), 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].conversation_id, "conv-paper-1");
+    assert!(
+        storage
+            .agent_search_messages("kinase", Some("paper-missing"), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    sqlx::query("DROP TABLE agent_message_fts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let like_hits = storage
+        .agent_search_messages("kinase", Some("paper-2"), 10)
+        .await
+        .unwrap();
+    assert_eq!(like_hits.len(), 1);
+    assert_eq!(like_hits[0].conversation_id, "conv-paper-2");
+    assert!(
+        storage
+            .agent_search_messages("kinase", Some("paper-missing"), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        storage
+            .agent_search_messages("kinase", None, 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(storage.agent_list_conversations(None).await.unwrap().len(), 2);
 }

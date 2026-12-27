@@ -24,6 +24,12 @@ pub struct AgentConversationResponse {
     pub conversation: AgentConversationDetail,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDeleteConversationResponse {
+    pub ok: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSearchResponse {
@@ -82,10 +88,15 @@ pub async fn submit_agent_snapshot(
 #[tauri::command]
 pub async fn list_agent_conversations(
     service: State<'_, Arc<AgentService>>,
+    paper_id: Option<String>,
 ) -> Result<AgentConversationsResponse, String> {
+    let paper_id = paper_id
+        .as_deref()
+        .map(clean_paper_id)
+        .transpose()?;
     let conversations = service
         .inner()
-        .list_conversations()
+        .list_conversations(paper_id.as_deref())
         .await
         .map_err(|error| error.to_string())?;
     Ok(AgentConversationsResponse {
@@ -115,14 +126,57 @@ pub async fn get_agent_conversation(
 }
 
 #[tauri::command]
+pub async fn rename_agent_conversation(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+    title: String,
+) -> Result<AgentConversationResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let conversation = service
+        .inner()
+        .rename_conversation(conversation_id, &title)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentConversationResponse {
+        ok: true,
+        conversation,
+    })
+}
+
+#[tauri::command]
+pub async fn delete_agent_conversation(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+) -> Result<AgentDeleteConversationResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    service
+        .inner()
+        .delete_conversation(conversation_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentDeleteConversationResponse { ok: true })
+}
+
+#[tauri::command]
 pub async fn search_agent_conversations(
     service: State<'_, Arc<AgentService>>,
     query: String,
+    paper_id: Option<String>,
     limit: Option<usize>,
 ) -> Result<AgentSearchResponse, String> {
+    let paper_id = paper_id
+        .as_deref()
+        .map(clean_paper_id)
+        .transpose()?;
     let hits = service
         .inner()
-        .search_conversations(&query, limit)
+        .search_conversations(&query, paper_id.as_deref(), limit)
         .await
         .map_err(|error| error.to_string())?;
     Ok(AgentSearchResponse { ok: true, hits })
