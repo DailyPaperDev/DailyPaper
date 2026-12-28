@@ -25,6 +25,11 @@ import { mockState } from "./mocks";
 
 enableAutoUnmount(afterEach);
 
+afterEach(() => {
+  Reflect.deleteProperty(window.navigator, "platform");
+  Reflect.deleteProperty(window.navigator, "userAgent");
+});
+
 beforeEach(() => {
   resetPageTestState();
   mockConfigPersistence();
@@ -63,7 +68,7 @@ describe("AppTabs sidebar navigation", () => {
     expect(useContentStore(pinia).favoriteCount).toBe(4);
   });
 
-  it("navigates tabs through the router and closes an active PDF overlay first", async () => {
+  it("navigates tabs through the router and closes an active PDF overlay", async () => {
     const { wrapper, router, pinia } = await mountWithMemoryRouter(AppTabs, {
       route: { name: "recommend" },
     });
@@ -225,6 +230,8 @@ describe("DesktopTitleBar", () => {
     });
 
     expect(wrapper.find("header#desktop-titlebar.desktop-titlebar").exists()).toBe(true);
+    expect(wrapper.find("#desktop-titlebar").classes()).not.toContain("is-macos");
+    expect(wrapper.find(".desktop-titlebar-traffic-lights").exists()).toBe(false);
     expect(wrapper.find(".desktop-titlebar-brand img.desktop-titlebar-logo").exists()).toBe(true);
     expect(wrapper.find(".desktop-titlebar-drag").attributes("data-tauri-drag-region")).toBeDefined();
     expect(wrapper.find("#theme-toggle").exists()).toBe(true);
@@ -330,6 +337,72 @@ describe("DesktopTitleBar", () => {
     expect(mockState.windowCalls).toContain("toggleMaximize");
     expect(mockState.windowMaximized).toBe(true);
     expect(wrapper.find("#desktop-window-maximize").attributes("aria-label")).toBe(t("titlebar.restoreWindow"));
+  });
+
+  it("renders macOS traffic lights on the left and reuses the shared window actions", async () => {
+    Object.defineProperty(window.navigator, "platform", {
+      configurable: true,
+      value: "MacIntel",
+    });
+    const { wrapper, pinia } = await mountWithMemoryRouter(DesktopTitleBar, {
+      route: { name: "recommend" },
+    });
+
+    expect(wrapper.find("#desktop-titlebar").classes()).toContain("is-macos");
+    const trafficLights = wrapper.find(".desktop-titlebar-traffic-lights");
+    expect(trafficLights.exists()).toBe(true);
+    expect(trafficLights.findAll("button").map((button) => button.attributes("id"))).toEqual([
+      "desktop-window-close",
+      "desktop-window-minimize",
+      "desktop-window-maximize",
+    ]);
+    expect(wrapper.find(".desktop-titlebar-traffic-lights + .desktop-titlebar-brand").exists()).toBe(true);
+    expect(wrapper.findAll(".window-control")).toHaveLength(0);
+    expect(wrapper.find("#theme-toggle").exists()).toBe(true);
+    expect(wrapper.find("#desktop-window-close").attributes("data-tooltip")).toBe(t("titlebar.close"));
+    expect(wrapper.find("#desktop-window-minimize").attributes("aria-label")).toBe(t("titlebar.minimize"));
+
+    await wrapper.find("#desktop-window-minimize").trigger("click");
+    await settle();
+    expect(mockState.windowCalls).toContain("minimize");
+
+    mockState.windowCalls = [];
+    await wrapper.find("#desktop-window-maximize").trigger("click");
+    await settle();
+    expect(mockState.windowCalls).toContain("toggleMaximize");
+    expect(mockState.windowMaximized).toBe(true);
+    expect(wrapper.find("#desktop-window-maximize").attributes("aria-label")).toBe(t("titlebar.restoreWindow"));
+    expect(wrapper.find("#desktop-window-maximize").attributes("data-tooltip")).toBe(t("titlebar.restore"));
+
+    useConfigStore(pinia).config.general.minimizeToTray = true;
+    mockState.windowCalls = [];
+    await wrapper.find("#desktop-window-close").trigger("click");
+    await settle();
+    expect(mockState.windowCalls).toContain("hide");
+    expect(mockState.windowCalls).not.toContain("close");
+  });
+
+  it("keeps PDF titlebar tools alongside macOS traffic lights", async () => {
+    Object.defineProperty(window.navigator, "platform", {
+      configurable: true,
+      value: "MacIntel",
+    });
+    const { wrapper } = await mountWithMemoryRouter(DesktopTitleBar, {
+      route: { name: "pdf-window" },
+      props: { pdfWindow: true },
+      beforeMount: () => {
+        useUiStore().openPdfViewer("paper-1");
+        useContentStore().rememberPaper(samplePaper({
+          id: "paper-1",
+          title: "Window Paper Title",
+        }));
+      },
+    });
+
+    expect(wrapper.find(".desktop-titlebar-traffic-lights").exists()).toBe(true);
+    expect(wrapper.find(".desktop-titlebar-actions .window-control").exists()).toBe(false);
+    expect(wrapper.find("#desktop-titlebar-pdf-tools").exists()).toBe(true);
+    expect(wrapper.findAll(".desktop-titlebar-divider")).toHaveLength(1);
   });
 
   it("renders PDF tabs, activates them and closes them", async () => {

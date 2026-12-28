@@ -1522,7 +1522,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
 .agent-message.is-user .agent-message__parts {
   align-items: flex-end;
-  max-width: min(calc(748px * 0.702), 82%);
+  max-width: min(calc(var(--agent-column-width, 100%) * 0.702), 82%);
   padding: 10px 16px;
   border-radius: 20px;
   background: var(--agent-user-bg, color-mix(in srgb, var(--blue, #2563eb) 12%, var(--paper, #ffffff)));

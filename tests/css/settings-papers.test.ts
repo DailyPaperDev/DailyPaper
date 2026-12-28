@@ -166,6 +166,28 @@ describe("设置页两栏与卡片布局", () => {
     });
   });
 
+  it("项目反馈邮箱行保持可换行且复制按钮可见", () => {
+    expectDecls(".settings-feedback-row", {
+      display: "flex",
+      "align-items": "center",
+      "flex-wrap": "wrap",
+      gap: "8px",
+      "min-width": "0",
+    });
+    expectDecls(".settings-feedback-label", {
+      color: "var(--muted)",
+      "font-size": "12.5px",
+    });
+    expectDecls(".settings-feedback-email", {
+      padding: "2px 6px",
+      "border-radius": "6px",
+      background: "var(--surface-subtle)",
+      color: "var(--ink)",
+      "font-size": "12px",
+      "overflow-wrap": "anywhere",
+    });
+  });
+
   it("Provider 表单网格、行布局与 key 输入约束", () => {
     expectDecls(".provider-grid", {
       display: "grid",
@@ -525,6 +547,25 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       overflow: "hidden",
       "text-overflow": "ellipsis",
       "white-space": "nowrap",
+    });
+  });
+
+  it("论文卡片标题操作默认隐藏，卡片悬停或键盘聚焦时显示", () => {
+    expectDecls(".entry-title-actions", {
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(".paper-entry:hover .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(".paper-entry:focus-within .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDeclsInMedia("hover: none", ".entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
     });
   });
 

@@ -14,7 +14,7 @@
 ## 翻译与 AI 解读
 
 - `stores/reading.ts` 分离摘要 `chineseFields` 与标题缓存 `chineseTitles`/`translatingTitleIds`/`pendingTitleTranslationPaperId`；`showChineseTitle` 与 `translateTitle` 按需调用 `translate_paper(field=title)`，未配置 provider 时跳转设置并保留待翻译论文。
-- `PaperCard` 与 `LibraryDetailsPanel` 标题提供 `data-action="toggle-title-language"` 与复制当前标题；标题 DOI 链 `draggable="false"`。
+- `PaperCard` 与 `LibraryDetailsPanel` 标题提供 `data-action="toggle-title-language"` 与复制当前标题；标题 DOI 链 `draggable="false"`。`PaperCard` 标题操作区默认 `opacity: 0` 且不响应指针，在 `.paper-entry:hover` / `:focus-within` 时显示，`@media (hover: none)` 下常显，并保留布局槽位避免标题悬停时抖动。
 - 方法与贡献解读通过 `interpret_paper` 使用全文；无全文时显示明确错误，不用摘要静默替代；补充材料只在已验证直达链接存在时显示。
 
 ## PDF 阅读器与标注
