@@ -75,7 +75,7 @@ git diff --check
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
 - 提交前至少运行：`npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`git diff --check`。
-- 可用本地 updater 服务（`latest.json` + 使用 `TAURI_SIGNING_PRIVATE_KEY` 签名的测试包）在 `tauri dev --config` 覆盖端点，验证真实桌面：发现新版本后后台下载并显示进度；侧栏底部展开态显示版本/状态/进度与“重启更新”/“重试”文字操作，折叠态显示更新图标、细进度条或提示点与完整 tooltip；设置页“检查更新”触发手动检查（标题栏不提供该按钮），下载完成后同一按钮变为主按钮“重启更新”，点击安装并重启，失败时变为“重试”；下载完成显示 toast；错误签名/下载失败被拒绝并提示。release 构建还需验证全窗口右键无菜单、F12 与 Ctrl/⌘+Shift+I/J/C、Ctrl/⌘+U 等快捷键无法打开检查器；`tauri dev` 调试能力保留。实际升级需在旧版本发布构建上确认下载、安装与重启后版本更新。
+- 可用本地 updater 服务（`latest.json` + 使用 `TAURI_SIGNING_PRIVATE_KEY` 签名的测试包）在 `tauri dev --config` 覆盖端点，验证真实桌面：发现新版本后后台下载并显示进度；侧栏底部展开态显示版本/状态/进度与“重启更新”/“重试”文字操作，折叠态显示更新图标、细进度条或提示点与完整 tooltip；设置页“检查更新”触发手动检查（标题栏不提供该按钮），下载完成后同一按钮变为主按钮“重启更新”，点击安装并重启，失败时变为“重试”；下载完成显示 toast；错误签名/下载失败被拒绝并提示。release 构建还需验证全窗口右键无菜单、F12、Ctrl/⌘+Shift+I/J、Ctrl/⌘+U 等快捷键无法打开检查器；Ctrl+Shift+C 与输入控件内组合键不拦截，外部翻译/复制可正常使用；`tauri dev` 调试能力保留。实际升级需在旧版本发布构建上确认下载、安装与重启后版本更新。
 
 ## 真实桌面验证
 

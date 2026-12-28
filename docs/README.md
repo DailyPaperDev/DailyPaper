@@ -15,6 +15,7 @@
 3. **功能层 `docs/features/`**：按功能撰写行为、IPC 服务、交互不变量与验证点：
    - [recommendations.md](features/recommendations.md)：推荐算法、每日快照（候选取自论文池）、多维解释、自定义偏好、AI 辅助、评分归档与页面状态；推荐页内“推荐 / 论文池”视图切换与旧链接兼容。
    - [paper-reading.md](features/paper-reading.md)：统一论文卡片、关键词聚合、收藏/笔记/导出、按需翻译、基于全文的 AI 解读与 PDFium WASM 阅读器/标注/多标签/缩略图侧栏/页码输入/极简独立窗口/快捷键/全屏沉浸阅读。
+   - [journal-metrics.md](features/journal-metrics.md)：97 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）数据、来源核验、eLife N/A、显示与配置 v3 迁移。
    - [reading-agent.md](features/reading-agent.md)：PDF 预解析逐页索引、本地阅读 Agent、前端页面快照、自动待确认标记、被引论文追问、JSONL 对话持久化与 Agent UI Kit。
    - [library.md](features/library.md)：Zotero 风格 Library 文献库——分组/标签、多 PDF 附件、PDF 导入与 Crossref 元信息搜索、DOI 添加与开放获取 PDF 自动下载、附件阅读器/独立窗口适配。
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、多线程并发重试、规范化去重、来源元信息、实时 `collector-progress` 进度与多时间点调度。

@@ -4,7 +4,7 @@
 
 `src/components/paper/PaperCard.vue` 展示论文标题（唯一 DOI 链接）、期刊/发表日期/标签/摘要/方法/贡献/数据代码、推荐维度与理由、资源图标、评分与收藏。摘要/方法/贡献保持多行，超长可展开/收起并由 URL `open`/`zh` 恢复；卡片中文译文按钮仅在对应翻译存在/AI 翻译可用时显示。英文模式下标签使用 `Abs.` / `Meth.` / `Contrib.` 简写并在 hover 1 秒后通过 tooltip 显示完整英文 `Abstract` / `Method` / `Contribution`，中文保持两字标签。
 
-- 关键词可点击跳转论文池 `?keyword=<词>`；论文池顶部显示关键词筛选条并可清除。
+- 关键词可点击跳转论文池 `?keyword=<词>`；已在论文池时点击卡片标签会追加到现有聚合关键词，保留其它筛选并清除 page。关键词筛选支持多个（AND，同时满足），可直接输入自定义词；聚合关键词按规范化关键词表匹配，自定义词回退规范化论文文本匹配。每个 chip 可单独移除；输入回车/点击“添加”加入，最多 20 个、每词 200 字符。单关键词 URL 仍写 `keyword`，多关键词写重复 `keywords`。
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。
 - 卡片顶部最左侧为 1–5 朵小红花图形化评分（`components/ui/FlowerIcon.vue`；默认折叠、未选仅红色描边、选中红色填充高亮对应数量，点击展开/外部点击或 Escape 收起）；与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
 - 补充材料仅在存在已验证直达链接时显示 `附` 图标，不显示重复回落入口。
@@ -27,6 +27,9 @@
 ## 按需翻译与 AI 解读
 
 - 摘要翻译（`translate_paper`）仅在 AI 翻译功能开启、存在有效 provider/API Key 时调用；已有 `abstract_zh` 直接返回缓存；翻译结果写回论文并返回模型/是否缓存。
+- 标题翻译（`translate_paper(field="title")`）与摘要翻译独立：`title_zh` / `title_translated_at` / `title_translation_model` 为独立缓存，空标题/未配置 provider 会安全提示或跳设置；`stores/reading.ts` 的 `chineseTitles` / `translatingTitleIds` / `pendingTitleTranslationPaperId` 与摘要状态分离，`SettingsPage` 保存 provider 后恢复待翻译标题。`PaperCard` 标题行与 `LibraryDetailsPanel` 标题提供 `data-action="toggle-title-language"` 按钮，英文/中文标题切换互不覆盖摘要，缓存命中不调用模型。
+- 标题复制与外部翻译：`PaperCard` 标题行提供 `data-action="copy-title"`（复制当前显示的标题），标题 DOI 链设置 `draggable="false"`；`.tab-view` 内文本可选中。release guard 不再拦截 `Ctrl+Shift+C`，输入控件/可编辑元素内不拦截快捷键，保留 F12、Ctrl/⌘+Shift+I/J、Ctrl/⌘+U、Option+⌘+I/J 的调试键保护，外部翻译软件可正常取得选区/热键。
+- 2026 影响因子显示：`PaperCard` 期刊名后的 `.entry-impact-factor` 与 `JournalPicker` 的 `.collector-journal-if` 使用 `domain/journalImpactFactors.ts`；tooltip 标注 2026 年影响因子/2025 JIF/JCR 2026 发布，eLife 显示 `IF N/A`，bioRxiv/未知刊不显示；完整来源与配置迁移见 [journal-metrics.md](journal-metrics.md)。
 - 方法与贡献解读（`interpret_paper`）从全文获取（本地 PDF、开放获取 PDF 或 Europe PMC JATS XML）并调用 AI，要求有可获取全文，不静默用摘要代替；结果保存到论文方法/贡献字段与 `paper_insights` 生成时间/模型，补充材料链接单独保存。无全文时返回明确错误。
 - 未配置 AI 时页面引导跳转设置并聚焦 API Key 输入；provider 测试/错误使用安全分类，不泄露 Key。
 

@@ -20,12 +20,13 @@
 | `docs/architecture.md` | 旧架构文档链接的兼容跳转页 |
 | `docs/features/recommendations.md` | 推荐算法、每日快照、多维解释、自定义偏好、AI 辅助与评分归档 |
 | `docs/features/paper-reading.md` | 统一论文卡片、按需翻译、AI 解读、补充材料、收藏/笔记与 PDF 阅读器 |
+| `docs/features/journal-metrics.md` | 97 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）：来源、覆盖、显示、eLife N/A 与配置 v3 迁移 |
 | `docs/features/reading-agent.md` | PDF 预解析索引、本地阅读 Agent、前端快照、自动待确认标记、JSONL 对话与 Agent UI Kit |
 | `docs/features/library.md` | Zotero 风格 Library：分组/标签、多 PDF 附件、PDF 导入与 Crossref 元信息、DOI 添加自动下载 PDF 与附件阅读器适配 |
 | `docs/features/collection.md` | 公开来源采集（Europe PMC/PubMed/bioRxiv）、并发重试、来源隔离、进度与定时调度 |
 | `docs/features/onboarding-settings.md` | 首次启动引导、精简设置、AI provider、采集配置与在线数据目录迁移 |
 | `docs/features/data-management.md` | 本地数据模型、显式迁移、私有文件与环境变量 |
-| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-050` 等任务文件记录范围、状态与验证结果） |
+| `.agent/tasks/README.md` | 任务索引（`DP-001`–`DP-051` 等任务文件记录范围、状态与验证结果） |
 
 ## 项目根文件
 
@@ -125,7 +126,7 @@
 | `stores/collector.ts` | 采集状态/实时进度事件监听（失败回退轮询）/期刊/调度与触发（`trigger(apply, range?)` 透传时间范围） |
 | `stores/onboarding.ts` | 首次引导状态、重放与 URL 恢复 |
 | `stores/pdf.ts` | PDF 设置、下载、按论文隔离的标注缓存（`annotationCache`/`annotationsFor` 等）与查看状态 |
-| `stores/reading.ts` | 卡片展开/收起、摘要翻译与 AI 解读生成 |
+| `stores/reading.ts` | 卡片展开/收起、摘要/标题翻译与 AI 解读生成 |
 | `stores/config.ts` | 配置中心前端状态：加载/保存 `AppConfig`、应用主题/语言/字体/字号、开机自启（插件切换并回滚）、最小化到托盘同步与 `trayAvailable` 可用状态（启用失败回滚并记录错误）、标题栏主题回写 |
 | `stores/settings.ts` | AI provider 设置、待续操作恢复与功能开关联动 |
 | `stores/theme.ts` | 全局 light/dark（system/light/dark）主题偏好、系统监听与持久化 |
@@ -146,6 +147,7 @@
 | `composables/useUrlQuery.ts` | 查询参数不可变补丁、当前路由目标构造、串行 `router.replace` 队列与 `useRouteWriter` |
 | `composables/useUrlStateSync.ts` | 跨页面 URL 状态同步：隐藏论文、卡片展开/中文译文（含 Library 卡片路由）、PDF 打开与视图/`pdfAttachment`、首次引导步骤/重放 |
 | `domain/urlState.ts` | URL 查询参数纯解析与校验（列表/筛选/分页、ISO 日期有效性、推荐 `view`/论文池 `poolDate`、Library `q/collection/tag/sort`、卡片展开/译文、PDF 视图/阅读锚点/附件 `pdfAttachment`、引导与设置面板） |
+| `domain/journalImpactFactors.ts` | 97 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）静态数据、来源元数据与规范化查询/格式化函数 |
 | `domain/*.ts` | 纯逻辑与 DOM 辅助：`libraryIcons`（20 种彩色分组图标调色板与默认回退）、`library`（作者/期刊/DOI/日期规范化、`libraryAvailableTags` 已有标签建议去重与 `libraryPdfSourceKey`/`dedupeLibraryPdfSources` PDF 来源防御性去重）、`fit`、`format`（含 `formatBytes`）、`dom`（主滚动容器、论文锚点与 `copyTextToClipboard` 剪贴板写入/execCommand 兜底）、`constants`、`errors`（统一 `errorMessage`）、`storage`（安全 localStorage 读写）、`prompt`、`providers`、`insights`、`pdfAnnotations`（含选区/标记几何函数，坐标非有限值归零并夹取到 0）、`collectRange`（最近天数/自定义日期范围校验、预览与请求构造）、`changelog`（读取根目录 `changelog.json`）、`icons`（含 Library `folder`/`tag`/`paperclip`/`upload`/`link`）、`tooltip`（全局 data-tooltip 浮层，hover 1000ms 延迟，键盘 focus 即时）、`index` |
 | `types/api.ts` | IPC 数据模型 TypeScript 类型 |
 | `styles.css` | 按顺序 `@import` 各样式分片；样式源码集中在 `src/styles/*.css`（base/controls/papers/paper-actions/views/titlebar/pages/pdf/onboarding/settings/collect-range/insights/utilities/library/ui-kit），`base.css` 定义全站统一窄/半透明滚动条变量与 WebKit/Firefox 样式，`ui-kit.css` 最后导入维护统一扁平控件、暖纸张浅色/冷调中性深色主色板、侧栏/PDF 细节与自定义下拉；`pdf.css` 提供缩略图隐藏/悬停滚动条、EmbedPDF 分轴滚动条、Agent 右侧侧栏/resizer/拖拽 `.is-resizing` 绝对定位/窄屏覆盖式、`html.pdf-agent-fullscreen` 隐藏 PDF 工具栏与 pending 标注（琥珀色虚线/`!` 徽标）样式；`library.css` 提供推荐/论文池视图开关、Library 变量化网格布局/隐藏态/侧栏 resizer 与 reveal 把手/卡片/侧栏/附件/标签建议与详情页关系编辑器/窄屏响应式；桌面窗口/侧栏/标题栏/PDF 基线 |
