@@ -33,5 +33,5 @@ claimed_at: 2026-12-28
 - 多行标记：`dailypaper-pdf` 对完整 quote 做跨 span 匹配，按行重建带换行引文并生成合并 quads；`dailypaper-agent` 的 `search_probe` 与 `highlight_passage` 支持多候选回退，系统提示词补充多行引文约束。
 - 持久化：`conversation.rs` 增加 1 MiB 分段阈值、zstd level 3 压缩、编号分段加载与混合文件兼容；根 `Cargo.toml` 与 agent crate 增加 `zstd` 依赖。
 - 按需加载：`AgentService::get_conversation_window`、Tauri `get_agent_conversation` 与前端 store/service 支持窗口查询；`AgentPanel` 默认加载最近 40 条，`AgentConversation` 支持按钮/滚动加载与 prepend 位置恢复，历史搜索可连续翻页定位旧消息。
-- 验证：`cargo test -p dailypaper-agent -p dailypaper-pdf --offline`、`cargo test -p dailypaper-api --offline -- --test-threads=1`、`cargo fmt --all -- --check`、`npm run typecheck`、`npm test`、`npm run build`、`npm run test:css`、`git diff --check` 均通过。
+- 验证：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、清除代理后 `cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline -- --test-threads=1`、`npm run typecheck`、`npm test`（78 文件 / 1134 项）、`npm run build`、`npm run test:css`（8 文件 / 138 项）、`git diff --check` 均通过。
 - 未完成项：未执行真实桌面端手工验收；Rust 侧窗口查询当前仍基于完整会话加载后内存分页，后续如需极大规模分段级惰性解压再单独优化。
