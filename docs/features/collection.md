@@ -4,7 +4,7 @@
 
 ## 来源与配置
 
-- 支持 Europe PMC、PubMed、bioRxiv 与 arXiv 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），启动时确保复制到数据目录 `config/collector.json` 供本地修改（`version` 当前为 4，含 `concurrency: 16` 与 97 本追踪期刊：core 12 / extended 85）；旧 `version < 2` 配置在启动/加载时补齐默认 `sources.biorxiv`；旧 `version < 3` 配置从内嵌默认合并缺失的 `journals.extended` 新刊名和 `journalIssns`（2026-12-28 追加的 20 本）；旧 `version < 4` 配置补齐 `sources.arxiv`/`sources.biorxiv` 与各自 5 个默认分区（已有来源仅补缺失分区，保留 enabled/baseUrl）。迁移均保留用户 keywords、已有来源/期刊设置与未知字段。`DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
+- 支持 Europe PMC、PubMed、bioRxiv 与 arXiv 公开来源；默认配置内嵌 `config/collector.json`（workspace 下方路径由 collector crate 编译期内嵌），启动时确保复制到数据目录 `config/collector.json` 供本地修改（`version` 当前为 5，含 `concurrency: 16` 与 193 本追踪期刊：core 12 / extended 181）；旧 `version < 2` 配置在启动/加载时补齐默认 `sources.biorxiv`；旧 `version < 3` 配置从内嵌默认合并缺失的 `journals.extended` 新刊名和 `journalIssns`（2026-12-28 追加的 20 本）；旧 `version < 4` 配置补齐 `sources.arxiv`/`sources.biorxiv` 与各自 5 个默认分区（已有来源仅补缺失分区，保留 enabled/baseUrl）；旧 `version < 5` 配置从内嵌默认合并新增的 96 本扩展期刊及其 ISSN。迁移均保留用户 keywords、已有来源/期刊设置与未知字段。`DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱。
 - 配置解析校验来源、期刊分组（`core`/`extended`/`flagship`）、调度时间（Asia/Shanghai，多时间点）与抓取参数；提供 `CollectorConfig::all_journals()`、各来源 base URL 读取（含 `biorxiv_base_url()`/`arxiv_base_url()`）与期刊选择校验（最多 200 本、拒绝未知期刊、去空白/去重）。bioRxiv 与 arXiv 无期刊筛选语义：论文 `journal` 分别固定为 `bioRxiv`/`arXiv`、`journal_group` 为 `extended`，不依赖配置期刊列表。
 - arXiv 分区来自内置官方目录：8 个大类分组共 155 个学科分区；默认选择 `q-bio.GN`、`q-bio.QM`、`q-bio.BM`、`cs.LG`、`stat.ML`，用户可保存 1–20 个合法分区，规范化大小写/空白并去重，未知分区或超出上限会被拒绝。
 - bioRxiv 分区来自内置官方目录：27 个学科分区（单个 `all` 分组）；默认选择 `Bioinformatics`、`Genomics`、`Genetics`、`Molecular Biology`、`Cell Biology`，用户可保存 1–27 个合法分区，规范化大小写/空白并去重，未知分区会被拒绝。
@@ -55,3 +55,10 @@
 
 - `text.rs` 统一有界解码反斜杠转义（`\n`/`\r`/`\t`/引号/斜杠/`\uXXXX`/`\u{...}`/`\xXX`）、Unicode 代理对、常见 HTML/XML 命名与数字实体以及多层实体嵌套；`html_to_text` 在解码后保守剥离 HTML/JATS 标签并支持 `jats:` 等命名空间块级边界，保留 `x < y`、`p < 0.05` 与常见 LaTeX 命令。
 - 四来源共用的 `build_candidate_inner` 统一清洗标题、摘要、作者、期刊、关键词/标签、来源 ID/ISSN 以及 `extra` 中可读字符串；来源解析、关键词过滤和去重均使用同一清洗结果，最终候选不再残留 `\n`、`&amp;`、`&#39;`、双重编码标签或 HTML 标签。
+
+## DP-063：专业预设、可读分区名与期刊库扩展
+
+- 内置专业预设覆盖生命科学、物理学、数学、计算机与人工智能、化学、工程、经济与金融 7 个方向，共 31 组；包含植物科学、动物与生态、力学、电磁与光学、凝聚态、天体物理、机器学习、计算机视觉、自然语言处理、机器人等细分方向。预设只组合当前可用的已追踪期刊与官方 arXiv/bioRxiv 分区 ID，应用后仍可逐项勾选或取消；后续手动修改会显示为“已自定义”。
+- 设置页应用预设后立即保存期刊、arXiv 与 bioRxiv 选择；首次引导第 2、4 步复用同一预设入口，但只更新内存选择，继续沿用原有显式保存/开始采集流程。
+- arXiv 的 8 个学科大类与 155 个分区、bioRxiv 的 27 个分区均提供中英文直白名称；界面主文本显示可读名称，原始官方 ID 保留在 `title` 与查询/持久化数据中。期刊与分区选择器均支持搜索、仅看已选、分组计数、折叠与空态提示；arXiv/bioRxiv 仍保留 20/27 上限、至少 1 个与恢复默认约束。
+- `config/collector.json` 升为 v5 并扩充到 193 本期刊（core 12 / extended 181），为新增 96 本补齐 ISSN；旧配置迁移合并缺失刊名与 ISSN，不覆盖已有来源、期刊选择与未知字段。

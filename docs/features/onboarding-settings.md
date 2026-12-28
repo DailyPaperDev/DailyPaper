@@ -4,21 +4,23 @@
 
 - `get_setup_status` 返回 `ok`、`firstRun` 与当前 `dataDir`。
 - 选定文件夹后，主路径立即显示「已选择的数据目录」。取消系统选择器保留上次选择，「撤销选择」恢复当前目录。点击「继续」或「保存并跳过」先等待目录切换成功，失败则保留选择与错误并停在第一步。未更改目录时「跳过」直接完成引导。
-- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..4`、`collect=1`）并在刷新后恢复；步骤包括选择数据目录（仅空库可切换）、选择期刊、可选 AI provider/API Key、选择采集来源与 arXiv/bioRxiv 分区、开始首次采集或跳过。
+- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..4`、`collect=1`）并在刷新后恢复；步骤包括选择数据目录（仅空库可切换）、选择期刊（含专业预设与逐项调整）、可选 AI provider/API Key、选择采集来源与 arXiv/bioRxiv 分区（含分区预设）、开始首次采集或跳过。
 - `change_setup_data_dir`：仅当当前库无论文/评分/收藏等用户数据且无环境变量路径覆盖时允许切换空目录；拒绝非空目标、非目录或已有数据库/PDF 的文件；创建私有目录、初始化新库并写入默认采集配置/路径配置与位置指针。已有数据必须使用显式在线迁移。
 - `complete_onboarding(skipped)` 写入引导元数据；设置页可重放引导。
 
 ## 设置页
 
-`SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
+`SettingsPage.vue` 按三组目录组织六个功能分区，按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：**应用与外观**（应用与更新、外观与语言）、**内容与智能**（论文采集、推荐与偏好、AI 服务）、**数据与存储**（本地数据与 PDF）。
 
-- **应用**：展示更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com`（可选中，点击复制按钮写入剪贴板并 toast 提示）与更新日志。
-- **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；启用 arXiv/bioRxiv 时分别显示对应学科的分区选择卡片并自动保存，点击“立即采集”前要求每个启用来源至少保留一个分区；触发手动采集并查看进度/最近报告/来源错误。
-- **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
+- **应用与更新**：展示更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com`（可选中，点击复制按钮写入剪贴板并 toast 提示）与更新日志。
+- **外观与语言**：主题（跟随系统/浅色/深色）、语言（中文/English）与默认侧栏折叠。
+- **论文采集**：由 `CollectorSettingsPanel.vue` 分为“采集范围”和“采集执行”两组。“采集范围”包含来源开关、按 7 个专业方向组织的 31 组期刊/分区预设、核心与 181 本扩展期刊的搜索/已选筛选/折叠选择器，以及启用 arXiv/bioRxiv 时显示的 155/27 个直白学科分区选择器；“采集执行”包含并发数、单来源篇数、折叠展示当前定时的多时间点调度、采集时间范围与立即采集。应用预设或逐项调整期刊/分区后均立即保存；点击“立即采集”前要求每个启用来源至少保留一个分区，并展示进度/最近报告/来源错误。
+- **推荐与偏好**：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
+- **AI 服务**：AI 功能开关、provider 列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；自动适配 Windows 单地址/分协议代理与 macOS 独立 HTTP/HTTPS/SOCKS 开关，支持 HTTP(S) 与 SOCKS 代理，校验代理地址并在协议变量无效时回退 `ALL_PROXY`。本地回环地址始终绕过代理，`NO_PROXY`/Windows `ProxyOverride` 支持逗号/分号、端口、通配域名与 IPv4 通配（如 `192.168.*`），且错误日志不输出代理凭据。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；设置页开关采用乐观更新（点击后立即反映目标状态并禁用防重入，保存失败回滚并 toast 提示，推荐 AI 变更成功后刷新已加载的推荐/论文池/收藏/偏好）；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配。
 - **输入保存**：文本、数字与时间输入仅在用户主动离开字段（失焦或 `change`）时保存，不在输入过程中定时/防抖保存，也不在保存期间禁用正在编辑的输入框以免丢失焦点；推荐偏好连续失焦提交串行排队，不丢弃后一次编辑。开关、下拉与期刊勾选等明确选择立即保存。
-- **本地数据与路径**：每次进入「数据」分区都调用 `get_local_paths` 读取当前目录，读取失败显示错误。迁移前预览新目录并二次确认，成功后以 `get_path_migration_status` 返回的目录更新当前路径。详见[数据迁移](data-management.md)。
+- **本地数据与 PDF**：包含 PDF 自动下载开关与本地数据目录；每次进入该分区都调用 `get_local_paths` 读取当前目录，读取失败显示错误。迁移前预览新目录并二次确认，成功后以 `get_path_migration_status` 返回的目录更新当前路径。详见[数据迁移](data-management.md)。
 - 摘要翻译/解读使用已配置的默认 provider；未配置时页面引导用户进入设置页并聚焦相应输入。
 
 ## 可访问性与交互基线
@@ -104,3 +106,11 @@
 - 设置页“论文采集”在 bioRxiv 来源启用时显示“bioRxiv 分区”卡片，复用 `CollectorCategoryPicker` 展示 27 个官方学科分区；至少保留 1 个、最多选择 27 个，支持“恢复默认”并显示 `已选 / 上限`。
 - 首次引导第 4 步同样展示 bioRxiv 分区选择器；未选分区时显示错误并禁用“开始采集”，开始前先保存分区再触发采集。跳过/进入应用不强制首次采集。
 - 分区变更在设置页立即自动保存；引导页保存在开始采集动作中；关闭 bioRxiv 来源时隐藏卡片但保留已保存分区，重新启用后恢复。
+
+## DP-063：采集预设与设置页分组重构
+
+- 设置页左侧目录由平铺六项改为三组：“应用与外观”（应用与更新、外观与语言）、“内容与智能”（论文采集、推荐与偏好、AI 服务）、“数据与存储”（本地数据与 PDF）；六个 `section` 与旧 URL 参数兼容不变。
+- 采集面板拆为 `CollectorSettingsPanel.vue`，内部按“采集范围”（来源、专业预设、期刊与分区）和“采集执行”（并发/篇数、调度、范围、立即采集）组织，保留原有卡片 ID 与即时保存行为。
+- `CollectorPresetPicker` 覆盖生命科学、物理学、数学、计算机与 AI、化学、工程、经济与金融 7 个方向共 31 组预设，包含植物、动物/生态、力学、电磁/光学、凝聚态、天体物理、机器学习、计算机视觉、自然语言处理、机器人等细分方向；当前匹配预设与“已自定义”状态可见，应用后仍可逐项调整。
+- 期刊选择器与 arXiv/bioRxiv 分区选择器均增加搜索、仅看已选、分组计数、折叠和空态；arXiv/bioRxiv 主标签使用中英文直白名称，原始官方 ID 保留为 tooltip/查询值。
+- 首次引导第 2 步提供期刊预设，第 4 步在启用 arXiv 或 bioRxiv 时提供分区预设；应用预设只改内存选择，继续由“继续/开始采集”显式保存。

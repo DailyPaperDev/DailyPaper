@@ -1,7 +1,7 @@
 ---
 id: DP-063
 title: 期刊与分区预设、arXiv 可读名称及设置页重构
-status: in_progress
+status: done
 priority: P1
 area: collector/settings
 created: 2026-12-29
@@ -34,11 +34,18 @@ claimed_at: 2026-12-29
 
 ## 实现记录
 
-- 待实现。
+- 新增 `src/domain/collectorPresets.ts`，提供生命科学、物理学、数学、计算机与 AI、化学、工程、经济与金融 7 个方向共 31 组预设，覆盖植物、动物/生态、力学、电磁/光学、凝聚态、天体物理、机器学习、计算机视觉、自然语言处理与机器人等细分方向；支持按可用配置过滤、当前预设识别与手动修改后的自定义状态。
+- 新增 `src/domain/collectorCategories.ts`，为 arXiv 8 个大类、155 个分区与 bioRxiv 27 个分区提供中英文直白名称与搜索文本；界面以可读名称为主，官方 ID 继续用于查询、持久化和 `title`。
+- 新增 `CollectorPresetPicker.vue` 与 `CollectorSettingsPanel.vue`；重写 `JournalPicker.vue`/`CollectorCategoryPicker.vue`，增加搜索、仅看已选、分组计数、折叠、空态与预设入口，保留 arXiv/bioRxiv 上下限与恢复默认。
+- `SettingsPage.vue` 左侧目录按“应用与外观 / 内容与智能 / 数据与存储”三组组织六个分区，采集面板按“采集范围 / 采集执行”分组，保留旧 URL 参数与 DOM ID；`OnboardingPage.vue` 在期刊与分区步骤复用预设并维持显式保存。
+- `config/collector.json` 升级至 v5，期刊由 97 本扩充至 193 本（core 12 / extended 181）并补齐 ISSN；Rust 迁移在 v5 合并缺失刊名与 ISSN，保留用户来源、配置与未知字段。影响因子数据覆盖 193 本，其中 96 本已核验数值、eLife 与新增 96 本为 `null`/`N/A`，新增项统一标记 `source: "unverified"`，不伪造数值。
+- 新增/更新前端组件、页面、domain、IF 与 Rust 配置迁移测试，并同步 README、功能/架构/UI 文档、前后端索引与任务索引。
 
 ## 验证结果
 
-- 待验证。
+- 前端：`npm run typecheck`、`npm run build`、`npm test`（83 文件 / 1182 项）、`npm run test:css`（8 文件 / 139 项）、`git diff --check` 均通过。
+- Rust：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`env -u ALL_PROXY -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u all_proxy cargo test --workspace --offline -- --test-threads=1` 均通过；`dailypaper-collector` 共 106 项测试通过，含显式 v4→v5 期刊/ISSN 迁移回归。
+- 说明：首次全量 Rust 测试曾在未改动的 `dailypaper-agent` 测试中出现一次瞬时 SQLite `PoolTimedOut`，隔离复跑通过后完整 workspace 复跑全部通过。
 
 ## 待确认项
 

@@ -8,10 +8,11 @@
   - `version < 2` 补齐默认 `sources.biorxiv`。
   - `version < 3` 从内嵌默认合并缺失的 `journals.extended` 与 `journalIssns`，保留用户 `keywords`、已有来源/期刊设置与未知字段。
   - `version < 4` 补齐默认 `sources.arxiv`/`sources.biorxiv` 与各自的 5 个默认分区；若来源对象已存在则只补缺失的 `categories`，保留其 `enabled`/`baseUrl`/未知字段。
-  - 当前 `version = 4`，包含 `concurrency: 16`、`maxPerSource`、Europe PMC/PubMed/bioRxiv/arXiv 来源开关与 97 本追踪期刊（`core` 12 / `extended` 85）。
+  - `version < 5` 从内嵌默认合并缺失的 `journals.extended` 与 `journalIssns`（新增 96 本，使 extended 达到 181），保留用户已有来源、期刊清单覆盖项与未知字段；独立的 `collector-journals.json` / 分区选择文件不被改动。
+  - 当前 `version = 5`，包含 `concurrency: 16`、`maxPerSource`、Europe PMC/PubMed/bioRxiv/arXiv 来源开关与 193 本追踪期刊（`core` 12 / `extended` 181）。
 - `DAILYPAPER_COLLECTOR_CONFIG` 可指定自定义配置路径，`DAILYPAPER_COLLECTOR_EMAIL` 可选联系邮箱；私有配置/状态/暂存/期刊与 arXiv/bioRxiv 分区选择经 storage 相对路径 API 原子读写（`collector-state.json`、`collector-journals.json`、`collector-arxiv-categories.json`、`collector-biorxiv-categories.json` 等）。
 - 校验来源、期刊分组（`core`/`extended`/`flagship`）、Asia/Shanghai 多时间点调度与抓取参数；期刊选择最多 200 本，拒绝未知期刊，去空白/去重。bioRxiv 与 arXiv 不按期刊筛选，论文 `journal` 分别固定为 `bioRxiv`/`arXiv`、`journal_group` 为 `extended`。
-- arXiv 分区内置 8 个大类分组共 155 个官方分区；默认选择 `q-bio.GN`、`q-bio.QM`、`q-bio.BM`、`cs.LG`、`stat.ML`。保存分区时规范化空白/大小写并去重，要求 1–20 个合法分区，未知分区或超出上限返回错误；读取时优先使用 `collector-arxiv-categories.json`，无效/缺失时回退 `config/collector.json` 的 `sources.arxiv.categories`，再回退内置默认值。arXiv 不按期刊筛选，论文 `journal` 固定为 `arXiv`、`journal_group` 为 `extended`。
+- arXiv 分区内置 8 个大类分组共 155 个官方分区；中文/英文可读名称由前端 `collectorCategories.ts` 映射，后端仍以官方 ID 收发和持久化。默认选择 `q-bio.GN`、`q-bio.QM`、`q-bio.BM`、`cs.LG`、`stat.ML`。保存分区时规范化空白/大小写并去重，要求 1–20 个合法分区，未知分区或超出上限返回错误；读取时优先使用 `collector-arxiv-categories.json`，无效/缺失时回退 `config/collector.json` 的 `sources.arxiv.categories`，再回退内置默认值。arXiv 不按期刊筛选，论文 `journal` 固定为 `arXiv`、`journal_group` 为 `extended`。
 - bioRxiv 分区内置 27 个官方学科分区（单个 `all` 分组）；默认选择 `Bioinformatics`、`Genomics`、`Genetics`、`Molecular Biology`、`Cell Biology`。保存分区时规范化空白/大小写并去重，要求 1–27 个合法分区，未知分区返回错误；读取时优先使用 `collector-biorxiv-categories.json`，无效/缺失时回退 `config/collector.json` 的 `sources.biorxiv.categories`，再回退内置默认值。
 - `CollectorConfig.concurrency` 默认 16（1–32），为各来源 provider 的并发 worker 上限；`maxPerSource` 默认 25（1–200）。`app.json` 中 `collector` 偏好由配置中心同步：启动时应用，`save_app_config` 调 `CollectorManager::apply_preferences` 写回 `config/collector.json`（保留 baseUrl/用户字段），同步失败则 IPC 返回错误且不提交配置中心。
 
@@ -43,4 +44,4 @@
 
 ## 测试入口
 
-- `dailypaper-collector/tests/` 覆盖配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移、规范化去重、文本转义/实体/HTML 双层清洗与四来源候选回归、HTTP 重试与本地 mock、四来源 provider（进度、并发上限、PubMed DTD、bioRxiv 分区逐区查询/本地过滤/关键词/版本、arXiv 分区查询/分页/元数据/错误响应）、`CollectRange` 校验与透传、已知论文跳过/重叠范围去重、预印本升级、任务锁与 collector 事件转发；分区相关入口为 `tests/arxiv.rs`、`tests/arxiv_selection.rs`、`tests/biorxiv.rs` 与 `tests/biorxiv_selection.rs`，文本清洗入口为 `tests/text.rs`。
+- `dailypaper-collector/tests/` 覆盖配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移（含 v2/v3/v4 升级到当前 v5 时补齐 193 本期刊与 ISSN）、规范化去重、文本转义/实体/HTML 双层清洗与四来源候选回归、HTTP 重试与本地 mock、四来源 provider（进度、并发上限、PubMed DTD、bioRxiv 分区逐区查询/本地过滤/关键词/版本、arXiv 分区查询/分页/元数据/错误响应）、`CollectRange` 校验与透传、已知论文跳过/重叠范围去重、预印本升级、任务锁与 collector 事件转发；分区相关入口为 `tests/arxiv.rs`、`tests/arxiv_selection.rs`、`tests/biorxiv.rs` 与 `tests/biorxiv_selection.rs`，文本清洗入口为 `tests/text.rs`。
