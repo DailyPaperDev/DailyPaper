@@ -16,7 +16,7 @@
 - `SettingsPage.vue` 采用 `.page-width` 与两栏 `.settings-layout`；左侧无背景目录，右侧内容区；分区固定为应用、外观、论文采集、AI、数据、推荐，并与 URL `section` 同步，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数。
 - 各分区输入即自动保存，无通用保存按钮；文本/数字防抖或以 `change` 提交，开关/选择立即提交，失败回滚或保留错误。
 - API Key 例外：失焦不保存，仅在点击“保存 API Key”或回车时显式提交；新建 provider 需完整填写后经该按钮创建，后续非 Key 字段自动保存。
-- 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠；采集分区复用 `CollectRangePicker` 与 `JournalPicker`；推荐分区复用 `RecommendationSettings.vue`。
+- 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠；采集分区复用 `CollectRangePicker`、`JournalPicker` 与 `CollectorCategoryPicker`（arXiv/bioRxiv 来源开启时分别显示分区卡片，变更 450ms 防抖保存，立即采集前强制保存）；推荐分区复用 `RecommendationSettings.vue`。
 - 数据分区只读展示当前数据目录，不提供手动路径输入；点击选择文件夹进入系统目录选择器，迁移前连续两次确认，成功后刷新当前路径。
 - `domain/format.ts` 的 `formatDataDir` 仅用于界面显示 Windows 盘符与 UNC 共享路径；IPC 与持久化保留原始路径格式。每次进入数据分区重新读取 `get_local_paths`，离开后忽略未完成的旧响应。
 - `styles/settings.css` 使用 `min-width: 0`、`max-width: 100%`、`overflow-wrap: anywhere`、长路径换行与窄屏单列，防止控件横向溢出。
@@ -25,10 +25,10 @@
 
 - 首次运行创建独立 `onboarding` 窗口（816×540 固定、居中、无原生边框/阴影、不可最大化）；`App.vue` 按窗口 label 渲染 `OnboardingPage` 并添加 `html.onboarding-window-mode`。
 - 引导页为 Apple 风格扁平单层界面：无卡片/阴影，非交互区支持 `startDragging`，禁用文字选择与右键，提供主题/语言切换与关闭按钮。
-- 步骤与 URL（`onboarding=1..4`、`collect=1`）同步；包含数据目录只读展示 + 文件夹选择、期刊选择、AI provider `AppSelect`/API Key、来源复选框 + `CollectRangePicker`（默认最近 30 天）与开始采集/跳过。
+- 步骤与 URL（`onboarding=1..4`、`collect=1`）同步；包含数据目录只读展示 + 文件夹选择、期刊选择、AI provider `AppSelect`/API Key、来源复选框 + arXiv/bioRxiv 开启时的 `CollectorCategoryPicker` + `CollectRangePicker`（默认最近 30 天）与开始采集/跳过。
 - 完成/跳过调用 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开并隐藏主窗口；关闭引导窗口恢复主窗口。
 
 ## 测试入口
 
-- `tests/pages/onboarding.test.ts`、`settings.test.ts`、`tests/components/{provider-form,journal-picker}.test.ts` 与 `tests/unit/stores/{onboarding,config,settings}.test.ts` 覆盖步骤 URL、自动保存、API Key 显式提交、数据目录展示、窗口生命周期与设置分区；`tests/css/settings-papers.test.ts` 覆盖布局约束。
+- `tests/pages/onboarding.test.ts`、`settings.test.ts`、`tests/components/{provider-form,journal-picker,collector-category-picker}.test.ts` 与 `tests/unit/stores/{onboarding,config,settings}.test.ts` 覆盖步骤 URL、arXiv/bioRxiv 分区加载/保存/阻止采集、自动保存、API Key 显式提交、数据目录展示、窗口生命周期与设置分区；`tests/css/settings-papers.test.ts` 覆盖布局约束。
 

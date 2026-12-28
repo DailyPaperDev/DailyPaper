@@ -71,3 +71,6 @@
 | [DP-054](DP-054-release-v0.5.3.md) | 准备并发布 v0.5.3 | P1 | in_progress |
 | [DP-055](DP-055-network-proxy-enhancement.md) | 修复并增强动态代理与网络客户端 | P0 | done |
 | [DP-056](DP-056-ui-improvements.md) | PDF 预览首击设置跳转、Agent 侧栏对话列宽、论文卡片标题操作悬停、设置反馈邮箱与 macOS/Windows 自绘标题栏 | P1 | done |
+| [DP-060](DP-060-arxiv-source.md) | 新增 arXiv 公开来源与学科分区选择 | P1 | done |
+| [DP-061](DP-061-biorxiv-category-selection.md) | 为 bioRxiv 增加可选学科分区 | P1 | done |
+| [DP-062](DP-062-paper-text-unescape.md) | 清洗采集论文文本中的转义字符与实体 | P1 | done |

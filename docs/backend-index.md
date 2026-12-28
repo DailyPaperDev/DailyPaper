@@ -33,7 +33,7 @@
 
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
-| `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv 来源） | [collector](architecture/backend/collector.md) |
+| `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv/arXiv 来源与 arXiv/bioRxiv 默认分区） | [collector](architecture/backend/collector.md) |
 | `.github/workflows/release.yml` | 发布 CI：版本校验、三平台构建、updater 签名与 GitHub Release | [verification](workflows/verification.md) |
 | `.editorconfig`, `.gitattributes`, `.gitignore` | 编辑器与 Git 基础配置 | — |
 | `runtime/` | 本地默认运行时数据目录（不提交 Git） | [directories](architecture/data/directories.md) |
@@ -60,6 +60,18 @@
 | `crates/dailypaper-api/` | 前端 IPC 薄适配层 | [workspace-ipc](architecture/backend/workspace-ipc.md) |
 | `crates/*/tests/` | crate 级集成测试（按模块拆分，共享 `tests/support/mod.rs`） | [testing](workflows/testing.md) |
 
+采集器分区选择与预印本来源源码（`src-tauri/crates/dailypaper-collector/src/`）：
+
+| 路径 | 职责 | 详情 |
+| --- | --- | --- |
+| `category_selection.rs` | 通用分区选择模型、保存值清洗与配置/默认值回退 | [collector](architecture/backend/collector.md) |
+| `arxiv_categories.rs` | 官方 arXiv 分区目录、分组、默认值与 1–20 个分区校验 | [collector](architecture/backend/collector.md) |
+| `arxiv_selection.rs` | arXiv 分区选择 IPC 模型与私有文件持久化 | [collector](architecture/backend/collector.md) |
+| `biorxiv_categories.rs` | 官方 bioRxiv 分区目录、分组、默认值与 1–27 个分区校验 | [collector](architecture/backend/collector.md) |
+| `biorxiv_selection.rs` | bioRxiv 分区选择 IPC 模型与私有文件持久化 | [collector](architecture/backend/collector.md) |
+| `providers/arxiv.rs` | arXiv Atom API 查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
+| `providers/biorxiv.rs` | bioRxiv API 分区查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
+
 ## Rust 集成测试（`src-tauri/crates/*/tests/`）
 
 | Crate | 测试文件 |
@@ -67,7 +79,7 @@
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
 | `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
-| `dailypaper-collector` | `biorxiv.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
+| `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
 | `dailypaper-net` | `proxy.rs` |
 | `dailypaper-paths` | `paths.rs` |
 | `dailypaper-pdf` | `download.rs`, `fulltext.rs`, `fulltext_service.rs`, `local.rs`, `lookup.rs`, `metadata.rs`, `paper_metadata.rs`, `pdf_index.rs`, `resolver.rs`, `service.rs`, `url_policy.rs` |

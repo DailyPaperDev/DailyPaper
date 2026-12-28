@@ -71,6 +71,7 @@
 | `components/settings/ApiKeyField.vue` | API Key 掩码/替换/清除字段 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/ProviderModelList.vue` | AI provider 多模型编辑器 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/JournalPicker.vue` | 期刊选择器 | [collection](architecture/frontend/collection.md)、[journal-metrics](architecture/frontend/journal-metrics.md) |
+| `components/settings/CollectorCategoryPicker.vue` | arXiv/bioRxiv 学科分区分组多选器（设置页/引导页复用） | [collection](architecture/frontend/collection.md) |
 | `components/settings/sources.ts` | 公开采集来源选项常量 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/library/LibraryDuplicateDialog.vue` | 导入重复确认弹窗 | [library](architecture/frontend/library.md) |
 | `components/library/CollectionIconPicker.vue` | 分组图标选择弹窗 | [library](architecture/frontend/library.md) |
@@ -98,7 +99,7 @@
 | `stores/content.ts` | 页面级缓存与论文/收藏/评分/推荐合并 | [frontend](architecture/frontend.md) |
 | `stores/library.ts` | Library 筛选/分页/导入/附件/回收站状态 | [library](architecture/frontend/library.md) |
 | `stores/favorites.ts` | 收藏与收藏 PDF 自动获取状态 | [paper-reading](architecture/frontend/paper-reading.md) |
-| `stores/collector.ts` | 采集状态、进度事件与调度状态 | [collection](architecture/frontend/collection.md) |
+| `stores/collector.ts` | 采集状态、进度事件、期刊与 arXiv/bioRxiv 分区选择、调度状态 | [collection](architecture/frontend/collection.md) |
 | `stores/onboarding.ts` | 首次引导状态与 URL 恢复 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `stores/pdf.ts` | PDF 设置、下载、标注缓存与查看状态 | [paper-reading](architecture/frontend/paper-reading.md) |
 | `stores/reading.ts` | 卡片展开、摘要/标题翻译与 AI 解读 | [paper-reading](architecture/frontend/paper-reading.md) |
@@ -134,6 +135,7 @@
 | `tests/setup.ts` | Vitest happy-dom 与全局测试设置 | [testing](workflows/testing.md) |
 | `tests/css/` | 样式管线、主题、级联与布局/样式契约 | [testing](workflows/testing.md) |
 | `tests/components/` | Vue Test Utils 组件交互与结构契约 | [testing](workflows/testing.md) |
+| `tests/components/collector-category-picker.test.ts` | arXiv/bioRxiv 分区选择器分组、计数、上下限与恢复默认契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
 | `tests/pages/` | App 壳层与各页面集成（mock IPC） | [testing](workflows/testing.md) |
 | `tests/unit/` | domain、composables 与 Pinia stores 单元测试 | [testing](workflows/testing.md) |
 | `tests/agent-ui/` | Agent UI 四包 reducer/组件/工具/transport 与产物契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |

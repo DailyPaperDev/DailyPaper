@@ -22,6 +22,8 @@
 | `config/app.json` | 应用配置中心持久化（general/appearance/collector） |
 | `collector-state.json` | 采集运行历史与去重状态 |
 | `collector-journals.json` | 期刊选择 |
+| `collector-arxiv-categories.json` | arXiv 学科分区选择 |
+| `collector-biorxiv-categories.json` | bioRxiv 学科分区选择 |
 | `paths.json` | 可选的显式路径配置 |
 
 日志输出到操作系统 app log 目录。迁移时保留原数据目录作为回滚保护。

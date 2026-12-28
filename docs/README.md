@@ -21,7 +21,7 @@
    - [journal-metrics.md](features/journal-metrics.md)：97 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）数据与显示。
    - [reading-agent.md](features/reading-agent.md)：PDF 预解析索引、本地阅读 Agent、JSONL 对话、SVG/HTML 产物与 Agent UI Kit。
    - [library.md](features/library.md)：Zotero 风格 Library：分组/标签、多 PDF 附件、导入/DOI 添加与阅读器适配。
-   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、并发重试、去重、进度与调度。
+   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv 公开来源采集（含 bioRxiv/arXiv 学科分区）、并发重试、去重、进度与调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、设置页、配置中心、AI provider 与数据目录迁移。
    - [desktop-shell.md](features/desktop-shell.md)：自绘标题栏、侧栏、更新/托盘、国际化、主题/UI Kit、全局滚动条与发布保护。
    - [data-management.md](features/data-management.md)：本地数据模型、显式迁移、私有文件与环境变量。

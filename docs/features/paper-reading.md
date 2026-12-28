@@ -14,7 +14,7 @@
 
 ## 论文池与分页
 
-- `PaperPoolPage` 展示完整论文池（含 `poolOnly` 与 1 档），但只包含 Collector 来源（Europe PMC/PubMed/bioRxiv）及无 `paper_sources` 的兼容旧论文；手动通过 PDF 或 DOI 加入 Library 的论文不会进入论文池。`PoolControls` 提供日期（全部日期或按采集日）、期刊、搜索、关键词聚合与排序（发表时间新→旧/旧→新、收集时间、兴趣程度、精选、期刊）。
+- `PaperPoolPage` 展示完整论文池（含 `poolOnly` 与 1 档），但只包含 Collector 来源（Europe PMC/PubMed/bioRxiv/arXiv）及无 `paper_sources` 的兼容旧论文；手动通过 PDF 或 DOI 加入 Library 的论文不会进入论文池。`PoolControls` 提供日期（全部日期或按采集日）、期刊、搜索、关键词聚合与排序（发表时间新→旧/旧→新、收集时间、兴趣程度、精选、期刊）。
 - 查询解析支持双引号/中文引号短语与普通词，`get_pool_page` 在服务端完成日期/期刊/关键词/搜索过滤与排序分页；页面返回 `baseTotal`、`poolTotal`、`dateOptions`、`journalOptions` 与运行摘要行。未知期刊自动回退 `all`；未知关键词保留规范化查询并返回空结果。
 - 推荐、论文池与收藏夹顶部均使用 `usePagedRequest` 的服务端分页与每页数量（10/20/50，本地持久化）。搜索输入约 180ms 防抖；查询变化时立即调用 `cancelPending()` 使旧查询的在途响应失效，防抖期间旧结果不会覆盖新输入。论文池路径/URL 中无效日期归一为“全部日期”，不向服务端发送非法日期。所有列表页路由经 `<keep-alive>` 缓存，切换页面保留输入、筛选、分页与滚动状态；日期/筛选/分页写回 URL 并可在刷新/深链/前进后退恢复。
 
