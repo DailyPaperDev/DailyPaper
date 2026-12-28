@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import AppIcon from "../components/ui/AppIcon.vue";
-import { errorMessage, sourceLabel } from "../domain";
+import { errorMessage, formatDataDir, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useProviderForm } from "../composables/useProviderForm";
@@ -34,6 +34,8 @@ const config = useConfigStore();
 const theme = useThemeStore();
 
 const dataDirInput = ref("");
+const currentDataDir = computed(() => formatDataDir(onboarding.status?.dataDir ?? ""));
+const selectedDataDir = computed(() => formatDataDir(dataDirInput.value));
 const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 
 const {
@@ -110,19 +112,28 @@ async function pickDataDir(): Promise<void> {
       dataDirInput.value.trim() || onboarding.status?.dataDir,
       t("onboarding.pickerTitle"),
     );
-    if (picked) dataDirInput.value = picked;
+    if (picked) dataDirInput.value = formatDataDir(picked) === currentDataDir.value ? "" : picked;
   } catch (error) {
     onboarding.lastError = t("onboarding.errors.pickerFailed", { error: errorMessage(error) });
   }
 }
 
-async function submitDataDir(): Promise<void> {
+function resetDataDir(): void {
+  dataDirInput.value = "";
+  onboarding.lastError = "";
+}
+
+async function submitDataDir(skip: boolean): Promise<void> {
+  if (onboarding.saving) return;
   onboarding.lastError = "";
   const value = dataDirInput.value.trim();
-  if (value && value !== onboarding.status?.dataDir) {
+  if (value) {
     const ok = await onboarding.saveDataDir(value, true);
     if (!ok) return;
     dataDirInput.value = "";
+  }
+  if (skip) return completeFlow(true);
+  if (value) {
     await Promise.all([collector.refreshJournals(), settings.refresh()]);
     resetProviderForm(settings.activeProvider);
   }
@@ -188,10 +199,6 @@ async function finishOnboardingFlow(): Promise<void> {
 async function completeFlow(skipped: boolean): Promise<void> {
   await onboarding.complete(skipped);
   if (!onboarding.lastError) await finishOnboardingFlow();
-}
-
-async function skipOnboarding(): Promise<void> {
-  await completeFlow(true);
 }
 
 async function startCollection(): Promise<void> {
@@ -301,10 +308,12 @@ function onPagePointerDown(event: PointerEvent): void {
           <div class="onboarding-path-block">
             <span class="onboarding-kicker">
               <AppIcon name="database" />
-              {{ t("onboarding.currentDataDir") }}
+              {{ selectedDataDir ? t("onboarding.selectedDataDir") : t("onboarding.currentDataDir") }}
             </span>
-            <p class="onboarding-current">{{ onboarding.status?.dataDir || t("onboarding.readingDataDir") }}</p>
-            <p v-if="dataDirInput" class="onboarding-hint onboarding-picked-path">{{ t("onboarding.pickedPath", { path: dataDirInput }) }}</p>
+            <p class="onboarding-current" :class="{ 'onboarding-picked-path': selectedDataDir }" aria-live="polite">
+              {{ selectedDataDir || currentDataDir || t("onboarding.readingDataDir") }}
+            </p>
+            <button v-if="selectedDataDir" type="button" class="text-btn onboarding-hint" data-action="reset-data-dir" :disabled="onboarding.saving" @click="resetDataDir">{{ t("onboarding.resetDataDir") }}</button>
           </div>
           <button type="button" class="text-btn onboarding-pick-dir" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">{{ t("onboarding.selectFolder") }}</button>
         </div>
@@ -387,8 +396,8 @@ function onPagePointerDown(event: PointerEvent): void {
       <footer class="onboarding-footer">
         <div class="onboarding-actions">
           <template v-if="step === 1">
-            <button type="button" class="text-btn" data-action="skip-onboarding" @click="skipOnboarding">{{ t("onboarding.skip") }}</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitDataDir">{{ onboarding.saving ? t("onboarding.checking") : t("onboarding.continue") }}</button>
+            <button type="button" class="text-btn" data-action="skip-onboarding" :disabled="onboarding.saving" @click="submitDataDir(true)">{{ selectedDataDir ? t("onboarding.saveAndSkip") : t("onboarding.skip") }}</button>
+            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitDataDir(false)">{{ onboarding.saving ? t("onboarding.checking") : t("onboarding.continue") }}</button>
           </template>
           <template v-else-if="step === 2">
             <button type="button" class="text-btn" @click="onboarding.go(1)">{{ t("onboarding.previous") }}</button>
