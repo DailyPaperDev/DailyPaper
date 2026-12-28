@@ -1,7 +1,7 @@
 ---
 id: DP-052
 title: 修复首次引导与设置页的数据目录显示
-status: in_progress
+status: done
 priority: P2
 area: onboarding-settings
 created: 2026-12-28
@@ -25,3 +25,12 @@ Windows 上规范化后的扩展路径前缀会直接显示在界面中。首次
 ## 待确认项
 
 无。
+
+## 实现与验证
+
+- 引导页在主路径位置预览新目录，可撤销选择。「继续」和「保存并跳过」共用切换逻辑，切换失败时阻止完成引导。设置页进入数据分区时重新读取目录，迁移结果优先于较早的读取响应。
+- 盘符与 UNC 共享路径仅在界面简化。迁移目标不存在时，校验最近的可解析父目录与源目录的关系，避免 Windows 下漏判嵌套目录。路径测试使用平台原生分隔符。
+- Windows 上修复 Vitest 加载公共资源 `/favicon.svg` 的问题。修复业务逻辑前，4 个页面用例复现旧路径、跳过未保存和扩展前缀问题。修复后类型检查、Vite 构建及 Vitest 全部通过（77 个文件，1,082 项）。
+- Rust 1.97.1 下 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --locked --offline` 通过。路径 12 项、迁移 2 项均通过，包含切换后重建运行时、原始路径保留和多层未创建子目录拒绝。
+- 离线 Rust 测试（API 单线程）共 360 项通过、4 项失败。对照未修改的 `main`（`cd0f397`）复现相同的 4 项失败，涉及 AI 与采集网络错误分类、两处采集暂存路径分隔符断言。严格 Clippy 在两边均报 `unquote_gsettings` 未使用与 `manual_range_contains`。
+- 以独立应用标识运行 `npm run tauri:dev`，核对 Windows 引导窗口与初始目录。未在真实窗口完成自定义目录切换与重启全流程，选择、保存、迁移反馈及重启恢复分别由页面和 Rust 测试覆盖。

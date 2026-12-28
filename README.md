@@ -44,7 +44,7 @@ DailyPaper 是一款为科研工作者打造的**本地优先桌面论文雷达*
 
 前往 [GitHub Releases](https://github.com/DailyPaperDev/DailyPaper/releases/latest) 下载适用于 **Windows、macOS 或 Linux** 的最新版本。
 
-首次启动时，按照引导选择数据存放位置、感兴趣的期刊与采集来源，即可开始你的每日论文阅读。
+首次启动时，选好文件夹后可直接核对数据目录。点击「继续」保存目录并设置期刊与采集来源，或点击「保存并跳过」直接进入应用。之后可在「设置 → 数据」查看当前目录或迁移数据。
 
 <p align="center">
   <sub>DailyPaper · 论文日报 — Your daily radar for research papers.</sub>

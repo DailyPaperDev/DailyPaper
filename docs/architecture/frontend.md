@@ -11,6 +11,8 @@
 - **Domain** `src/domain/`：纯逻辑与 DOM 辅助（格式/`sourceLabel` 来源名、颜色/图标、provider 预设、推荐解释、PDF 选区/标记几何、URL 状态解析/校验、tooltip 等）；`errors.ts` 统一 `errorMessage` 错误文本提取；`storage.ts` 提供安全 `localStorage` 读写；`types/api.ts` 维护 IPC 请求/响应类型。
 - **Composables** `src/composables/`：标题、共享分页（含 `cancelPending`）、URL query 补丁/串行写入队列与跨页面 URL 状态同步；`usePdfMarkColor` 管理 PDF 标记颜色与调色板生命周期，`usePdfNotes` 管理备注草稿/防抖保存/失败重试与切换前 flush（`flushAllNotesComplete` 等待在途保存完成供分离/还原/关闭窗口），`useResourceGroupPopover` 管理论文卡片资源链接面板状态与定位；`useProviderForm` 统一设置页与引导页 AI provider 表单/校验/提交，`useLibraryColumns` 管理 Library 列定义、可见列、宽度持久化、拖拽调宽/自动适配与排序，`useLibraryImport` 管理 PDF 导入、重复决策弹窗、拖拽批量导入与进度提示。
 
+引导与设置页通过 `domain/format.ts` 的 `formatDataDir` 显示 Windows 盘符和 UNC 共享路径。选择器和 IPC 保留原始路径。进入数据分区时重新读取路径，离开后忽略未完成的响应，避免覆盖新目录。
+
 ## 路由与 URL 状态同步
 
 - `src/router/index.ts` 固定 `createWebHashHistory()`；`/` 重定向到推荐页；`/recommend` 通过 `view=pool` 在推荐与论文池之间切换，`/library` 为 Library；旧 `/daily/:date?`、`/pool/:date?` 与 `/:date(YYYY-MM-DD)` 重定向到 `/recommend?view=pool&poolDate=...`。
