@@ -52,7 +52,7 @@ git diff --check
   - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站/0011 Agent 标注字段）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注（含 Agent pending 生命周期、旧标注 `attachment_id=NULL` 兼容）、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序、Agent 会话 SQLite 镜像/FTS/LIKE 搜索（按 `paper_id` 过滤）与原子重建（`tests/library.rs`、`tests/collection.rs`、`tests/annotations.rs`、`tests/agent.rs`、`tests/migration.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
   - `dailypaper-collector`：配置/状态/期刊持久化与 `version 1 -> 2` 来源迁移、规范化/去重、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 本地关键词过滤/版本去重/固定 `bioRxiv` 预印本来源元信息）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及三来源跳过已知论文测试。
-  - `dailypaper-net`：代理环境变量解析/归一化、Windows 注册表/macOS `scutil` 解析、凭据脱敏、`SharedClient` 代理切换重建与伪代理动态路由集成测试。
+  - `dailypaper-net`：代理环境变量解析与 `ALL_PROXY` 回退、代理 URL scheme 校验/归一化、Windows 注册表（非零 DWORD、`REG_EXPAND_SZ`、单地址/分协议独立、SOCKS、通配 override 转 CIDR）/macOS `scutil`（独立 HTTP/HTTPS/SOCKS 开关、IPv6、缺失 HTTPS 字段兼容、`ExceptionsList`）解析、`NO_PROXY` 分隔符/端口/通配/loopback 合并、凭据脱敏、`SharedClient` 代理切换重建，以及伪代理验证 loopback 与通配 `NO_PROXY` 绕过、HTTP/HTTPS 分协议代理路由的集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、共享 `completion_model` 动态模型构建、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输（`tests/{client,provider,errors,tasks,recommendation}.rs`）；不承载 Agent 工具循环或重复事件。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）、按 PDF SHA-1 隔离的逐页预解析索引与 `page-v1` 几何（`tests/pdf_index.rs`）。
   - `dailypaper-agent`：Rig 多轮工具循环与 `AgentStreamChunk` reducer、思考强度映射、图片消息构建、取消与配置校验、JSONL 回放/去重/compact、artifacts 内容寻址、快照 hub 与超时、工具参数校验、多附件选择、按 `paperId` 过滤历史与搜索、同一论文多 PDF 共享会话可续问、跨论文续问拒绝、pending 标注确认状态回写 JSONL、未配置 provider/无 PDF 不残留空会话（`tests/conversation.rs`、`tests/pdf_context.rs`、`tests/service.rs` 与 `src/{prompt,runner}.rs` 单元测试）。
@@ -266,3 +266,11 @@ git diff --check
 - 前端：`npm run typecheck`、`npm run build`、`npm run test:css`（8 文件 / 135 项）、`npm test -- --testTimeout=15000`（78 文件 / 1113 项）通过。
 - Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked` 通过。
 - 发布：PR #49 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.3` 标签触发 Release 工作流。当前未推送标签、未触发发布。
+
+## DP-055 代理与网络增强验证（2026-12-28）
+
+- 实现：`dailypaper-net` 改用显式 `Proxy::all`/`Proxy::http`/`Proxy::https` + `NoProxy`，修复 custom 匹配器忽略 `no_proxy` 的问题；补充代理 URL 校验/`ALL_PROXY` 回退、Windows `REG_DWORD`/`REG_EXPAND_SZ` 与 `ProxyOverride` 通配转 CIDR、`NO_PROXY` 分隔符/端口/loopback 合并、脱敏失败回退。
+- 静态检查：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过。
+- 测试：`cargo test -p dailypaper-net --offline`（14 单元 + 5 集成）通过，覆盖 Windows 单地址/分协议代理独立与 macOS 独立 HTTP/HTTPS/SOCKS 开关、loopback 绕过、通配 `NO_PROXY`/`NO_PROXY=*` 绕过、HTTP/HTTPS 分协议代理与动态代理切换；`cargo test -p dailypaper-collector -p dailypaper-pdf -p dailypaper-ai --offline` 通过（collector 69 + pdf 69 + ai 13，共 151 项）。
+- 真实代理：WSL 中经本机代理 `http://172.25.32.1:7897` 请求 bioRxiv 与 GitHub release `latest.json` 均返回 `200 OK`。
+- 代码检查：`git diff --check` 通过。
