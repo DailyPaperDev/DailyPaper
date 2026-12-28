@@ -1,7 +1,7 @@
 ---
 id: DP-051
-title: 期刊 2026 IF、标题翻译与桌面交互修复
-status: in_progress
+title: 期刊 2026 IF、标题翻译、论文池多关键词与桌面交互修复
+status: done
 priority: P1
 area: features-and-fixes
 created: 2026-12-28
@@ -11,7 +11,7 @@ branch: task/DP-051-journal-if-title-translation-ux
 claimed_at: 2026-12-28
 ---
 
-# DP-051 期刊 2026 IF、标题翻译与桌面交互修复
+# DP-051 期刊 2026 IF、标题翻译、论文池多关键词与桌面交互修复
 
 ## 目标
 
@@ -36,3 +36,11 @@ claimed_at: 2026-12-28
 - 日期下拉显示的篇数与当前筛选/隐藏口径下的列表总篇数一致（或明确显示隐藏拆分），无 3 vs 2 矛盾。
 - 论文池可同时筛选多个聚合/自定义关键词并逐个移除；旧单关键词 URL 仍可用，多关键词往返 URL/刷新后保持；多个条件同时满足。
 - 前后端测试、typecheck/build、Rust fmt/check/clippy、真实桌面验证通过，文档同步。
+
+## 实现与验证记录（2026-12-28）
+
+- 2026 JCR release / 2025 JIF 数据覆盖 97 本；用户追加 20 本并入 `journals.extended` 与 `journalIssns`；eLife 保持 `null`/`IF N/A`；`config/collector.json` 与用户配置迁移为 v3。
+- `translate_paper(field=title)` 独立缓存与 UI（PaperCard + LibraryDetailsPanel）、标题复制按钮、draggable=false、`.tab-view` 可用选区/文本、release guard 兼容外部翻译快捷键。
+- 推荐日期摘要 `visibleCount` 与分页 total 口径一致；论文池支持多个/自定义关键词（AND，最多 20，每词 200 字符），旧单 `keyword` 兼容。
+- 验证：typecheck/build 通过；focused 66 前端项、全量 Vitest 已执行 1046 项通过（4 个 page suites 为基线 Vite favicon 环境问题）；CSS 135 项通过；Rust fmt/check/clippy 通过，受影响 crate 28 项测试通过；全量 Rust 的部分环境限制记于 `docs/workflows/verification.md` 的 DP-051 段。
+- 本机 release exe 构建并替换启动，单实例运行；已应用迁移 0013、用户配置 v3、97 本已选；真实界面验证标题按钮、IF 徽标、多自定义关键词筛选。PR #46 保持 Draft，未合并/未发布，等待人工复查。
