@@ -4,8 +4,8 @@
       "version": "0.5.3",
       "date": "2026-12-28",
       "title": {
-        "zh-CN": "2026 期刊影响因子、标题翻译与论文池多关键词",
-        "en-US": "2026 journal impact factors, title translation & multi-keyword pool filters"
+        "zh-CN": "2026 期刊影响因子、标题翻译与 Agent 产物修复",
+        "en-US": "2026 journal impact factors, title translation & Agent artifact fixes"
       },
       "items": [
         {
@@ -27,6 +27,18 @@
         {
           "zh-CN": "修复推荐页日期下拉篇数与分页总数不一致：日期摘要按当前隐藏口径计算可见篇数（visibleCount），与当前列表的“共 N 篇”一致",
           "en-US": "Fixed mismatched paper counts in the recommendation date selector: date summaries now use visibleCount under the current hidden-paper setting and match the paged total"
+        },
+        {
+          "zh-CN": "修复首次引导与设置页数据目录显示：选择文件夹后立即预览待使用路径，“继续”与“保存并跳过”都会保存选择，切换失败时阻止完成引导；Windows 盘符与 UNC 共享路径在界面按常规格式显示并保留原始路径用于文件操作，迁移校验补齐尚未创建的多层嵌套目录场景",
+          "en-US": "Fixed data-directory display in onboarding and settings: selecting a folder now previews the pending path immediately, both Continue and Save and Skip persist the choice, and failures block onboarding completion; Windows drive and UNC share paths display in standard form while file operations keep the raw path, and migration validation now covers not-yet-created nested directories"
+        },
+        {
+          "zh-CN": "修复 Agent SVG/HTML 产物：下载改为系统保存对话框确认路径后再写入，取消不生成文件；HTML 沙箱拦截 # 锚点在 iframe 内滚动，避免误跳 DailyPaper 加载页；SVG 兼容小写 viewbox、按显式尺寸/viewBox 补全显示尺寸并支持安全渐变/base64 引用；产物标题取代通用类型标记，SVG 新增全屏与 25%–400% 缩放，生成提示禁止装饰性左侧色条",
+          "en-US": "Fixed Agent SVG/HTML artifacts: downloads now open the system save dialog before writing and cancellation creates no file; the HTML sandbox intercepts # anchors and scrolls inside the iframe instead of navigating to DailyPaper's loading page; SVG rendering now supports lowercase viewbox, derives dimensions from explicit sizes/viewBox, and allows safe gradient/base64 references; artifact titles replace generic type badges, SVG gains fullscreen with 25%–400% zoom, and prompts prohibit decorative left color bars"
+        },
+        {
+          "zh-CN": "优化 Agent 侧栏与 PDF 聚焦高亮：侧栏宽度在拖拽、重置和窗口变化时限制为阅读区 70% 以内；HTML 卡片可拖拽调高，并可一键撑满侧栏宽度与对话可视区高度；PDF 引用高亮改为无渐变发光的纯边框，文字目标叠加半透明绿色背景并与边框同步淡出",
+          "en-US": "Refined the Agent sidebar and PDF focus highlights: sidebar width is clamped to 70% of the reading area during drag, reset and window changes; HTML cards support drag-resizing and a shortcut to fill the sidebar width and visible conversation height; PDF citation highlights now use a plain border without glow or gradients, and text targets add a translucent green background that fades together with the border"
         }
       ]
     },
