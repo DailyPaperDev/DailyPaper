@@ -2,7 +2,7 @@
 
 ## 统一论文卡片
 
-`src/components/paper/PaperCard.vue` 展示论文标题（唯一 DOI 链接）、期刊/发表日期/标签/摘要/方法/贡献/数据代码、推荐维度与理由、资源图标、评分与收藏。摘要/方法/贡献保持多行，超长可展开/收起并由 URL `open`/`zh` 恢复；卡片中文译文按钮仅在对应翻译存在/AI 翻译可用时显示。英文模式下标签使用 `Abs.` / `Meth.` / `Contrib.` 简写并在 hover 1 秒后通过 tooltip 显示完整英文 `Abstract` / `Method` / `Contribution`，中文保持两字标签。
+`src/components/paper/PaperCard.vue` 展示论文标题（唯一 DOI 链接）、期刊/发表日期/标签/摘要/方法/贡献/数据代码、推荐维度与理由、资源图标、评分与收藏；缺失字段显示 `—`。摘要/方法/贡献保持多行，超长可展开/收起并由 URL `open`/`zh` 恢复；卡片中文译文按钮仅在对应翻译存在/AI 翻译可用时显示。英文模式下标签使用 `Abs.` / `Meth.` / `Contrib.` 简写并在 hover 1 秒后通过 tooltip 显示完整英文 `Abstract` / `Method` / `Contribution`，中文保持两字标签。
 
 - 关键词可点击跳转论文池 `?keyword=<词>`；已在论文池时点击卡片标签会追加到现有聚合关键词，保留其它筛选并清除 page。关键词筛选支持多个（AND，同时满足），可直接输入自定义词；聚合关键词按规范化关键词表匹配，自定义词回退规范化论文文本匹配。每个 chip 可单独移除；输入回车/点击“添加”加入，最多 20 个、每词 200 字符。单关键词 URL 仍写 `keyword`，多关键词写重复 `keywords`。
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。

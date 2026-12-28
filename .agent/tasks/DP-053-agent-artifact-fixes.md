@@ -42,7 +42,7 @@ claimed_at: 2026-12-28
 
 - 前端：`npm run typecheck`、`npm test -- --run`、`npm run test:css`、`npm run build`、`git diff --check`。
 - Rust：`cargo fmt --all -- --check`、`cargo clippy -p dailypaper-api -p dailypaper-agent --all-targets --offline --locked -- -D warnings`、`cargo test --offline -p dailypaper-agent`、`cargo test --offline -p dailypaper-api`。
-- 文档：同步 `README.md`、`docs/features/reading-agent.md`、`docs/features/paper-reading.md`、`docs/architecture/frontend.md`、`docs/architecture/backend.md`、`AGENTS.md` 与任务索引。
+- 文档：同步 `README.md`、功能文档、按端/数据拆分后的架构分层文档、测试与 UI 规范、前后端二级索引与任务索引。
 
 ## 验证结果
 
@@ -54,5 +54,6 @@ claimed_at: 2026-12-28
 - Rust Agent 测试：`cargo test --offline -p dailypaper-agent` 通过（45 单元 + 5 conversation + 3 pdf_context + 13 service = 66 项）。
 - Rust API 测试：`cargo test --offline -p dailypaper-api` 通过（agent 1 + library 21 + pdf_window 6 + runtime 4 = 32 项）。
 - 测试覆盖：`tests/agent-ui/artifacts.test.ts`、`vue.test.ts`、`tests/agent/agent-panel.test.ts`、`agent-service.test.ts`、`pdf-agent-css.test.ts` 与 `src-tauri/crates/dailypaper-api/tests/runtime.rs` 覆盖原生保存、取消/失败、标题与 SVG 归一化、HTML 锚点隔离/撑满/拖拽、SVG 全屏缩放、侧栏 70% 上限及纯边框/文字背景高亮契约。
+- 文档整理：前后端/数据架构按功能拆分并建立分层文档；新增 `docs/workflows/testing.md` 与 `docs/ui/design.md`；`AGENTS.md` 仅保留入口与检索约束，文件索引拆为 `docs/frontend-index.md` 与 `docs/backend-index.md`，索引只保留路径、简短职责与详情入口。
 - `git diff --check` 通过。
 - 真实桌面手动验收（待用户检查）：本任务未运行 `npm run tauri:dev`；需确认系统保存对话框行为、HTML 内 `#` 链接滚动、HTML 卡片撑满后视觉贴合、SVG 全屏缩放与 PDF 聚焦高亮淡出效果。

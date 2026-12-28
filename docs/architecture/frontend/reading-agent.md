@@ -1,0 +1,34 @@
+# 前端分层：PDF 阅读 Agent 与产物渲染
+
+覆盖 `packages/agent-ui-*`、`src/components/agent/{AgentPanel,AgentMessageFeed}.vue`、`stores/agent.ts`、`services/agent.ts`、`PdfViewer.vue` 的 Agent 侧栏与 `styles/pdf.css` 的 Agent 样式。行为与工具契约见 [reading-agent.md](../../features/reading-agent.md)。
+
+## UI Kit 与面板
+
+- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 12 个工具的描述、分类/图标/摘要/审批元数据；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
+- `AgentPanel.vue` 组合 UI Kit：当前会话/新对话/续问、仅当前论文的历史抽屉、220ms 防抖跨对话搜索（limit 30，透传 `paperId`）、消息定位高亮、历史重命名/删除、模型与思考强度菜单、当前页/选区 chip、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed`、产物保存对话框。
+- 同一论文多 PDF 共用历史并携带当前 `attachmentId` 续问；跨论文历史只读提示并禁用 composer，后端同样拒绝跨论文续问；`stores/agent.ts` 按 `conversationsPaperId` 清空与忽略过期响应。
+- 流式更新将连续 `text-delta`/`reasoning-delta`/`tool-input-delta` 按 32ms 合并，非 delta 与停止/收尾前强制 flush；消息列表使用 `shallowRef` 并交由 `AgentMessageFeed.vue` 渲染，隔离高频更新与面板壳层。缺省 `AgentPanel` 传当前 locale 到 `AgentRunContext.language`。
+- `services/agent.ts` 封装 9 个 typed IPC 与 `saveAgentArtifactWithDialog`：调用系统 `save()` 选择路径，取消不写 IPC，确认后调用 `save_agent_artifact`，缺少扩展名时补 `.svg`/`.html`；成功/失败 toast。
+
+## Markdown、SVG/HTML 产物与引用
+
+- `IncrementalAgentMarkdownParser` 对 append-only 流仅规范化新增片段并缓存稳定 frozen 快照；`AgentMarkdown` 对 block 使用 `v-memo`（含 SVG/HTML 模式/折叠/复制/流式占位依赖），长对话消息用 `v-memo`、`content-visibility: auto` 与 rAF 合并滚动。
+- 表格容器横向滚动、`width: max-content; min-width: 100%`、单元格最小/最大宽度；reasoning/工具卡片 header sticky，最终正文出现后自动折叠已完成中间过程，pending/待审批保持可见。
+- 正文引用渲染为基线对齐的柔和下划线按钮，支持页/段落/图表、多目标 `|`/`;`、URL 编码回退与原文 tooltip；点击解析为单/多目标 focus payload，多目标去重后传给 PDF。
+- 图片、SVG 与 file 预览共用 lightbox：25%–400% 缩放、按钮/快捷键/Ctrl/⌘+滚轮、拖拽平移、Escape 关闭并恢复焦点，capture 阶段阻断 PDF 快捷键与滚轮冒泡；SVG 代码块可切 `Image`/`Source`；SVG block 工具栏新增全屏按钮复用 lightbox。
+- HTML 沙箱 iframe 使用 `sandbox="allow-scripts allow-forms allow-modals"`（无 same-origin），支持 `Preview`/`Source`、全屏对话框、复制与原生保存下载；`buildHtmlDocument` 注入桥接脚本：PDF 页面链接经仅接受自身 iframe 的 `postMessage` 跳转，`#` 开头锚点在捕获阶段 `preventDefault()` 并在 iframe 内按 id/name 滚动，`href="#"`/缺失目标/外链不改变宿主路由。未闭合 SVG/HTML fence 显示流式占位，闭合后渲染产物。
+- `extractSvgTitle` 优先根节点直接子 `<title>`、回退 `<title>`/`aria-label`；`extractHtmlTitle` 优先 `head > title`、回退 `title`/`h1`/`h2`；工具栏用标题替代通用 SVG/HTML badge。`svg.ts` 兼容小写 `viewbox`，按 `viewBox`/显式宽高补全像素尺寸与根节点内联尺寸，无尺寸回退 300×150，允许安全 `#id` 与 `data:image/...;base64`；SVG/图片预览移除 `loading="lazy"` 并保证最小 1px 尺寸。
+- HTML 卡片底部 `.agent-markdown__html-resizer` 支持拖拽高度（pointer capture、拖动期间禁用 iframe 指针、双击恢复）；`.agent-markdown__block-fit-height` 按 `.agent-conversation__scroller` 宽度与 `.agent-conversation__viewport` 高度撑满 sidebar，`ResizeObserver` 在侧栏/窗口变化时重算，再次点击恢复。
+
+## PDF 侧栏、快照与聚焦高亮
+
+- `PdfToolbarControls` 在 `agentEnabled` 时显示 `#pdf-agent-toggle`；`PdfViewer` 右侧 `.pdf-agent-panel` 宽度持久化 `dailypaper.pdfAgentWidth`，默认 380px、最小 300px、最大 `.pdf-reader-shell` 70%，拖拽/重置/恢复/ResizeObserver 均夹取；≤900px 覆盖式。`AgentPanel` 仅按当前论文 `agentPaperId` 为 key，同论文切换附件不卸载。
+- 拖动 `.pdf-agent-resizer` 缓存边界/宽度，pointermove 只写 CSS 变量并合并 rAF，释放才提交；拖拽期间冻结 `.pdf-reader-stage` 并将面板绝对定位 `.is-resizing`。
+- `AgentPanel` 头部全屏切换：`.pdf-agent-panel.is-fullscreen` 覆盖阅读区、隐藏 resizer，`html.pdf-agent-fullscreen` 隐藏主窗口 PDF 覆盖层工具栏与独立窗口标题栏 PDF 控件；Escape 优先退出全屏，关闭侧栏重置。全屏对话列宽由 `AgentConversation` 的 `columnWidth`/`resizable` 与 rAF 拖拽实现，持久化 `dailypaper.agentFullscreenColumnWidth`（默认 748px），不改写侧栏宽度。
+- 上下文向 Agent 传 0-based 当前页/页面尺寸/旋转/可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`captureSnapshot` 经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048）PNG，切换/关闭 abort，失败不提交。
+- `PdfViewer` 响应 `focus-pdf`（单/多目标 `targets` 去重；优先 rect，其次 quote/figure 搜索，再回退整页）；多目标同时显示，非当前项降 opacity，顶部 `.pdf-agent-focus-nav` 显示当前/总数并可循环“下一个”。单目标 2.2 秒自动清除；多目标在重跳、关闭侧栏/阅读器、切 PDF、卸载时清除。高亮只保留纯边框与文字段绿色半透明背景，共用 2.2 秒淡出，无渐变/发光。
+- `source=agent`、`status=pending` 标注使用琥珀色虚线与 `!` 徽标/备注卡 pending 样式，保留后 `confirmed`，丢弃后 `discarded` 并隐藏；点击 pending 工具卡片经 `focus-source` 跳转定位。
+
+## 测试入口
+
+- `tests/agent-ui/` 覆盖 reducer/Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo；`tests/agent/` 覆盖 AgentPanel、服务/store、全屏列宽、侧栏 70% 上限、快照与 pending 标注、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。

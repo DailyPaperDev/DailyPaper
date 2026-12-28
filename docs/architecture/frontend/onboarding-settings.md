@@ -1,0 +1,34 @@
+# 前端分层：首次引导与设置
+
+覆盖 `pages/OnboardingPage.vue`、`pages/SettingsPage.vue`、`stores/config.ts`、`stores/settings.ts`、`stores/onboarding.ts`、`components/settings/`、`components/preferences/RecommendationSettings.vue` 与相关样式。行为约束见 [onboarding-settings.md](../../features/onboarding-settings.md)。
+
+## 配置中心与系统集成
+
+- `stores/config.ts` 管理 `AppConfig`（`general`/`appearance`/`collector`）加载、校验、主题/语言/字体/字号同步、保存失败回滚与串行保存队列；连续快速修改合并为最新待保存快照。
+- `setLaunchAtStartup` 调用 `@tauri-apps/plugin-autostart`，配置保存失败时回滚 OS 设置；`setMinimizeToTray` 经 IPC 校验托盘创建后再落盘，失败回滚并保留错误状态。
+- `services/system.ts` 封装系统目录选择 `pickDirectory`、PDF 文件选择 `pickPdfFile` 与开机自启插件调用；不使用浏览器目录输入或伪文件选择器。
+- `main.ts` 挂载前加载配置中心，确保主窗口、引导窗口与独立 PDF 窗口应用同一主题/语言/外观。
+- `stores/settings.ts` 管理 AI provider 列表/默认项、待续操作恢复与 AI 功能开关；`ProviderForm` 用于引导页，设置页复用 `AiProvidersSection`/`AiProviderEditor`/`ProviderModelList`/`ApiKeyField` 拆分组件，API Key 失焦不保存。
+- `AiProviderEditor` 内联编辑名称/类型/API Key/多模型与折叠的高级设置（Base URL、默认开关），统一保存/取消；`ProviderModelList` 维护默认模型行 + 额外模型行、设为默认/删除，并校验非空/重复/最多 32 个；`ApiKeyField` 对已配置 Key 掩码展示，支持替换/清除暂存与取消清除、密码/明文显隐切换。
+
+## 设置页
+
+- `SettingsPage.vue` 采用 `.page-width` 与两栏 `.settings-layout`；左侧无背景目录，右侧内容区；分区固定为应用、外观、论文采集、AI、数据、推荐，并与 URL `section` 同步，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数。
+- 各分区输入即自动保存，无通用保存按钮；文本/数字防抖或以 `change` 提交，开关/选择立即提交，失败回滚或保留错误。
+- API Key 例外：失焦不保存，仅在点击“保存 API Key”或回车时显式提交；新建 provider 需完整填写后经该按钮创建，后续非 Key 字段自动保存。
+- 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链与 `changelog.json` 更新日志；外观分区含主题、语言与默认侧栏折叠；采集分区复用 `CollectRangePicker` 与 `JournalPicker`；推荐分区复用 `RecommendationSettings.vue`。
+- 数据分区只读展示当前数据目录，不提供手动路径输入；点击选择文件夹进入系统目录选择器，迁移前连续两次确认，成功后刷新当前路径。
+- `domain/format.ts` 的 `formatDataDir` 仅用于界面显示 Windows 盘符与 UNC 共享路径；IPC 与持久化保留原始路径格式。每次进入数据分区重新读取 `get_local_paths`，离开后忽略未完成的旧响应。
+- `styles/settings.css` 使用 `min-width: 0`、`max-width: 100%`、`overflow-wrap: anywhere`、长路径换行与窄屏单列，防止控件横向溢出。
+
+## 独立首次引导窗口
+
+- 首次运行创建独立 `onboarding` 窗口（816×540 固定、居中、无原生边框/阴影、不可最大化）；`App.vue` 按窗口 label 渲染 `OnboardingPage` 并添加 `html.onboarding-window-mode`。
+- 引导页为 Apple 风格扁平单层界面：无卡片/阴影，非交互区支持 `startDragging`，禁用文字选择与右键，提供主题/语言切换与关闭按钮。
+- 步骤与 URL（`onboarding=1..4`、`collect=1`）同步；包含数据目录只读展示 + 文件夹选择、期刊选择、AI provider `AppSelect`/API Key、来源复选框 + `CollectRangePicker`（默认最近 30 天）与开始采集/跳过。
+- 完成/跳过调用 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开并隐藏主窗口；关闭引导窗口恢复主窗口。
+
+## 测试入口
+
+- `tests/pages/onboarding.test.ts`、`settings.test.ts`、`tests/components/{provider-form,journal-picker}.test.ts` 与 `tests/unit/stores/{onboarding,config,settings}.test.ts` 覆盖步骤 URL、自动保存、API Key 显式提交、数据目录展示、窗口生命周期与设置分区；`tests/css/settings-papers.test.ts` 覆盖布局约束。
+
