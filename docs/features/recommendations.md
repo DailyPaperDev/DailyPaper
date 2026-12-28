@@ -44,7 +44,7 @@
 
 ## DP-031：设置页推荐分区
 
-- 推荐相关设置（评分统计、推荐偏好关键词/描述、AI 辅助开关与评分档案）抽取为 `components/preferences/RecommendationSettings.vue`，在设置页“推荐”分区（`/settings?section=recommend`）内嵌复用；AI 不可用时“去配置 AI”切回设置页 AI 分区。原 `/preferences` 路由重定向到设置页推荐分区（含旧的设置页 AI 参数兼容）；推荐偏好关键词/描述/AI 辅助开关改为防抖自动保存，无需保存按钮。
+- 推荐相关设置（评分统计、推荐偏好关键词/描述、AI 辅助开关与评分档案）抽取为 `components/preferences/RecommendationSettings.vue`，在设置页“推荐”分区（`/settings?section=recommend`）内嵌复用；AI 不可用时“去配置 AI”切回设置页 AI 分区。原 `/preferences` 路由重定向到设置页推荐分区（含旧的设置页 AI 参数兼容）；推荐偏好无需保存按钮，关键词/描述在用户离开字段（失焦/`change`）时提交，AI 辅助开关立即保存，输入期间不启动定时保存。
 
 ## DP-036：推荐页内切换推荐 / 论文池
 
