@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use dailypaper_ai::{AiProviderConfig, AiProviderType};
@@ -14,8 +15,8 @@ use crate::{
     artifacts::ArtifactStore,
     conversation::{
         AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
-        AgentStoredMessage, ConversationStore, ensure_search_index_ready, message_text,
-        sanitize_parts, sync_conversation_index,
+        AgentConversationWindow, AgentStoredMessage, ConversationStore, ensure_search_index_ready,
+        message_text, paginate_conversation, sanitize_parts, sync_conversation_index,
     },
     error::AgentError,
     pdf_context::{paper_references, resolve_active_pdf},
@@ -142,6 +143,16 @@ impl AgentService {
         let detail = self.conversation_store().load(conversation_id).await?;
         self.reconcile_annotation_resolutions(conversation_id, detail)
             .await
+    }
+
+    pub async fn get_conversation_window(
+        &self,
+        conversation_id: &str,
+        before_message_id: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<AgentConversationWindow, AgentError> {
+        let detail = self.get_conversation(conversation_id).await?;
+        paginate_conversation(detail, before_message_id, limit)
     }
 
     pub async fn rename_conversation(
@@ -333,6 +344,9 @@ impl AgentService {
         }
         detail.meta.updated_at = utc_now_rfc3339();
         store.append_meta(&detail.meta).await?;
+        if let Err(error) = store.seal_active(conversation_id).await {
+            tracing::warn!("agent conversation compression failed: {error}");
+        }
         if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
             tracing::warn!("agent conversation search index sync failed: {error}");
         }
@@ -365,6 +379,9 @@ impl AgentService {
         }
         detail.meta.updated_at = utc_now_rfc3339();
         store.append_meta(&detail.meta).await?;
+        if let Err(error) = store.seal_active(conversation_id).await {
+            tracing::warn!("agent conversation compression failed: {error}");
+        }
         if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
             tracing::warn!("agent conversation search index sync failed: {error}");
         }
@@ -375,6 +392,9 @@ impl AgentService {
         emit(AgentStreamChunk::Error {
             error_text: error.to_string(),
             category: Some(error.category().to_owned()),
+            usage: None,
+            created_at: None,
+            duration_ms: None,
         });
     }
 
@@ -788,6 +808,8 @@ impl AgentService {
                 message_id: None,
                 finish_reason: Some("cancelled".to_owned()),
                 usage: None,
+                created_at: None,
+                duration_ms: None,
             });
             return Ok(());
         }
@@ -823,7 +845,8 @@ impl AgentService {
             cancel: cancel_receiver.clone(),
         });
         let tools = build_tools(runtime);
-        let output = execute_agent_run(
+        let run_started = Instant::now();
+        let mut output = execute_agent_run(
             &config,
             &preamble,
             history,
@@ -835,6 +858,15 @@ impl AgentService {
             cancel_receiver,
         )
         .await;
+        let duration_ms = u64::try_from(run_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let finished_at = utc_now_rfc3339();
+        apply_run_telemetry(
+            &mut output.message,
+            &output.usage,
+            &config.model,
+            &finished_at,
+            duration_ms,
+        );
 
         {
             let _write_guard = self.conversation_writes.lock().await;
@@ -861,6 +893,9 @@ impl AgentService {
                     Self::emit_error(&emit, &error);
                     return Ok(());
                 }
+                if let Err(error) = store.seal_active(&conversation_id).await {
+                    tracing::warn!("agent conversation compression failed: {error}");
+                }
                 if let Err(error) = sync_conversation_index(&self.storage, &detail).await {
                     tracing::warn!("agent conversation search index sync failed: {error}");
                 }
@@ -871,29 +906,69 @@ impl AgentService {
                 message_id: None,
                 finish_reason: Some("cancelled".to_owned()),
                 usage: Some(output.usage),
+                created_at: Some(finished_at),
+                duration_ms: Some(duration_ms),
             });
             return Ok(());
         }
 
+        let message_id = output.message.as_ref().map(|message| message.id.clone());
+        let usage = output.usage;
+        let finish_reason = output.finish_reason;
         if let Some(error) = output.error {
-            if output.finish_reason == "cancelled" {
+            if finish_reason == "cancelled" {
                 emit(AgentStreamChunk::Finish {
-                    message_id: output.message.map(|message| message.id),
+                    message_id,
                     finish_reason: Some("cancelled".to_owned()),
-                    usage: Some(output.usage),
+                    usage: Some(usage),
+                    created_at: Some(finished_at),
+                    duration_ms: Some(duration_ms),
                 });
             } else {
-                Self::emit_error(&emit, &error);
+                emit(AgentStreamChunk::Error {
+                    error_text: error.to_string(),
+                    category: Some(error.category().to_owned()),
+                    usage: Some(usage),
+                    created_at: Some(finished_at),
+                    duration_ms: Some(duration_ms),
+                });
             }
             return Ok(());
         }
         emit(AgentStreamChunk::Finish {
-            message_id: output.message.map(|message| message.id),
+            message_id,
             finish_reason: Some("stop".to_owned()),
-            usage: Some(output.usage),
+            usage: Some(usage),
+            created_at: Some(finished_at),
+            duration_ms: Some(duration_ms),
         });
         Ok(())
     }
+}
+
+fn apply_run_telemetry(
+    message: &mut Option<AgentStoredMessage>,
+    usage: &Value,
+    model: &str,
+    finished_at: &str,
+    duration_ms: u64,
+) {
+    let Some(message) = message.as_mut() else {
+        return;
+    };
+    message.created_at = Some(finished_at.to_owned());
+    let metadata = message.metadata.get_or_insert_with(|| json!({}));
+    let Some(metadata) = metadata.as_object_mut() else {
+        message.metadata = Some(json!({
+            "durationMs": duration_ms,
+            "usage": usage,
+            "model": model,
+        }));
+        return;
+    };
+    metadata.insert("durationMs".to_owned(), json!(duration_ms));
+    metadata.insert("usage".to_owned(), usage.clone());
+    metadata.insert("model".to_owned(), json!(model));
 }
 
 fn message_has_pending_highlight(message: &AgentStoredMessage) -> bool {
@@ -1045,6 +1120,47 @@ mod tests {
             metadata: None,
             created_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
         }
+    }
+
+    #[test]
+    fn apply_run_telemetry_sets_completion_time_usage_and_model() {
+        let mut message = Some(AgentStoredMessage {
+            id: "assistant-1".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![json!({"type": "text", "text": "Answer"})],
+            metadata: Some(json!({"runId": "run-1"})),
+            created_at: None,
+        });
+        let usage = json!({"inputTokens": 12, "outputTokens": 3, "totalTokens": 15});
+
+        apply_run_telemetry(
+            &mut message,
+            &usage,
+            "test-model",
+            "2026-01-01T00:00:02.000Z",
+            2000,
+        );
+
+        let message = message.expect("assistant message");
+        assert_eq!(
+            message.created_at.as_deref(),
+            Some("2026-01-01T00:00:02.000Z")
+        );
+        let metadata = message.metadata.expect("metadata");
+        assert_eq!(metadata["runId"], "run-1");
+        assert_eq!(metadata["durationMs"], 2000);
+        assert_eq!(metadata["usage"], usage);
+        assert_eq!(metadata["model"], "test-model");
+
+        let mut no_message = None;
+        apply_run_telemetry(
+            &mut no_message,
+            &usage,
+            "test-model",
+            "2026-01-01T00:00:02.000Z",
+            2000,
+        );
+        assert!(no_message.is_none());
     }
 
     #[tokio::test]
