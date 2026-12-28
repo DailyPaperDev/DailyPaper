@@ -1,4 +1,4 @@
-import { errorMessage } from "../domain";
+import { errorMessage, formatDataDir } from "../domain";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { changeDataDirApi, completeOnboardingApi, getSetupStatusApi } from "../services/setup";
@@ -57,7 +57,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
     try {
       const result = await changeDataDirApi(path);
       status.value = result;
-      if (result.changed && !quiet) ui.showToast(t("stores.onboarding.dataDirSwitched", { path: result.dataDir }));
+      if (result.changed && !quiet) ui.showToast(t("stores.onboarding.dataDirSwitched", { path: formatDataDir(result.dataDir) }));
       return true;
     } catch (error) {
       lastError.value = t("stores.onboarding.dataDirFailed", { error: errorMessage(error) });

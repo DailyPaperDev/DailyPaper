@@ -1,5 +1,5 @@
 import "./setup-mocks";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount } from "@vue/test-utils";
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { joinList, translate as t } from "../../src/i18n";
@@ -168,7 +168,7 @@ describe("SettingsPage navigation and app section", () => {
     expect(invocationsOf("get_collector_status")).toHaveLength(1);
     expect(invocationsOf("get_collector_journals")).toHaveLength(1);
     expect(invocationsOf("get_pdf_settings")).toHaveLength(1);
-    expect(invocationsOf("get_local_paths")).toHaveLength(1);
+    expect(invocationsOf("get_local_paths")).toHaveLength(0);
   });
 
   it("switches all six sections by click and mirrors the active section in the URL", async () => {
@@ -700,6 +700,58 @@ describe("SettingsPage AI and data sections", () => {
     await settle(6);
     expect((toggle.element as HTMLInputElement).checked).toBe(true);
     expect((toggle.element as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("reads the current directory again when returning to data settings after onboarding", async () => {
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "data" } },
+      settleRounds: 8,
+    });
+    expect(wrapper.get("#paths-data").text()).toBe("/home/user/DailyPaper");
+    await wrapper.get('[data-settings-section="app"]').trigger("click");
+    await settle();
+    setInvokeHandler("get_local_paths", { ok: true, dataDir: "\\\\?\\E:\\Papers" });
+    await wrapper.get('[data-settings-section="data"]').trigger("click");
+    await settle();
+    expect(wrapper.get("#paths-data").text()).toBe("E:\\Papers");
+  });
+
+  it("shows a directory read error instead of leaving the loading label on screen", async () => {
+    setInvokeHandler("get_local_paths", () => { throw new Error("cannot read directory"); });
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "data" } },
+      settleRounds: 8,
+    });
+    expect(wrapper.get('#paths-settings [role="alert"]').text()).toContain("cannot read directory");
+    expect(wrapper.get("#paths-settings").text()).not.toContain(t("settingsPage.data.reading"));
+  });
+
+  it("displays Windows paths throughout migration and sends the original target to the backend", async () => {
+    const picked = "\\\\?\\UNC\\server\\papers";
+    const display = "\\\\server\\papers";
+    setInvokeHandlers({
+      get_local_paths: { ok: true, dataDir: "\\\\?\\D:\\DailyPaper" },
+      get_path_migration_status: { running: false, result: { ok: true, dataDir: picked } },
+    });
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "data", paths: "1" } },
+      settleRounds: 8,
+    });
+    expect(wrapper.get("#paths-data").text()).toBe("D:\\DailyPaper");
+    mockState.dialogResults.push(picked);
+    await wrapper.get("#pick-new-data-dir-btn").trigger("click");
+    await settle();
+    expect(wrapper.get(".settings-picked-path code").text()).toBe(display);
+    const confirm = useConfirmStore(pinia);
+    await wrapper.get("#migrate-data-dir-btn").trigger("click");
+    expect(confirm.current?.message).toContain(display);
+    confirm.accept();
+    await settle();
+    expect(confirm.current?.message).toBe(t("settingsPage.toasts.migrationConfirm2"));
+    confirm.accept();
+    await vi.waitFor(() => expect(wrapper.get("#paths-data").text()).toBe(display));
+    expect(invocationsOf("migrate_data_dir")[0]?.args).toEqual({ dataDir: picked });
+    expect(useUiStore(pinia).toast.message).toBe(t("settingsPage.toasts.migrationSuccess", { path: display }));
   });
 
   it("toggles PDF auto-download and edits the data directory path", async () => {
