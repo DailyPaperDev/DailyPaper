@@ -118,6 +118,24 @@ describe("PaperCard rating display", () => {
   });
 });
 
+describe("PaperCard journal impact factor display", () => {
+  it("shows the 2026 IF next to a tracked journal", () => {
+    const { wrapper } = mountCard();
+    const badge = wrapper.find(".entry-impact-factor");
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe("IF 56.1");
+    expect(badge.attributes("data-tooltip")).toContain("2026");
+    expect(badge.attributes("data-tooltip")).toContain("2025 JIF");
+  });
+
+  it("does not show an IF for preprints or unknown journals", () => {
+    for (const journal of ["bioRxiv", "Unknown Journal"]) {
+      const { wrapper } = mountCard({ paper: makePaper({ journal }) });
+      expect(wrapper.find(".entry-impact-factor").exists()).toBe(false);
+    }
+  });
+});
+
 describe("PaperCard send-to-library button", () => {
   it("is an icon-only button that keeps its label and menu semantics", () => {
     const { wrapper } = mountCard();

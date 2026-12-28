@@ -4,10 +4,12 @@ import { useRouter } from "vue-router";
 import {
   RATE_LEVELS,
   computeFit,
+  copyTextToClipboard,
   errorMessage,
   highlightText,
   shortTitleOf,
 } from "../../domain";
+import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { insightPoints } from "../../domain/insights";
 import { useContentStore } from "../../stores/content";
@@ -66,6 +68,21 @@ const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
 const currentRating = computed<number | null>(() => content.ratingOf(props.paper.id));
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
+const journalImpactFactor = computed(() => journalImpactFactorFor(props.paper.journal));
+const journalImpactFactorLabel = computed(() => {
+  const entry = journalImpactFactor.value;
+  if (!entry) return "";
+  return entry.value === null
+    ? t("paperCard.impactFactorUnavailable")
+    : t("paperCard.impactFactorValue", { value: formatJournalImpactFactor(entry) });
+});
+const journalImpactFactorTooltip = computed(() => {
+  const entry = journalImpactFactor.value;
+  if (!entry) return undefined;
+  return entry.value === null
+    ? t("paperCard.impactFactorUnavailableTooltip")
+    : t("paperCard.impactFactorTooltip", { value: formatJournalImpactFactor(entry) });
+});
 const tags = computed(() => (props.paper.tags || [])
   .map((tag) => String(tag || "").trim())
   .filter(Boolean)
@@ -402,6 +419,11 @@ async function onRateClick(level: number): Promise<void> {
             @click="openPoolFilter('journal', paper.journal)"
           ><span v-html="highlightText(paper.journal, tokens)"></span></button>
           <span v-else class="entry-journal">—</span>
+          <span
+            v-if="journalImpactFactorLabel"
+            class="entry-impact-factor"
+            :data-tooltip="journalImpactFactorTooltip"
+          >{{ journalImpactFactorLabel }}</span>
           <span class="entry-sep" aria-hidden="true">·</span>
           <button
             v-if="paper.published.trim()"
