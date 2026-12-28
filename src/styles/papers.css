@@ -22,6 +22,29 @@
   overflow-wrap: anywhere;
 }
 
+.entry-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.entry-title-row > .entry-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-title-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin: 8px 0 12px;
+}
+
+.entry-title a {
+  -webkit-user-drag: none;
+}
+
 .entry-impact-factor {
   margin-left: 6px;
   color: var(--muted);

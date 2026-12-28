@@ -62,6 +62,7 @@ export const storeMessages = {
       },
       reading: {
         noAbstract: "这篇论文暂无公开摘要可翻译",
+        noTitle: "这篇论文没有可翻译的标题",
         needKey: "请先配置 API Key",
         noTranslation: "没有返回译文",
         switchedChinese: "已切换中文",
@@ -172,6 +173,7 @@ export const storeMessages = {
       },
       reading: {
         noAbstract: "This paper has no public abstract to translate",
+        noTitle: "This paper has no title to translate",
         needKey: "Configure an API key first",
         noTranslation: "No translation returned",
         switchedChinese: "Switched to Chinese",

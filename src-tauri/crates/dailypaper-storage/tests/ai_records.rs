@@ -251,3 +251,65 @@ async fn caches_abstract_translations_and_generated_insights() {
         Err(StorageError::InvalidValue(message)) if message == "未知的论文 id：missing"
     ));
 }
+
+#[tokio::test]
+async fn caches_title_translation_independently_from_the_abstract() {
+    let (_temp, storage, pool) = seeded_storage().await;
+    let source = storage
+        .get_paper_title_source("paper-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.id, "paper-1");
+    assert_eq!(source.title, "Paper title");
+    assert_eq!(source.title_zh, "");
+    assert_eq!(source.title_translation_model, "");
+    assert!(
+        storage
+            .get_paper_title_source("missing")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let saved = storage
+        .set_title_translation("paper-1", "  中文标题  ", "model-title")
+        .await
+        .unwrap();
+    assert_eq!(saved.paper_id, "paper-1");
+    assert_eq!(saved.title_zh, "中文标题");
+    assert_eq!(saved.title_translation_model, "model-title");
+    assert!(!saved.title_translated_at.is_empty());
+    let source = storage
+        .get_paper_title_source("paper-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.title_zh, "中文标题");
+    assert_eq!(source.title_translation_model, "model-title");
+    let stored_at: Option<String> =
+        sqlx::query_scalar("SELECT title_translated_at FROM papers WHERE id = 'paper-1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored_at.as_deref(),
+        Some(saved.title_translated_at.as_str())
+    );
+    let abstract_source = storage
+        .get_paper_abstract_source("paper-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(abstract_source.abstract_zh, "");
+    assert_eq!(abstract_source.translation_model, "");
+
+    assert!(matches!(
+        storage.set_title_translation("paper-1", " \n ", "m").await,
+        Err(StorageError::InvalidValue(message)) if message == "译文不能为空"
+    ));
+    assert!(matches!(
+        storage.set_title_translation("missing", "译", "m").await,
+        Err(StorageError::InvalidValue(message)) if message == "未知的论文 id：missing"
+    ));
+}

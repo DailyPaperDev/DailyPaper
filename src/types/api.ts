@@ -17,6 +17,9 @@ export interface Paper {
   published: string;
   journal: string;
   title: string;
+  titleZh?: string;
+  titleTranslatedAt?: string;
+  titleTranslationModel?: string;
   doi: string;
   method: string;
   contribution: string;

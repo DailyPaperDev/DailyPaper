@@ -136,6 +136,38 @@ describe("PaperCard journal impact factor display", () => {
   });
 });
 
+describe("PaperCard title actions", () => {
+  it("renders a copy button and copies the displayed title", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const { wrapper } = mountCard({ paper: makePaper({ title: "A copyable title" }) });
+    const copy = wrapper.find("button[data-action='copy-title']");
+    expect(copy.exists()).toBe(true);
+    await copy.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("A copyable title");
+  });
+
+  it("keeps the DOI link non-draggable and toggles a cached Chinese title", async () => {
+    const paper = makePaper({ title: "Original English title", titleZh: "中文标题" });
+    const { wrapper, content } = mountCard({ paper });
+    content.rememberPaper(paper);
+    const link = wrapper.find(".entry-title a");
+    expect(link.attributes("draggable")).toBe("false");
+    expect(link.attributes("href")).toBe("https://doi.org/10.1000/test");
+    expect(link.text()).toContain("Original English title");
+    const toggle = wrapper.find("button[data-action='toggle-title-language']");
+    expect(toggle.exists()).toBe(true);
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".entry-title a").text()).toContain("中文标题");
+    expect(wrapper.find(".entry-title a").attributes("href")).toBe("https://doi.org/10.1000/test");
+  });
+});
+
 describe("PaperCard send-to-library button", () => {
   it("is an icon-only button that keeps its label and menu semantics", () => {
     const { wrapper } = mountCard();

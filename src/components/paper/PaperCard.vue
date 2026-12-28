@@ -112,6 +112,11 @@ function openPoolFilter(key: "keyword" | "journal" | "published", value: string)
   void router.push({ name: "recommend", query: { view: "pool", [key]: query } });
 }
 
+async function copyTitle(): Promise<void> {
+  const copied = await copyTextToClipboard(shownTitle.value);
+  ui.showToast(copied ? t("paperCard.titleCopied") : t("paperCard.titleCopyFailed"), !copied);
+}
+
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
 const remotePdfUrl = computed(() => props.paper.pdfUrl || props.paper.oaUrl || "");
 const fit = computed(() => {
@@ -132,9 +137,16 @@ const showChinese = computed(() => (
   && Boolean(props.paper.abstractZh)
 ));
 const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh || "") : abstractText.value);
+const showChineseTitle = computed(() => (
+  translationEnabled.value
+  && reading.showChineseTitle(props.paper.id)
+  && Boolean(props.paper.titleZh)
+));
+const shownTitle = computed(() => showChineseTitle.value ? (props.paper.titleZh || "") : props.paper.title);
 const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
 const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
+const translatingTitle = computed(() => reading.translatingTitleIds.has(props.paper.id));
 
 const insightRows = computed(() => (["method", "contribution"] as const).map((field) => {
   const isMethod = field === "method";
@@ -453,17 +465,46 @@ async function onRateClick(level: number): Promise<void> {
         </template>
       </div>
     </div>
-    <h2 class="entry-title">
-      <a
-        :href="doiUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
-      >
-        <span v-html="highlightText(paper.title, tokens)"></span>
-        <AppIcon name="external-link" class="title-external-icon" />
-      </a>
-    </h2>
+    <div class="entry-title-row">
+      <h2 class="entry-title">
+        <a
+          :href="doiUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          draggable="false"
+          :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
+        >
+          <span v-html="highlightText(shownTitle, tokens)"></span>
+          <AppIcon name="external-link" class="title-external-icon" />
+        </a>
+      </h2>
+      <div class="entry-title-actions">
+        <IconButton
+          class="icon-color-action entry-title-action"
+          data-action="copy-title"
+          :data-paper-id="paper.id"
+          :tooltip="t('paperCard.copyTitle')"
+          :label="t('paperCard.copyTitle')"
+          @click="copyTitle"
+        >
+          <AppIcon name="copy" />
+        </IconButton>
+        <IconButton
+          v-if="translationEnabled"
+          class="icon-color-language entry-title-action"
+          :active="showChineseTitle"
+          data-action="toggle-title-language"
+          :data-paper-id="paper.id"
+          :disabled="translatingTitle"
+          :tooltip="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :label="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :aria-pressed="showChineseTitle ? 'true' : 'false'"
+          @click="reading.translateTitle(paper.id)"
+        >
+          <AppIcon :name="translatingTitle ? 'loader-circle' : 'languages'" :spinning="translatingTitle" />
+        </IconButton>
+      </div>
+    </div>
     <p v-if="fit" class="entry-fit" :class="`is-${fit.tone}`">
       <span class="fit-score">{{ t("paperCard.fitMatch", { match: fit.match }) }}</span>
       <span class="fit-reason">{{ fit.reason }}</span>

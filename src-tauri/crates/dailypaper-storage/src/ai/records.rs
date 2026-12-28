@@ -47,6 +47,24 @@ pub struct PaperTranslationRecord {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PaperTitleSource {
+    pub id: String,
+    pub title: String,
+    pub title_zh: String,
+    pub title_translation_model: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperTitleTranslationRecord {
+    pub paper_id: String,
+    pub title_zh: String,
+    pub title_translated_at: String,
+    pub title_translation_model: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PaperInsightSource {
     pub id: String,
     pub title: String,
@@ -183,6 +201,68 @@ impl Storage {
             abstract_zh: trimmed.to_owned(),
             translated_at: now,
             translation_model: model.to_owned(),
+        })
+    }
+
+    pub async fn get_paper_title_source(
+        &self,
+        paper_id: &str,
+    ) -> Result<Option<PaperTitleSource>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, title, title_zh, title_translation_model FROM papers WHERE id = ?",
+        )
+        .bind(paper_id)
+        .fetch_optional(&self.pool())
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(PaperTitleSource {
+            id: row.try_get("id")?,
+            title: row.try_get("title")?,
+            title_zh: row
+                .try_get::<Option<String>, _>("title_zh")?
+                .unwrap_or_default(),
+            title_translation_model: row
+                .try_get::<Option<String>, _>("title_translation_model")?
+                .unwrap_or_default(),
+        }))
+    }
+
+    pub async fn set_title_translation(
+        &self,
+        paper_id: &str,
+        text: &str,
+        model: &str,
+    ) -> Result<PaperTitleTranslationRecord, StorageError> {
+        let pool = self.pool();
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err(StorageError::InvalidValue("译文不能为空".to_owned()));
+        }
+        let mut transaction = pool.begin().await?;
+        if !paper_exists(&mut transaction, paper_id).await? {
+            return Err(StorageError::InvalidValue(format!(
+                "未知的论文 id：{paper_id}"
+            )));
+        }
+        let now = sqlite_utc_now(&mut transaction).await?;
+        sqlx::query(
+            "UPDATE papers SET title_zh = ?, title_translated_at = ?, title_translation_model = ? \
+             WHERE id = ?",
+        )
+        .bind(trimmed)
+        .bind(&now)
+        .bind(model)
+        .bind(paper_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(PaperTitleTranslationRecord {
+            paper_id: paper_id.to_owned(),
+            title_zh: trimmed.to_owned(),
+            title_translated_at: now,
+            title_translation_model: model.to_owned(),
         })
     }
 

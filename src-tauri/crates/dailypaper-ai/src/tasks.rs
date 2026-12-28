@@ -44,6 +44,22 @@ pub async fn translate_abstract(text: &str, config: &AiProviderConfig) -> Result
     .await
 }
 
+pub async fn translate_title(text: &str, config: &AiProviderConfig) -> Result<String, AiError> {
+    let source = text.trim();
+    if source.is_empty() {
+        return Err(missing_input_error());
+    }
+    let prompt = format!("请将下面的英文论文标题翻译成简体中文。只输出译文：\n\n{source}");
+    complete(
+        config,
+        prompts::TITLE_TRANSLATION_INSTRUCTIONS,
+        &prompt,
+        0.1,
+        "标题翻译",
+    )
+    .await
+}
+
 pub async fn generate_insight(
     title: &str,
     full_text: &str,

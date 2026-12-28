@@ -3,6 +3,10 @@ pub const TRANSLATION_INSTRUCTIONS: &str = "你是严谨的基因组学与计算
 必要时在括号中保留英文原名。不要总结、不要省略、不要添加原文没有的信息，也不要输出解释或 Markdown。\
 只输出译文正文。";
 
+pub const TITLE_TRANSLATION_INSTRUCTIONS: &str = "你是严谨的学术论文标题翻译助手。\
+请准确、简洁、自然地用简体中文翻译英文论文标题，保留基因、蛋白、软件、算法、数据集与方法名称等专业术语的准确表达，\
+必要时保留英文原名。不要添加解释、注释、引号或 Markdown，只输出译文。";
+
 pub const RECOMMENDATION_INSTRUCTIONS: &str = "你是严谨的学术论文推荐助手。\
 请把用户提供的关键词和/或研究需求描述，整理成用于本地论文检索的关键词。\
 只输出一个合法 JSON 对象，格式为 {\"keywords\": [\"关键词1\", \"关键词2\"], \"summary\": \"一句话概括\"}。\
