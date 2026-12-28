@@ -51,3 +51,7 @@
 - 原独立论文池页面合并进推荐页（`/recommend`），顶部提供“推荐 / 论文池”分段开关（`view=pool` 切换）；推荐视图保持原每日推荐快照、分组、隐藏与采集空态逻辑，论文池视图复用 `PoolControls`/`pool` store/分页与空态。切换视图通过 URL writer 写入 `view` 并清除共享 `page`，两个视图的筛选状态保留在各自 query 参数中；后台缓存页面不互相请求或写回 URL。
 - 论文池日期由路径参数改为 query `poolDate`，与推荐视图 `date` 隔离；旧 `/daily/:date?`、`/pool/:date?` 与 `/:date(YYYY-MM-DD)` 路由重定向到 `/recommend?view=pool&poolDate=...`。`PaperCard` 的关键词/期刊/发表日期聚合跳转改为 `{ name: "recommend", query: { view: "pool", ... } }`。
 - 导航移除独立论文池页签；`ui.currentPage` 在论文池视图下记为 `"pool"`，评分提示与页面不重载语义与旧论文池一致；`useDocumentTitle` 根据视图切换论文池/每日推荐标题。
+
+## DP-051 追加
+
+- `RecommendationRecordSummary` 新增 `visibleCount`：按当前 `showHidden` 口径、选择该日期时列表中会显示的篇数（未完成=可见推荐；完成=全库可见论文；未生成=0），前端日期下拉使用它而非原始 `poolCount`，与底部“共 N 篇”一致；`poolCount` 仍用于“当日收集”meta 文案。

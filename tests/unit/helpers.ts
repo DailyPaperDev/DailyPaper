@@ -83,6 +83,7 @@ export function makePoolPageResponse(
     date: null,
     query: "",
     tokens: [],
+    keywords: [],
     keyword: "",
     journal: "all",
     published: "",

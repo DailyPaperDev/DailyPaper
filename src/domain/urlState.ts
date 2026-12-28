@@ -55,6 +55,39 @@ function firstQueryValue(value: UrlQueryValue | UrlQueryValue[] | undefined): st
   return typeof value === "string" ? value : "";
 }
 
+function listQueryValues(value: UrlQueryValue | UrlQueryValue[] | undefined): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string");
+  }
+  return typeof value === "string" ? [value] : [];
+}
+
+export const MAX_POOL_KEYWORDS = 20;
+export const MAX_POOL_KEYWORD_LENGTH = 200;
+
+export function normalizePoolKeywords(values: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    const text = raw.normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, MAX_POOL_KEYWORD_LENGTH);
+    if (!text) continue;
+    const key = text.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+    if (result.length >= MAX_POOL_KEYWORDS) break;
+  }
+  return result;
+}
+
+export function parsePoolKeywords(query: UrlQuery): string[] {
+  let values = listQueryValues(query.keywords).map((value) => value.trim()).filter(Boolean);
+  if (!values.length) {
+    values = listQueryValues(query.keyword).map((value) => value.trim()).filter(Boolean);
+  }
+  return normalizePoolKeywords(values);
+}
+
 export function queryValue(query: UrlQuery, key: string): string {
   return firstQueryValue(query[key]);
 }
@@ -89,6 +122,7 @@ export interface PoolRouteState {
   date: string | null;
   query: string;
   keyword: string;
+  keywords: string[];
   journal: string;
   published: string;
   sort: PoolSort;
@@ -105,10 +139,12 @@ export function parsePoolRouteState(
   const rawJournal = queryValue(query, "journal").trim().slice(0, 200);
   const rawPublished = queryValue(query, "published").trim().slice(0, 32);
   const rawSort = queryValue(query, "sort").trim();
+  const keywords = parsePoolKeywords(query);
   return {
     date: isValidIsoDate(rawDate) ? rawDate : null,
     query: queryValue(query, "q").slice(0, 500),
-    keyword: queryValue(query, "keyword").trim().slice(0, 200),
+    keyword: keywords[0] ?? "",
+    keywords,
     journal: rawJournal && rawJournal !== "all" ? rawJournal : "all",
     published: rawPublished,
     sort: POOL_SORTS.includes(rawSort as PoolSort) ? (rawSort as PoolSort) : "published",

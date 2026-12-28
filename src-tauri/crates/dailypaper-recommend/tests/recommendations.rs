@@ -354,3 +354,27 @@ async fn empty_database_and_invalid_queries_are_handled() {
         Err(RecommendError::InvalidInput(message)) if message == "pageSize 必须是 1–100 的整数"
     ));
 }
+
+#[tokio::test]
+async fn date_summary_visible_count_matches_the_visible_page_total() {
+    let seeded = support::seeded_storage().await;
+    insert_snapshot(&seeded.pool, "2026-12-20", &["p1", "p2", "p4"]).await;
+    sqlx::query("UPDATE feedback SET rating = 1 WHERE paper_id = 'p2'")
+        .execute(&seeded.pool)
+        .await
+        .unwrap();
+
+    let hidden = get_recommendations_page(&seeded.storage, &BTreeMap::new(), None, 1, 10, false)
+        .await
+        .unwrap();
+    assert_eq!(hidden.records[0].date, "2026-12-20");
+    assert_eq!(hidden.records[0].pool_count, 4);
+    assert_eq!(hidden.records[0].visible_count, 2);
+    assert_eq!(hidden.records[0].visible_count, hidden.payload.total);
+
+    let shown = get_recommendations_page(&seeded.storage, &BTreeMap::new(), None, 1, 10, true)
+        .await
+        .unwrap();
+    assert_eq!(shown.records[0].visible_count, 3);
+    assert_eq!(shown.records[0].visible_count, shown.payload.total);
+}

@@ -116,6 +116,13 @@ const shownAbstract = computed(() => (
   showChinese.value ? (props.paper.abstractZh || "").trim() : abstractText.value
 ));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
+const showChineseTitle = computed(() => (
+  translationEnabled.value
+  && reading.showChineseTitle(props.paper.id)
+  && Boolean(props.paper.titleZh)
+));
+const shownTitle = computed(() => showChineseTitle.value ? (props.paper.titleZh || "") : props.paper.title);
+const translatingTitle = computed(() => reading.translatingTitleIds.has(props.paper.id));
 const addedDate = computed(() => libraryAddedDate(props.paper));
 const issn = computed(() => (props.paper.issn || "").trim());
 const publisher = computed(() => (props.paper.publisher || "").trim());
@@ -421,7 +428,7 @@ watch(shownAbstract, () => {
   abstractExpanded.value = false;
   void nextTick(measureOverflows);
 });
-watch(() => [props.paper.title, authorsText.value, hasLinks.value], () => {
+watch(() => [shownTitle.value, authorsText.value, hasLinks.value], () => {
   titleExpanded.value = false;
   authorsExpanded.value = false;
   linksExpanded.value = false;
@@ -482,7 +489,20 @@ onBeforeUnmount(() => {
           ref="titleRef"
           class="library-details-title library-clamp-5"
           :class="{ 'is-expanded': titleExpanded }"
-        >{{ paper.title }}</h3>
+        >{{ shownTitle }}</h3>
+        <IconButton
+          v-if="translationEnabled"
+          class="icon-color-language library-details-title-language"
+          :active="showChineseTitle"
+          data-action="toggle-title-language"
+          :disabled="translatingTitle"
+          :tooltip="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :label="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :aria-pressed="showChineseTitle ? 'true' : 'false'"
+          @click="reading.translateTitle(paper.id)"
+        >
+          <AppIcon :name="translatingTitle ? 'loader-circle' : 'languages'" :spinning="translatingTitle" />
+        </IconButton>
         <IconButton
           v-if="titleOverflow"
           icon="chevron-down"

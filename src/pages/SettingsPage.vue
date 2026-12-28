@@ -294,7 +294,7 @@ onMounted(async () => {
   writeUrlState();
   void getVersion().then((version) => { appVersion.value = version; }).catch(() => undefined);
   void getLocalPathsApi().then((info) => { localPaths.value = info; }).catch(() => undefined);
-  if (reading.pendingTranslationPaperId) {
+  if (reading.pendingTranslationPaperId || reading.pendingTitleTranslationPaperId) {
     await nextTick();
     document.getElementById("ai-api-key-input")?.focus();
   }

@@ -26,6 +26,8 @@ function sameAsRoute(state: PoolRouteState): boolean {
     && pool.date === state.date
     && pool.query === state.query
     && pool.keyword === state.keyword
+    && pool.keywords.length === state.keywords.length
+    && pool.keywords.every((item, index) => item === state.keywords[index])
     && pool.journal === state.journal
     && pool.published === state.published
     && pool.sort === state.sort
@@ -40,13 +42,18 @@ function writeRoute(): void {
       view: "pool",
       poolDate: pool.date || null,
       q: pool.query || null,
-      keyword: pool.keyword || null,
+      keyword: pool.keywords.length === 1 ? pool.keywords[0] : null,
       journal: pool.journal !== "all" ? pool.journal : null,
       published: pool.published || null,
       sort: pool.sort !== "published" ? pool.sort : null,
       page: pool.page > 1 ? pool.page : null,
       pageSize: ui.pageSize !== DEFAULT_PAGE_SIZE ? ui.pageSize : null,
     });
+    if (pool.keywords.length > 1) {
+      query.keywords = [...pool.keywords];
+    } else {
+      delete query.keywords;
+    }
     return currentRouteTarget(current, query);
   });
 }
@@ -74,7 +81,7 @@ watch(() => route.fullPath, () => {
   syncFromRoute();
 });
 watch(
-  () => [pool.date, pool.query, pool.keyword, pool.journal, pool.published, pool.sort, pool.page, ui.pageSize],
+  () => [pool.date, pool.query, pool.keywords, pool.journal, pool.published, pool.sort, pool.page, ui.pageSize],
   () => writeRoute(),
 );
 onMounted(syncFromRoute);

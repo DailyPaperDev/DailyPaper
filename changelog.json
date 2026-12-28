@@ -1,6 +1,36 @@
 {
   "releases": [
     {
+      "version": "0.5.3",
+      "date": "2026-12-28",
+      "title": {
+        "zh-CN": "2026 期刊影响因子、标题翻译与论文池多关键词",
+        "en-US": "2026 journal impact factors, title translation & multi-keyword pool filters"
+      },
+      "items": [
+        {
+          "zh-CN": "论文卡片与期刊选择器显示 2026 年 JCR 影响因子（2025 JIF，AILatest 与 journal-if 交叉核验）；覆盖全部 97 本追踪期刊，含按用户名单新增并补齐 ISSN 的 20 本，配置自动迁移到 v3；eLife 无核验 JIF，显示 IF N/A",
+          "en-US": "Paper cards and the journal picker now show 2026 JCR impact factors (2025 JIF, cross-checked between AILatest and journal-if) for all 97 tracked journals, including 20 newly added journals and their ISSNs from the supplied list, with automatic config v3 migration; eLife has no verified JIF and is shown as IF N/A"
+        },
+        {
+          "zh-CN": "论文标题支持按需 AI 中译为简体中文：标题缓存、时间与模型独立于摘要，可在论文卡片与 Library 详情切换中英文标题，未配置 AI 时跳转设置并在保存后自动恢复标题翻译",
+          "en-US": "Added on-demand AI translation of paper titles into Simplified Chinese, with the title cache, timestamp and model stored independently from the abstract; toggle Chinese/English titles on cards and Library details, and resume pending title translation after configuring AI"
+        },
+        {
+          "zh-CN": "修复标题无法复制与外部翻译工具取词：标题新增一键复制按钮且 DOI 链接可正常划选，主内容文本可选中；发布版不再拦截 Ctrl+Shift+C，输入控件内不拦截快捷键，双 Ctrl 等外部翻译热键可正常使用",
+          "en-US": "Fixed title copying and external-translator selection: added a one-click copy-title button, made title links selectable, and allowed text selection across main content; the release build no longer blocks Ctrl+Shift+C or shortcuts inside inputs, restoring double-Ctrl and other external translator hotkeys"
+        },
+        {
+          "zh-CN": "论文池聚合关键词支持添加多个（同时满足）与自定义关键词，chips 可逐个移除，点击卡片关键词可追加，旧单关键词链接兼容；可与搜索、期刊、日期等筛选组合",
+          "en-US": "Paper-pool keyword filters now support multiple keywords (AND) and custom terms, with individually removable chips, additive keyword clicks from paper cards, backward-compatible single-keyword URLs, and combination with search, journal and date filters"
+        },
+        {
+          "zh-CN": "修复推荐页日期下拉篇数与分页总数不一致：日期摘要按当前隐藏口径计算可见篇数（visibleCount），与当前列表的“共 N 篇”一致",
+          "en-US": "Fixed mismatched paper counts in the recommendation date selector: date summaries now use visibleCount under the current hidden-paper setting and match the paged total"
+        }
+      ]
+    },
+    {
       "version": "0.5.2",
       "date": "2026-12-27",
       "title": {

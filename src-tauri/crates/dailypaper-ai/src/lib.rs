@@ -24,4 +24,5 @@ pub use recommendation::{
 };
 pub use tasks::{
     InsightField, analyze_recommendation_profile, generate_insight, translate_abstract,
+    translate_title,
 };

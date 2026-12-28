@@ -13,7 +13,7 @@ pub use pages::{
     DEFAULT_PAGE_SIZE, DailyMutationResponse, DailyRecommendationPageRecord, PagePayload,
     PoolDateOption, PoolJournalOption, PoolPageResponse, PreferencesRecommendation,
     PreferencesResponse, RecommendError, RecommendationPageResponse, RecommendationRecordSummary,
-    RecommendationSection, ensure_daily_recommendation, get_pool_page,
+    RecommendationSection, ensure_daily_recommendation, get_pool_page, get_pool_page_with_keywords,
     get_pool_page_with_published, get_preferences, get_recommendations_page, rating_labels,
     rebuild_daily_recommendation,
 };

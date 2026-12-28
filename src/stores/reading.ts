@@ -25,9 +25,12 @@ export const useReadingStore = defineStore("reading", () => {
   const ui = useUiStore();
   const expandedFields = reactive(new Set<string>());
   const chineseFields = reactive(new Set<string>());
+  const chineseTitles = reactive(new Set<string>());
   const translatingIds = reactive(new Set<string>());
+  const translatingTitleIds = reactive(new Set<string>());
   const generatingInsights = reactive(new Set<string>());
   const pendingTranslationPaperId = ref<string | null>(null);
+  const pendingTitleTranslationPaperId = ref<string | null>(null);
   const pendingInsight = ref<{ paperId: string; field: InsightField } | null>(null);
 
   function fieldKey(paperId: string, field: CardField): string {
@@ -54,6 +57,10 @@ export const useReadingStore = defineStore("reading", () => {
 
   function showChinese(paperId: string): boolean {
     return content.aiFeatures.translation && chineseFields.has(fieldKey(paperId, "abstract"));
+  }
+
+  function showChineseTitle(paperId: string): boolean {
+    return content.aiFeatures.translation && chineseTitles.has(paperId);
   }
 
   function setExpandedKeys(keys: string[]): void {
@@ -113,6 +120,47 @@ export const useReadingStore = defineStore("reading", () => {
     }
   }
 
+  async function translateTitle(paperId: string): Promise<void> {
+    if (!content.aiFeatures.translation) return;
+    const paper = content.paperById(paperId);
+    if (!paper) return;
+    if (chineseTitles.has(paperId)) {
+      chineseTitles.delete(paperId);
+      return;
+    }
+    if (paper.titleZh) {
+      chineseTitles.add(paperId);
+      return;
+    }
+    if (!paper.title.trim()) {
+      ui.showToast(t("stores.reading.noTitle"), true);
+      return;
+    }
+    if (!content.aiConfigured) {
+      pendingTitleTranslationPaperId.value = paperId;
+      await redirectToAiSetup(() => document.getElementById("ai-api-key-input")?.focus());
+      return;
+    }
+    if (translatingTitleIds.has(paperId)) return;
+    translatingTitleIds.add(paperId);
+    try {
+      const result = await translatePaperApi(paperId, "title");
+      if (!result.text) throw new Error(t("stores.reading.noTranslation"));
+      const fresh = content.paperById(paperId);
+      if (fresh) {
+        fresh.titleZh = result.text;
+        fresh.titleTranslationModel = result.model || "";
+        fresh.titleTranslatedAt = new Date().toISOString();
+      }
+      chineseTitles.add(paperId);
+      ui.showToast(result.cached ? t("stores.reading.switchedChinese") : t("stores.reading.translated"));
+    } catch (error) {
+      ui.showToast(t("stores.reading.translateFailed", { error: errorMessage(error) }), true);
+    } finally {
+      translatingTitleIds.delete(paperId);
+    }
+  }
+
   function isGeneratingInsight(paperId: string, field: InsightField): boolean {
     return generatingInsights.has(fieldKey(paperId, field));
   }
@@ -154,8 +202,10 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   return {
-    expandedFields, chineseFields, translatingIds, pendingTranslationPaperId, pendingInsight,
-    isExpanded, toggleField, toggleAbstract, isLong, showChinese, setExpandedKeys, setChineseKeys,
-    translateAbstract, isGeneratingInsight, generateInsight,
+    expandedFields, chineseFields, chineseTitles, translatingIds, translatingTitleIds,
+    pendingTranslationPaperId, pendingTitleTranslationPaperId, pendingInsight,
+    isExpanded, toggleField, toggleAbstract, isLong, showChinese, showChineseTitle,
+    setExpandedKeys, setChineseKeys, translateAbstract, translateTitle,
+    isGeneratingInsight, generateInsight,
   };
 });

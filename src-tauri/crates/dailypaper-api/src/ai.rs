@@ -5,7 +5,7 @@ use std::{
 
 use dailypaper_ai::{
     AiErrorCategory, AiProviderConfig, AiProviderType, InsightField,
-    generate_insight as generate_ai_insight, translate_abstract,
+    generate_insight as generate_ai_insight, translate_abstract, translate_title,
 };
 use dailypaper_pdf::FullTextService;
 use dailypaper_storage::{
@@ -304,7 +304,7 @@ pub async fn translate_paper(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "abstract".to_owned());
-    if field != "abstract" {
+    if field != "abstract" && field != "title" {
         return Err("暂不支持翻译该字段".to_owned());
     }
     let features = storage
@@ -312,9 +312,63 @@ pub async fn translate_paper(
         .await
         .map_err(|error| error.to_string())?;
     if !features.translation {
-        return Err("摘要翻译已在设置中关闭".to_owned());
+        return Err("翻译功能已在设置中关闭".to_owned());
     }
     let _guard = locks.acquire(&format!("{paper_id}:{field}")).await;
+    if field == "title" {
+        let Some(paper) = storage
+            .get_paper_title_source(&paper_id)
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("论文不存在".to_owned());
+        };
+        if !paper.title_zh.trim().is_empty() {
+            let model = if paper.title_translation_model.trim().is_empty() {
+                DEFAULT_AI_MODEL.to_owned()
+            } else {
+                paper.title_translation_model
+            };
+            return Ok(TranslationResponse {
+                ok: true,
+                paper_id,
+                field,
+                text: paper.title_zh,
+                cached: true,
+                model,
+            });
+        }
+        let source = paper.title.trim();
+        if source.is_empty() {
+            return Err("这篇论文没有英文标题可翻译".to_owned());
+        }
+        let Some(provider) = storage
+            .get_active_ai_provider()
+            .await
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("请先在“设置”中配置启用的 provider 与 API Key".to_owned());
+        };
+        if provider.api_key.trim().is_empty() {
+            return Err("请先在“设置”中配置启用的 provider 与 API Key".to_owned());
+        }
+        let config = provider_config(&provider)?;
+        let translated = translate_title(source, &config)
+            .await
+            .map_err(|error| error.message)?;
+        let saved = storage
+            .set_title_translation(&paper_id, &translated, &provider.model)
+            .await
+            .map_err(|error| error.to_string())?;
+        return Ok(TranslationResponse {
+            ok: true,
+            paper_id,
+            field,
+            text: saved.title_zh,
+            cached: false,
+            model: saved.title_translation_model,
+        });
+    }
     let Some(paper) = storage
         .get_paper_abstract_source(&paper_id)
         .await

@@ -1,8 +1,8 @@
 import type { TranslationResponse } from "../types/api";
 import { translateDesktopPaper } from "./desktop";
 
-/** Stable field names for on-demand translation; currently only `abstract` is translated. */
-type TranslatableField = "abstract";
+/** Stable field names for on-demand translation. */
+type TranslatableField = "abstract" | "title";
 
 export function translatePaperApi(
   paperId: string,

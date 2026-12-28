@@ -16,11 +16,15 @@ function installReleaseGuards(): void {
   if (!import.meta.env.PROD) return;
   document.addEventListener("contextmenu", (event) => event.preventDefault(), true);
   document.addEventListener("keydown", (event) => {
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable='true']")) {
+      return;
+    }
     const key = event.key.toLowerCase();
     const modifier = event.ctrlKey || event.metaKey;
+    // Do not claim Ctrl+Shift+C: typing/copying and external translation tools use it.
     const devToolsShortcut = event.key === "F12"
-      || (modifier && event.shiftKey && (key === "i" || key === "j" || key === "c"))
-      || (event.metaKey && event.altKey && (key === "i" || key === "j" || key === "c"))
+      || (modifier && event.shiftKey && (key === "i" || key === "j"))
+      || (event.metaKey && event.altKey && (key === "i" || key === "j"))
       || (modifier && key === "u");
     if (!devToolsShortcut) return;
     event.preventDefault();

@@ -52,6 +52,12 @@ pub struct PaperRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub translation_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_zh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_translated_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_translation_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub method_generated_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contribution_generated_at: Option<String>,
@@ -141,6 +147,9 @@ fn paper_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<PaperRecord, StorageE
         abstract_zh: non_empty(row.try_get("abstract_zh")?),
         translated_at: non_empty(row.try_get("translated_at")?),
         translation_model: non_empty(row.try_get("translation_model")?),
+        title_zh: non_empty(row.try_get("title_zh")?),
+        title_translated_at: non_empty(row.try_get("title_translated_at")?),
+        title_translation_model: non_empty(row.try_get("title_translation_model")?),
         method_generated_at: non_empty(row.try_get("method_generated_at")?),
         contribution_generated_at: non_empty(row.try_get("contribution_generated_at")?),
         insight_model: non_empty(row.try_get("insight_model")?),
@@ -160,6 +169,7 @@ macro_rules! paper_select_sql {
             "p.data_code, p.availability, p.links_json, p.tags_json, p.pool_only, ",
             "p.pdf_url, p.oa_url, p.pdf_checked_at, p.pool_added_at, p.abstract_zh, ",
             "p.translated_at, p.translation_model, ",
+            "p.title_zh, p.title_translated_at, p.title_translation_model, ",
             "i.method_generated_at, i.contribution_generated_at, ",
             "i.model AS insight_model, i.supplementary_url, ",
             "CASE WHEN EXISTS (SELECT 1 FROM library_papers lp WHERE lp.paper_id = p.id) ",
