@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import {
   RATE_LEVELS,
   computeFit,
+  copyTextToClipboard,
   errorMessage,
   highlightText,
   shortTitleOf,
 } from "../../domain";
+import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { insightPoints } from "../../domain/insights";
+import { normalizePoolKeywords, parsePoolKeywords } from "../../domain/urlState";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { useLibraryStore } from "../../stores/library";
@@ -36,6 +39,7 @@ const props = withDefaults(defineProps<{
 });
 
 const router = useRouter();
+const route = useRoute();
 const content = useContentStore();
 const favorites = useFavoritesStore();
 const pdf = usePdfStore();
@@ -66,6 +70,21 @@ const insightsEnabled = computed<boolean>(() => content.aiFeatures.insights);
 const currentRating = computed<number | null>(() => content.ratingOf(props.paper.id));
 const favorite = computed(() => content.favoriteRecord(props.paper.id));
 const doiUrl = computed(() => `https://doi.org/${props.paper.doi}`);
+const journalImpactFactor = computed(() => journalImpactFactorFor(props.paper.journal));
+const journalImpactFactorLabel = computed(() => {
+  const entry = journalImpactFactor.value;
+  if (!entry) return "";
+  return entry.value === null
+    ? t("paperCard.impactFactorUnavailable")
+    : t("paperCard.impactFactorValue", { value: formatJournalImpactFactor(entry) });
+});
+const journalImpactFactorTooltip = computed(() => {
+  const entry = journalImpactFactor.value;
+  if (!entry) return undefined;
+  return entry.value === null
+    ? t("paperCard.impactFactorUnavailableTooltip")
+    : t("paperCard.impactFactorTooltip", { value: formatJournalImpactFactor(entry) });
+});
 const tags = computed(() => (props.paper.tags || [])
   .map((tag) => String(tag || "").trim())
   .filter(Boolean)
@@ -92,7 +111,30 @@ const {
 function openPoolFilter(key: "keyword" | "journal" | "published", value: string): void {
   const query = value.trim();
   if (!query) return;
+  if (key === "keyword" && route.name === "recommend" && route.query.view === "pool") {
+    const current = parsePoolKeywords(route.query);
+    const next = normalizePoolKeywords([...current, query]);
+    if (next.length === current.length) return;
+    const nextQuery: LocationQueryRaw = {
+      ...route.query,
+      page: undefined,
+      keyword: undefined,
+      keywords: undefined,
+    };
+    if (next.length === 1) {
+      nextQuery.keyword = next[0];
+    } else {
+      nextQuery.keywords = next;
+    }
+    void router.push({ name: "recommend", query: nextQuery });
+    return;
+  }
   void router.push({ name: "recommend", query: { view: "pool", [key]: query } });
+}
+
+async function copyTitle(): Promise<void> {
+  const copied = await copyTextToClipboard(shownTitle.value);
+  ui.showToast(copied ? t("paperCard.titleCopied") : t("paperCard.titleCopyFailed"), !copied);
 }
 
 const localPdf = computed(() => pdf.localPdf(props.paper.id));
@@ -115,9 +157,16 @@ const showChinese = computed(() => (
   && Boolean(props.paper.abstractZh)
 ));
 const shownAbstract = computed(() => showChinese.value ? (props.paper.abstractZh || "") : abstractText.value);
+const showChineseTitle = computed(() => (
+  translationEnabled.value
+  && reading.showChineseTitle(props.paper.id)
+  && Boolean(props.paper.titleZh)
+));
+const shownTitle = computed(() => showChineseTitle.value ? (props.paper.titleZh || "") : props.paper.title);
 const expanded = computed(() => reading.isExpanded(props.paper.id, "abstract"));
 const longAbstract = computed(() => reading.isLong(shownAbstract.value) || reading.isLong(abstractText.value));
 const translating = computed(() => reading.translatingIds.has(props.paper.id));
+const translatingTitle = computed(() => reading.translatingTitleIds.has(props.paper.id));
 
 const insightRows = computed(() => (["method", "contribution"] as const).map((field) => {
   const isMethod = field === "method";
@@ -402,6 +451,11 @@ async function onRateClick(level: number): Promise<void> {
             @click="openPoolFilter('journal', paper.journal)"
           ><span v-html="highlightText(paper.journal, tokens)"></span></button>
           <span v-else class="entry-journal">—</span>
+          <span
+            v-if="journalImpactFactorLabel"
+            class="entry-impact-factor"
+            :data-tooltip="journalImpactFactorTooltip"
+          >{{ journalImpactFactorLabel }}</span>
           <span class="entry-sep" aria-hidden="true">·</span>
           <button
             v-if="paper.published.trim()"
@@ -431,17 +485,46 @@ async function onRateClick(level: number): Promise<void> {
         </template>
       </div>
     </div>
-    <h2 class="entry-title">
-      <a
-        :href="doiUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
-      >
-        <span v-html="highlightText(paper.title, tokens)"></span>
-        <AppIcon name="external-link" class="title-external-icon" />
-      </a>
-    </h2>
+    <div class="entry-title-row">
+      <h2 class="entry-title">
+        <a
+          :href="doiUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          draggable="false"
+          :data-tooltip="t('paperCard.doiTooltip', { doi: paper.doi })"
+        >
+          <span v-html="highlightText(shownTitle, tokens)"></span>
+          <AppIcon name="external-link" class="title-external-icon" />
+        </a>
+      </h2>
+      <div class="entry-title-actions">
+        <IconButton
+          class="icon-color-action entry-title-action"
+          data-action="copy-title"
+          :data-paper-id="paper.id"
+          :tooltip="t('paperCard.copyTitle')"
+          :label="t('paperCard.copyTitle')"
+          @click="copyTitle"
+        >
+          <AppIcon name="copy" />
+        </IconButton>
+        <IconButton
+          v-if="translationEnabled"
+          class="icon-color-language entry-title-action"
+          :active="showChineseTitle"
+          data-action="toggle-title-language"
+          :data-paper-id="paper.id"
+          :disabled="translatingTitle"
+          :tooltip="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :label="translatingTitle ? t('paperCard.translatingTitle') : (showChineseTitle ? t('paperCard.showEnglishTitle') : t('paperCard.showChineseTitle'))"
+          :aria-pressed="showChineseTitle ? 'true' : 'false'"
+          @click="reading.translateTitle(paper.id)"
+        >
+          <AppIcon :name="translatingTitle ? 'loader-circle' : 'languages'" :spinning="translatingTitle" />
+        </IconButton>
+      </div>
+    </div>
     <p v-if="fit" class="entry-fit" :class="`is-${fit.tone}`">
       <span class="fit-score">{{ t("paperCard.fitMatch", { match: fit.match }) }}</span>
       <span class="fit-reason">{{ fit.reason }}</span>

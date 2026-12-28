@@ -118,6 +118,80 @@ describe("PaperCard rating display", () => {
   });
 });
 
+describe("PaperCard journal impact factor display", () => {
+  it("shows the 2026 IF next to a tracked journal", () => {
+    const { wrapper } = mountCard();
+    const badge = wrapper.find(".entry-impact-factor");
+    expect(badge.exists()).toBe(true);
+    expect(badge.text()).toBe("IF 56.1");
+    expect(badge.attributes("data-tooltip")).toContain("2026");
+    expect(badge.attributes("data-tooltip")).toContain("2025 JIF");
+  });
+
+  it("does not show an IF for preprints or unknown journals", () => {
+    for (const journal of ["bioRxiv", "Unknown Journal"]) {
+      const { wrapper } = mountCard({ paper: makePaper({ journal }) });
+      expect(wrapper.find(".entry-impact-factor").exists()).toBe(false);
+    }
+  });
+});
+
+describe("PaperCard title actions", () => {
+  it("renders a copy button and copies the displayed title", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const { wrapper } = mountCard({ paper: makePaper({ title: "A copyable title" }) });
+    const copy = wrapper.find("button[data-action='copy-title']");
+    expect(copy.exists()).toBe(true);
+    await copy.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("A copyable title");
+  });
+
+  it("keeps the DOI link non-draggable and toggles a cached Chinese title", async () => {
+    const paper = makePaper({ title: "Original English title", titleZh: "中文标题" });
+    const { wrapper, content } = mountCard({ paper });
+    content.rememberPaper(paper);
+    const link = wrapper.find(".entry-title a");
+    expect(link.attributes("draggable")).toBe("false");
+    expect(link.attributes("href")).toBe("https://doi.org/10.1000/test");
+    expect(link.text()).toContain("Original English title");
+    const toggle = wrapper.find("button[data-action='toggle-title-language']");
+    expect(toggle.exists()).toBe(true);
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".entry-title a").text()).toContain("中文标题");
+    expect(wrapper.find(".entry-title a").attributes("href")).toBe("https://doi.org/10.1000/test");
+  });
+});
+
+describe("PaperCard pool keyword aggregation", () => {
+  it("appends a clicked aggregate keyword when already filtering the pool", async () => {
+    const { wrapper, router } = mountCard({
+      paper: makePaper({ tags: ["基因组组装"] }),
+    });
+    await router.push({
+      name: "recommend",
+      query: { view: "pool", keyword: "genome", journal: "Nature", page: "2" },
+    });
+    await flushPromises();
+    const tag = wrapper.find('[data-action="aggregate-keyword"][data-keyword="基因组组装"]');
+    expect(tag.exists()).toBe(true);
+    await tag.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({
+      view: "pool",
+      keywords: ["genome", "基因组组装"],
+      journal: "Nature",
+    });
+    expect(router.currentRoute.value.query.keyword).toBeUndefined();
+    expect(router.currentRoute.value.query.page).toBeUndefined();
+  });
+});
+
 describe("PaperCard send-to-library button", () => {
   it("is an icon-only button that keeps its label and menu semantics", () => {
     const { wrapper } = mountCard();

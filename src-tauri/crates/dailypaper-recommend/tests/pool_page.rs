@@ -2,7 +2,9 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use dailypaper_recommend::{RecommendError, get_pool_page, get_pool_page_with_published};
+use dailypaper_recommend::{
+    RecommendError, get_pool_page, get_pool_page_with_keywords, get_pool_page_with_published,
+};
 use dailypaper_storage::{LocalPdfRecord, normalize_keyword};
 
 fn local_pdf(paper_id: &str) -> LocalPdfRecord {
@@ -358,6 +360,98 @@ async fn supports_query_keyword_journal_and_reset_rules() {
     .unwrap();
     assert_eq!(reset_journal.journal, "all");
     assert_eq!(reset_journal.payload.total, 4);
+}
+
+async fn pool_keywords_page(
+    seeded: &support::Seeded,
+    keywords: &[&str],
+) -> dailypaper_recommend::PoolPageResponse {
+    let empty: BTreeMap<String, LocalPdfRecord> = BTreeMap::new();
+    let values: Vec<String> = keywords.iter().map(|value| (*value).to_owned()).collect();
+    get_pool_page_with_keywords(
+        &seeded.storage,
+        &empty,
+        None,
+        "",
+        "",
+        &values,
+        "all",
+        "published",
+        1,
+        10,
+        "",
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn multiple_and_custom_keywords_use_and_semantics() {
+    let seeded = support::seeded_storage().await;
+    let combined = pool_keywords_page(&seeded, &["long read", "cancer"]).await;
+    assert_eq!(combined.keywords, vec!["Long Read", "cancer"]);
+    assert_eq!(combined.keyword, "Long Read");
+    assert_eq!(
+        combined
+            .items
+            .iter()
+            .map(|paper| paper.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p1"]
+    );
+    assert_eq!(combined.payload.total, 1);
+
+    let other = pool_keywords_page(&seeded, &["long read", "microbiome"]).await;
+    assert_eq!(
+        other
+            .items
+            .iter()
+            .map(|paper| paper.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p4"]
+    );
+
+    let custom = pool_keywords_page(&seeded, &["CRISPR", "immunology"]).await;
+    assert_eq!(custom.keywords, vec!["CRISPR", "immunology"]);
+    assert_eq!(
+        custom
+            .items
+            .iter()
+            .map(|paper| paper.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p2"]
+    );
+
+    let missing = pool_keywords_page(&seeded, &["long read", "missing"]).await;
+    assert!(missing.items.is_empty());
+    assert_eq!(missing.keywords, vec!["Long Read", "missing"]);
+    assert_eq!(missing.payload.total, 0);
+
+    let deduped = pool_keywords_page(&seeded, &["long read", "  LONG   READ "]).await;
+    assert_eq!(deduped.keywords, vec!["Long Read"]);
+    assert_eq!(deduped.payload.total, 2);
+
+    let empty: BTreeMap<String, LocalPdfRecord> = BTreeMap::new();
+    let too_many = vec!["topic".to_owned(); 21];
+    let error = get_pool_page_with_keywords(
+        &seeded.storage,
+        &empty,
+        None,
+        "",
+        "",
+        &too_many,
+        "all",
+        "published",
+        1,
+        10,
+        "",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        RecommendError::InvalidInput(message) if message == "keywords 最多 20 个"
+    ));
 }
 
 #[tokio::test]

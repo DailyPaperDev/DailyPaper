@@ -134,6 +134,7 @@ describe("usePoolStore filter setters", () => {
       date: "2026-02-01",
       query: '"genome wide" assembly',
       keyword: "cancer",
+      keywords: ["cancer"],
       journal: "Science",
       published: "2025-12-31",
       sort: "journal",
@@ -164,6 +165,7 @@ describe("usePoolStore filter setters", () => {
       date: null,
       query: "",
       keyword: "",
+      keywords: [],
       journal: "all",
       published: "",
       sort: "published",
@@ -226,6 +228,69 @@ describe("usePoolStore filter setters", () => {
     expect(await Promise.resolve(firstLoad)).toBeUndefined();
   });
 
+  it("adds, deduplicates, removes and clears multiple custom keywords", async () => {
+    hoisted.fetchPoolPage.mockImplementation(async (query: Record<string, unknown>) => makePoolPageResponse([], {
+      keyword: typeof query.keyword === "string" ? query.keyword : "",
+      keywords: Array.isArray(query.keywords)
+        ? [...query.keywords]
+        : (typeof query.keyword === "string" && query.keyword ? [query.keyword] : []),
+    }));
+    const store = usePoolStore();
+
+    expect(store.addKeyword("  Long   Read ")).toBe(true);
+    await flushPromises();
+    expect(store.keywords).toEqual(["Long Read"]);
+    expect(store.keyword).toBe("Long Read");
+    expect(hoisted.fetchPoolPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: "Long Read" }));
+    expect(hoisted.fetchPoolPage.mock.calls.at(-1)?.[0]).not.toHaveProperty("keywords");
+
+    expect(store.addKeyword("long read")).toBe(false);
+    expect(hoisted.fetchPoolPage).toHaveBeenCalledTimes(1);
+    expect(store.addKeyword(" 基因组组装 ")).toBe(true);
+    await flushPromises();
+    expect(store.keywords).toEqual(["Long Read", "基因组组装"]);
+    expect(hoisted.fetchPoolPage).toHaveBeenLastCalledWith(expect.objectContaining({
+      keyword: "",
+      keywords: ["Long Read", "基因组组装"],
+      page: 1,
+    }));
+
+    store.removeKeyword("long read");
+    await flushPromises();
+    expect(store.keywords).toEqual(["基因组组装"]);
+    expect(hoisted.fetchPoolPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: "基因组组装" }));
+    expect(hoisted.fetchPoolPage.mock.calls.at(-1)?.[0]).not.toHaveProperty("keywords");
+
+    store.clearKeywords();
+    await flushPromises();
+    expect(store.keywords).toEqual([]);
+    expect(store.keyword).toBe("");
+    expect(hoisted.fetchPoolPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: "" }));
+  });
+
+  it("hydrates canonical keyword arrays from the response and enforces the limit", async () => {
+    hoisted.fetchPoolPage.mockResolvedValueOnce(makePoolPageResponse([], {
+      keywords: ["Long Read", "cancer"],
+      keyword: "Long Read",
+    }));
+    const store = usePoolStore();
+    store.setDate("2026-02-01");
+    await flushPromises();
+    expect(store.keywords).toEqual(["Long Read", "cancer"]);
+    expect(store.keyword).toBe("Long Read");
+
+    hoisted.fetchPoolPage.mockImplementation(async (query: Record<string, unknown>) => makePoolPageResponse([], {
+      keyword: typeof query.keyword === "string" ? query.keyword : "",
+      keywords: Array.isArray(query.keywords) ? [...query.keywords] : [],
+    }));
+    const full = Array.from({ length: 20 }, (_, index) => `topic-${index}`);
+    store.setKeywords(full);
+    await flushPromises();
+    expect(store.keywords).toHaveLength(20);
+    expect(store.addKeyword("overflow")).toBe(false);
+    expect(hoisted.fetchPoolPage).toHaveBeenLastCalledWith(expect.objectContaining({ keywords: full }));
+  });
+
   it("restarts the query debounce on rapid typing", async () => {
     vi.useFakeTimers();
     hoisted.fetchPoolPage.mockResolvedValue(makePoolPageResponse());
@@ -284,6 +349,7 @@ describe("usePoolStore filter setters", () => {
       date: null,
       query: "",
       keyword: "",
+      keywords: [],
       journal: "all",
       published: "",
       sort: "published",
@@ -309,6 +375,7 @@ describe("usePoolStore filter setters", () => {
       date: null,
       query: "",
       keyword: "",
+      keywords: [],
       journal: "all",
       published: "",
       sort: "published",

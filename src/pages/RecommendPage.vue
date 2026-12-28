@@ -92,7 +92,7 @@ onMounted(() => {
 
 const dateOptions = computed(() => recommendation.records.map((item) => ({
   value: item.date,
-  label: t("recommend.dateOption", { date: item.date, count: item.poolCount }),
+  label: t("recommend.dateOption", { date: item.date, count: item.visibleCount ?? item.poolCount }),
 })));
 const pageSizeOptions = usePageSizeOptions("long");
 

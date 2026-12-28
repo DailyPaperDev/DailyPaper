@@ -92,6 +92,7 @@ interface DesktopPoolPageQuery {
   date?: string | null;
   q?: string;
   keyword?: string;
+  keywords?: string[];
   journal?: string;
   published?: string;
   sort?: PoolSort;
@@ -104,6 +105,7 @@ export function getDesktopPoolPage(query: DesktopPoolPageQuery): Promise<PoolPag
     date: query.date ?? null,
     query: query.q ?? "",
     keyword: query.keyword ?? "",
+    ...(query.keywords?.length ? { keywords: query.keywords } : {}),
     journal: query.journal ?? "all",
     published: query.published ?? "",
     sort: query.sort ?? "published",

@@ -4,7 +4,7 @@ mod support;
 
 use dailypaper_ai::{
     AiErrorCategory, AiProviderConfig, AiProviderType, InsightField,
-    analyze_recommendation_profile, generate_insight, translate_abstract,
+    analyze_recommendation_profile, generate_insight, translate_abstract, translate_title,
 };
 use support::{MockResponse, MockServer};
 
@@ -59,6 +59,13 @@ async fn validates_inputs_before_calling_the_provider() {
             .unwrap_err()
             .category,
         AiErrorCategory::Key
+    );
+    assert_eq!(
+        translate_title("   ", &empty_key)
+            .await
+            .unwrap_err()
+            .category,
+        AiErrorCategory::Input
     );
     assert_eq!(
         generate_insight("Title", " ", InsightField::Method, &empty_key)
@@ -137,4 +144,23 @@ async fn translates_insights_and_parses_recommendation_suggestions() {
     assert!(requests[1].body.contains("方法"));
     assert!(requests[2].body.contains("genome"));
     assert!(requests[2].body.contains("genomic foundation model"));
+}
+
+#[tokio::test]
+async fn translates_a_title_with_title_specific_instructions() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        responses_body("一个中文标题"),
+    )])
+    .await;
+    let config = provider_config(&format!("{}/v1", server.base_url), "test-key");
+
+    assert_eq!(
+        translate_title("An English title", &config).await.unwrap(),
+        "一个中文标题"
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].body.contains("An English title"));
+    assert!(requests[0].body.contains("论文标题"));
 }

@@ -205,7 +205,7 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(2));
+    assert_eq!(raw["version"], json!(3));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(
@@ -217,4 +217,62 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         json!("https://api.biorxiv.org/details/biorxiv")
     );
     assert_eq!(raw["schedule"]["times"], json!(["05:30"]));
+}
+
+#[tokio::test]
+async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 2,
+                "keywords": ["custom"],
+                "journals": {"core": ["Nature"], "extended": ["Cell"]},
+                "journalIssns": {"Nature": ["0028-0836"]},
+                "sources": {"pubmed": {"enabled": false, "baseUrl": "https://pubmed.example"}},
+                "schedule": {"enabled": true, "times": ["05:30"], "hour": 5}
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert_eq!(loaded.keywords, vec!["custom"]);
+    assert!(!loaded.source_enabled("pubmed"));
+    assert!(
+        loaded
+            .all_journals()
+            .contains(&"Plant Phenomics".to_owned())
+    );
+    assert!(loaded.all_journals().contains(&"Sensors".to_owned()));
+    assert!(loaded.all_journals().contains(&"Cell".to_owned()));
+    assert!(
+        loaded
+            .journal_issns
+            .get("The Plant Phenome Journal")
+            .is_some_and(|items| items == &vec!["2578-2703".to_owned()])
+    );
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(3));
+    assert_eq!(raw["keywords"], json!(["custom"]));
+    assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
+    assert_eq!(
+        raw["journalIssns"]["Plant Phenomics"],
+        json!(["2643-6515", "2097-0374"])
+    );
+    assert_eq!(
+        raw["journals"]["extended"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap(),
+        "The International Journal of Robotics Research"
+    );
 }

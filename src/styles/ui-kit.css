@@ -16,6 +16,12 @@ html:not(.onboarding-window-mode) body {
   -webkit-user-select: none;
 }
 
+/* Keep all main content selectable for copying and external translation tools. */
+html:not(.onboarding-window-mode) .tab-view {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 html:not(.onboarding-window-mode) input,
 html:not(.onboarding-window-mode) textarea,
 html:not(.onboarding-window-mode) .paper-entry .entry-title,
@@ -749,6 +755,36 @@ html:not(.onboarding-window-mode) .keyword-filter-clear {
 html:not(.onboarding-window-mode) .keyword-filter-clear:hover {
   background: var(--surface-hover);
   color: var(--ink);
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 260px;
+  gap: 4px;
+  min-width: 190px;
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add-btn {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 2px 6px;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 /* ---------- 卡片与论文列表 ---------- */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 
 const props = withDefaults(defineProps<{
   core: string[];
@@ -37,6 +38,14 @@ const groups = computed(() => [
   { key: "extended", title: labels.value.extended, items: props.extended },
 ].filter((group) => group.items.length));
 
+function impactFactorLabel(name: string): string {
+  const entry = journalImpactFactorFor(name);
+  if (!entry) return "";
+  return entry.value === null
+    ? t("paperCard.impactFactorUnavailable")
+    : t("paperCard.impactFactorValue", { value: formatJournalImpactFactor(entry) });
+}
+
 function onToggle(name: string, event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
   if (event.target.checked) {
@@ -64,6 +73,7 @@ function onToggle(name: string, event: Event): void {
         <label v-for="name in group.items" :key="name" class="collector-journal-item">
           <input type="checkbox" :value="name" :checked="selected.includes(name)" @change="onToggle(name, $event)">
           <span>{{ name }}</span>
+          <small v-if="impactFactorLabel(name)" class="collector-journal-if">{{ impactFactorLabel(name) }}</small>
         </label>
       </div>
     </div>

@@ -262,6 +262,8 @@ fn uses_wayland_backend() -> bool {
 }
 
 fn create_window(handle: &tauri::AppHandle, label: &str) -> Result<(), String> {
+    // Mutable only on Linux/Wayland; allow the untouched binding on other targets.
+    #[allow(unused_mut)]
     let mut config = handle
         .config()
         .app
@@ -362,7 +364,7 @@ fn create_initial_window(handle: &tauri::AppHandle, label: &str) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[allow(clippy::large_unopt_stack_frames)]
+#[allow(unknown_lints, clippy::large_unopt_stack_frames)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())

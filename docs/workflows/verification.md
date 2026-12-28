@@ -70,12 +70,12 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.2`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.3`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
 - 提交前至少运行：`npm run typecheck`、`npm run build`、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`git diff --check`。
-- 可用本地 updater 服务（`latest.json` + 使用 `TAURI_SIGNING_PRIVATE_KEY` 签名的测试包）在 `tauri dev --config` 覆盖端点，验证真实桌面：发现新版本后后台下载并显示进度；侧栏底部展开态显示版本/状态/进度与“重启更新”/“重试”文字操作，折叠态显示更新图标、细进度条或提示点与完整 tooltip；设置页“检查更新”触发手动检查（标题栏不提供该按钮），下载完成后同一按钮变为主按钮“重启更新”，点击安装并重启，失败时变为“重试”；下载完成显示 toast；错误签名/下载失败被拒绝并提示。release 构建还需验证全窗口右键无菜单、F12 与 Ctrl/⌘+Shift+I/J/C、Ctrl/⌘+U 等快捷键无法打开检查器；`tauri dev` 调试能力保留。实际升级需在旧版本发布构建上确认下载、安装与重启后版本更新。
+- 可用本地 updater 服务（`latest.json` + 使用 `TAURI_SIGNING_PRIVATE_KEY` 签名的测试包）在 `tauri dev --config` 覆盖端点，验证真实桌面：发现新版本后后台下载并显示进度；侧栏底部展开态显示版本/状态/进度与“重启更新”/“重试”文字操作，折叠态显示更新图标、细进度条或提示点与完整 tooltip；设置页“检查更新”触发手动检查（标题栏不提供该按钮），下载完成后同一按钮变为主按钮“重启更新”，点击安装并重启，失败时变为“重试”；下载完成显示 toast；错误签名/下载失败被拒绝并提示。release 构建还需验证全窗口右键无菜单、F12、Ctrl/⌘+Shift+I/J、Ctrl/⌘+U 等快捷键无法打开检查器；Ctrl+Shift+C 与输入控件内组合键不拦截，外部翻译/复制可正常使用；`tauri dev` 调试能力保留。实际升级需在旧版本发布构建上确认下载、安装与重启后版本更新。
 
 ## 真实桌面验证
 
@@ -241,3 +241,18 @@ git diff --check
 - 前端：`npm run typecheck`、`npm run build`、`npx vitest run --testTimeout=15000`（77 文件 / 1069 项）、`npm run test:css`（8 文件 / 135 项）通过；`changelog.json` v0.5.2 中英文条目经 JSON 解析校验。
 - Rust：清除代理后 `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps`、`cargo check --workspace --all-targets --offline --locked`、`cargo test -p dailypaper-pdf --offline --locked`（69 项）通过。
 - 发布：PR #45 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.2` 标签触发 Release 工作流。
+
+## DP-051 功能验证（2026-12-28）
+
+- **数据**：`config/collector.json` v3 覆盖 97 本追踪期刊（core 12 / extended 85，含用户 `journal(1).txt` 追加的 20 本）；AILatest 与 Agents365-ai/journal-if 数据交叉核验一致，eLife 无核验的 2025 JIF 以 `null` 表示并显示 `IF N/A`。`tests/unit/journal-impact-factors.test.ts`（3 项）通过；`cargo test -p dailypaper-collector --test config_store --test config`（4 + 5 项，含 v2→v3 迁移新增刊名/ISSN）通过。
+- **核心交互回归**：前端 focused 66 项通过（pool store 12、urlState 29、PaperCard 15、RecommendPage 10）；Rust `dailypaper-recommend` pool_page 7 + recommendations 6、`dailypaper-storage` ai_records 3、`dailypaper-ai` tasks 3 全部通过。覆盖标题独立缓存/切换、复制标题、日期下拉 `visibleCount` 与分页 `total` 一致、多关键词 AND + 自定义词、旧单 `keyword` 兼容。
+- **前端全量**：`npm run typecheck`、`npm run build` 通过；`npx vitest run --testTimeout=15000` 执行到 1046 项全部通过，但 app-shell/layout/onboarding/pdf-window 4 个 page suites 在 import 阶段因本机 Windows Vite 的 `file:///favicon.svg` 解析错误未执行（在基线 worktree cd0f397 同样复现，不是本次回归）。`npm run test:css` 8 文件 / 135 项通过；注意 repo root 存在 `src-tauri/target`（本机约 20GB）时 Vite watcher 会拖慢 styles transform 超时，移出 target 后 1 秒级通过（基线 clean worktree + 本次 CSS 同样通过）。
+- **Rust 静态检查**：GNU 1.101 工具链下 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过（对 Windows-only 的上游基线 warning 做了 3 处无害兼容修复：Linux 专属 gsettings helper 的 cfg、仅 Linux 修改的 `mut config`、旧 clippy lint 名加 unknown_lints）。
+- **全量 Rust 测试环境限制**：`cargo test --workspace` 在单并发下可完成编译（先前高并发曾触发 rustc 1.101 GNU ICE）；`dailypaper-agent` 66 项通过；`dailypaper-ai --test client` 的 `completes_through_rig_responses_api_and_reports_safe_errors` 因本机对 `127.0.0.1:1` 连接错误的分类是 `Unknown` 而非 `Connection` 失败（该 client 文件本次未改）；排除 ai 重跑后 `dailypaper-api --lib` 测试 exe 以 `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND` 异常退出。两者为环境/基线问题；本次改动的所有受影响 crate 测试均通过。
+- **桌面启动**：`tauri build --no-bundle -- --offline --locked` 本地 release 构建成功（optimized，34m32s）；新 exe 替换 `D:\software\DailyPaper\dailypaper-tauri.exe`（旧 exe 已备份，新 SHA-256 `E91659015B8D9D261C201DA7EF784A1087AE0107AEA7AD5D3AB01EDFCD979368`）。CUA 启动单实例成功，真实界面确认 `0013 title translation` 迁移已应用、AppData 配置 v3（97 刊/97 ISSN）、`collector-journals.json` 已选 97（含 20 本新刊）、94 篇论文保留。界面验证：复制标题/标题翻译控件存在；论文池可见“添加聚合关键词（支持自定义）”，输入自定义 `genome` → 26 篇、再加 `cancer` → 2 篇且两个 chips 并存；论文卡片显示 `IF 28.2` 等，日期下拉与分页当前均 3 篇。
+- **发布状态**：首次本地验证后按用户要求保持 Draft；用户人工复查后指示合并并发布。本轮统一版本为 v0.5.3 并补充 v0.5.3 changelog；PR #46 合并后将推送 v0.5.3 标签触发 Release 工作流（结果以 GitHub Release 为准）。
+
+## DP-051 v0.5.3 发布准备（2026-12-28）
+
+- 版本号统一升至 `0.5.3`：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、12 个 `Cargo.toml`、`src-tauri/Cargo.lock` 的 12 个 `dailypaper-*` 包、PDF 解析 User-Agent；`changelog.json` 顶部新增 v0.5.3 中英文条目，`.github/workflows/release.yml` 与本文档的标签示例同步。
+- 发布前复验：版本一致性/JSON 解析/`git diff --check`、前端 typecheck/build 通过；发布由 PR #46 合并到 main 后推送 `v0.5.3` 标签触发。

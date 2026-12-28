@@ -2,7 +2,7 @@ import { errorMessage } from "../domain";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { parseQuery } from "../domain";
-import type { PoolRouteState } from "../domain/urlState";
+import { normalizePoolKeywords, type PoolRouteState } from "../domain/urlState";
 import { usePagedRequest } from "../composables/usePagedRequest";
 import { fetchPoolPageApi } from "../services/pool";
 import type { Paper, PoolDateOption, PoolPageResponse, PoolSort } from "../types/api";
@@ -14,7 +14,8 @@ export const usePoolStore = defineStore("pool", () => {
 
   const date = ref<string | null>(null);
   const query = ref("");
-  const keyword = ref("");
+  const keywords = ref<string[]>([]);
+  const keyword = computed(() => keywords.value[0] ?? "");
   const journal = ref("all");
   const published = ref("");
   const sort = ref<PoolSort>("published");
@@ -48,7 +49,9 @@ export const usePoolStore = defineStore("pool", () => {
   function applyResponse(response: PoolPageResponse): void {
     date.value = response.date;
     query.value = response.query;
-    keyword.value = response.keyword || "";
+    keywords.value = normalizePoolKeywords(
+      response.keywords?.length ? response.keywords : (response.keyword ? [response.keyword] : []),
+    );
     journal.value = response.journal;
     published.value = response.published || "";
     sort.value = response.sort;
@@ -63,10 +66,12 @@ export const usePoolStore = defineStore("pool", () => {
   const pager = usePagedRequest<PoolPageResponse>({
     fetchPage: (page, pageSize) => {
       error.value = "";
+      const activeKeywords = keywords.value;
       return fetchPoolPageApi({
         date: date.value,
         q: query.value,
-        keyword: keyword.value,
+        keyword: activeKeywords.length === 1 ? activeKeywords[0] : "",
+        ...(activeKeywords.length > 1 ? { keywords: [...activeKeywords] } : {}),
         journal: journal.value,
         published: published.value,
         sort: sort.value,
@@ -97,7 +102,9 @@ export const usePoolStore = defineStore("pool", () => {
     }
     date.value = next.date;
     query.value = next.query;
-    keyword.value = next.keyword;
+    keywords.value = normalizePoolKeywords(
+      next.keywords?.length ? next.keywords : (next.keyword ? [next.keyword] : []),
+    );
     journal.value = next.journal;
     published.value = next.published;
     sort.value = next.sort;
@@ -107,7 +114,37 @@ export const usePoolStore = defineStore("pool", () => {
   }
 
   function setKeyword(value: string): void {
-    keyword.value = value.trim();
+    setKeywords(value ? [value] : []);
+  }
+
+  function setKeywords(values: string[]): void {
+    keywords.value = normalizePoolKeywords(values);
+    resetPage();
+    void load();
+  }
+
+  function addKeyword(value: string): boolean {
+    const next = normalizePoolKeywords([...keywords.value, value]);
+    if (next.length === keywords.value.length) return false;
+    keywords.value = next;
+    resetPage();
+    void load();
+    return true;
+  }
+
+  function removeKeyword(value: string): void {
+    const target = normalizePoolKeywords([value])[0]?.toLocaleLowerCase();
+    if (!target) return;
+    const next = keywords.value.filter((item) => item.toLocaleLowerCase() !== target);
+    if (next.length === keywords.value.length) return;
+    keywords.value = next;
+    resetPage();
+    void load();
+  }
+
+  function clearKeywords(): void {
+    if (!keywords.value.length) return;
+    keywords.value = [];
     resetPage();
     void load();
   }
@@ -149,7 +186,7 @@ export const usePoolStore = defineStore("pool", () => {
       queryTimer = undefined;
     }
     query.value = "";
-    keyword.value = "";
+    keywords.value = [];
     tokens.value = [];
     journal.value = "all";
     published.value = "";
@@ -166,6 +203,7 @@ export const usePoolStore = defineStore("pool", () => {
     date,
     query,
     keyword,
+    keywords,
     journal,
     published,
     sort,
@@ -184,6 +222,10 @@ export const usePoolStore = defineStore("pool", () => {
     hasNext,
     setDate,
     setKeyword,
+    setKeywords,
+    addKeyword,
+    removeKeyword,
+    clearKeywords,
     applyRouteState,
     setQuery,
     setJournal,

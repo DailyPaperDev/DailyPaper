@@ -33,6 +33,7 @@ describe("JournalPicker", () => {
     expect(wrapper.findAll(".collector-journal-item span").map((s) => s.text())).toEqual([
       "Nature", "Science", "Cell", "PNAS",
     ]);
+    expect(wrapper.findAll(".collector-journal-if").map((item) => item.text())).toEqual(["IF 56.1", "IF 47.3", "IF 45.1"]);
 
     const actions = wrapper.find(".settings-actions");
     expect(actions.exists()).toBe(true);

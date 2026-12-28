@@ -253,6 +253,86 @@ describe("useReadingStore translateAbstract", () => {
   });
 });
 
+describe("useReadingStore translateTitle", () => {
+  it("translates a title and caches it independently from the abstract", async () => {
+    const { reading, content, ui } = setup();
+    hoisted.translatePaper.mockResolvedValue({
+      ok: true,
+      paperId: "p1",
+      field: "title",
+      text: "论文一",
+      cached: false,
+      model: "m-title",
+    });
+    await reading.translateTitle("p1");
+    expect(hoisted.translatePaper).toHaveBeenCalledWith("p1", "title");
+    expect(reading.showChineseTitle("p1")).toBe(true);
+    expect(reading.showChinese("p1")).toBe(false);
+    expect(reading.translatingTitleIds.has("p1")).toBe(false);
+    expect(content.paperById("p1")).toMatchObject({
+      titleZh: "论文一",
+      titleTranslationModel: "m-title",
+    });
+    expect(content.paperById("p1")?.titleTranslatedAt).toBeTruthy();
+    expect(ui.toast).toMatchObject({
+      visible: true,
+      isError: false,
+      message: t("stores.reading.translated"),
+    });
+    await reading.translateTitle("p1");
+    expect(reading.showChineseTitle("p1")).toBe(false);
+    expect(hoisted.translatePaper).toHaveBeenCalledTimes(1);
+  });
+
+  it("reveals an existing cached title without calling the backend", async () => {
+    const { reading, content } = setup();
+    content.rememberPaper(makePaper({ id: "p6", title: "Paper 6", titleZh: "已有标题" }));
+    await reading.translateTitle("p6");
+    expect(reading.showChineseTitle("p6")).toBe(true);
+    expect(hoisted.translatePaper).not.toHaveBeenCalled();
+  });
+
+  it("redirects to AI settings and remembers a pending title when no provider is configured", async () => {
+    const { reading, ui } = setup({ aiConfigured: false });
+    const input = document.createElement("input");
+    input.id = "ai-api-key-input";
+    document.body.appendChild(input);
+    const focus = vi.spyOn(input, "focus").mockImplementation(() => undefined);
+    await reading.translateTitle("p1");
+    expect(hoisted.translatePaper).not.toHaveBeenCalled();
+    expect(hoisted.push).toHaveBeenCalledWith({ name: "settings", query: { section: "ai" } });
+    expect(reading.pendingTitleTranslationPaperId).toBe("p1");
+    expect(focus).toHaveBeenCalled();
+    expect(ui.toast).toMatchObject({
+      visible: true,
+      isError: false,
+      message: t("stores.reading.needKey"),
+    });
+    input.remove();
+  });
+
+  it("reports empty titles rather than calling the backend", async () => {
+    const { reading, content, ui } = setup();
+    content.rememberPaper(makePaper({ id: "p7", title: "   " }));
+    await reading.translateTitle("p7");
+    expect(hoisted.translatePaper).not.toHaveBeenCalled();
+    expect(ui.toast).toMatchObject({
+      visible: true,
+      isError: true,
+      message: t("stores.reading.noTitle"),
+    });
+  });
+
+  it("gates Chinese title display on the translation feature flag", async () => {
+    const { reading, content } = setup();
+    content.rememberPaper(makePaper({ id: "p6", title: "Paper 6", titleZh: "已有标题" }));
+    await reading.translateTitle("p6");
+    expect(reading.showChineseTitle("p6")).toBe(true);
+    content.setAiFeatures({ translation: false });
+    expect(reading.showChineseTitle("p6")).toBe(false);
+  });
+});
+
 describe("useReadingStore generateInsight", () => {
   it("does nothing when insights are disabled, the paper is missing or the field already has content", async () => {
     const { reading, content } = setup({ insights: false });

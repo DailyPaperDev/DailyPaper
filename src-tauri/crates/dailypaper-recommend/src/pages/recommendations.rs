@@ -15,6 +15,7 @@ use super::{
 pub struct RecommendationRecordSummary {
     pub date: String,
     pub pool_count: usize,
+    pub visible_count: usize,
     pub recommended_ids: Option<Vec<String>>,
     pub created_at: Option<String>,
     pub completed: bool,
@@ -84,6 +85,14 @@ pub async fn get_recommendations_page(
     let favorites = storage.list_favorites().await?;
     let pool_ids = group_ids_by_day(&papers);
 
+    let by_id: HashMap<&str, usize> = papers
+        .iter()
+        .enumerate()
+        .map(|(index, paper)| (paper.id.as_str(), index))
+        .collect();
+    let is_visible =
+        |paper: &PaperRecord| show_hidden || ratings_all.get(&paper.id).copied() != Some(1);
+
     let mut dates: Vec<String> = pool_ids.keys().cloned().collect();
     dates.sort_by(|left, right| right.cmp(left));
     let mut records = Vec::with_capacity(dates.len());
@@ -95,6 +104,18 @@ pub async fn get_recommendations_page(
         let completed = recommended_ids
             .as_ref()
             .is_some_and(|ids| ids.iter().all(|pid| ratings_all.contains_key(pid)));
+        let visible_count = match recommended_ids.as_ref() {
+            None => 0,
+            Some(ids) if !completed => ids
+                .iter()
+                .filter(|paper_id| {
+                    by_id
+                        .get(paper_id.as_str())
+                        .is_some_and(|&index| is_visible(&papers[index]))
+                })
+                .count(),
+            Some(_) => papers.iter().filter(|paper| is_visible(paper)).count(),
+        };
         let pool_ids_day = pool_ids.get(day).cloned().unwrap_or_default();
         let record = DailyRecommendationPageRecord {
             date: day.clone(),
@@ -107,6 +128,7 @@ pub async fn get_recommendations_page(
         records.push(RecommendationRecordSummary {
             date: record.date.clone(),
             pool_count: record.pool_count,
+            visible_count,
             recommended_ids: record.recommended_ids.clone(),
             created_at: record.created_at.clone(),
             completed: record.completed,
@@ -156,14 +178,6 @@ pub async fn get_recommendations_page(
         && recommended_ids
             .iter()
             .all(|pid| ratings_all.contains_key(pid));
-
-    let by_id: HashMap<&str, usize> = papers
-        .iter()
-        .enumerate()
-        .map(|(index, paper)| (paper.id.as_str(), index))
-        .collect();
-    let is_visible =
-        |paper: &PaperRecord| show_hidden || ratings_all.get(&paper.id).copied() != Some(1);
 
     let mut flat: Vec<(&'static str, &'static str, usize)> = Vec::new();
     if has_recommended && !complete {
