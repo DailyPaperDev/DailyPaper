@@ -1,5 +1,6 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -18,6 +19,12 @@ const MAX_CONVERSATION_ID_CHARS: usize = 128;
 const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 120;
 const MAX_SEARCH_TEXT_CHARS: usize = 12_000;
+pub const CONVERSATION_SEGMENT_MAX_BYTES: u64 = 1024 * 1024;
+pub const CONVERSATION_PAGE_DEFAULT_LIMIT: usize = 40;
+pub const CONVERSATION_PAGE_MAX_LIMIT: usize = 200;
+const CONVERSATION_SEGMENT_PREFIX: &str = ".part-";
+const CONVERSATION_SEGMENT_SUFFIX: &str = ".jsonl.zst";
+const ZSTD_COMPRESSION_LEVEL: i32 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +95,12 @@ pub struct AgentConversationDetail {
     pub compactions: Vec<AgentCompaction>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentConversationWindow {
+    pub conversation: AgentConversationDetail,
+    pub has_more: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ConversationLine {
@@ -99,16 +112,42 @@ enum ConversationLine {
 #[derive(Clone, Debug)]
 pub struct ConversationStore {
     root: PathBuf,
+    segment_max_bytes: u64,
 }
 
 impl ConversationStore {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self::with_segment_max_bytes(root, CONVERSATION_SEGMENT_MAX_BYTES)
+    }
+
+    pub fn with_segment_max_bytes(root: PathBuf, segment_max_bytes: u64) -> Self {
+        Self {
+            root,
+            segment_max_bytes: segment_max_bytes.max(1),
+        }
     }
 
     pub fn conversation_path(&self, conversation_id: &str) -> Result<PathBuf, AgentError> {
         validate_conversation_id(conversation_id)?;
         Ok(self.root.join(format!("{conversation_id}.jsonl")))
+    }
+
+    fn segment_path(&self, conversation_id: &str, sequence: u64) -> Result<PathBuf, AgentError> {
+        validate_conversation_id(conversation_id)?;
+        Ok(self.root.join(format!(
+            "{conversation_id}{CONVERSATION_SEGMENT_PREFIX}{sequence:06}{CONVERSATION_SEGMENT_SUFFIX}"
+        )))
+    }
+
+    fn segment_temp_path(
+        &self,
+        conversation_id: &str,
+        sequence: u64,
+    ) -> Result<PathBuf, AgentError> {
+        validate_conversation_id(conversation_id)?;
+        Ok(self.root.join(format!(
+            ".{conversation_id}{CONVERSATION_SEGMENT_PREFIX}{sequence:06}.tmp"
+        )))
     }
 
     pub async fn create(&self, meta: &AgentConversationMeta) -> Result<(), AgentError> {
@@ -138,6 +177,7 @@ impl ConversationStore {
         let mut detail = self.load(conversation_id).await?;
         detail.meta.title = title;
         self.append_meta(&detail.meta).await?;
+        self.seal_active(conversation_id).await?;
         Ok(detail)
     }
 
@@ -175,6 +215,7 @@ impl ConversationStore {
         line: &ConversationLine,
     ) -> Result<(), AgentError> {
         let path = self.conversation_path(conversation_id)?;
+        ensure_private_dir(&self.root)?;
         let mut payload = serde_json::to_vec(line)?;
         payload.push(b'\n');
         let mut file = tokio::fs::OpenOptions::new()
@@ -186,37 +227,116 @@ impl ConversationStore {
         file.flush().await?;
         file.sync_data().await?;
         dailypaper_paths::set_private_file_permissions(&path)?;
+        let size = file.metadata().await?.len();
+        drop(file);
+        if size >= self.segment_max_bytes {
+            self.seal_active(conversation_id).await?;
+        }
         Ok(())
     }
 
-    pub async fn load(&self, conversation_id: &str) -> Result<AgentConversationDetail, AgentError> {
-        let path = self.conversation_path(conversation_id)?;
-        let content = match tokio::fs::read_to_string(&path).await {
-            Ok(content) => content,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(AgentError::not_found("对话不存在"));
-            }
+    pub async fn seal_active(&self, conversation_id: &str) -> Result<bool, AgentError> {
+        let active_path = self.conversation_path(conversation_id)?;
+        let bytes = match tokio::fs::read(&active_path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(AgentError::Io(error)),
         };
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            match tokio::fs::remove_file(&active_path).await {
+                Ok(()) => return Ok(false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(AgentError::Io(error)),
+            }
+        }
+
+        let segments = self.segment_paths(conversation_id).await?;
+        let sequence = segments
+            .last()
+            .map(|(sequence, _)| sequence.saturating_add(1))
+            .unwrap_or(1);
+        let final_path = self.segment_path(conversation_id, sequence)?;
+        let temp_path = self.segment_temp_path(conversation_id, sequence)?;
+        let compressed = zstd::bulk::compress(&bytes, ZSTD_COMPRESSION_LEVEL)?;
+        let write_result = async {
+            let mut temp = tokio::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&temp_path)
+                .await?;
+            temp.write_all(&compressed).await?;
+            temp.flush().await?;
+            temp.sync_data().await?;
+            drop(temp);
+            dailypaper_paths::set_private_file_permissions(&temp_path)?;
+            tokio::fs::rename(&temp_path, &final_path).await?;
+            Ok::<(), std::io::Error>(())
+        }
+        .await;
+        if let Err(error) = write_result {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return Err(AgentError::Io(error));
+        }
+        match tokio::fs::remove_file(&active_path).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(AgentError::Io(error)),
+        }
+    }
+
+    pub async fn load(&self, conversation_id: &str) -> Result<AgentConversationDetail, AgentError> {
+        let segments = self.segment_paths(conversation_id).await?;
+        let active_path = self.conversation_path(conversation_id)?;
+        let active_content = match tokio::fs::read(&active_path).await {
+            Ok(bytes) => Some(decode_jsonl_bytes(bytes)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(AgentError::Io(error)),
+        };
+        if segments.is_empty() && active_content.is_none() {
+            return Err(AgentError::not_found("对话不存在"));
+        }
+        let mut content = String::new();
+        for (_, path) in segments {
+            let compressed = tokio::fs::read(&path).await?;
+            let decoded = zstd::stream::decode_all(compressed.as_slice())?;
+            append_jsonl_content(&mut content, decode_jsonl_bytes(decoded)?);
+        }
+        if let Some(active_content) = active_content {
+            append_jsonl_content(&mut content, active_content);
+        }
         conversation_from_jsonl(conversation_id, &content)
     }
 
     pub async fn exists(&self, conversation_id: &str) -> Result<bool, AgentError> {
-        let path = self.conversation_path(conversation_id)?;
-        match tokio::fs::metadata(&path).await {
+        let active_path = self.conversation_path(conversation_id)?;
+        match tokio::fs::metadata(&active_path).await {
             Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok(!self.segment_paths(conversation_id).await?.is_empty())
+            }
             Err(error) => Err(AgentError::Io(error)),
         }
     }
 
     pub async fn delete(&self, conversation_id: &str) -> Result<bool, AgentError> {
-        let path = self.conversation_path(conversation_id)?;
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(AgentError::Io(error)),
+        let active_path = self.conversation_path(conversation_id)?;
+        let mut paths = self
+            .segment_paths(conversation_id)
+            .await?
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect::<Vec<_>>();
+        paths.push(active_path);
+        let mut removed = false;
+        for path in paths {
+            match tokio::fs::remove_file(path).await {
+                Ok(()) => removed = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(AgentError::Io(error)),
+            }
         }
+        Ok(removed)
     }
 
     pub async fn list(&self) -> Result<Vec<AgentConversationSummary>, AgentError> {
@@ -225,16 +345,18 @@ impl ConversationStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(AgentError::Io(error)),
         };
-        let mut summaries = Vec::new();
+        let mut conversation_ids = BTreeSet::new();
         while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
-                continue;
+            let file_name = entry.file_name();
+            if let Some(conversation_id) =
+                conversation_id_from_file_name(&file_name.to_string_lossy())
+            {
+                conversation_ids.insert(conversation_id);
             }
-            let Some(conversation_id) = path.file_stem().and_then(|value| value.to_str()) else {
-                continue;
-            };
-            let Ok(detail) = self.load(conversation_id).await else {
+        }
+        let mut summaries = Vec::new();
+        for conversation_id in conversation_ids {
+            let Ok(detail) = self.load(&conversation_id).await else {
                 continue;
             };
             summaries.push(summary_from_detail(&detail));
@@ -247,6 +369,102 @@ impl ConversationStore {
         });
         Ok(summaries)
     }
+
+    async fn segment_paths(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<(u64, PathBuf)>, AgentError> {
+        validate_conversation_id(conversation_id)?;
+        let mut entries = match tokio::fs::read_dir(&self.root).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(AgentError::Io(error)),
+        };
+        let mut segments = Vec::new();
+        while let Some(entry) = entries.next_entry().await? {
+            let file_name = entry.file_name();
+            let Some(sequence) =
+                parse_segment_sequence(conversation_id, &file_name.to_string_lossy())
+            else {
+                continue;
+            };
+            segments.push((sequence, entry.path()));
+        }
+        segments.sort_by_key(|(sequence, _)| *sequence);
+        Ok(segments)
+    }
+}
+
+pub fn paginate_conversation(
+    mut conversation: AgentConversationDetail,
+    before_message_id: Option<&str>,
+    limit: Option<usize>,
+) -> Result<AgentConversationWindow, AgentError> {
+    let limit = limit
+        .unwrap_or(CONVERSATION_PAGE_DEFAULT_LIMIT)
+        .clamp(1, CONVERSATION_PAGE_MAX_LIMIT);
+    let end = match before_message_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(message_id) => conversation
+            .messages
+            .iter()
+            .position(|message| message.id == message_id)
+            .ok_or_else(|| AgentError::validation("beforeMessageId 不存在"))?,
+        None => conversation.messages.len(),
+    };
+    let start = end.saturating_sub(limit);
+    let has_more = start > 0;
+    conversation.messages = conversation.messages[start..end].to_vec();
+    Ok(AgentConversationWindow {
+        conversation,
+        has_more,
+    })
+}
+
+fn decode_jsonl_bytes(bytes: Vec<u8>) -> Result<String, AgentError> {
+    String::from_utf8(bytes).map_err(|_| {
+        AgentError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "对话 JSONL 不是有效 UTF-8",
+        ))
+    })
+}
+
+fn append_jsonl_content(content: &mut String, part: String) {
+    if part.is_empty() {
+        return;
+    }
+    if !content.is_empty() && !content.ends_with('\n') {
+        content.push('\n');
+    }
+    content.push_str(&part);
+}
+
+fn conversation_id_from_file_name(file_name: &str) -> Option<String> {
+    if let Some(stem) = file_name.strip_suffix(".jsonl") {
+        return validate_conversation_id(stem).ok().map(|_| stem.to_owned());
+    }
+    let prefix = file_name.strip_suffix(CONVERSATION_SEGMENT_SUFFIX)?;
+    let (conversation_id, sequence) = prefix.rsplit_once(CONVERSATION_SEGMENT_PREFIX)?;
+    if sequence.len() < 6 || !sequence.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    validate_conversation_id(conversation_id)
+        .ok()
+        .map(|_| conversation_id.to_owned())
+}
+
+fn parse_segment_sequence(conversation_id: &str, file_name: &str) -> Option<u64> {
+    let prefix = format!("{conversation_id}{CONVERSATION_SEGMENT_PREFIX}");
+    let sequence = file_name
+        .strip_prefix(&prefix)?
+        .strip_suffix(CONVERSATION_SEGMENT_SUFFIX)?;
+    if sequence.len() < 6 || !sequence.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    sequence.parse().ok()
 }
 
 pub fn conversation_from_jsonl(
@@ -768,5 +986,147 @@ mod tests {
         assert!(!store.delete("conv-1").await.expect("delete missing"));
         assert!(store.load("conv-1").await.is_err());
         assert!(store.exists("../bad").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn store_seals_jsonl_into_numbered_zstd_segments() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let conversations = root.path().join("conversations");
+        let store = ConversationStore::new(conversations.clone());
+        store.create(&sample_meta("conv-1")).await.expect("create");
+        store
+            .append_message(
+                "conv-1",
+                &AgentStoredMessage {
+                    id: "m1".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "first question"})],
+                    metadata: None,
+                    created_at: Some(utc_now_rfc3339()),
+                },
+            )
+            .await
+            .expect("append first");
+
+        assert!(store.seal_active("conv-1").await.expect("seal first"));
+        let first_segment = conversations.join("conv-1.part-000001.jsonl.zst");
+        assert!(first_segment.is_file());
+        assert!(!conversations.join("conv-1.jsonl").exists());
+        let compressed = std::fs::read(&first_segment).expect("read segment");
+        assert_eq!(&compressed[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
+
+        store
+            .append_message(
+                "conv-1",
+                &AgentStoredMessage {
+                    id: "m2".to_owned(),
+                    role: "assistant".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "answer"})],
+                    metadata: None,
+                    created_at: Some(utc_now_rfc3339()),
+                },
+            )
+            .await
+            .expect("append second");
+        assert!(store.seal_active("conv-1").await.expect("seal second"));
+        assert!(conversations.join("conv-1.part-000002.jsonl.zst").is_file());
+
+        let detail = store.load("conv-1").await.expect("load segments");
+        assert_eq!(detail.messages.len(), 2);
+        assert_eq!(detail.messages[0].id, "m1");
+        assert_eq!(detail.messages[1].id, "m2");
+        assert!(store.exists("conv-1").await.expect("exists"));
+        assert_eq!(store.list().await.expect("list").len(), 1);
+        assert!(store.delete("conv-1").await.expect("delete"));
+        assert!(!first_segment.exists());
+        assert!(!conversations.join("conv-1.part-000002.jsonl.zst").exists());
+    }
+
+    #[tokio::test]
+    async fn store_rotates_active_jsonl_when_segment_budget_is_reached() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let conversations = root.path().join("conversations");
+        let store = ConversationStore::with_segment_max_bytes(conversations.clone(), 512);
+        store
+            .create(&sample_meta("conv-rotated"))
+            .await
+            .expect("create");
+        for index in 0..2 {
+            store
+                .append_message(
+                    "conv-rotated",
+                    &AgentStoredMessage {
+                        id: format!("m{index}"),
+                        role: "user".to_owned(),
+                        parts: vec![json!({"type": "text", "text": "x".repeat(1024)})],
+                        metadata: None,
+                        created_at: Some(utc_now_rfc3339()),
+                    },
+                )
+                .await
+                .expect("append");
+        }
+        assert!(!conversations.join("conv-rotated.jsonl").exists());
+        assert!(
+            conversations
+                .join("conv-rotated.part-000001.jsonl.zst")
+                .is_file()
+        );
+        assert!(
+            conversations
+                .join("conv-rotated.part-000002.jsonl.zst")
+                .is_file()
+        );
+        let detail = store.load("conv-rotated").await.expect("load");
+        assert_eq!(detail.messages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn store_merges_sealed_segments_with_uncompressed_active_jsonl() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let conversations = root.path().join("conversations");
+        let store = ConversationStore::new(conversations.clone());
+        store
+            .create(&sample_meta("conv-mixed"))
+            .await
+            .expect("create");
+        store
+            .append_message(
+                "conv-mixed",
+                &AgentStoredMessage {
+                    id: "m1".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "sealed"})],
+                    metadata: None,
+                    created_at: Some(utc_now_rfc3339()),
+                },
+            )
+            .await
+            .expect("append sealed");
+        assert!(store.seal_active("conv-mixed").await.expect("seal"));
+        store
+            .append_message(
+                "conv-mixed",
+                &AgentStoredMessage {
+                    id: "m2".to_owned(),
+                    role: "assistant".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "active"})],
+                    metadata: None,
+                    created_at: Some(utc_now_rfc3339()),
+                },
+            )
+            .await
+            .expect("append active");
+
+        assert!(conversations.join("conv-mixed.jsonl").is_file());
+        assert!(
+            conversations
+                .join("conv-mixed.part-000001.jsonl.zst")
+                .is_file()
+        );
+        let detail = store.load("conv-mixed").await.expect("load mixed");
+        assert_eq!(detail.messages.len(), 2);
+        assert_eq!(detail.messages[0].id, "m1");
+        assert_eq!(detail.messages[1].id, "m2");
     }
 }
