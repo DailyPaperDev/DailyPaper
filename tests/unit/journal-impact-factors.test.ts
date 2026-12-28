@@ -21,11 +21,11 @@ describe("journalImpactFactors", () => {
   it("covers exactly every tracked collector journal", () => {
     expect(JOURNAL_IMPACT_FACTORS).toBeTruthy();
     expect(Object.keys(JOURNAL_IMPACT_FACTORS)).toEqual(tracked);
-    expect(Object.keys(JOURNAL_IMPACT_FACTORS)).toHaveLength(77);
+    expect(Object.keys(JOURNAL_IMPACT_FACTORS)).toHaveLength(97);
     expect(JOURNAL_IMPACT_FACTOR_META).toMatchObject({ jifYear: 2025, releaseYear: 2026 });
   });
 
-  it("provides positive numeric IFs for 76 journals and marks eLife as unavailable", () => {
+  it("provides positive numeric IFs for 96 journals and marks eLife as unavailable", () => {
     const missing: string[] = [];
     for (const [name, entry] of Object.entries(JOURNAL_IMPACT_FACTORS)) {
       if (name === "eLife") {
@@ -51,6 +51,10 @@ describe("journalImpactFactors", () => {
     expect(journalImpactFactorFor("Nature Communications")?.value).toBe(18.1);
     expect(journalImpactFactorFor("Nature Communications Medicine")).toBeNull();
     expect(journalImpactFactorFor("bioRxiv")).toBeNull();
+    expect(journalImpactFactorFor("Plant Phenomics")?.value).toBe(8.2);
+    expect(journalImpactFactorFor("Sensors")?.value).toBe(4.0);
+    expect(journalImpactFactorFor("The International Journal of Robotics Research")?.value).toBe(7.7);
+    expect(journalImpactFactorFor("The Plant Phenome Journal")?.value).toBe(4.3);
     expect(formatJournalImpactFactor(journalImpactFactorFor("Nature"))).toBe("56.1");
   });
 });

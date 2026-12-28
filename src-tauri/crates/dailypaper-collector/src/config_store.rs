@@ -8,7 +8,7 @@ use crate::config::{CollectorConfig, CollectorSchedule, ConfigError, normalize_s
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
-const CURRENT_CONFIG_VERSION: u64 = 2;
+const CURRENT_CONFIG_VERSION: u64 = 3;
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -55,6 +55,68 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
         None => {
             root.insert("sources".to_owned(), Value::Object(default_sources));
             changed = true;
+        }
+    }
+    if version < 3 {
+        let bundled = bundled_config_value()?;
+        let default_extended: Vec<String> = bundled
+            .pointer("/journals/extended")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let default_issns = bundled
+            .get("journalIssns")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let known: Vec<String> = ["core", "extended"]
+            .into_iter()
+            .filter_map(|key| {
+                root.get("journals")
+                    .and_then(Value::as_object)
+                    .and_then(|journals| journals.get(key))
+                    .and_then(Value::as_array)
+            })
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let added: Vec<String> = default_extended
+            .into_iter()
+            .filter(|name| !known.contains(name))
+            .collect();
+        if !added.is_empty() {
+            let mut added_journals = false;
+            if let Some(extended) = root
+                .get_mut("journals")
+                .and_then(Value::as_object_mut)
+                .and_then(|journals| journals.get_mut("extended"))
+                .and_then(Value::as_array_mut)
+            {
+                for name in &added {
+                    extended.push(Value::String(name.clone()));
+                    changed = true;
+                }
+                added_journals = true;
+            }
+            if added_journals {
+                if let Some(issns) = root.get_mut("journalIssns").and_then(Value::as_object_mut) {
+                    for name in &added {
+                        if let Some(value) = default_issns.get(name)
+                            && !issns.contains_key(name)
+                        {
+                            issns.insert(name.clone(), value.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
     }
     if root.get("version").and_then(Value::as_u64) != Some(CURRENT_CONFIG_VERSION) {
