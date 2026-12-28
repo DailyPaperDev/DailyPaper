@@ -23,6 +23,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 
 - debug 构建默认数据目录为仓库 `runtime/`；release 默认 `<OS app-data>/data`。运行时初始化创建数据/日志目录并设置私有权限。
 - 当前数据目录位置保存在 `<OS app-data>/data-location.json`，启动时恢复；显式切换/迁移后更新该指针。
+- Windows 规范化路径可能带有 `\\?\` 前缀。位置指针、`paths.json` 与运行时路径保留该格式，常规盘符与网络共享路径仅在[界面显示](frontend.md)时简化。
 - 路径优先级：资源级 CLI/API 覆盖 > 资源环境变量（`DAILYPAPER_DB_PATH` / `DAILYPAPER_PDF_DIR`）> `paths.json`/`DAILYPAPER_PATHS_CONFIG` > 数据目录默认值（`radar.db` / `pdfs/`）。`DAILYPAPER_DATA_DIR` 指定数据目录；没有显式覆盖时沿用保存的位置指针。
 - 迁移/空库切换在存在 `DAILYPAPER_DB_PATH`/`DAILYPAPER_PDF_DIR` 或已解析资源覆盖时拒绝执行，提示先移除环境变量。
 

@@ -40,6 +40,7 @@
 
 - 网络 I/O 使用 async `reqwest`，所有客户端经 `dailypaper-net::SharedClient` / `ProxySettings::apply` 跟随动态代理（Tauri updater 插件自身也读取系统代理）；CPU 密集任务（如 PDF 解析/并行处理）与异步 I/O 分工明确，不阻塞 UI 主线程；Tauri commands 全部为 async，初始化在 `tauri::async_runtime::spawn` 中完成后再经主线程创建窗口（启动时刷新代理并启动后台 watcher）。
 - SQLite 数据以 storage API 为唯一来源；不删除或重建既有数据库，schema 只做增量 migrations；迁移失败保持原库/原目标。
+- 迁移入口统一由 `dailypaper-storage::validate_data_dir_migration` 校验[源目录与目标目录的位置关系](../features/data-management.md)，校验通过前不创建目标目录。
 - 私有文件路径由数据目录解析并校验；不写绝对路径到数据库/响应；不向日志、URL 或错误输出 API Key、笔记、全文等私有内容。
 - 前端不直接调用 `@tauri-apps/api` 散布到页面/组件；`src/services/desktop.ts` 封装 IPC，页面经 Pinia stores 与 services 交互。
 - Tauri 壳层注册 `tauri-plugin-updater` 与 `tauri-plugin-process`，创建主窗口/引导窗口与 `pdf_window.rs` 创建独立 PDF 窗口时统一 `.devtools(cfg!(debug_assertions))`（release 关闭 WebView 检查器）；`src-tauri/tauri.conf.json` 启用 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名（`bundle.macOS.signingIdentity: "-"`）与 `plugins.updater`（公钥 + GitHub Release `latest.json` 端点），主窗口 `capabilities/default.json` 授予 `updater:default` 与 `process:default`；发布 CI 通过 `TAURI_SIGNING_PRIVATE_KEY` 为 Linux AppImage、Windows NSIS 与 macOS `.app.tar.gz` 生成更新签名及 `latest.json`。

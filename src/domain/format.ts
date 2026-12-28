@@ -53,6 +53,15 @@ export function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source;
 }
 
+/** Hide Windows verbatim prefixes in the UI only. Keep device paths intact. */
+export function formatDataDir(path: string): string {
+  if (!path.startsWith("\\\\?\\")) return path;
+  const rest = path.slice(4);
+  if (/^[a-z]:\\/i.test(rest)) return rest;
+  if (/^UNC\\[^\\]+\\[^\\]+/i.test(rest)) return "\\\\" + rest.slice(4);
+  return path;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];

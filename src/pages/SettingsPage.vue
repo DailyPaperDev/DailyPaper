@@ -4,7 +4,7 @@ import AppIcon from "../components/ui/AppIcon.vue";
 import { computed, nextTick, onMounted, ref, watch, type Ref } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { errorMessage, sourceLabel, type IconName } from "../domain";
+import { errorMessage, formatDataDir, sourceLabel, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import {
   MAX_PROVIDER_MODELS,
@@ -104,6 +104,7 @@ const scheduleEnabled = ref(true);
 const scheduleError = ref("");
 const showProviderForm = ref(false);
 const localPaths = ref<PathsResponse | null>(null);
+const pathReadError = ref("");
 const showPathEditor = ref(false);
 const newDataDir = ref("");
 const migrating = ref(false);
@@ -293,7 +294,6 @@ onMounted(async () => {
   urlHydrated = true;
   writeUrlState();
   void getVersion().then((version) => { appVersion.value = version; }).catch(() => undefined);
-  void getLocalPathsApi().then((info) => { localPaths.value = info; }).catch(() => undefined);
   if (reading.pendingTranslationPaperId || reading.pendingTitleTranslationPaperId) {
     await nextTick();
     document.getElementById("ai-api-key-input")?.focus();
@@ -617,6 +617,23 @@ function clearJournalsAuto(): void {
   ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
 }
 
+// The separate onboarding window can change the directory while settings is cached.
+watch(
+  () => route.name === "settings" && activeSection.value === "data",
+  (visible, _, onCleanup) => {
+    if (!visible) return;
+    let stale = false;
+    onCleanup(() => { stale = true; });
+    localPaths.value = null;
+    pathReadError.value = "";
+    void getLocalPathsApi().then((info) => {
+      if (!stale && !localPaths.value) localPaths.value = info;
+    }).catch((error) => {
+      if (!stale && !localPaths.value) pathReadError.value = errorMessage(error);
+    });
+  },
+);
+
 function togglePathEditor(): void {
   pathError.value = "";
   if (!showPathEditor.value) newDataDir.value = "";
@@ -643,7 +660,7 @@ async function migrateDataDir(): Promise<void> {
   }
   const confirmDialog = useConfirmStore();
   if (!(await confirmDialog.ask({
-    message: t("settingsPage.toasts.migrationConfirm1", { path: value }),
+    message: t("settingsPage.toasts.migrationConfirm1", { path: formatDataDir(value) }),
     danger: true,
   }))) return;
   if (!(await confirmDialog.ask({
@@ -683,7 +700,7 @@ async function migrateDataDir(): Promise<void> {
     newDataDir.value = "";
     showPathEditor.value = false;
     await Promise.all([pdf.refresh(), collector.refresh(true)]);
-    ui.showToast(t("settingsPage.toasts.migrationSuccess", { path: result.dataDir }));
+    ui.showToast(t("settingsPage.toasts.migrationSuccess", { path: formatDataDir(result.dataDir) }));
   } catch (error) {
     pathError.value = errorMessage(error);
     ui.showToast(t("settingsPage.toasts.migrationFailed", { error: pathError.value }), true);
@@ -973,13 +990,14 @@ async function migrateDataDir(): Promise<void> {
             </div>
             <div id="paths-settings" class="settings-path">
               <span class="settings-label">{{ t("settingsPage.data.currentDir") }}</span>
-              <code id="paths-data">{{ localPaths?.dataDir || t("settingsPage.data.reading") }}</code>
+              <p v-if="!localPaths && pathReadError" class="settings-status settings-error" role="alert">{{ pathReadError }}</p>
+              <code v-else id="paths-data">{{ localPaths?.dataDir ? formatDataDir(localPaths.dataDir) : t("settingsPage.data.reading") }}</code>
             </div>
             <div v-if="showPathEditor" id="path-migration-editor" class="schedule-editor">
               <span class="settings-label">{{ t("settingsPage.data.newDir") }}</span>
               <div class="settings-path-picker">
                 <button type="button" class="primary-btn" id="pick-new-data-dir-btn" :disabled="migrating" @click="pickNewDataDir">{{ t("settingsPage.data.selectFolder") }}</button>
-                <p v-if="newDataDir" class="settings-status settings-picked-path">{{ t("settingsPage.data.pickedPath") }}<code>{{ newDataDir }}</code></p>
+                <p v-if="newDataDir" class="settings-status settings-picked-path">{{ t("settingsPage.data.pickedPath") }}<code>{{ formatDataDir(newDataDir) }}</code></p>
               </div>
               <p v-if="pathError" class="settings-status settings-error" role="alert">{{ pathError }}</p>
               <CollectionProgress

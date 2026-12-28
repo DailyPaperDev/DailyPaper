@@ -166,16 +166,16 @@ describe("useOnboardingStore saveDataDir", () => {
     const store = useOnboardingStore();
     const ui = useUiStore();
 
-    const promise = store.saveDataDir("/new/data");
+    const promise = store.saveDataDir("D:\\papers");
     expect(store.saving).toBe(true);
-    pending.resolve({ ...makeSetupStatus({ dataDir: "/new/data" }), changed: true });
+    pending.resolve({ ...makeSetupStatus({ dataDir: "\\\\?\\D:\\papers" }), changed: true });
     await expect(promise).resolves.toBe(true);
     expect(store.saving).toBe(false);
-    expect(store.status?.dataDir).toBe("/new/data");
+    expect(store.status?.dataDir).toBe("\\\\?\\D:\\papers");
     expect(ui.toast).toMatchObject({
       visible: true,
       isError: false,
-      message: t("stores.onboarding.dataDirSwitched", { path: "/new/data" }),
+      message: t("stores.onboarding.dataDirSwitched", { path: "D:\\papers" }),
     });
   });
 
