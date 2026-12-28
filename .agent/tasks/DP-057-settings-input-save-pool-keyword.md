@@ -31,4 +31,5 @@ claimed_at: 2026-12-28
 - `SettingsPage.vue` 移除采集并发数、单源上限、采集时间与期刊勾选的定时器：数字与时间输入只在 `change` 提交，期刊勾选立即保存。
 - `PoolControls.vue` 将常驻输入框替换为默认隐藏的 `+`：点击后渲染单个输入框并自动聚焦，回车提交为关键词 chip，Escape 收起并恢复焦点；`ui-kit.css` 增加 hover/focus-within 显示与无 hover 设备常显规则。
 - 测试：`tests/components/recommendation-settings.test.ts` 覆盖无定时保存、连续失焦排队与保存中不禁用输入；`tests/pages/settings.test.ts` 覆盖数字/时间输入仅 `change` 保存与期刊勾选即时保存；`tests/pages/recommend.test.ts` 与 `tests/css/settings-papers.test.ts` 覆盖 `+` 就地编辑交互及悬停显示契约。
-- 验证：`npm run typecheck`、`npx vitest run --testTimeout=15000`（78 文件 / 1123 项）、`npm run test:css`（8 文件 / 138 项）、`npm run build` 与 `git diff --check` 通过。
+- 验证：`npm run typecheck`、`npm run build`、`npx vitest run --testTimeout=15000`（78 文件 / 1123 项）、`npm run test:css`（8 文件 / 138 项）、`cargo fmt --all -- --check`、`cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 与 `git diff --check` 均通过。
+- 未完成项：未执行真实桌面 UI 手工验收；组件、页面、CSS 契约与 Rust 工作区自动验证已覆盖。
