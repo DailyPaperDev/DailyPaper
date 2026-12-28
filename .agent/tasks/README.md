@@ -77,3 +77,4 @@
 | [DP-060](DP-060-arxiv-source.md) | 新增 arXiv 公开来源与学科分区选择 | P1 | done |
 | [DP-061](DP-061-biorxiv-category-selection.md) | 为 bioRxiv 增加可选学科分区 | P1 | done |
 | [DP-062](DP-062-paper-text-unescape.md) | 清洗采集论文文本中的转义字符与实体 | P1 | done |
+| [DP-063](DP-063-collection-presets-settings-refactor.md) | 期刊与分区预设、arXiv 可读名称及设置页重构 | P1 | in_progress |
