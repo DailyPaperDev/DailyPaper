@@ -8,13 +8,15 @@ use crate::{
     normalize::{
         auto_tags, dedup_keys, make_paper_id, normalize_doi, parse_date, require_abstract,
     },
-    text::clean_text,
+    text::{clean_text, html_to_text},
 };
 
+mod arxiv;
 mod biorxiv;
 mod europepmc;
 mod pubmed;
 
+pub use arxiv::ArxivProvider;
 pub use biorxiv::BioRxivProvider;
 pub use europepmc::EuropePmcProvider;
 pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
@@ -52,7 +54,7 @@ pub struct CandidateInput {
 }
 
 pub fn resolve_journal(config: &CollectorConfig, journal: &str, issns: &[String]) -> String {
-    let cleaned = clean_text(journal);
+    let cleaned = html_to_text(journal);
     if !cleaned.is_empty() && config.tracked_journals().contains_key(&cleaned) {
         return cleaned;
     }
@@ -88,9 +90,9 @@ fn build_candidate_inner(
     collected_date: &str,
     forced_group: Option<&str>,
 ) -> Option<CollectedPaper> {
-    let title = clean_text(&input.title);
+    let title = html_to_text(&input.title);
     let doi = normalize_doi(&input.doi);
-    let journal = clean_text(&input.journal);
+    let journal = html_to_text(&input.journal);
     let published = parse_date(&input.published);
     let abstract_text = require_abstract(&input.abstract_text, config.min_abstract_chars);
     let group = match forced_group {
@@ -107,12 +109,18 @@ fn build_candidate_inner(
         DEFAULT_FALLBACK_TAG,
     );
     for keyword in input.keywords {
-        let cleaned = clean_text(&keyword);
+        let cleaned = html_to_text(&keyword);
         if !cleaned.is_empty() && !tags.contains(&cleaned) {
             tags.push(cleaned);
         }
     }
     tags.truncate(8);
+    let authors = input
+        .authors
+        .into_iter()
+        .map(|author| html_to_text(&author))
+        .filter(|author| !author.is_empty())
+        .collect();
     Some(CollectedPaper {
         id: make_paper_id(&doi, &title, source, &input.source_id),
         title,
@@ -127,11 +135,25 @@ fn build_candidate_inner(
         source_id: clean_text(&input.source_id),
         source_url: input.source_url,
         short_title: String::new(),
-        authors: input.authors,
+        authors,
         issn: clean_text(&input.issn),
         links: Vec::new(),
-        extra: input.extra,
+        extra: clean_extra_value(input.extra),
     })
+}
+
+fn clean_extra_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(html_to_text(&text)),
+        Value::Array(values) => Value::Array(values.into_iter().map(clean_extra_value).collect()),
+        Value::Object(values) => Value::Object(
+            values
+                .into_iter()
+                .map(|(key, value)| (key, clean_extra_value(value)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 pub fn extra_object(entries: &[(&str, Value)]) -> Value {

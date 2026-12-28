@@ -4,7 +4,7 @@
 
 - `get_setup_status` 返回 `ok`、`firstRun` 与当前 `dataDir`。
 - 选定文件夹后，主路径立即显示「已选择的数据目录」。取消系统选择器保留上次选择，「撤销选择」恢复当前目录。点击「继续」或「保存并跳过」先等待目录切换成功，失败则保留选择与错误并停在第一步。未更改目录时「跳过」直接完成引导。
-- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..4`、`collect=1`）并在刷新后恢复；步骤包括选择数据目录（仅空库可切换）、选择期刊、可选 AI provider/API Key、开始首次采集或跳过。
+- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..4`、`collect=1`）并在刷新后恢复；步骤包括选择数据目录（仅空库可切换）、选择期刊、可选 AI provider/API Key、选择采集来源与 arXiv/bioRxiv 分区、开始首次采集或跳过。
 - `change_setup_data_dir`：仅当当前库无论文/评分/收藏等用户数据且无环境变量路径覆盖时允许切换空目录；拒绝非空目标、非目录或已有数据库/PDF 的文件；创建私有目录、初始化新库并写入默认采集配置/路径配置与位置指针。已有数据必须使用显式在线迁移。
 - `complete_onboarding(skipped)` 写入引导元数据；设置页可重放引导。
 
@@ -13,7 +13,7 @@
 `SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
 
 - **应用**：展示更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com`（可选中，点击复制按钮写入剪贴板并 toast 提示）与更新日志。
-- **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；触发手动采集并查看进度/最近报告/来源错误。
+- **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；启用 arXiv/bioRxiv 时分别显示对应学科的分区选择卡片并自动保存，点击“立即采集”前要求每个启用来源至少保留一个分区；触发手动采集并查看进度/最近报告/来源错误。
 - **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；自动适配 Windows 单地址/分协议代理与 macOS 独立 HTTP/HTTPS/SOCKS 开关，支持 HTTP(S) 与 SOCKS 代理，校验代理地址并在协议变量无效时回退 `ALL_PROXY`。本地回环地址始终绕过代理，`NO_PROXY`/Windows `ProxyOverride` 支持逗号/分号、端口、通配域名与 IPv4 通配（如 `192.168.*`），且错误日志不输出代理凭据。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；设置页开关采用乐观更新（点击后立即反映目标状态并禁用防重入，保存失败回滚并 toast 提示，推荐 AI 变更成功后刷新已加载的推荐/论文池/收藏/偏好）；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配。
@@ -31,13 +31,13 @@
 - **配置中心** `dailypaper-core::config`：新增 `AppConfig`（`general` / `appearance` / `collector`）、默认值、`normalized()` 校验与 `ConfigCenter`（`RwLock<AppConfig>`，校验失败不覆盖旧快照）：
   - `general`：`language`（`zh-CN`/`en-US`）、`minimizeToTray`、`launchAtStartup`。
   - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
-  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv` 至少启用一个）。
+  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv`/`arxiv` 至少启用一个）。
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
 - **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；关闭时最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口）；后端仅在托盘创建成功后启用，Linux 需有 StatusNotifierWatcher 托盘宿主，失败时返回错误不隐藏窗口；主窗口标题栏最小化按钮始终调用 `window.minimize()` 最小化到任务栏，仅关闭按钮在启用且托盘可用时调用 `window.hide()`，否则关闭降级普通最小化并提示。
 - **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
   - 应用：版本/更新按钮（空闲/检查/下载时为“检查更新”，下载完成后同一按钮变为主按钮“重启更新”并调用安装+重启，失败时变为“重试”）、开机自启、关闭时最小化到托盘、GitHub 仓库图标跳转（`open_external_url`）、更新日志（读取根目录 `changelog.json`，发版仅修改该 JSON）；仅保留必要标题与动态状态，无说明段落。
   - 外观：主题（跟随系统/浅色/深色）、语言（中文/English，仅这两个选项）、默认侧栏折叠（指导 `AppTabs` 初始折叠状态，`localStorage` 显式折叠记录优先）；已移除字体与字体大小设置，页面不显示重复解释说明文字。
-  - 论文采集：并发数、单来源篇数、来源开关、采集时间与期刊范围、立即采集。
+  - 论文采集：并发数、单来源篇数、来源开关、arXiv/bioRxiv 分区、采集时间与期刊范围、立即采集。
   - AI：AI 功能开关、provider 列表/表单/测试/删除、清除 Key。
   - 数据：PDF 自动下载、数据目录展示与系统文件夹选择器迁移；已移除“技术信息”折叠块，不展示数据库/PDF/路径配置详情。
   - 推荐：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
@@ -55,7 +55,7 @@
 
 - **窗口生命周期**：首次运行（未完成引导且无论文）时 Tauri 壳创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`）；`App.vue` 以窗口 label `onboarding` 渲染引导页并添加 `html.onboarding-window-mode`。完成/跳过引导经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开独立窗口并隐藏主窗口；关闭引导窗口恢复主窗口。WSLg 下默认以 `GDK_BACKEND=x11` 启动保证居中，Wayland 下补偿无边框 GTK CSD 边距以保持 816×540 可见内容区。
 - **引导界面**：Apple 风格扁平单层界面，内容直接置于窗口背景上的无卡片布局（`onboarding-panel` 仅作布局容器，无背景/圆角/阴影/嵌套卡片），系统字体、居中标题与进度步骤、主题切换/语言切换/关闭按钮、圆角胶囊主按钮与填充式控件；整个引导页非交互区域支持按住拖动窗口（`onPagePointerDown` -> `startDragging`），禁用文字选择与右键菜单。
-- **步骤与控件**：数据目录步骤只读展示路径 + 系统文件夹选择按钮；期刊步骤复选框可选/全选/仅核心/清空；AI 步骤使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置；采集步骤以来源复选框（Europe PMC/PubMed/bioRxiv）选择来源，仅点击“开始采集”才触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。
+- **步骤与控件**：数据目录步骤只读展示路径 + 系统文件夹选择按钮；期刊步骤复选框可选/全选/仅核心/清空；AI 步骤使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置；采集步骤以来源复选框（Europe PMC/PubMed/bioRxiv/arXiv）选择来源，启用 arXiv 时显示分组分区选择器（默认 5 个、至少 1 个、最多 20 个、可恢复默认），无分区时阻止开始；仅点击“开始采集”才保存并触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。
 
 
 ## DP-032：界面语言与启动过渡
@@ -92,3 +92,15 @@
 - 标题栏最小化按钮始终调用 `window.minimize()`，即使开启托盘设置也最小化到任务栏，不隐藏窗口。
 - 仅关闭按钮在开启“关闭时最小化到托盘”（配置字段仍为 `general.minimizeToTray`）且托盘可用时调用 `window.hide()` 隐藏到托盘；托盘不可用时关闭降级为普通最小化并提示，未开启时正常关闭。
 - 设置页开关文案更新为“关闭时最小化到托盘”/“Minimize to tray on close”，开关提示同步说明“关闭窗口时将隐藏到系统托盘”。
+
+## DP-060：arXiv 分区选择
+
+- 设置页“论文采集”在 arXiv 来源启用时显示“arXiv 分区”卡片，按 8 个学科大类分组展示 155 个官方分区；已选项可取消但至少保留 1 个，达到 20 个上限后未选项禁用，支持“恢复默认”并显示 `已选 / 上限`。
+- 首次引导第 4 步同样展示分区选择器；未选分区时显示错误并禁用“开始采集”，开始前先保存分区再触发表采集。跳过/进入应用不强制首次采集。
+- 分区变更在设置页立即自动保存；引导页保存在开始采集动作中；关闭 arXiv 来源时隐藏卡片但保留已保存分区，重新启用后恢复。
+
+## DP-061：bioRxiv 分区选择
+
+- 设置页“论文采集”在 bioRxiv 来源启用时显示“bioRxiv 分区”卡片，复用 `CollectorCategoryPicker` 展示 27 个官方学科分区；至少保留 1 个、最多选择 27 个，支持“恢复默认”并显示 `已选 / 上限`。
+- 首次引导第 4 步同样展示 bioRxiv 分区选择器；未选分区时显示错误并禁用“开始采集”，开始前先保存分区再触发采集。跳过/进入应用不强制首次采集。
+- 分区变更在设置页立即自动保存；引导页保存在开始采集动作中；关闭 bioRxiv 来源时隐藏卡片但保留已保存分区，重新启用后恢复。

@@ -18,11 +18,13 @@ use crate::{
     models::{CollectedPaper, ProviderReport},
     normalize::dedup_keys,
     progress::CollectionProgress,
-    providers::{BioRxivProvider, CollectRequest, EuropePmcProvider, PubMedProvider},
+    providers::{
+        ArxivProvider, BioRxivProvider, CollectRequest, EuropePmcProvider, PubMedProvider,
+    },
     state, time,
 };
 
-const KNOWN_SOURCES: [&str; 3] = ["europepmc", "pubmed", "biorxiv"];
+const KNOWN_SOURCES: [&str; 4] = ["europepmc", "pubmed", "biorxiv", "arxiv"];
 pub const MAX_COLLECT_RANGE_DAYS: u32 = 3650;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -35,6 +37,8 @@ pub struct CollectOptions {
     pub limit: Option<usize>,
     pub apply: bool,
     pub journals: Option<Vec<String>>,
+    pub arxiv_categories: Option<Vec<String>>,
+    pub biorxiv_categories: Option<Vec<String>>,
     /// Previously persisted seen dedup keys, merged with database keys.
     pub seen_keys: Vec<String>,
 }
@@ -121,7 +125,7 @@ pub struct CollectionWindow {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError {
-    #[error("未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv）")]
+    #[error("未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv、arxiv）")]
     UnknownSource(String),
     #[error("采集窗口 start 晚于 end")]
     InvalidWindow,
@@ -302,7 +306,13 @@ pub async fn collect_with_progress(
     {
         return Err(CollectError::UnknownSource(source.to_owned()));
     }
-    let selected_config = config.with_journals(options.journals.as_deref());
+    let mut selected_config = config.with_journals(options.journals.as_deref());
+    if let Some(categories) = &options.arxiv_categories {
+        selected_config = selected_config.with_arxiv_categories(categories.clone());
+    }
+    if let Some(categories) = &options.biorxiv_categories {
+        selected_config = selected_config.with_biorxiv_categories(categories.clone());
+    }
     let latest_run = storage.meta_value("latestRun").await?;
     let window = resolve_window(
         &selected_config,
@@ -410,6 +420,14 @@ pub async fn collect_with_progress(
                 "biorxiv" => {
                     let mut provider =
                         BioRxivProvider::new(config, fetcher).with_known_keys(known_keys);
+                    if let Some(progress) = progress {
+                        provider = provider.with_progress(progress);
+                    }
+                    provider.collect(&request).await
+                }
+                "arxiv" => {
+                    let mut provider =
+                        ArxivProvider::new(config, fetcher).with_known_keys(known_keys);
                     if let Some(progress) = progress {
                         provider = provider.with_progress(progress);
                     }

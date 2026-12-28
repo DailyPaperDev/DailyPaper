@@ -2,6 +2,8 @@ import type {
   AiFeatures,
   BootstrapData,
   CollectRangeRequest,
+  CollectorArxivCategoriesResponse,
+  CollectorBiorxivCategoriesResponse,
   CollectorJournalsResponse,
   CollectorStatus,
   Favorite,
@@ -268,6 +270,50 @@ export function makeCollectorJournals(
     available: ["Nature", "Science", "Cell"],
     groups: { core: ["Nature", "Science"], extended: ["Cell"] },
     selected: ["Nature"],
+    ...overrides,
+  };
+}
+
+export function makeCollectorArxivCategories(
+  overrides: Partial<CollectorArxivCategoriesResponse> = {},
+): CollectorArxivCategoriesResponse {
+  const groups = [
+    { id: "cs", categories: ["cs.LG", "cs.CV"] },
+    { id: "stat", categories: ["stat.ML"] },
+    { id: "q-bio", categories: ["q-bio.GN"] },
+  ];
+  const available = groups.flatMap((group) => group.categories);
+  return {
+    ok: true,
+    available,
+    groups,
+    defaults: ["cs.LG", "q-bio.GN"],
+    selected: ["cs.LG", "q-bio.GN"],
+    maxSelected: 20,
+    modified: false,
+    ...overrides,
+  };
+}
+
+export function makeCollectorBiorxivCategories(
+  overrides: Partial<CollectorBiorxivCategoriesResponse> = {},
+): CollectorBiorxivCategoriesResponse {
+  const categories = [
+    "Bioinformatics",
+    "Genomics",
+    "Genetics",
+    "Molecular Biology",
+    "Cell Biology",
+  ];
+  const groups = [{ id: "all", categories }];
+  return {
+    ok: true,
+    available: categories,
+    groups,
+    defaults: categories,
+    selected: categories,
+    maxSelected: 27,
+    modified: false,
     ...overrides,
   };
 }

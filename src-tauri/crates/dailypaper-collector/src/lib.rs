@@ -1,9 +1,15 @@
 //! Public paper-source collection domain: validated models, normalization
-//! helpers and async Europe PMC / PubMed providers built on `reqwest`.
+//! helpers and async Europe PMC / PubMed / bioRxiv / arXiv providers built on
+//! `reqwest`.
 //!
 //! Pure metadata normalization and de-duplication stay in `normalize`/`text`;
 //! network I/O is isolated in `http` and `providers`.
 
+mod arxiv_categories;
+mod arxiv_selection;
+mod biorxiv_categories;
+mod biorxiv_selection;
+mod category_selection;
 mod config;
 mod config_store;
 mod http;
@@ -18,6 +24,25 @@ mod state;
 mod text;
 pub mod time;
 
+pub use arxiv_categories::{
+    ArxivCategoryGroup, DEFAULT_ARXIV_CATEGORIES, MAX_SELECTED_ARXIV_CATEGORIES,
+    all_arxiv_categories, arxiv_category_groups, default_arxiv_categories,
+    normalize_arxiv_categories,
+};
+pub use arxiv_selection::{
+    ArxivCategorySelectionError, CollectorArxivCategories, get_arxiv_categories,
+    save_arxiv_categories,
+};
+pub use biorxiv_categories::{
+    BIORXIV_CATEGORIES, DEFAULT_BIORXIV_CATEGORIES, MAX_SELECTED_BIORXIV_CATEGORIES,
+    all_biorxiv_categories, biorxiv_category_groups, default_biorxiv_categories,
+    normalize_biorxiv_categories,
+};
+pub use biorxiv_selection::{
+    BiorxivCategorySelectionError, CollectorBiorxivCategories, get_biorxiv_categories,
+    save_biorxiv_categories,
+};
+pub use category_selection::{CollectorCategoryGroup, CollectorCategorySelection};
 pub use config::{
     CollectorConfig, CollectorSchedule, ConfigError, JournalGroups, MAX_SCHEDULE_TIMES,
     SourceConfig, normalize_schedule_times,
@@ -41,8 +66,8 @@ pub use progress::{
     SourceProgress,
 };
 pub use providers::{
-    BioRxivProvider, CandidateInput, CollectRequest, EuropePmcProvider, PubMedProvider,
-    build_candidate, extra_object, parse_pubmed_date_parts, resolve_journal,
+    ArxivProvider, BioRxivProvider, CandidateInput, CollectRequest, EuropePmcProvider,
+    PubMedProvider, build_candidate, extra_object, parse_pubmed_date_parts, resolve_journal,
 };
 pub use scheduler::{
     CollectorManager, CollectorScheduleResponse, CollectorScheduleStatus, CollectorStatus,
@@ -54,7 +79,9 @@ pub use service::{
     resolve_window_at,
 };
 pub use state::{
-    CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, load_journal_selection, load_state,
-    merge_seen_keys, save_journal_selection, save_state, write_staging,
+    ARXIV_CATEGORIES_PATH, BIORXIV_CATEGORIES_PATH, CollectorState, JOURNALS_PATH, STAGING_PATH,
+    STATE_PATH, load_arxiv_category_selection, load_biorxiv_category_selection,
+    load_journal_selection, load_state, merge_seen_keys, save_arxiv_category_selection,
+    save_biorxiv_category_selection, save_journal_selection, save_state, write_staging,
 };
 pub use text::{clean_text, html_to_text};

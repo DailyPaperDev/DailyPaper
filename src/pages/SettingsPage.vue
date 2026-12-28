@@ -20,6 +20,7 @@ import RecommendationSettings from "../components/preferences/RecommendationSett
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
 import AiProviderEditor from "../components/settings/AiProviderEditor.vue";
 import AiProvidersSection from "../components/settings/AiProvidersSection.vue";
+import CollectorCategoryPicker from "../components/settings/CollectorCategoryPicker.vue";
 import JournalPicker from "../components/settings/JournalPicker.vue";
 import IconButton from "../components/ui/IconButton.vue";
 import ToggleRow from "../components/ui/ToggleRow.vue";
@@ -285,7 +286,14 @@ function selectSection(section: SettingsSection): void {
 }
 
 onMounted(async () => {
-  await Promise.all([settings.refresh(), collector.refresh(true), collector.refreshJournals(), pdf.refresh()]);
+  await Promise.all([
+    settings.refresh(),
+    collector.refresh(true),
+    collector.refreshJournals(),
+    collector.refreshArxivCategories(),
+    collector.refreshBiorxivCategories(),
+    pdf.refresh(),
+  ]);
   applyUrlState();
   if (activeSection.value === "ai" && !settings.activeProvider?.configured && !showProviderForm.value) {
     startCreate();
@@ -414,6 +422,20 @@ async function saveCollectorPrefs(silent = false): Promise<void> {
 
 async function collectNow(): Promise<void> {
   if (collector.running || migrating.value) return;
+  if (collectorSources.value.arxiv) {
+    if (!collector.selectedArxivCategories.length) {
+      ui.showToast(t("settingsPage.toasts.needArxivCategory"), true);
+      return;
+    }
+    if (!(await saveArxivCategoriesAuto())) return;
+  }
+  if (collectorSources.value.biorxiv) {
+    if (!collector.selectedBiorxivCategories.length) {
+      ui.showToast(t("settingsPage.toasts.needBiorxivCategory"), true);
+      return;
+    }
+    if (!(await saveBiorxivCategoriesAuto())) return;
+  }
   const rangeError = collectRangeError(collectRange.value);
   if (rangeError) {
     ui.showToast(t(`collectRange.errors.${rangeError}`), true);
@@ -581,6 +603,26 @@ async function selectJournals(kind: "all" | "core"): Promise<void> {
 function clearJournalsAuto(): void {
   collector.clearJournals();
   ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
+}
+
+async function saveArxivCategoriesAuto(): Promise<boolean> {
+  if (!collector.selectedArxivCategories.length) return false;
+  return collector.saveArxivCategories(true);
+}
+
+function onArxivCategoriesChange(next: string[]): void {
+  collector.selectedArxivCategories = next;
+  void saveArxivCategoriesAuto();
+}
+
+async function saveBiorxivCategoriesAuto(): Promise<boolean> {
+  if (!collector.selectedBiorxivCategories.length) return false;
+  return collector.saveBiorxivCategories(true);
+}
+
+function onBiorxivCategoriesChange(next: string[]): void {
+  collector.selectedBiorxivCategories = next;
+  void saveBiorxivCategoriesAuto();
 }
 
 // The separate onboarding window can change the directory while settings is cached.
@@ -849,6 +891,34 @@ async function migrateDataDir(): Promise<void> {
                 @change="onCollectorSourceChange(source.id, $event)"
               />
             </div>
+          </div>
+
+          <div v-if="collectorSources.arxiv" class="settings-card" id="arxiv-category-settings">
+            <div class="settings-card-head">
+              <h3 class="settings-card-title">{{ t("settingsPage.collector.arxivCategoriesTitle") }}</h3>
+            </div>
+            <CollectorCategoryPicker
+              source="arxiv"
+              :groups="collector.arxivCategoryGroups"
+              :selected="collector.selectedArxivCategories"
+              :defaults="collector.arxivCategoryDefaults"
+              :max-selected="collector.maxSelectedArxivCategories"
+              @update:selected="onArxivCategoriesChange"
+            />
+          </div>
+
+          <div v-if="collectorSources.biorxiv" class="settings-card" id="biorxiv-category-settings">
+            <div class="settings-card-head">
+              <h3 class="settings-card-title">{{ t("settingsPage.collector.biorxivCategoriesTitle") }}</h3>
+            </div>
+            <CollectorCategoryPicker
+              source="biorxiv"
+              :groups="collector.biorxivCategoryGroups"
+              :selected="collector.selectedBiorxivCategories"
+              :defaults="collector.biorxivCategoryDefaults"
+              :max-selected="collector.maxSelectedBiorxivCategories"
+              @update:selected="onBiorxivCategoriesChange"
+            />
           </div>
 
           <div class="settings-card">

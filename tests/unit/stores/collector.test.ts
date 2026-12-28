@@ -8,6 +8,10 @@ const hoisted = vi.hoisted(() => ({
   triggerCollect: null as any,
   getJournals: null as any,
   saveJournals: null as any,
+  getArxivCategories: null as any,
+  saveArxivCategories: null as any,
+  getBiorxivCategories: null as any,
+  saveBiorxivCategories: null as any,
   saveSchedule: null as any,
   checkForUpdates: null as any,
   progressHandler: null as ((progress: any) => void) | null,
@@ -20,6 +24,10 @@ vi.mock("../../../src/services/collector", () => ({
   triggerCollectApi: (...args: unknown[]) => hoisted.triggerCollect(...args),
   getCollectorJournalsApi: (...args: unknown[]) => hoisted.getJournals(...args),
   saveCollectorJournalsApi: (...args: unknown[]) => hoisted.saveJournals(...args),
+  getCollectorArxivCategoriesApi: (...args: unknown[]) => hoisted.getArxivCategories(...args),
+  saveCollectorArxivCategoriesApi: (...args: unknown[]) => hoisted.saveArxivCategories(...args),
+  getCollectorBiorxivCategoriesApi: (...args: unknown[]) => hoisted.getBiorxivCategories(...args),
+  saveCollectorBiorxivCategoriesApi: (...args: unknown[]) => hoisted.saveBiorxivCategories(...args),
   saveCollectorScheduleApi: (...args: unknown[]) => hoisted.saveSchedule(...args),
 }));
 
@@ -35,6 +43,8 @@ import { useUiStore } from "../../../src/stores/ui";
 import type { CollectorProgress } from "../../../src/types/api";
 import {
   deferred,
+  makeCollectorArxivCategories,
+  makeCollectorBiorxivCategories,
   makeCollectorJournals,
   makeCollectorStatus,
 } from "../helpers";
@@ -66,6 +76,10 @@ beforeEach(() => {
   hoisted.triggerCollect = vi.fn();
   hoisted.getJournals = vi.fn();
   hoisted.saveJournals = vi.fn();
+  hoisted.getArxivCategories = vi.fn();
+  hoisted.saveArxivCategories = vi.fn();
+  hoisted.getBiorxivCategories = vi.fn();
+  hoisted.saveBiorxivCategories = vi.fn();
   hoisted.saveSchedule = vi.fn();
   hoisted.checkForUpdates = vi.fn().mockResolvedValue(undefined);
 });
@@ -284,6 +298,178 @@ describe("useCollectorStore journals", () => {
     expect(ui.toast).toMatchObject({
       isError: true,
       message: t("stores.collector.saveJournalsFailed", { error: "write failed" }),
+    });
+  });
+});
+
+describe("useCollectorStore arXiv categories", () => {
+  it("loads groups, supports fallback grouping and restores defaults", async () => {
+    hoisted.getArxivCategories.mockResolvedValueOnce(makeCollectorArxivCategories());
+    const store = useCollectorStore();
+    await store.refreshArxivCategories();
+    expect(store.availableArxivCategories).toEqual([
+      "cs.LG", "cs.CV", "stat.ML", "q-bio.GN",
+    ]);
+    expect(store.selectedArxivCategories).toEqual(["cs.LG", "q-bio.GN"]);
+    expect(store.arxivCategoryGroups).toEqual([
+      { id: "cs", categories: ["cs.LG", "cs.CV"] },
+      { id: "stat", categories: ["stat.ML"] },
+      { id: "q-bio", categories: ["q-bio.GN"] },
+    ]);
+    expect(store.maxSelectedArxivCategories).toBe(20);
+
+    store.selectedArxivCategories = ["cs.CV"];
+    store.restoreDefaultArxivCategories();
+    expect(store.selectedArxivCategories).toEqual(["cs.LG", "q-bio.GN"]);
+
+    hoisted.getArxivCategories.mockResolvedValueOnce(makeCollectorArxivCategories({
+      groups: [],
+    }));
+    await store.refreshArxivCategories();
+    expect(store.arxivCategoryGroups).toEqual([
+      { id: "all", categories: ["cs.LG", "cs.CV", "stat.ML", "q-bio.GN"] },
+    ]);
+  });
+
+  it("requires at least one selected category and saves the selection", async () => {
+    const store = useCollectorStore();
+    const ui = useUiStore();
+    store.selectedArxivCategories = [];
+    await expect(store.saveArxivCategories()).resolves.toBe(false);
+    expect(hoisted.saveArxivCategories).not.toHaveBeenCalled();
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.atLeastOneArxivCategory"),
+    });
+
+    store.selectedArxivCategories = ["cs.CV", "stat.ML"];
+    hoisted.saveArxivCategories.mockResolvedValueOnce(makeCollectorArxivCategories({
+      selected: ["cs.CV", "stat.ML"],
+      modified: true,
+    }));
+    ui.hideToast();
+    await expect(store.saveArxivCategories()).resolves.toBe(true);
+    expect(hoisted.saveArxivCategories).toHaveBeenCalledWith(["cs.CV", "stat.ML"]);
+    expect(store.selectedArxivCategories).toEqual(["cs.CV", "stat.ML"]);
+    expect(ui.toast).toMatchObject({
+      isError: false,
+      message: t("stores.collector.arxivCategoriesSaved", { count: 2 }),
+    });
+
+    ui.hideToast();
+    hoisted.saveArxivCategories.mockResolvedValueOnce(makeCollectorArxivCategories({
+      selected: ["cs.CV", "stat.ML"],
+      modified: true,
+    }));
+    await expect(store.saveArxivCategories(true)).resolves.toBe(true);
+    expect(ui.toast.visible).toBe(false);
+  });
+
+  it("reports read and save failures", async () => {
+    const store = useCollectorStore();
+    const ui = useUiStore();
+    hoisted.getArxivCategories.mockRejectedValueOnce(new Error("read failed"));
+    await store.refreshArxivCategories();
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.readArxivCategoriesFailed", { error: "read failed" }),
+    });
+
+    ui.hideToast();
+    store.selectedArxivCategories = ["cs.LG"];
+    hoisted.saveArxivCategories.mockRejectedValueOnce(new Error("write failed"));
+    await expect(store.saveArxivCategories()).resolves.toBe(false);
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.saveArxivCategoriesFailed", { error: "write failed" }),
+    });
+  });
+});
+
+describe("useCollectorStore bioRxiv categories", () => {
+  const defaults = [
+    "Bioinformatics",
+    "Genomics",
+    "Genetics",
+    "Molecular Biology",
+    "Cell Biology",
+  ];
+
+  it("loads subject areas, supports fallback grouping and restores defaults", async () => {
+    hoisted.getBiorxivCategories.mockResolvedValueOnce(makeCollectorBiorxivCategories());
+    const store = useCollectorStore();
+    await store.refreshBiorxivCategories();
+    expect(store.availableBiorxivCategories).toEqual(defaults);
+    expect(store.selectedBiorxivCategories).toEqual(defaults);
+    expect(store.biorxivCategoryGroups).toEqual([
+      { id: "all", categories: defaults },
+    ]);
+    expect(store.maxSelectedBiorxivCategories).toBe(27);
+
+    store.selectedBiorxivCategories = ["Cell Biology"];
+    store.restoreDefaultBiorxivCategories();
+    expect(store.selectedBiorxivCategories).toEqual(defaults);
+
+    hoisted.getBiorxivCategories.mockResolvedValueOnce(makeCollectorBiorxivCategories({
+      groups: [],
+    }));
+    await store.refreshBiorxivCategories();
+    expect(store.biorxivCategoryGroups).toEqual([
+      { id: "all", categories: defaults },
+    ]);
+  });
+
+  it("requires at least one selected category and saves the selection", async () => {
+    const store = useCollectorStore();
+    const ui = useUiStore();
+    store.selectedBiorxivCategories = [];
+    await expect(store.saveBiorxivCategories()).resolves.toBe(false);
+    expect(hoisted.saveBiorxivCategories).not.toHaveBeenCalled();
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.atLeastOneBiorxivCategory"),
+    });
+
+    store.selectedBiorxivCategories = ["Genomics", "Cell Biology"];
+    hoisted.saveBiorxivCategories.mockResolvedValueOnce(makeCollectorBiorxivCategories({
+      selected: ["Genomics", "Cell Biology"],
+      modified: true,
+    }));
+    ui.hideToast();
+    await expect(store.saveBiorxivCategories()).resolves.toBe(true);
+    expect(hoisted.saveBiorxivCategories).toHaveBeenCalledWith(["Genomics", "Cell Biology"]);
+    expect(store.selectedBiorxivCategories).toEqual(["Genomics", "Cell Biology"]);
+    expect(ui.toast).toMatchObject({
+      isError: false,
+      message: t("stores.collector.biorxivCategoriesSaved", { count: 2 }),
+    });
+
+    ui.hideToast();
+    hoisted.saveBiorxivCategories.mockResolvedValueOnce(makeCollectorBiorxivCategories({
+      selected: ["Genomics", "Cell Biology"],
+      modified: true,
+    }));
+    await expect(store.saveBiorxivCategories(true)).resolves.toBe(true);
+    expect(ui.toast.visible).toBe(false);
+  });
+
+  it("reports read and save failures", async () => {
+    const store = useCollectorStore();
+    const ui = useUiStore();
+    hoisted.getBiorxivCategories.mockRejectedValueOnce(new Error("read failed"));
+    await store.refreshBiorxivCategories();
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.readBiorxivCategoriesFailed", { error: "read failed" }),
+    });
+
+    ui.hideToast();
+    store.selectedBiorxivCategories = ["Genomics"];
+    hoisted.saveBiorxivCategories.mockRejectedValueOnce(new Error("write failed"));
+    await expect(store.saveBiorxivCategories()).resolves.toBe(false);
+    expect(ui.toast).toMatchObject({
+      isError: true,
+      message: t("stores.collector.saveBiorxivCategoriesFailed", { error: "write failed" }),
     });
   });
 });

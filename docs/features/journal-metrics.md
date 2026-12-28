@@ -23,9 +23,9 @@ DailyPaper 的“2026 IF”指 2026 年发布的 JCR 最新影响因子，数据
 
 ## 配置迁移
 
-`config/collector.json` 升级为 `version: 3`：`journals.extended` 追加 20 本，`journalIssns` 追加它们的 ISSN（同一期刊的 print/electronic ISSN 均列入，供 Europe PMC 分批查询与 ISSN→刊名匹配）。`config_store.rs` 的 `CURRENT_CONFIG_VERSION = 3` 迁移逻辑读取内嵌默认配置，把旧 v2 用户配置中缺失的默认 `journals.extended` 刊名及其 `journalIssns` 合并进去；用户已有的 `keywords`、`sources`、计划时间、已有期刊及未知字段均保留。旧 `version < 2` 的 bioRxiv 来源补齐逻辑保留。
+`config/collector.json` 当前为 `version: 4`（v4 补齐 arXiv/bioRxiv 来源与默认分区，不改期刊/ISSN 数据）。v3 迁移把 `journals.extended` 追加 20 本，并在 `journalIssns` 追加它们的 ISSN（同一期刊的 print/electronic ISSN 均列入，供 Europe PMC 分批查询与 ISSN→刊名匹配）。`config_store.rs` 的 `CURRENT_CONFIG_VERSION = 4` 保留 v2→v3 的期刊/ISSN 合并逻辑，再补齐 v4 的 arXiv/bioRxiv 来源与默认分区；用户已有的 `keywords`、`sources`、计划时间、已有期刊及未知字段均保留。旧 `version < 2` 的 bioRxiv 来源补齐逻辑保留。
 
 ## 验证
 
 - `tests/unit/journal-impact-factors.test.ts`：精确 97 个键与 `collector.json` 一致；96 个正数、eLife 为 null/N/A；验证 Nature 56.1、新增 Plant Phenomics 8.2、Sensors 4.0、IJRR 7.7、The Plant Phenome Journal 4.3；bioRxiv 返回 null。
-- `dailypaper-collector::tests::config_store::upgrades_v2_user_config_with_new_tracked_journals_and_issn`：v2→v3 迁移补齐刊名与 ISSN 并保留用户设置。
+- `dailypaper-collector::tests::config_store::upgrades_v2_user_config_with_new_tracked_journals_and_issn`：v2 配置升级至当前 v4 时补齐刊名、ISSN 与 arXiv/bioRxiv 来源/默认分区并保留用户设置。

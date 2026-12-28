@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
@@ -713,7 +713,25 @@
     },
     "biorxiv": {
       "enabled": true,
-      "baseUrl": "https://api.biorxiv.org/details/biorxiv"
+      "baseUrl": "https://api.biorxiv.org/details/biorxiv",
+      "categories": [
+        "Bioinformatics",
+        "Genomics",
+        "Genetics",
+        "Molecular Biology",
+        "Cell Biology"
+      ]
+    },
+    "arxiv": {
+      "enabled": true,
+      "baseUrl": "https://export.arxiv.org/api/query",
+      "categories": [
+        "q-bio.GN",
+        "q-bio.QM",
+        "q-bio.BM",
+        "cs.LG",
+        "stat.ML"
+      ]
     }
   }
 }

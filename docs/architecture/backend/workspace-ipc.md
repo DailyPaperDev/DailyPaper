@@ -28,7 +28,7 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 | `favorites.rs` / `favorite_pdf.rs` / `feedback.rs` | 收藏、收藏页分页与导出、评分档案；收藏 PDF 后台任务去重/取消/自动重试状态机与 `favorite-pdf-progress` 事件；启动恢复与手动重试 |
 | `pdf.rs` / `pdf_window.rs` | PDF 设置/下载/重试/本地字节/后端元信息/标注 CRUD；独立 PDF 窗口的创建、路由参数与 `pdf-restore-to-main` 还原事件 |
 | `library.rs` | Library 页面/分组/标签/多附件、导入 PDF 与重复决策、DOI 添加、发送到 Library、PDF 来源列表与手动下载、CrossRef 元信息刷新、回收站与彻底删除 |
-| `collector.rs` | 采集状态、日程、期刊选择、手动触发（支持可选 `range`）与实时进度结果 |
+| `collector.rs` | 采集状态、日程、期刊与 arXiv/bioRxiv 分区选择、手动触发（支持可选 `range`）与实时进度结果 |
 | `ai.rs` | AI 功能开关、provider 设置/连接测试、摘要/标题翻译、全文解读与推荐偏好辅助 |
 | `setup.rs` / `paths.rs` | 首次引导完成/空库目录切换、当前数据目录读取与显式数据目录迁移状态 |
 | `agent.rs` | 9 个阅读 Agent 命令：启动/取消运行、快照提交、会话列表/读取/重命名/删除/搜索、待确认标注保留/丢弃 |

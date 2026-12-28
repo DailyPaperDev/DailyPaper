@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import CollectorCategoryPicker from "../../src/components/settings/CollectorCategoryPicker.vue";
+import { translate as t } from "../../src/i18n";
+import { mountWithI18n } from "./helpers";
+
+const ARXIV_GROUPS = [
+  { id: "cs", categories: ["cs.LG", "cs.CV"] },
+  { id: "stat", categories: ["stat.ML"] },
+  { id: "q-bio", categories: ["q-bio.GN"] },
+];
+
+const BIORXIV_GROUPS = [
+  { id: "all", categories: ["Bioinformatics", "Genomics", "Cell Biology"] },
+];
+
+function mountPicker(props: Record<string, unknown> = {}) {
+  return mountWithI18n(CollectorCategoryPicker, {
+    props: {
+      source: "arxiv",
+      groups: ARXIV_GROUPS,
+      selected: ["cs.LG", "q-bio.GN"],
+      defaults: ["cs.LG", "q-bio.GN"],
+      maxSelected: 20,
+      ...props,
+    },
+  });
+}
+
+describe("CollectorCategoryPicker", () => {
+  it("renders grouped arXiv categories with localized labels and selected state", () => {
+    const wrapper = mountPicker();
+    const root = wrapper.find(".collector-journals.arxiv-categories");
+    expect(root.exists()).toBe(true);
+    expect(root.attributes("aria-label")).toBe(t("settingsPage.collector.arxivCategoryAria"));
+    expect(wrapper.find(".collector-category-hint").text()).toBe(
+      t("settingsPage.collector.arxivCategoryHint", { count: 20 }),
+    );
+    expect(wrapper.findAll(".journal-group-title").map((node) => node.text())).toEqual([
+      t("settingsPage.collector.arxivGroups.cs"),
+      t("settingsPage.collector.arxivGroups.stat"),
+      t("settingsPage.collector.arxivGroups.q-bio"),
+    ]);
+
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    expect(boxes.map((box) => box.attributes("value"))).toEqual([
+      "cs.LG", "cs.CV", "stat.ML", "q-bio.GN",
+    ]);
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, false, false, true]);
+    expect(wrapper.find(".collector-category-count").text()).toBe("2 / 20");
+  });
+
+  it("emits selection changes and prevents removing the last category", async () => {
+    const wrapper = mountPicker({ selected: ["cs.LG"] });
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    expect(boxes.map((box) => box.element.disabled)).toEqual([true, false, false, false]);
+
+    await boxes[1].setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["cs.LG", "cs.CV"]]]);
+  });
+
+  it("disables additional categories at the limit and restores defaults when changed", async () => {
+    const limited = mountPicker({ selected: ["cs.LG", "cs.CV"], maxSelected: 2 });
+    const boxes = limited.findAll<HTMLInputElement>(".collector-journal-item input");
+    expect(boxes.map((box) => box.element.disabled)).toEqual([false, false, true, true]);
+
+    await boxes[0].setValue(false);
+    expect(limited.emitted("update:selected")).toEqual([[["cs.CV"]]]);
+
+    const changed = mountPicker({ selected: ["cs.CV"] });
+    const changedButton = changed.get(".settings-actions .text-btn");
+    expect(changedButton.text()).toBe(t("settingsPage.collector.restoreDefaultArxiv"));
+    await changedButton.trigger("click");
+    expect(changed.emitted("update:selected")).toEqual([[["cs.LG", "q-bio.GN"]]]);
+  });
+
+  it("renders the arXiv onboarding variant with actions above the list and fallback titles", async () => {
+    const wrapper = mountPicker({
+      variant: "onboarding",
+      groups: [...ARXIV_GROUPS, { id: "custom", categories: ["custom.CAT"] }],
+      maxSelected: 20,
+    });
+    expect(wrapper.find(".collector-journals").exists()).toBe(false);
+    expect(wrapper.find(".onboarding-journals.arxiv-categories").attributes("aria-label")).toBeUndefined();
+    const actions = wrapper.get(".onboarding-journal-actions.arxiv-category-actions");
+    expect(actions.find(".onboarding-count").text()).toBe("2 / 20");
+    expect(actions.get("button").text()).toBe(t("onboarding.restoreDefaultArxiv"));
+    expect(wrapper.findAll(".journal-group-title").map((node) => node.text())).toEqual([
+      t("onboarding.arxivGroups.cs"),
+      t("onboarding.arxivGroups.stat"),
+      t("onboarding.arxivGroups.q-bio"),
+      "custom",
+    ]);
+
+    const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
+    await boxes[2].setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["cs.LG", "q-bio.GN", "stat.ML"]]]);
+  });
+
+  it("renders bioRxiv categories with source-specific labels, classes and limit", async () => {
+    const wrapper = mountPicker({
+      source: "biorxiv",
+      groups: BIORXIV_GROUPS,
+      selected: ["Bioinformatics", "Genomics", "Cell Biology"],
+      defaults: ["Bioinformatics", "Genomics", "Cell Biology"],
+      maxSelected: 27,
+    });
+    const root = wrapper.find(".collector-journals.biorxiv-categories");
+    expect(root.exists()).toBe(true);
+    expect(wrapper.find(".arxiv-categories").exists()).toBe(false);
+    expect(root.attributes("aria-label")).toBe(t("settingsPage.collector.biorxivCategoryAria"));
+    expect(wrapper.find(".collector-category-hint").text()).toBe(
+      t("settingsPage.collector.biorxivCategoryHint", { count: 27 }),
+    );
+    expect(wrapper.find(".journal-group-title").text()).toBe(
+      t("settingsPage.collector.biorxivGroups.all"),
+    );
+    expect(wrapper.find(".collector-category-count").text()).toBe("3 / 27");
+
+    const changed = mountPicker({
+      source: "biorxiv",
+      groups: BIORXIV_GROUPS,
+      selected: ["Genomics"],
+      defaults: ["Bioinformatics", "Genomics", "Cell Biology"],
+      maxSelected: 27,
+    });
+    const restore = changed.get(".settings-actions.biorxiv-category-actions .text-btn");
+    expect(restore.text()).toBe(t("settingsPage.collector.restoreDefaultBiorxiv"));
+    await restore.trigger("click");
+    expect(changed.emitted("update:selected")).toEqual([
+      [["Bioinformatics", "Genomics", "Cell Biology"]],
+    ]);
+  });
+
+  it("renders the bioRxiv onboarding variant", () => {
+    const wrapper = mountPicker({
+      source: "biorxiv",
+      variant: "onboarding",
+      groups: BIORXIV_GROUPS,
+      selected: ["Genomics"],
+      defaults: ["Genomics"],
+      maxSelected: 27,
+    });
+    expect(wrapper.find(".onboarding-journals.biorxiv-categories").exists()).toBe(true);
+    const actions = wrapper.get(".onboarding-journal-actions.biorxiv-category-actions");
+    expect(actions.find(".onboarding-count").text()).toBe("1 / 27");
+    expect(actions.get("button").text()).toBe(t("onboarding.restoreDefaultBiorxiv"));
+    expect(wrapper.find(".journal-group-title").text()).toBe(
+      t("onboarding.biorxivGroups.all"),
+    );
+  });
+});

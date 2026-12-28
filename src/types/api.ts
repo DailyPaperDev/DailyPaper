@@ -356,6 +356,25 @@ export interface CollectorJournalsResponse {
   selected: string[];
 }
 
+export interface CollectorCategoryGroup {
+  id: string;
+  categories: string[];
+}
+
+export interface CollectorCategorySelectionResponse {
+  ok: boolean;
+  available: string[];
+  groups: CollectorCategoryGroup[];
+  defaults: string[];
+  selected: string[];
+  maxSelected: number;
+  modified: boolean;
+}
+
+export type CollectorArxivCategoryGroup = CollectorCategoryGroup;
+export type CollectorArxivCategoriesResponse = CollectorCategorySelectionResponse;
+export type CollectorBiorxivCategoriesResponse = CollectorCategorySelectionResponse;
+
 export interface SetupStatusResponse {
   ok: boolean;
   firstRun: boolean;

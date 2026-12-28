@@ -35,8 +35,9 @@ pub use ai::{
     translate_paper, update_ai_provider,
 };
 pub use collector::{
-    get_collector_journals, get_collector_status, save_collector_journals, trigger_collect,
-    update_collector_schedule,
+    get_collector_arxiv_categories, get_collector_biorxiv_categories, get_collector_journals,
+    get_collector_status, save_collector_arxiv_categories, save_collector_biorxiv_categories,
+    save_collector_journals, trigger_collect, update_collector_schedule,
 };
 pub use config::{APP_CONFIG_PATH, get_app_config, load_app_config, save_app_config};
 pub use favorite_pdf::{

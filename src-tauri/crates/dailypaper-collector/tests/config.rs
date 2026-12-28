@@ -5,7 +5,12 @@ const MINIMAL: &str = r#"{
     "journals": {"core": ["Nature"], "extended": ["Cell"]},
     "journalIssns": {"Nature": ["0028-0836"], "Cell": ["0092-8674"]},
     "tagRules": [{"tag": " 长读长 ", "keywords": ["nanopore", " "]}, {"tag": " ", "keywords": ["x"]}],
-    "sources": {"europepmc": {"enabled": true, "baseUrl": "https://epmc.example/search"}, "pubmed": {"enabled": true}}
+    "sources": {
+        "europepmc": {"enabled": true, "baseUrl": "https://epmc.example/search"},
+        "pubmed": {"enabled": true},
+        "biorxiv": {"enabled": true, "baseUrl": "https://biorxiv.example/details", "categories": [" genomics ", "Cell Biology", "GENOMICS"]},
+        "arxiv": {"enabled": true, "baseUrl": "https://arxiv.example/query", "categories": [" cs.lg ", "q-bio.GN", "CS.LG"]}
+    }
 }"#;
 
 #[test]
@@ -35,10 +40,11 @@ fn parses_and_normalizes_collector_config() {
         config.pubmed_base_url(),
         "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
     );
-    assert_eq!(
-        config.biorxiv_base_url(),
-        "https://api.biorxiv.org/details/biorxiv"
-    );
+    assert_eq!(config.biorxiv_base_url(), "https://biorxiv.example/details");
+    assert_eq!(config.biorxiv_categories(), ["Genomics", "Cell Biology"]);
+    assert!(config.source_enabled("arxiv"));
+    assert_eq!(config.arxiv_base_url(), "https://arxiv.example/query");
+    assert_eq!(config.arxiv_categories(), ["cs.LG", "q-bio.GN"]);
     assert_eq!(
         config.journal_from_issn(&["0092-8674".to_owned()]),
         Some("Cell".to_owned())
@@ -58,6 +64,8 @@ fn rejects_invalid_configs() {
         r#"{"keywords": [], "sources": {"pubmed": {"enabled": true}}}"#,
         r#"{"keywords": ["x"], "sources": {}}"#,
         r#"{"keywords": "x", "sources": {"pubmed": {"enabled": true}}}"#,
+        r#"{"keywords": ["x"], "sources": {"arxiv": {"enabled": true, "categories": ["cs.UNKNOWN"]}}}"#,
+        r#"{"keywords": ["x"], "sources": {"biorxiv": {"enabled": true, "categories": ["Unknown Subject"]}}}"#,
     ] {
         assert!(
             CollectorConfig::from_json_str(invalid).is_err(),
@@ -75,12 +83,68 @@ fn parses_bundled_default_config() {
     assert!(config.source_enabled("europepmc"));
     assert!(config.source_enabled("pubmed"));
     assert!(config.source_enabled("biorxiv"));
+    assert!(config.source_enabled("arxiv"));
     assert_eq!(
         config.biorxiv_base_url(),
         "https://api.biorxiv.org/details/biorxiv"
     );
+    assert_eq!(
+        config.biorxiv_categories(),
+        [
+            "Bioinformatics",
+            "Genomics",
+            "Genetics",
+            "Molecular Biology",
+            "Cell Biology"
+        ]
+    );
+    assert_eq!(
+        config.arxiv_base_url(),
+        "https://export.arxiv.org/api/query"
+    );
+    assert_eq!(
+        config.arxiv_categories(),
+        ["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"]
+    );
     assert_eq!(config.max_per_source, 25);
     assert_eq!(config.window_days, 7);
+}
+
+#[test]
+fn arxiv_category_override_does_not_enable_an_unconfigured_source() {
+    let pubmed_only = CollectorConfig::from_json_str(
+        r#"{"keywords": ["genome"], "sources": {"pubmed": {"enabled": true}}}"#,
+    )
+    .unwrap();
+    let overridden = pubmed_only.with_arxiv_categories(vec!["cs.LG".to_owned()]);
+    assert!(!overridden.source_enabled("arxiv"));
+    assert!(!overridden.sources.contains_key("arxiv"));
+
+    let configured = CollectorConfig::from_json_str(MINIMAL).unwrap();
+    let overridden = configured.with_arxiv_categories(vec!["stat.ML".to_owned()]);
+    assert!(overridden.source_enabled("arxiv"));
+    assert_eq!(overridden.arxiv_categories(), ["stat.ML"]);
+    assert_eq!(configured.arxiv_categories(), ["cs.LG", "q-bio.GN"]);
+}
+
+#[test]
+fn biorxiv_category_override_does_not_enable_an_unconfigured_source() {
+    let pubmed_only = CollectorConfig::from_json_str(
+        r#"{"keywords": ["genome"], "sources": {"pubmed": {"enabled": true}}}"#,
+    )
+    .unwrap();
+    let overridden = pubmed_only.with_biorxiv_categories(vec!["Genomics".to_owned()]);
+    assert!(!overridden.source_enabled("biorxiv"));
+    assert!(!overridden.sources.contains_key("biorxiv"));
+
+    let configured = CollectorConfig::from_json_str(MINIMAL).unwrap();
+    let overridden = configured.with_biorxiv_categories(vec!["Neuroscience".to_owned()]);
+    assert!(overridden.source_enabled("biorxiv"));
+    assert_eq!(overridden.biorxiv_categories(), ["Neuroscience"]);
+    assert_eq!(
+        configured.biorxiv_categories(),
+        ["Genomics", "Cell Biology"]
+    );
 }
 
 #[test]

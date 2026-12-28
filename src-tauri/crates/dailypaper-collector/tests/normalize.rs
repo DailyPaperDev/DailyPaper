@@ -60,6 +60,10 @@ fn parses_dates_like_python_fallback() {
 fn cleans_abstracts_and_assigns_rule_tags() {
     let cleaned = require_abstract("<p>Hello <b>genome</b> &amp; friends</p>", 10);
     assert_eq!(cleaned, "Hello genome & friends");
+    assert_eq!(
+        require_abstract(r"&lt;p&gt;Hello\nworld &amp; friends&lt;/p&gt;", 10),
+        "Hello world & friends"
+    );
     assert_eq!(require_abstract("<p>short</p>", 10), "");
     let rules = vec![
         TagRule {

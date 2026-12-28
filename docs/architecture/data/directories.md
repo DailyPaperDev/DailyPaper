@@ -22,6 +22,8 @@
 | `config/app.json` | 应用配置中心持久化（general/appearance/collector） |
 | `collector-state.json` | 采集运行历史与去重状态 |
 | `collector-journals.json` | 期刊选择 |
+| `collector-arxiv-categories.json` | arXiv 学科分区选择 |
+| `collector-biorxiv-categories.json` | bioRxiv 学科分区选择 |
 | `analytics/client.json` | GA4 持久化 `client_id`（用于避免 repeated `first_visit` 误报，仅在启用 Analytics 后生成） |
 | `paths.json` | 可选的显式路径配置 |
 

@@ -10,6 +10,6 @@
 ## 缓存与复制边界
 
 - 永久数据：`radar.db`、`pdfs/`（含 Library 附件）、`agent/`、私有配置/状态文件随迁移复制。
-- 可重建缓存：`pdf-index/`、`agent-citations/`、`fulltext-cache/` 不复制，迁移后按需重建；`collector-state.json` 与 `collector-journals.json` 等采集私有文件随配置迁移。
+- 可重建缓存：`pdf-index/`、`agent-citations/`、`fulltext-cache/` 不复制，迁移后按需重建；`collector-state.json`、`collector-journals.json`、`collector-arxiv-categories.json`、`collector-biorxiv-categories.json` 等采集私有文件随配置迁移。
 - 迁移与备份实现位于 `dailypaper-storage/src/migration.rs`、`fs_util.rs`、`private_files.rs`；IPC 位于 `dailypaper-api` 的 paths/onboarding 模块。
 

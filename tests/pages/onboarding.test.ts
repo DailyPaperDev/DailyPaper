@@ -19,6 +19,7 @@ import {
   resetPageTestState,
   settle,
 } from "./helpers";
+import { makeCollectorArxivCategories, makeCollectorBiorxivCategories } from "../unit/helpers";
 import {
   invocationsOf,
   mockState,
@@ -35,6 +36,9 @@ const JOURNALS = {
   groups: { core: ["Nature", "Science"], extended: ["Cell"] },
 };
 
+const ARXIV_CATEGORIES = makeCollectorArxivCategories();
+const BIORXIV_CATEGORIES = makeCollectorBiorxivCategories();
+
 const DATA_DIR = "/home/user/DailyPaper/data";
 
 function setupOnboardingHandlers(): void {
@@ -44,6 +48,18 @@ function setupOnboardingHandlers(): void {
     save_collector_journals: (args: Record<string, unknown>) => ({
       ...JOURNALS,
       selected: (args.journals as string[]) ?? [],
+    }),
+    get_collector_arxiv_categories: () => ARXIV_CATEGORIES,
+    save_collector_arxiv_categories: (args: Record<string, unknown>) => ({
+      ...ARXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
+    }),
+    get_collector_biorxiv_categories: () => BIORXIV_CATEGORIES,
+    save_collector_biorxiv_categories: (args: Record<string, unknown>) => ({
+      ...BIORXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
     }),
     get_ai_providers: () => ({ ok: true, providers: [], defaultId: null, configured: false }),
     get_ai_features: () => ({ ok: true, features: aiFeatures() }),
@@ -350,16 +366,21 @@ describe("OnboardingPage step 4 collection and completion", () => {
     expect(collect.exists()).toBe(true);
     expect(collect.findAll(".onboarding-kicker").map((node) => node.text())).toEqual([
       t("onboarding.collectSources"),
+      t("onboarding.arxivCategories"),
+      t("onboarding.biorxivCategories"),
       t("collectRange.title"),
     ]);
     const sourceItems = collect.findAll(".onboarding-source-item");
-    expect(sourceItems).toHaveLength(3);
-    expect(sourceItems.map((item) => item.find("input").element.checked)).toEqual([true, true, true]);
+    expect(sourceItems).toHaveLength(4);
+    expect(sourceItems.map((item) => item.find("input").element.checked)).toEqual([true, true, true, true]);
     expect(sourceItems.map((item) => item.text())).toEqual([
       "Europe PMC",
       "PubMed",
       "bioRxiv",
+      "arXiv",
     ]);
+    expect(collect.find(".onboarding-arxiv-block").exists()).toBe(true);
+    expect(collect.find(".onboarding-biorxiv-block").exists()).toBe(true);
     expect(collect.find(".collect-range").exists()).toBe(true);
     expect(collect.find(".collection-progress").exists()).toBe(false);
 
@@ -377,7 +398,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
     expect(useConfigStore(pinia).config.collector.sources.pubmed).toBe(false);
     expect((invocationsOf("save_app_config").at(-1)?.args?.config as {
       collector: { sources: Record<string, boolean> };
-    } | undefined)?.collector.sources).toMatchObject({ europepmc: true, pubmed: false, biorxiv: true });
+    } | undefined)?.collector.sources).toMatchObject({ europepmc: true, pubmed: false, biorxiv: true, arxiv: true });
     expect((collect.findAll(".onboarding-source-item")[1].find("input").element as HTMLInputElement).checked)
       .toBe(false);
   });
@@ -395,12 +416,91 @@ describe("OnboardingPage step 4 collection and completion", () => {
 
     const trigger = invocationsOf("trigger_collect").at(-1);
     expect(trigger?.args).toMatchObject({ apply: true, range: { days: 30 } });
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ARXIV_CATEGORIES.selected,
+    });
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: BIORXIV_CATEGORIES.selected,
+    });
     expect(useOnboardingStore(pinia).collectionStarted).toBe(true);
     const progress = wrapper.find(".onboarding-step-collect .collection-progress");
     expect(progress.exists()).toBe(true);
     expect(progress.attributes("role")).toBe("status");
     expect(progress.find('.progress-track[role="progressbar"]').attributes("aria-valuenow")).toBe("0");
     expect(progress.find(".progress-meta strong").text()).toBe("0%");
+  });
+
+  it("requires an arXiv category before starting collection", async () => {
+    setInvokeHandler("get_collector_arxiv_categories", () => makeCollectorArxivCategories({ selected: [] }));
+    setInvokeHandler("save_collector_arxiv_categories", (args: Record<string, unknown>) => ({
+      ...ARXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
+    }));
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(4),
+    });
+
+    const collect = wrapper.find(".onboarding-step-collect");
+    expect(collect.find(".onboarding-error").text()).toBe(t("onboarding.errors.needArxivCategory"));
+    const startButton = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
+    expect(startButton.attributes("disabled")).toBeDefined();
+
+    const firstCategory = collect.find<HTMLInputElement>(".onboarding-arxiv-block .collector-journal-item input");
+    await firstCategory.setValue(true);
+    await settle();
+    expect(useCollectorStore(pinia).selectedArxivCategories).toEqual(["cs.LG"]);
+    expect(collect.find(".onboarding-error").exists()).toBe(false);
+    expect(startButton.attributes("disabled")).toBeUndefined();
+
+    await startButton.trigger("click");
+    await settle(8);
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["cs.LG"],
+    });
+    expect(invocationsOf("trigger_collect").at(-1)?.args).toMatchObject({ apply: true });
+  });
+
+  it("requires a bioRxiv category before starting collection", async () => {
+    setInvokeHandler(
+      "get_collector_biorxiv_categories",
+      () => makeCollectorBiorxivCategories({ selected: [] }),
+    );
+    setInvokeHandler("save_collector_biorxiv_categories", (args: Record<string, unknown>) => ({
+      ...BIORXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
+    }));
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(4),
+    });
+
+    const collect = wrapper.find(".onboarding-step-collect");
+    const biorxivBlock = collect.find(".onboarding-biorxiv-block");
+    expect(biorxivBlock.exists()).toBe(true);
+    expect(biorxivBlock.find(".onboarding-error").text()).toBe(
+      t("onboarding.errors.needBiorxivCategory"),
+    );
+    const startButton = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
+    expect(startButton.attributes("disabled")).toBeDefined();
+
+    const firstCategory = biorxivBlock.find<HTMLInputElement>(".collector-journal-item input");
+    await firstCategory.setValue(true);
+    await settle();
+    expect(useCollectorStore(pinia).selectedBiorxivCategories).toEqual(["Bioinformatics"]);
+    expect(biorxivBlock.find(".onboarding-error").exists()).toBe(false);
+    expect(startButton.attributes("disabled")).toBeUndefined();
+
+    await startButton.trigger("click");
+    await settle(8);
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["Bioinformatics"],
+    });
+    expect(invocationsOf("trigger_collect").at(-1)?.args).toMatchObject({ apply: true });
   });
 
   it("renders running progress sources and retries after failures", async () => {

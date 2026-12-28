@@ -25,6 +25,7 @@ fn config() -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: String::new(),
+                categories: Vec::new(),
             },
         )]),
         schedule: Default::default(),
@@ -113,4 +114,51 @@ fn builds_extra_objects_without_empty_values() {
         ("flag", json!(false)),
     ]);
     assert_eq!(extra, json!({"pmid": "123", "flag": false}));
+}
+
+#[test]
+fn cleans_escaped_text_and_extra_metadata_in_candidates() {
+    let config = config();
+    let mut escaped = input();
+    escaped.title = r#"&lt;i&gt;Nanopore&lt;/i&gt;\nGenome &amp;amp; Study"#.to_owned();
+    escaped.abstract_text = r#"&lt;p&gt;A sufficiently long abstract\nwith genome &amp;quot;quoted&amp;quot; \u0026 variants.\u003c/p\u003e"#.to_owned();
+    escaped.authors = vec![
+        r#"Ada &amp;quot;Lovelace&amp;quot;"#.to_owned(),
+        r#"\u0047race Hopper"#.to_owned(),
+        "   ".to_owned(),
+    ];
+    escaped.source_id = r#"PPR\u0031"#.to_owned();
+    escaped.issn = r#"0028\u002d0836"#.to_owned();
+    escaped.keywords = vec![
+        r#"long\nread"#.to_owned(),
+        r#"&amp;nbsp;"#.to_owned(),
+        r#"&lt;b&gt;variant&lt;/b&gt; calling"#.to_owned(),
+    ];
+    escaped.extra = json!({
+        "comment": r#"12 pages\n &lt;b&gt;draft&lt;/b&gt;"#,
+        "url": "https://example.org/a?x=1&amp;y=2",
+        "categories": [r#"q-bio\nGN"#],
+        "count": 2,
+    });
+
+    let paper = build_candidate(&config, "europepmc", escaped, "2026-12-21").unwrap();
+    assert_eq!(paper.title, "Nanopore Genome & Study");
+    assert_eq!(
+        paper.abstract_text,
+        "A sufficiently long abstract with genome \"quoted\" & variants."
+    );
+    assert_eq!(
+        paper.authors,
+        vec!["Ada \"Lovelace\"".to_owned(), "Grace Hopper".to_owned()]
+    );
+    assert_eq!(paper.source_id, "PPR1");
+    assert_eq!(paper.issn, "0028-0836");
+    assert_eq!(paper.journal, "Nature");
+    assert!(paper.tags.contains(&"long read".to_owned()));
+    assert!(paper.tags.contains(&"variant calling".to_owned()));
+    assert!(paper.tags.iter().all(|tag| !tag.is_empty()));
+    assert_eq!(paper.extra["comment"], json!("12 pages draft"));
+    assert_eq!(paper.extra["url"], json!("https://example.org/a?x=1&y=2"));
+    assert_eq!(paper.extra["categories"], json!(["q-bio GN"]));
+    assert_eq!(paper.extra["count"], json!(2));
 }

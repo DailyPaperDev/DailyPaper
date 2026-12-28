@@ -1,14 +1,20 @@
 import type {
   CollectRangeRequest,
+  CollectorArxivCategoriesResponse,
+  CollectorBiorxivCategoriesResponse,
   CollectorJournalsResponse,
   CollectorProgress,
   CollectorScheduleResponse,
   CollectorStatus,
 } from "../types/api";
 import {
+  getDesktopCollectorArxivCategories,
+  getDesktopCollectorBiorxivCategories,
   getDesktopCollectorJournals,
   getDesktopCollectorStatus,
   onDesktopCollectorProgress,
+  saveDesktopCollectorArxivCategories,
+  saveDesktopCollectorBiorxivCategories,
   saveDesktopCollectorJournals,
   saveDesktopCollectorSchedule,
   triggerDesktopCollect,
@@ -38,6 +44,26 @@ export function getCollectorJournalsApi(): Promise<CollectorJournalsResponse> {
 
 export function saveCollectorJournalsApi(journals: string[]): Promise<CollectorJournalsResponse> {
   return saveDesktopCollectorJournals(journals);
+}
+
+export function getCollectorArxivCategoriesApi(): Promise<CollectorArxivCategoriesResponse> {
+  return getDesktopCollectorArxivCategories();
+}
+
+export function saveCollectorArxivCategoriesApi(
+  categories: string[],
+): Promise<CollectorArxivCategoriesResponse> {
+  return saveDesktopCollectorArxivCategories(categories);
+}
+
+export function getCollectorBiorxivCategoriesApi(): Promise<CollectorBiorxivCategoriesResponse> {
+  return getDesktopCollectorBiorxivCategories();
+}
+
+export function saveCollectorBiorxivCategoriesApi(
+  categories: string[],
+): Promise<CollectorBiorxivCategoriesResponse> {
+  return saveDesktopCollectorBiorxivCategories(categories);
 }
 
 export function saveCollectorScheduleApi(

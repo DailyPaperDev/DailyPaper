@@ -154,6 +154,13 @@ describe("CSS 样式回归约束", () => {
     expect(declaration(".pagination-size", "color")).toBe("var(--muted)");
   });
 
+  it("arXiv 分区提示、计数与禁用项样式存在", () => {
+    expect(declaration(".collector-category-hint", "color")).toBe("var(--muted)");
+    expect(declaration(".collector-category-count", "margin-left")).toBe("auto");
+    expect(declaration(".collector-journal-item.is-disabled", "cursor")).toBe("not-allowed");
+    expect(declaration(".collector-journal-item.is-disabled", "opacity")).toBe("0.48");
+  });
+
   it("全局滚动条使用统一窄宽、半透明圆角样式", () => {
     expect(declaration(":root", "--scrollbar-size")).toBe("8px");
     expect(declaration(":root", "--scrollbar-thumb")).toBe("rgba(31, 28, 24, 0.24)");

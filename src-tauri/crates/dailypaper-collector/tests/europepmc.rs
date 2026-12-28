@@ -43,6 +43,7 @@ fn config(base_url: &str, issn: &[(&str, &str)]) -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: base_url.to_owned(),
+                categories: Vec::new(),
             },
         )]),
         schedule: Default::default(),
@@ -167,6 +168,76 @@ async fn collects_candidates_with_preserved_source_metadata() {
     assert_eq!(requests.len(), 1);
     assert!(requests[0].target.contains("format=json"));
     assert!(requests[0].target.contains("query="));
+}
+
+#[tokio::test]
+async fn cleans_escaped_text_in_candidates() {
+    let payload = json!({
+        "resultList": {
+            "result": [{
+                "id": r#"PPR\u0031"#,
+                "source": "PPR",
+                "pmid": "12345678",
+                "pmcid": "PMC999",
+                "title": r#"&lt;i&gt;Genome&lt;/i&gt;\n&amp; paper"#,
+                "doi": "https://doi.org/10.1000/ABC.",
+                "journalTitle": "Nature",
+                "firstPublicationDate": "2026-12-19",
+                "abstractText": r#"&lt;p&gt;A sufficiently long abstract\nwith variant\ncalling &quot;quoted&quot; \u0026 results.&lt;/p&gt;"#,
+                "authorString": r#"Ada &quot;Lovelace&quot;, \u0047race Hopper"#,
+                "authorList": {
+                    "author": [
+                        {"fullName": r#"Ada &quot;Lovelace&quot;"#},
+                        {"firstName": r#"\u0047race"#, "lastName": "Hopper"},
+                        {"collectiveName": "Genome &amp; Consortium"}
+                    ]
+                },
+                "journalInfo": {"journal": {"title": "Nature", "issn": "0028-0836"}},
+                "keywordList": {"keyword": [r#"variant\ncalling"#, "&amp;nbsp;"]},
+                "isOpenAccess": "Y"
+            }]
+        }
+    });
+    let server = MockServer::start(vec![MockResponse::json(200, payload.to_string())]).await;
+    let base_url = format!("{}/search", server.base_url);
+    let provider = EuropePmcProvider::new(config(&base_url, &[("Nature", "0028-0836")]), fetcher());
+    let report = provider
+        .collect(&CollectRequest {
+            since: "2026-12-13".to_owned(),
+            until: "2026-12-21".to_owned(),
+            limit: 5,
+            collected_date: "2026-12-21".to_owned(),
+        })
+        .await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.candidates.len(), 1);
+    let candidate = &report.candidates[0];
+    assert_eq!(candidate.source_id, "PPR1");
+    assert_eq!(
+        candidate.source_url,
+        "https://europepmc.org/article/PPR/PPR1"
+    );
+    assert_eq!(candidate.title, "Genome & paper");
+    assert_eq!(
+        candidate.abstract_text,
+        "A sufficiently long abstract with variant calling \"quoted\" & results."
+    );
+    assert_eq!(
+        candidate.authors,
+        vec![
+            "Ada \"Lovelace\"".to_owned(),
+            "Grace Hopper".to_owned(),
+            "Genome & Consortium".to_owned()
+        ]
+    );
+    assert!(candidate.tags.contains(&"variant calling".to_owned()));
+    assert!(candidate.tags.iter().all(|tag| !tag.is_empty()));
+    assert_eq!(
+        candidate.extra["authorString"],
+        json!("Ada \"Lovelace\", Grace Hopper")
+    );
+    assert_eq!(candidate.extra["id"], json!("PPR1"));
 }
 
 #[tokio::test]
@@ -358,6 +429,7 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
         SourceConfig {
             enabled: true,
             base_url: format!("{}/search", server.base_url),
+            categories: Vec::new(),
         },
     );
     let progress = Arc::new(CollectionProgress::with_sources(["europepmc".to_owned()]));

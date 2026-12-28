@@ -74,3 +74,6 @@
 | [DP-057](DP-057-settings-input-save-pool-keyword.md) | 修复设置页输入保存焦点丢失与论文池自定义关键词交互 | P1 | done |
 | [DP-058](DP-058-agent-conversation-history.md) | Agent 对话轮次统计、多行标记、zstd 分段与历史按需加载 | P1 | done |
 | [DP-059](DP-059-ga4-analytics.md) | GA4 Loopback WebView 上报与无侵入业务插桩 | P1 | done |
+| [DP-060](DP-060-arxiv-source.md) | 新增 arXiv 公开来源与学科分区选择 | P1 | done |
+| [DP-061](DP-061-biorxiv-category-selection.md) | 为 bioRxiv 增加可选学科分区 | P1 | done |
+| [DP-062](DP-062-paper-text-unescape.md) | 清洗采集论文文本中的转义字符与实体 | P1 | done |

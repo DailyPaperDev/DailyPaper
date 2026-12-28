@@ -2,8 +2,10 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use dailypaper_collector::{
-    CollectorState, JOURNALS_PATH, STAGING_PATH, STATE_PATH, load_journal_selection, load_state,
-    merge_seen_keys, save_journal_selection, save_state, write_staging,
+    ARXIV_CATEGORIES_PATH, BIORXIV_CATEGORIES_PATH, CollectorState, JOURNALS_PATH, STAGING_PATH,
+    STATE_PATH, load_arxiv_category_selection, load_biorxiv_category_selection,
+    load_journal_selection, load_state, merge_seen_keys, save_arxiv_category_selection,
+    save_biorxiv_category_selection, save_journal_selection, save_state, write_staging,
 };
 use dailypaper_storage::Storage;
 
@@ -132,4 +134,64 @@ async fn writes_staging_payload_and_respects_journal_selection_state() {
         .await
         .unwrap();
     assert_eq!(load_journal_selection(&storage).await, None);
+
+    assert_eq!(load_arxiv_category_selection(&storage).await, None);
+    save_arxiv_category_selection(
+        &storage,
+        &[" cs.LG ".to_owned(), "".to_owned(), "q-bio.GN".to_owned()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        load_arxiv_category_selection(&storage).await,
+        Some(vec!["cs.LG".to_owned(), "q-bio.GN".to_owned()])
+    );
+    let raw = storage
+        .read_private_json(ARXIV_CATEGORIES_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["categories"], json!(["cs.LG", "q-bio.GN"]));
+    assert_eq!(raw["version"], json!(1));
+    assert!(raw["updatedAt"].as_str().unwrap().ends_with('Z'));
+
+    std::fs::write(storage.data_dir().join(ARXIV_CATEGORIES_PATH), "broken").unwrap();
+    assert_eq!(load_arxiv_category_selection(&storage).await, None);
+    storage
+        .write_private_json(ARXIV_CATEGORIES_PATH, &json!({"categories": "bad"}))
+        .await
+        .unwrap();
+    assert_eq!(load_arxiv_category_selection(&storage).await, None);
+
+    assert_eq!(load_biorxiv_category_selection(&storage).await, None);
+    save_biorxiv_category_selection(
+        &storage,
+        &[
+            " Genomics ".to_owned(),
+            "".to_owned(),
+            "Cell Biology".to_owned(),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        load_biorxiv_category_selection(&storage).await,
+        Some(vec!["Genomics".to_owned(), "Cell Biology".to_owned()])
+    );
+    let raw = storage
+        .read_private_json(BIORXIV_CATEGORIES_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["categories"], json!(["Genomics", "Cell Biology"]));
+    assert_eq!(raw["version"], json!(1));
+    assert!(raw["updatedAt"].as_str().unwrap().ends_with('Z'));
+
+    std::fs::write(storage.data_dir().join(BIORXIV_CATEGORIES_PATH), "broken").unwrap();
+    assert_eq!(load_biorxiv_category_selection(&storage).await, None);
+    storage
+        .write_private_json(BIORXIV_CATEGORIES_PATH, &json!({"categories": "bad"}))
+        .await
+        .unwrap();
+    assert_eq!(load_biorxiv_category_selection(&storage).await, None);
 }

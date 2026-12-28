@@ -47,6 +47,7 @@ const SOURCE_LABELS: Record<string, string> = {
   europepmc: "Europe PMC",
   pubmed: "PubMed",
   biorxiv: "bioRxiv",
+  arxiv: "arXiv",
 };
 
 export function sourceLabel(source: string): string {

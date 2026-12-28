@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use dailypaper_collector::{
-    CollectRange, CollectorJournals, CollectorManager, CollectorScheduleResponse, CollectorStatus,
-    TriggerResult,
+    CollectRange, CollectorArxivCategories, CollectorBiorxivCategories, CollectorJournals,
+    CollectorManager, CollectorScheduleResponse, CollectorStatus, TriggerResult,
 };
 use tauri::State;
 
@@ -43,9 +43,12 @@ pub async fn trigger_collect(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     if let Some(source) = &source
-        && !matches!(source.as_str(), "europepmc" | "pubmed" | "biorxiv")
+        && !matches!(
+            source.as_str(),
+            "europepmc" | "pubmed" | "biorxiv" | "arxiv"
+        )
     {
-        return Err("source 只能是 europepmc、pubmed 或 biorxiv".to_owned());
+        return Err("source 只能是 europepmc、pubmed、biorxiv 或 arxiv".to_owned());
     }
     let result = manager
         .trigger_with_range(apply.unwrap_or(true), source, None, range)
@@ -73,6 +76,42 @@ pub async fn save_collector_journals(
 ) -> Result<CollectorJournals, String> {
     manager
         .save_journals(&journals)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_collector_arxiv_categories(
+    manager: State<'_, Arc<CollectorManager>>,
+) -> Result<CollectorArxivCategories, String> {
+    Ok(manager.arxiv_categories().await)
+}
+
+#[tauri::command]
+pub async fn save_collector_arxiv_categories(
+    manager: State<'_, Arc<CollectorManager>>,
+    categories: Vec<String>,
+) -> Result<CollectorArxivCategories, String> {
+    manager
+        .save_arxiv_categories(&categories)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_collector_biorxiv_categories(
+    manager: State<'_, Arc<CollectorManager>>,
+) -> Result<CollectorBiorxivCategories, String> {
+    Ok(manager.biorxiv_categories().await)
+}
+
+#[tauri::command]
+pub async fn save_collector_biorxiv_categories(
+    manager: State<'_, Arc<CollectorManager>>,
+    categories: Vec<String>,
+) -> Result<CollectorBiorxivCategories, String> {
+    manager
+        .save_biorxiv_categories(&categories)
         .await
         .map_err(|error| error.to_string())
 }

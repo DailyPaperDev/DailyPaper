@@ -460,6 +460,8 @@ html[data-theme="dark"] .onboarding-page {
 .onboarding-step-collect,
 .onboarding-path-block,
 .onboarding-source-block,
+.onboarding-arxiv-block,
+.onboarding-biorxiv-block,
 .onboarding-range-block,
 .onboarding-window-state {
   display: flex;
@@ -475,6 +477,8 @@ html[data-theme="dark"] .onboarding-page {
 
 .onboarding-path-block,
 .onboarding-source-block,
+.onboarding-arxiv-block,
+.onboarding-biorxiv-block,
 .onboarding-range-block {
   width: 100%;
 }
@@ -819,6 +823,23 @@ html[data-theme="dark"] .onboarding-page {
 
 .onboarding-source-block {
   gap: 14px;
+}
+
+.onboarding-arxiv-block,
+.onboarding-biorxiv-block {
+  gap: 10px;
+  max-width: 480px;
+}
+
+.onboarding-arxiv-block .onboarding-journals,
+.onboarding-biorxiv-block .onboarding-journals {
+  max-height: 220px;
+  padding: 4px 8px 4px 2px;
+}
+
+.onboarding-arxiv-block .collector-journal-list,
+.onboarding-biorxiv-block .collector-journal-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .onboarding-range-block {

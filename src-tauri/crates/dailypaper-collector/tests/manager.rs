@@ -45,6 +45,85 @@ fn epmc_response() -> MockResponse {
     )
 }
 
+fn arxiv_config(base_url: &str) -> CollectorConfig {
+    CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "sources": {
+                "arxiv": {
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "categories": ["q-bio.GN"]
+                }
+            },
+            "schedule": {"enabled": true, "times": ["06:00"]}
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+fn arxiv_response() -> MockResponse {
+    MockResponse::xml(
+        200,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <entry>
+    <id>https://arxiv.org/abs/2412.54321v1</id>
+    <published>2026-12-19T00:00:00Z</published>
+    <title>Managed arXiv paper</title>
+    <summary>{ABSTRACT}</summary>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+  </entry>
+</feed>"#
+        ),
+    )
+}
+
+fn biorxiv_config(base_url: &str) -> CollectorConfig {
+    CollectorConfig::from_json_str(
+        &json!({
+            "keywords": ["genome"],
+            "sources": {
+                "biorxiv": {
+                    "enabled": true,
+                    "baseUrl": base_url,
+                    "categories": ["Genomics"]
+                }
+            },
+            "schedule": {"enabled": true, "times": ["06:00"]}
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+fn biorxiv_response() -> MockResponse {
+    MockResponse::json(
+        200,
+        json!({
+            "messages": [{"status": "ok", "total": "1", "cursor": 0, "count": 1}],
+            "collection": [{
+                "doi": "10.1101/2026.12.19.777777",
+                "title": "Managed bioRxiv paper",
+                "authors": "Ada Lovelace; Grace Hopper",
+                "date": "2026-12-19",
+                "version": "1",
+                "type": "new results",
+                "category": "cell biology",
+                "license": "cc_by",
+                "abstract": ABSTRACT,
+                "published": "NA",
+                "server": "bioRxiv"
+            }]
+        })
+        .to_string(),
+    )
+}
+
 async fn wait_until_idle(manager: &Arc<CollectorManager>) -> CollectorStatus {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -100,6 +179,67 @@ async fn manual_trigger_applies_collection_and_exposes_report_and_progress() {
     assert!(status.last_run_at.is_some());
     assert!(status.last_error.is_none());
     assert_eq!(storage.existing_paper_keys().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn manual_trigger_uses_saved_arxiv_categories() {
+    let server = MockServer::start(vec![arxiv_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage,
+        arxiv_config(&server.base_url),
+    ));
+    let saved = manager
+        .save_arxiv_categories(&["cs.LG".to_owned(), "stat.ML".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(saved.selected, vec!["cs.LG", "stat.ML"]);
+
+    let started = manager.trigger(false, Some("arxiv".to_owned()), None).await;
+    assert!(started.ok, "{:?}", started.error);
+    let status = wait_until_idle(&manager).await;
+    assert!(status.last_error.is_none());
+    let report = status.last_report.expect("report should be recorded");
+    assert_eq!(report["sources"][0]["source"], json!("arxiv"));
+    assert_eq!(report["sources"][0]["newCandidates"], json!(1));
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].target.contains("cs.LG"));
+    assert!(requests[0].target.contains("stat.ML"));
+    assert!(!requests[0].target.contains("q-bio.GN"));
+}
+
+#[tokio::test]
+async fn manual_trigger_uses_saved_biorxiv_categories() {
+    let server = MockServer::start(vec![biorxiv_response()]).await;
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let manager = Arc::new(CollectorManager::new(
+        storage,
+        biorxiv_config(&server.base_url),
+    ));
+    let saved = manager
+        .save_biorxiv_categories(&["Cell Biology".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(saved.selected, vec!["Cell Biology"]);
+
+    let started = manager
+        .trigger(false, Some("biorxiv".to_owned()), None)
+        .await;
+    assert!(started.ok, "{:?}", started.error);
+    let status = wait_until_idle(&manager).await;
+    assert!(status.last_error.is_none());
+    let report = status.last_report.expect("report should be recorded");
+    assert_eq!(report["sources"][0]["source"], json!("biorxiv"));
+    assert_eq!(report["sources"][0]["newCandidates"], json!(1));
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].target.contains("category=cell_biology"));
+    assert!(!requests[0].target.contains("category=genomics"));
 }
 
 #[tokio::test]

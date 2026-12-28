@@ -25,5 +25,5 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 - **Library**：`library_papers` 只收录库成员；`library_collections` 单层且 `icon` 受 20 种白名单校验；`library_tags` 大小写不敏感唯一；`library_collection_papers`/`library_paper_tags`/`library_attachments` 保存关系与单论文多 PDF 附件。关联表级联删除。无 DOI 的手动论文使用 `local:<paper_id>` 合成 DOI，并保留 `pool_only=1`；论文池/推荐通过 `list_pool_papers()` 排除仅 Library 来源论文。`paper_sources.issn` 与 `paper_sources.extra_json` 保存出版商、文献类型、语言、日期、作者链接与参考文献；预印本/期刊合并或替换元信息后旧 DOI/标题保存在 `paper_aliases`。
 - **推荐**：`recommendation_profile` 保存偏好关键词/描述/AI 派生字段与错误；`daily_recommendations` 以 `recommend_date` 为主键保存 `created_at`、`pool_count`、`target_size` 与 `recommended_json`。
 - **AI 与配置**：`ai_providers`、`app_settings`（功能开关/legacy Key）、`meta`（引导/同步状态）、`journals`（期刊范围/分组）。应用配置中心写入私有 `config/app.json`，不以 SQLite 为主。
-- **期刊指标**：2026 IF（2025 JIF）是前端静态只读数据，不写数据库、不参与推荐；采集配置 `config/collector.json` v3 持有追踪期刊与 ISSN 映射。
+- **期刊指标**：2026 IF（2025 JIF）是前端静态只读数据，不写数据库、不参与推荐；采集配置 `config/collector.json` v4 持有追踪期刊与 ISSN 映射及 arXiv/bioRxiv 来源/默认分区（用户分区选择分别保存在私有 `collector-arxiv-categories.json` 与 `collector-biorxiv-categories.json`）。
 
