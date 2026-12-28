@@ -69,4 +69,5 @@
 | [DP-052](DP-052-data-directory-display.md) | 修复首次引导与设置页的数据目录显示 | P2 | done |
 | [DP-053](DP-053-agent-artifact-fixes.md) | Agent 产物原生保存、HTML/SVG 渲染修复、侧栏 70% 上限与 PDF 聚焦高亮优化 | P1 | done |
 | [DP-054](DP-054-release-v0.5.3.md) | 准备并发布 v0.5.3 | P1 | in_progress |
+| [DP-055](DP-055-network-proxy-enhancement.md) | 修复并增强动态代理与网络客户端 | P0 | done |
 | [DP-056](DP-056-ui-improvements.md) | PDF 预览首击设置跳转、Agent 侧栏对话列宽、论文卡片标题操作悬停、设置反馈邮箱与 macOS/Windows 自绘标题栏 | P1 | done |
