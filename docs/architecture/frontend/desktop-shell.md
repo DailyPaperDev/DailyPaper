@@ -21,9 +21,10 @@
 
 ## 标题栏、侧栏与更新
 
-- `DesktopTitleBar.vue` 自绘标题栏：应用图标、拖动/双击最大化、采集进度胶囊、light/dark、最小化/最大化还原/关闭；不提供检查更新按钮。PDF 独立窗口复用极简标题栏并隐藏 PDF 标签/采集进度。
-- 最小化始终调用 `currentWindow.minimize()` 到任务栏；关闭按钮在 `!pdfWindow && minimizeToTray && trayAvailable` 时隐藏到托盘，否则托盘不可用降级为最小化并提示，未开启时正常关闭。采集进行中关闭先经 `ConfirmDialog` 确认。
+- `DesktopTitleBar.vue` 通过 `domain/dom.ts::isMacPlatform()` 读取 `navigator.platform`/`userAgent` 判断 macOS，并给标题栏添加 `is-macos`：macOS 在左侧条件渲染红/黄/绿交通灯，Windows/Linux 在右侧渲染原有窗口控制，macOS 不再渲染右侧窗口控制。平台样式位于 `src/styles/titlebar.css`，交通灯悬停/键盘聚焦时才显示操作符号；PDF 独立窗口复用同一分支并隐藏 PDF 标签/采集进度。
+- Windows/Linux 窗口按钮与 macOS 交通灯复用同一组 `minimize()`/`toggleMaximize()`/`close()`：最小化始终调用 `currentWindow.minimize()` 到任务栏；关闭在 `!pdfWindow && minimizeToTray && trayAvailable` 时隐藏到托盘，否则托盘不可用降级为最小化并提示，未开启时正常关闭。采集进行中关闭先经 `ConfirmDialog` 确认；最大化状态与 label/tooltip 随窗口 resize 同步。
 - `AppTabs.vue` 侧栏展开 200px、折叠 52px；移除内层 `.page-width`，导航/设置/折叠项背景铺满侧栏，展开仅高亮文字、折叠仅高亮图标，无圆形背景。初始折叠优先读取本地显式记录，否则用配置中心 `sidebarCollapsedByDefault`。
+- 侧栏切换页面时先等待目标路由完成，再关闭可见的 PDF 覆盖层；点击当前导航项时直接关闭覆盖层。避免 `closePdfViewer` 触发的 URL 状态写回早于异步路由导航、将路由回退到旧页面。
 - 侧栏底部展示更新提示：展开态含版本、状态、下载细进度与“重启更新/重试”操作；折叠态为图标 + 细进度/提示点与 tooltip。切换页面隐藏 PDF 覆盖层但保留标签与阅读状态。
 - `stores/app.ts` 管理 updater：启动延迟约 8 秒自动检查、每 6 小时复查（开发模式不自动检查）、下载进度、安装重启与失败重试；设置页更新按钮在下载完成后变为“重启更新”，失败变“重试”。
 - `stores/config.ts` 维护 `trayAvailable`：`set_minimize_to_tray` 失败时标记不可用并回滚；启动加载到失效的 `minimizeToTray: true` 时在内存中规范化关闭，不写回配置。

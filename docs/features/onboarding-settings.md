@@ -12,6 +12,7 @@
 
 `SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
 
+- **应用**：展示更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com`（可选中，点击复制按钮写入剪贴板并 toast 提示）与更新日志。
 - **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；触发手动采集并查看进度/最近报告/来源错误。
 - **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；本地回环地址始终绕过代理，支持 HTTP(S) 与 SOCKS 代理。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。

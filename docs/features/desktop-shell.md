@@ -11,14 +11,15 @@
 
 ## 自绘标题栏与窗口控制
 
-- `DesktopTitleBar.vue` 使用无原生边框窗口：左侧应用图标、窗口拖动与双击最大化/还原；中间显示采集进度胶囊与可收缩的 Chrome 风格 PDF 多标签；右侧为 light/dark 切换、最小化、最大化/还原与关闭（不提供检查更新按钮）。
+- `DesktopTitleBar.vue` 使用无原生边框窗口，并按运行平台切换自绘窗口控制：Windows/Linux 在右侧显示最小化、最大化/还原与关闭；macOS 在左侧显示红/黄/绿三枚交通灯（依次关闭、最小化、最大化/还原），右侧不再渲染这三枚窗口控制。两平台都保留应用图标、窗口拖动与双击最大化/还原、中间采集进度胶囊与可收缩的 Chrome 风格 PDF 多标签、light/dark 与 PDF 控件（不提供检查更新按钮）。
 - PDF 多标签随标签数量自动缩短宽度；选中态仅文字高亮、无背景色块，悬停背景加深，点击切换、关闭选中标签后切到相邻标签，关闭最后一个标签隐藏覆盖层；切换页面时隐藏 PDF 覆盖层但保留标签与阅读状态。
-- 最小化按钮始终调用 `window.minimize()` 进入任务栏；关闭按钮仅在非独立 PDF 窗口、开启“关闭时最小化到托盘”且托盘可用时调用隐藏；托盘不可用时关闭降级为最小化并 toast 提示，未开启时正常关闭。采集进行中关闭先经 `ConfirmDialog` 确认。
-- 独立 PDF 窗口使用同一标题栏的极简模式：不显示 PDF 标签与采集进度，在应用图标后显示省略号截断的 PDF 文件名与页数胶囊，右侧显示精简 PDF 控件集群、light/dark 与窗口控制。
+- 最小化操作（Windows/Linux 按钮与 macOS 黄色交通灯）始终调用 `window.minimize()` 进入任务栏；关闭操作（Windows/Linux 关闭按钮与 macOS 红色交通灯）仅在非独立 PDF 窗口、开启“关闭时最小化到托盘”且托盘可用时调用隐藏；托盘不可用时关闭降级为最小化并 toast 提示，未开启时正常关闭。采集进行中关闭先经 `ConfirmDialog` 确认。
+- 独立 PDF 窗口使用同一标题栏的极简模式与平台窗口控制：不显示 PDF 标签与采集进度，在应用图标后显示省略号截断的 PDF 文件名与页数胶囊；右侧仅显示精简 PDF 控件集群、light/dark，以及非 macOS 平台的窗口控制。
 
 ## 可折叠侧栏与更新提示
 
 - `AppTabs.vue` 侧栏展开 200px、折叠 52px 图标栏并本地持久化；没有显式本地记录时采用配置中心 `appearance.sidebarCollapsedByDefault`。导航项包含推荐、收藏、Library、设置与折叠按钮；收藏项显示计数。
+- 从 PDF 预览覆盖层点击侧栏导航时，首次点击即进入目标页面并关闭覆盖层；PDF URL 参数清理不会覆盖进行中的页面导航。
 - 展开态选中仅高亮文字，悬停显示无边框背景；折叠态图标居中，选中/悬停仅高亮图标而不显示圆形背景；折叠按钮重置透明背景，折叠时 tooltip/aria-label 仍完整。
 - 更新提示位于侧栏底部：展开态显示版本、状态、下载细进度条与“重启更新/重试”文字操作；折叠态为图标 + 细进度/提示点与 tooltip。就绪后不阻塞当前操作；安装时调用 updater `install()`，macOS/Linux 随后 `relaunch()`，Windows 安装器自动退出并重启。
 - 后台 updater 启动后延迟约 8 秒自动检查、每 6 小时复查（开发模式不自动检查）；设置页更新卡片与侧栏提示保持同一状态，下载完成后动作原地变为“重启更新”，失败变为“重试”。
@@ -46,5 +47,5 @@
 
 ## 验证点
 
-- `tests/pages/app-shell.test.ts`、`tests/pages/layout.test.ts`、`tests/components/{app-icon,app-modal,app-select,app-switch,confirm-dialog,context-menu,pager-bar,collection-progress}.test.ts` 与 `tests/css/{global-theme-sidebar,cascade,ui-components}.test.ts` 覆盖窗口控制、路由壳层、侧栏折叠、更新提示、公共控件及主题/布局契约。
+- `tests/pages/app-shell.test.ts`、`tests/pages/layout.test.ts`、`tests/components/{app-icon,app-modal,app-select,app-switch,confirm-dialog,context-menu,pager-bar,collection-progress}.test.ts` 与 `tests/css/{global-theme-sidebar,cascade,ui-components}.test.ts` 覆盖 Windows/macOS 窗口控制、路由壳层、侧栏折叠、更新提示、公共控件及主题/布局契约。
 - `tests/unit/stores/{config,theme,confirm}.test.ts` 覆盖配置、主题与全局确认状态；`data-tooltip` 输出由相关组件与页面测试覆盖。
