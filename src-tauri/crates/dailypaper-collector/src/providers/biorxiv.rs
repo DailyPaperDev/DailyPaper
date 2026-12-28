@@ -9,6 +9,7 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use crate::{
+    biorxiv_categories::{all_biorxiv_categories, normalize_biorxiv_categories},
     config::CollectorConfig,
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
@@ -62,6 +63,7 @@ impl BioRxivProvider {
         since: &str,
         until: &str,
         cursor: u64,
+        category: Option<&str>,
     ) -> Result<String, CollectorHttpError> {
         let base = self.config.biorxiv_base_url();
         let mut url = Url::parse(base)
@@ -72,7 +74,22 @@ impl BioRxivProvider {
                 .map_err(|_| CollectorHttpError::Message("bioRxiv Base URL 无效".to_owned()))?;
             segments.push(since).push(until).push(&cursor.to_string());
         }
+        if let Some(category) = category {
+            url.query_pairs_mut()
+                .append_pair("category", &category_query_value(category));
+        }
         Ok(url.to_string())
+    }
+
+    fn configured_categories(&self) -> Result<Vec<String>, CollectorHttpError> {
+        let categories = normalize_biorxiv_categories(self.config.biorxiv_categories())
+            .map_err(|error| CollectorHttpError::Message(error.to_string()))?;
+        if categories.is_empty() {
+            return Err(CollectorHttpError::Message(
+                "未选择 bioRxiv 分区".to_owned(),
+            ));
+        }
+        Ok(categories)
     }
 
     pub async fn collect(&self, request: &CollectRequest) -> ProviderReport {
@@ -92,64 +109,48 @@ impl BioRxivProvider {
         request: &CollectRequest,
     ) -> Result<(), CollectorHttpError> {
         let limit = request.limit.max(1);
-        self.report_progress(10, "bioRxiv 正在检索预印本…".to_owned(), 0, 0);
-        let first = self.fetch_page(&request.since, &request.until, 0).await?;
-        report.requests += 1;
-        let first_received = first.received as u64;
-        let total = first.total.unwrap_or(first_received).max(first_received);
-        if total == 0 {
-            self.report_progress(95, "bioRxiv 未命中预印本".to_owned(), 0, 0);
-            return Ok(());
-        }
-        let total_pages = total.div_ceil(PAGE_SIZE).max(1);
-        let selected_pages = total_pages.min(MAX_PAGES);
-        let start_page = total_pages - selected_pages;
-        let end_page = total_pages;
-        let include_first = start_page == 0;
+        let categories = self.configured_categories()?;
+        let filtered = categories.len() < all_biorxiv_categories().len();
+        let queries: Vec<Option<String>> = if filtered {
+            categories.iter().cloned().map(Some).collect()
+        } else {
+            vec![None]
+        };
+        let per_query_pages = (MAX_PAGES / queries.len() as u64).max(1);
+        self.report_progress(
+            10,
+            if filtered {
+                format!("bioRxiv 正在检索 {} 个分区…", queries.len())
+            } else {
+                "bioRxiv 正在检索预印本…".to_owned()
+            },
+            0,
+            0,
+        );
 
-        let mut pages: BTreeMap<u64, BioRxivPage> = BTreeMap::new();
-        if include_first {
-            pages.insert(0, first);
-        }
-        let completed_initial = u64::from(include_first);
-        if completed_initial > 0 {
-            self.report_progress(
-                15 + (70 * completed_initial / selected_pages) as i32,
-                format!("bioRxiv 获取中：{completed_initial}/{selected_pages} 页完成"),
-                0,
-                0,
-            );
-        }
-
-        let mut tasks = JoinSet::new();
-        let semaphore = Arc::new(Semaphore::new(
-            self.config.concurrency.min(selected_pages as usize),
-        ));
-        for page_index in start_page..end_page {
-            if include_first && page_index == 0 {
-                continue;
-            }
+        let semaphore = Arc::new(Semaphore::new(self.config.concurrency.max(1)));
+        let mut initial_tasks = JoinSet::new();
+        for (query_index, category) in queries.iter().cloned().enumerate() {
             let provider = self.clone();
             let semaphore = semaphore.clone();
             let since = request.since.clone();
             let until = request.until.clone();
-            tasks.spawn(async move {
+            initial_tasks.spawn(async move {
                 let _permit = semaphore.acquire_owned().await;
                 let result = provider
-                    .fetch_page(&since, &until, page_index * PAGE_SIZE)
+                    .fetch_page(&since, &until, 0, category.as_deref())
                     .await;
-                (page_index, result)
+                (query_index, result)
             });
         }
 
-        let mut completed_pages = completed_initial;
+        let mut initial_pages = Vec::new();
         let mut first_error = None;
-        while let Some(joined) = tasks.join_next().await {
-            completed_pages += 1;
+        while let Some(joined) = initial_tasks.join_next().await {
             match joined {
-                Ok((page_index, Ok(page))) => {
+                Ok((query_index, Ok(page))) => {
                     report.requests += 1;
-                    pages.insert(page_index, page);
+                    initial_pages.push((query_index, page));
                 }
                 Ok((_, Err(error))) => {
                     if first_error.is_none() {
@@ -164,10 +165,92 @@ impl BioRxivProvider {
                     }
                 }
             }
-            let percent = 15 + (70 * completed_pages / selected_pages.max(1)) as i32;
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        initial_pages.sort_by_key(|(index, _)| *index);
+
+        let mut pages: BTreeMap<(usize, u64), BioRxivPage> = BTreeMap::new();
+        let mut page_jobs = Vec::new();
+        let mut total_pages = 0u64;
+        for (query_index, first) in initial_pages {
+            let first_received = first.received as u64;
+            let total = first.total.unwrap_or(first_received).max(first_received);
+            if total == 0 {
+                continue;
+            }
+            let query_pages = total.div_ceil(PAGE_SIZE).max(1);
+            let selected_pages = query_pages.min(per_query_pages);
+            let start_page = query_pages - selected_pages;
+            let include_first = start_page == 0;
+            total_pages = total_pages.saturating_add(selected_pages);
+            if include_first {
+                pages.insert((query_index, 0), first);
+            }
+            for page_index in start_page..query_pages {
+                if include_first && page_index == 0 {
+                    continue;
+                }
+                page_jobs.push((query_index, page_index));
+            }
+        }
+        if total_pages == 0 {
+            self.report_progress(95, "bioRxiv 未命中预印本".to_owned(), 0, 0);
+            return Ok(());
+        }
+
+        let mut completed_pages = pages.len() as u64;
+        if completed_pages > 0 {
+            self.report_progress(
+                (15 + (70 * completed_pages / total_pages.max(1)) as i32).min(85),
+                format!("bioRxiv 获取中：{completed_pages}/{total_pages} 页完成"),
+                0,
+                0,
+            );
+        }
+
+        let mut tasks = JoinSet::new();
+        for (query_index, page_index) in page_jobs {
+            let provider = self.clone();
+            let semaphore = semaphore.clone();
+            let since = request.since.clone();
+            let until = request.until.clone();
+            let category = queries[query_index].clone();
+            tasks.spawn(async move {
+                let _permit = semaphore.acquire_owned().await;
+                let result = provider
+                    .fetch_page(&since, &until, page_index * PAGE_SIZE, category.as_deref())
+                    .await;
+                (query_index, page_index, result)
+            });
+        }
+
+        let mut first_error = None;
+        while let Some(joined) = tasks.join_next().await {
+            completed_pages += 1;
+            match joined {
+                Ok((query_index, page_index, Ok(page))) => {
+                    report.requests += 1;
+                    pages.insert((query_index, page_index), page);
+                }
+                Ok((_, _, Err(error))) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+                Err(_) => {
+                    if first_error.is_none() {
+                        first_error = Some(CollectorHttpError::Message(
+                            "bioRxiv 分页任务异常".to_owned(),
+                        ));
+                    }
+                }
+            }
+            let percent = 15 + (70 * completed_pages / total_pages.max(1)) as i32;
             self.report_progress(
                 percent.min(85),
-                format!("bioRxiv 获取中：{completed_pages}/{selected_pages} 页完成"),
+                format!("bioRxiv 获取中：{completed_pages}/{total_pages} 页完成"),
                 0,
                 0,
             );
@@ -179,6 +262,12 @@ impl BioRxivProvider {
         let records = pages
             .into_values()
             .flat_map(|page| page.records)
+            .filter(|record| {
+                !filtered
+                    || categories
+                        .iter()
+                        .any(|category| category_key(category) == category_key(&record.category))
+            })
             .collect::<Vec<_>>();
         let (candidates, raw_hits, skipped_known) =
             self.build_candidates(records, &request.collected_date, limit);
@@ -199,8 +288,9 @@ impl BioRxivProvider {
         since: &str,
         until: &str,
         cursor: u64,
+        category: Option<&str>,
     ) -> Result<BioRxivPage, CollectorHttpError> {
-        let url = self.details_url(since, until, cursor)?;
+        let url = self.details_url(since, until, cursor, category)?;
         let payload = self.fetcher.get_json(&url).await?;
         parse_page(&payload)
     }
@@ -429,4 +519,21 @@ fn is_newer_version(record: &BioRxivRecord, existing: &BioRxivRecord) -> bool {
     let existing_version = version_number(existing);
     record_version > existing_version
         || (record_version == existing_version && record.date >= existing.date)
+}
+
+fn category_query_value(category: &str) -> String {
+    category
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_lowercase()
+}
+
+fn category_key(category: &str) -> String {
+    category
+        .split(|character: char| character.is_whitespace() || character == '_' || character == '-')
+        .filter(|part| !part.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }

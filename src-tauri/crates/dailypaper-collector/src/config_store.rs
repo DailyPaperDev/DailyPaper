@@ -8,7 +8,7 @@ use crate::config::{CollectorConfig, CollectorSchedule, ConfigError, normalize_s
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
-const CURRENT_CONFIG_VERSION: u64 = 3;
+const CURRENT_CONFIG_VERSION: u64 = 4;
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -49,6 +49,28 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
             {
                 sources.insert("biorxiv".to_owned(), source.clone());
                 changed = true;
+            }
+            if version < 4 {
+                for name in ["arxiv", "biorxiv"] {
+                    let Some(default_source) = default_sources.get(name) else {
+                        continue;
+                    };
+                    match sources.get_mut(name) {
+                        Some(Value::Object(existing)) => {
+                            if !existing.contains_key("categories")
+                                && let Some(categories) = default_source.get("categories")
+                            {
+                                existing.insert("categories".to_owned(), categories.clone());
+                                changed = true;
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            sources.insert(name.to_owned(), default_source.clone());
+                            changed = true;
+                        }
+                    }
+                }
             }
         }
         Some(_) => return Ok(false),
@@ -252,7 +274,19 @@ pub async fn save_collector_preferences_config(
     for (name, enabled) in enabled_sources {
         let entry = sources
             .entry(name.clone())
-            .or_insert_with(|| json!({ "enabled": *enabled, "baseUrl": "" }));
+            .or_insert_with(|| match name.as_str() {
+                "arxiv" => json!({
+                    "enabled": *enabled,
+                    "baseUrl": "",
+                    "categories": crate::arxiv_categories::default_arxiv_categories(),
+                }),
+                "biorxiv" => json!({
+                    "enabled": *enabled,
+                    "baseUrl": "",
+                    "categories": crate::biorxiv_categories::default_biorxiv_categories(),
+                }),
+                _ => json!({ "enabled": *enabled, "baseUrl": "" }),
+            });
         if let Some(object) = entry.as_object_mut() {
             object.insert("enabled".to_owned(), json!(*enabled));
         }

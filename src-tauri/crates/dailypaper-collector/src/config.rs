@@ -8,6 +8,7 @@ use crate::{models::TagRule, time::parse_schedule_minutes};
 const DEFAULT_EUROPEPMC_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_PUBMED_URL: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
 const DEFAULT_BIORXIV_URL: &str = "https://api.biorxiv.org/details/biorxiv";
+const DEFAULT_ARXIV_URL: &str = "https://export.arxiv.org/api/query";
 const DEFAULT_USER_AGENT: &str = "DailyPaper-collector";
 pub const MAX_SCHEDULE_TIMES: usize = 12;
 
@@ -191,6 +192,8 @@ pub struct SourceConfig {
     pub enabled: bool,
     #[serde(default)]
     pub base_url: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -244,6 +247,14 @@ impl CollectorConfig {
         let mut config: Self = serde_json::from_value(value)
             .map_err(|_| ConfigError("collector 配置字段格式无效".to_owned()))?;
         config.normalize();
+        if let Some(source) = config.sources.get_mut("arxiv") {
+            source.categories =
+                crate::arxiv_categories::normalize_arxiv_categories(&source.categories)?;
+        }
+        if let Some(source) = config.sources.get_mut("biorxiv") {
+            source.categories =
+                crate::biorxiv_categories::normalize_biorxiv_categories(&source.categories)?;
+        }
         if config.keywords.is_empty() {
             return Err(ConfigError(
                 "collector 配置需要至少包含一个非空 keywords 检索词".to_owned(),
@@ -382,6 +393,44 @@ impl CollectorConfig {
             .filter(|url| !url.is_empty())
             .unwrap_or(DEFAULT_BIORXIV_URL)
             .trim_end_matches('/')
+    }
+
+    pub fn arxiv_base_url(&self) -> &str {
+        self.sources
+            .get("arxiv")
+            .map(|source| source.base_url.trim())
+            .filter(|url| !url.is_empty())
+            .unwrap_or(DEFAULT_ARXIV_URL)
+    }
+
+    pub fn arxiv_categories(&self) -> &[String] {
+        self.sources
+            .get("arxiv")
+            .map(|source| source.categories.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn with_arxiv_categories(&self, categories: Vec<String>) -> Self {
+        let mut clone = self.clone();
+        if let Some(source) = clone.sources.get_mut("arxiv") {
+            source.categories = categories;
+        }
+        clone
+    }
+
+    pub fn biorxiv_categories(&self) -> &[String] {
+        self.sources
+            .get("biorxiv")
+            .map(|source| source.categories.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn with_biorxiv_categories(&self, categories: Vec<String>) -> Self {
+        let mut clone = self.clone();
+        if let Some(source) = clone.sources.get_mut("biorxiv") {
+            source.categories = categories;
+        }
+        clone
     }
 
     pub fn journal_from_issn(&self, issns: &[String]) -> Option<String> {

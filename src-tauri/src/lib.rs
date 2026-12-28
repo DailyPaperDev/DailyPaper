@@ -70,6 +70,11 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
                 SourceConfig {
                     enabled: *enabled,
                     base_url: String::new(),
+                    categories: match name.as_str() {
+                        "arxiv" => dailypaper_collector::default_arxiv_categories(),
+                        "biorxiv" => dailypaper_collector::default_biorxiv_categories(),
+                        _ => Vec::new(),
+                    },
                 },
             );
         }
@@ -391,6 +396,10 @@ pub fn run() {
             dailypaper_api::trigger_collect,
             dailypaper_api::get_collector_journals,
             dailypaper_api::save_collector_journals,
+            dailypaper_api::get_collector_arxiv_categories,
+            dailypaper_api::save_collector_arxiv_categories,
+            dailypaper_api::get_collector_biorxiv_categories,
+            dailypaper_api::save_collector_biorxiv_categories,
             dailypaper_api::get_ai_features,
             dailypaper_api::save_ai_features,
             dailypaper_api::save_ai_settings,

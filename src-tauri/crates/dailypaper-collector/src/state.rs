@@ -9,6 +9,8 @@ use crate::time::utc_now;
 
 pub const STATE_PATH: &str = "collector-state.json";
 pub const JOURNALS_PATH: &str = "collector-journals.json";
+pub const ARXIV_CATEGORIES_PATH: &str = "collector-arxiv-categories.json";
+pub const BIORXIV_CATEGORIES_PATH: &str = "collector-biorxiv-categories.json";
 pub const STAGING_PATH: &str = "collector/latest.json";
 const MAX_SEEN_KEYS: usize = 20_000;
 
@@ -91,6 +93,61 @@ pub async fn save_journal_selection(
             .collect::<Vec<_>>(),
     });
     storage.write_private_json(JOURNALS_PATH, &value).await
+}
+
+async fn load_category_selection(storage: &Storage, path: &str) -> Option<Vec<String>> {
+    let value = storage.read_private_json(path).await.ok()??;
+    let categories = value.get("categories")?.as_array()?;
+    Some(
+        categories
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => text.trim().to_owned(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            })
+            .filter(|category| !category.is_empty())
+            .collect(),
+    )
+}
+
+async fn save_category_selection(
+    storage: &Storage,
+    path: &str,
+    categories: &[String],
+) -> Result<(), StorageError> {
+    let value = json!({
+        "version": 1,
+        "updatedAt": utc_now(),
+        "categories": categories
+            .iter()
+            .map(|category| category.trim())
+            .filter(|category| !category.is_empty())
+            .collect::<Vec<_>>(),
+    });
+    storage.write_private_json(path, &value).await
+}
+
+pub async fn load_arxiv_category_selection(storage: &Storage) -> Option<Vec<String>> {
+    load_category_selection(storage, ARXIV_CATEGORIES_PATH).await
+}
+
+pub async fn save_arxiv_category_selection(
+    storage: &Storage,
+    categories: &[String],
+) -> Result<(), StorageError> {
+    save_category_selection(storage, ARXIV_CATEGORIES_PATH, categories).await
+}
+
+pub async fn load_biorxiv_category_selection(storage: &Storage) -> Option<Vec<String>> {
+    load_category_selection(storage, BIORXIV_CATEGORIES_PATH).await
+}
+
+pub async fn save_biorxiv_category_selection(
+    storage: &Storage,
+    categories: &[String],
+) -> Result<(), StorageError> {
+    save_category_selection(storage, BIORXIV_CATEGORIES_PATH, categories).await
 }
 
 pub fn merge_seen_keys(state: &mut CollectorState, keys: impl IntoIterator<Item = String>) {

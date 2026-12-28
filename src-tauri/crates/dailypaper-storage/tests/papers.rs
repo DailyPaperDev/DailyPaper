@@ -159,11 +159,26 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query("INSERT INTO journals (name, tier, position) VALUES ('arXiv', 'extended', 2)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-5', '2026-12-20', 5, '2026-12-14', 'arXiv', 'extended', \
+         'arXiv Paper', 'arXiv Paper', '10.48550/arxiv.2601.12345', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     for (paper_id, source) in [
         ("paper-2", "crossref"),
         ("paper-3", "pdf"),
         ("paper-4", "crossref"),
         ("paper-4", "biorxiv"),
+        ("paper-5", "arxiv"),
     ] {
         sqlx::query(
             "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) VALUES (?, ?, ?, '2026-12-20T00:00:00Z')",
@@ -186,9 +201,9 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
             .iter()
             .map(|paper| (paper.id.as_str(), paper.library_member))
             .collect::<Vec<_>>(),
-        vec![("paper-1", true), ("paper-4", true)]
+        vec![("paper-1", true), ("paper-4", true), ("paper-5", true)]
     );
-    assert_eq!(storage.list_papers().await.unwrap().len(), 4);
+    assert_eq!(storage.list_papers().await.unwrap().len(), 5);
 }
 
 #[tokio::test]

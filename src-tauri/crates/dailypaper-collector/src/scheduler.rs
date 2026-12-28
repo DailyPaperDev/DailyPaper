@@ -16,6 +16,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    arxiv_selection::{
+        ArxivCategorySelectionError, CollectorArxivCategories, get_arxiv_categories,
+        save_arxiv_categories as save_arxiv_category_selection,
+    },
+    biorxiv_selection::{
+        BiorxivCategorySelectionError, CollectorBiorxivCategories, get_biorxiv_categories,
+        save_biorxiv_categories as save_biorxiv_category_selection,
+    },
     config::{CollectorConfig, ConfigError, SourceConfig},
     config_store,
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
@@ -226,6 +234,28 @@ impl CollectorManager {
         save_journals(&self.storage, &self.config(), journals).await
     }
 
+    pub async fn arxiv_categories(&self) -> CollectorArxivCategories {
+        get_arxiv_categories(&self.storage, &self.config()).await
+    }
+
+    pub async fn save_arxiv_categories(
+        &self,
+        categories: &[String],
+    ) -> Result<CollectorArxivCategories, ArxivCategorySelectionError> {
+        save_arxiv_category_selection(&self.storage, categories).await
+    }
+
+    pub async fn biorxiv_categories(&self) -> CollectorBiorxivCategories {
+        get_biorxiv_categories(&self.storage, &self.config()).await
+    }
+
+    pub async fn save_biorxiv_categories(
+        &self,
+        categories: &[String],
+    ) -> Result<CollectorBiorxivCategories, BiorxivCategorySelectionError> {
+        save_biorxiv_category_selection(&self.storage, categories).await
+    }
+
     pub async fn status(&self) -> Result<CollectorStatus, StorageError> {
         // Read the completion flag first: the worker stores `running = false`
         // only after persisting the latest state, so a false snapshot followed
@@ -305,6 +335,11 @@ impl CollectorManager {
                 .or_insert_with(|| SourceConfig {
                     enabled: *enabled,
                     base_url: String::new(),
+                    categories: match name.as_str() {
+                        "arxiv" => crate::arxiv_categories::default_arxiv_categories(),
+                        "biorxiv" => crate::biorxiv_categories::default_biorxiv_categories(),
+                        _ => Vec::new(),
+                    },
                 });
         }
         config.concurrency = concurrency;
@@ -480,11 +515,19 @@ async fn run_trigger(
         Some(journals) => Some(journals),
         None => state::load_journal_selection(&manager.storage).await,
     };
+    let selected_arxiv_categories = get_arxiv_categories(&manager.storage, &config)
+        .await
+        .selected;
+    let selected_biorxiv_categories = get_biorxiv_categories(&manager.storage, &config)
+        .await
+        .selected;
     let options = CollectOptions {
         since: range.as_ref().map(|range| range.since.clone()),
         until: range.as_ref().map(|range| range.until.clone()),
         source,
         journals: selected_journals,
+        arxiv_categories: Some(selected_arxiv_categories),
+        biorxiv_categories: Some(selected_biorxiv_categories),
         apply,
         ..Default::default()
     };

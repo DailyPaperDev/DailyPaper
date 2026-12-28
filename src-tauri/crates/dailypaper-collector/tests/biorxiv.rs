@@ -5,18 +5,23 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use url::Url;
 
 mod support;
 
 use dailypaper_collector::{
     BioRxivProvider, CollectRequest, CollectionProgress, CollectorConfig, HttpFetcher, HttpOptions,
-    JournalGroups, SourceConfig, TagRule,
+    JournalGroups, SourceConfig, TagRule, all_biorxiv_categories,
 };
 use support::{MockResponse, MockServer};
 
 const ABSTRACT: &str = "A sufficiently long abstract describing genome sequencing and nanopore variant calling results for collector tests.";
 
 fn config(base_url: &str) -> CollectorConfig {
+    config_with_categories(base_url, &all_biorxiv_categories())
+}
+
+fn config_with_categories(base_url: &str, categories: &[String]) -> CollectorConfig {
     CollectorConfig {
         keywords: vec!["genome".to_owned(), "variant calling".to_owned()],
         journals: JournalGroups {
@@ -33,6 +38,7 @@ fn config(base_url: &str) -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: base_url.to_owned(),
+                categories: categories.to_vec(),
             },
         )]),
         schedule: Default::default(),
@@ -88,6 +94,19 @@ fn record(doi: &str, title: &str, date: &str, version: &str, abstract_text: &str
     })
 }
 
+fn record_with_category(
+    category: &str,
+    doi: &str,
+    title: &str,
+    date: &str,
+    version: &str,
+    abstract_text: &str,
+) -> Value {
+    let mut value = record(doi, title, date, version, abstract_text);
+    value["category"] = Value::String(category.to_owned());
+    value
+}
+
 fn page_response(total: u64, records: Vec<Value>) -> String {
     json!({
         "messages": [{
@@ -101,6 +120,11 @@ fn page_response(total: u64, records: Vec<Value>) -> String {
         "collection": records
     })
     .to_string()
+}
+
+fn query_pairs(target: &str) -> BTreeMap<String, String> {
+    let url = Url::parse(&format!("http://localhost{target}")).unwrap();
+    url.query_pairs().into_owned().collect::<BTreeMap<_, _>>()
 }
 
 #[tokio::test]
@@ -152,6 +176,9 @@ async fn filters_keywords_deduplicates_versions_and_preserves_metadata() {
 
     assert!(report.ok(), "{:?}", report.error);
     assert_eq!(report.requests, 1);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, "/2026-12-13/2026-12-21/0");
     assert_eq!(report.raw_hits, 3);
     assert_eq!(report.candidates.len(), 1);
     let candidate = &report.candidates[0];
@@ -206,6 +233,137 @@ async fn filters_keywords_deduplicates_versions_and_preserves_metadata() {
     assert_eq!(last_source.percent, 90);
     assert_eq!(last_source.raw_hits, 3);
     assert_eq!(last_source.candidates, 1);
+}
+
+#[tokio::test]
+async fn cleans_escaped_text_in_candidates() {
+    let mut item = record(
+        "10.1101/2026.12.19.9",
+        r#"&lt;i&gt;Genome&lt;/i&gt;\n&amp; nanopore"#,
+        "2026-12-19",
+        "1",
+        r#"&lt;p&gt;A sufficiently long abstract\nwith variant\ncalling &quot;quoted&quot; \u0026 results.&lt;/p&gt;"#,
+    );
+    item["authors"] = json!(r#"Ada &quot;Lovelace&quot;; \u0047race Hopper"#);
+    item["server"] = json!("bioRxiv &amp; Co");
+    let payload = page_response(1, vec![item]);
+    let server = MockServer::start(vec![MockResponse::json(200, payload)]).await;
+    let provider = BioRxivProvider::new(config(&server.base_url), fetcher());
+    let report = provider.collect(&request(5)).await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.raw_hits, 1);
+    assert_eq!(report.candidates.len(), 1);
+    let candidate = &report.candidates[0];
+    assert_eq!(candidate.title, "Genome & nanopore");
+    assert_eq!(
+        candidate.abstract_text,
+        "A sufficiently long abstract with variant calling \"quoted\" & results."
+    );
+    assert_eq!(
+        candidate.authors,
+        vec!["Ada \"Lovelace\"".to_owned(), "Grace Hopper".to_owned()]
+    );
+    assert_eq!(candidate.extra["server"], json!("bioRxiv & Co"));
+}
+
+#[tokio::test]
+async fn queries_selected_categories_separately_and_filters_local_results() {
+    let payload = page_response(
+        3,
+        vec![
+            record_with_category(
+                "genomics",
+                "10.1101/2026.12.19.1",
+                "Genome paper",
+                "2026-12-19",
+                "1",
+                ABSTRACT,
+            ),
+            record_with_category(
+                "cell_biology",
+                "10.1101/2026.12.19.2",
+                "Cell genome paper",
+                "2026-12-19",
+                "1",
+                ABSTRACT,
+            ),
+            record_with_category(
+                "neuroscience",
+                "10.1101/2026.12.19.3",
+                "Unselected genome paper",
+                "2026-12-19",
+                "1",
+                ABSTRACT,
+            ),
+        ],
+    );
+    let server = MockServer::start(vec![
+        MockResponse::json(200, payload.clone()),
+        MockResponse::json(200, payload),
+    ])
+    .await;
+    let cfg = config_with_categories(
+        &server.base_url,
+        &["Genomics".to_owned(), "Cell Biology".to_owned()],
+    );
+    let report = BioRxivProvider::new(cfg, fetcher())
+        .collect(&request(10))
+        .await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.requests, 2);
+    assert_eq!(report.raw_hits, 4);
+    assert_eq!(report.candidates.len(), 2);
+    assert_eq!(report.candidates[0].source_id, "10.1101/2026.12.19.1");
+    assert_eq!(report.candidates[1].source_id, "10.1101/2026.12.19.2");
+
+    let categories = server
+        .requests()
+        .into_iter()
+        .filter_map(|request| query_pairs(&request.target).get("category").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(categories.len(), 2);
+    assert!(
+        categories.contains(&"genomics".to_owned()),
+        "{categories:?}"
+    );
+    assert!(
+        categories.contains(&"cell_biology".to_owned()),
+        "{categories:?}"
+    );
+}
+
+#[tokio::test]
+async fn reports_clear_errors_for_missing_or_invalid_categories_and_base_url() {
+    let server = MockServer::start(Vec::new()).await;
+    let report = BioRxivProvider::new(config_with_categories(&server.base_url, &[]), fetcher())
+        .collect(&request(10))
+        .await;
+    assert_eq!(report.error.as_deref(), Some("未选择 bioRxiv 分区"));
+    assert_eq!(report.requests, 0);
+
+    let report = BioRxivProvider::new(
+        config_with_categories(&server.base_url, &["Unknown Subject".to_owned()]),
+        fetcher(),
+    )
+    .collect(&request(10))
+    .await;
+    assert_eq!(
+        report.error.as_deref(),
+        Some("未知 bioRxiv 分区：Unknown Subject")
+    );
+    assert_eq!(report.requests, 0);
+
+    let report = BioRxivProvider::new(
+        config_with_categories("not a url", &["Genomics".to_owned()]),
+        fetcher(),
+    )
+    .collect(&request(10))
+    .await;
+    assert_eq!(report.error.as_deref(), Some("bioRxiv Base URL 无效"));
+    assert_eq!(report.requests, 0);
+    assert!(server.requests().is_empty());
 }
 
 #[tokio::test]

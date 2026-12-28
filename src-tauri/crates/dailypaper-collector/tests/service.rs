@@ -22,6 +22,7 @@ fn config(epmc_url: &str, pubmed_url: &str) -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: epmc_url.to_owned(),
+                categories: Vec::new(),
             },
         );
     }
@@ -31,6 +32,7 @@ fn config(epmc_url: &str, pubmed_url: &str) -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: pubmed_url.to_owned(),
+                categories: Vec::new(),
             },
         );
     }
@@ -281,6 +283,7 @@ async fn skips_papers_already_persisted_in_storage() {
         SourceConfig {
             enabled: true,
             base_url: second_epmc.base_url.clone(),
+            categories: Vec::new(),
         },
     );
     let mut second_options = options_for("2026-12-22");
@@ -463,6 +466,7 @@ async fn collects_biorxiv_preprints_and_persists_extended_group() {
         SourceConfig {
             enabled: true,
             base_url: server.base_url.clone(),
+            categories: vec!["Genomics".to_owned()],
         },
     );
     let mut options = options_for("2026-12-21");
@@ -479,6 +483,9 @@ async fn collects_biorxiv_preprints_and_persists_extended_group() {
     assert_eq!(candidate.journal, "bioRxiv");
     assert_eq!(candidate.journal_group, "extended");
     assert_eq!(report.applied, 1);
+    let requests = server.requests();
+    let request = &requests[0];
+    assert!(request.target.contains("category=genomics"));
 
     let papers = storage.list_papers().await.unwrap();
     assert_eq!(papers.len(), 1);
@@ -490,6 +497,114 @@ async fn collects_biorxiv_preprints_and_persists_extended_group() {
     assert_eq!(sources[0].source_id, "10.1101/2026.12.19.123456");
     let journals = storage.journal_groups().await.unwrap();
     assert!(journals.extended.contains(&"bioRxiv".to_owned()));
+}
+
+#[tokio::test]
+async fn collects_biorxiv_with_overridden_categories() {
+    let payload = json!({
+        "messages": [{"status": "ok", "total": "1", "cursor": 0, "count": 1}],
+        "collection": [{
+            "doi": "10.1101/2026.12.19.654321",
+            "title": "Genome preprint in cell biology",
+            "authors": "Ada Lovelace; Grace Hopper",
+            "date": "2026-12-19",
+            "version": "1",
+            "type": "new results",
+            "category": "cell biology",
+            "license": "cc_by",
+            "abstract": ABSTRACT,
+            "published": "NA",
+            "server": "bioRxiv"
+        }]
+    })
+    .to_string();
+    let server = MockServer::start(vec![MockResponse::json(200, payload)]).await;
+    let (_temp, storage) = new_storage().await;
+    let mut cfg = config("", "");
+    cfg.sources.insert(
+        "biorxiv".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: server.base_url.clone(),
+            categories: vec!["Genomics".to_owned()],
+        },
+    );
+    let mut options = options_for("2026-12-21");
+    options.apply = true;
+    options.source = Some("biorxiv".to_owned());
+    options.biorxiv_categories = Some(vec!["Cell Biology".to_owned()]);
+
+    let report = collect(&cfg, &storage, &options).await.unwrap();
+    assert!(report.sources[0].ok(), "{:?}", report.sources[0].error);
+    assert_eq!(report.new_candidates.len(), 1);
+    assert_eq!(report.new_candidates[0].doi, "10.1101/2026.12.19.654321");
+    let requests = server.requests();
+    let request = &requests[0];
+    assert!(request.target.contains("category=cell_biology"));
+    assert!(!request.target.contains("category=genomics"));
+}
+
+#[tokio::test]
+async fn collects_arxiv_with_selected_categories_and_persists_source() {
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <entry>
+    <id>https://arxiv.org/abs/2412.12345v2</id>
+    <published>2026-12-19T12:00:00Z</published>
+    <title>Genome foundation model from arXiv</title>
+    <summary>{ABSTRACT}</summary>
+    <author><name>Ada Lovelace</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2412.12345v2" type="application/pdf"/>
+  </entry>
+</feed>"#
+    );
+    let server = MockServer::start(vec![MockResponse::xml(200, xml)]).await;
+    let (_temp, storage) = new_storage().await;
+    let mut cfg = config("", "");
+    cfg.sources.insert(
+        "arxiv".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: server.base_url.clone(),
+            categories: vec!["q-bio.GN".to_owned()],
+        },
+    );
+    let mut options = options_for("2026-12-21");
+    options.apply = true;
+    options.source = Some("arxiv".to_owned());
+    options.arxiv_categories = Some(vec!["cs.LG".to_owned()]);
+
+    let report = collect(&cfg, &storage, &options).await.unwrap();
+    assert!(report.sources[0].ok(), "{:?}", report.sources[0].error);
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(report.sources[0].source, "arxiv");
+    assert_eq!(report.new_candidates.len(), 1);
+    assert_eq!(report.applied, 1);
+
+    let candidate = &report.new_candidates[0];
+    assert_eq!(candidate.source, "arxiv");
+    assert_eq!(candidate.journal, "arXiv");
+    assert_eq!(candidate.journal_group, "extended");
+    assert_eq!(candidate.doi, "10.48550/arxiv.2412.12345");
+    let request = server.requests().remove(0);
+    assert!(request.target.contains("cs.LG"));
+    assert!(request.target.contains("submittedDate"));
+    assert!(!request.target.contains("q-bio.GN"));
+
+    let papers = storage.list_papers().await.unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].journal, "arXiv");
+    assert_eq!(papers[0].doi, "10.48550/arxiv.2412.12345");
+    let sources = storage.paper_sources(&candidate.id).await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source, "arxiv");
+    assert_eq!(sources[0].source_id, "2412.12345");
+    let journals = storage.journal_groups().await.unwrap();
+    assert!(journals.extended.contains(&"arXiv".to_owned()));
 }
 
 #[test]
@@ -614,6 +729,7 @@ async fn overlapping_range_collection_skips_known_and_does_not_duplicate() {
         SourceConfig {
             enabled: true,
             base_url: second_server.base_url.clone(),
+            categories: Vec::new(),
         },
     );
     let mut second = options_for("2026-12-21");

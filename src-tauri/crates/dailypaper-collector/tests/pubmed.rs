@@ -33,6 +33,7 @@ fn config(base_url: &str) -> CollectorConfig {
             SourceConfig {
                 enabled: true,
                 base_url: base_url.to_owned(),
+                categories: Vec::new(),
             },
         )]),
         schedule: Default::default(),
@@ -168,6 +169,74 @@ async fn searches_efetches_and_preserves_per_paper_metadata() {
     assert_eq!(requests[1].method, "POST");
     assert!(requests[1].target.starts_with("/efetch.fcgi"));
     assert!(requests[1].body.contains("12345678"));
+}
+
+#[tokio::test]
+async fn cleans_escaped_text_in_candidates() {
+    let xml = r#"<?xml version="1.0" ?>
+<PubmedArticleSet>
+  <PubmedArticle>
+    <MedlineCitation>
+      <PMID>42424242</PMID>
+      <Article>
+        <Journal>
+          <ISSN>0028-0836</ISSN>
+          <JournalIssue><PubDate><MedlineDate>2026 Dec 18</MedlineDate></PubDate></JournalIssue>
+          <Title>Nature</Title>
+        </Journal>
+        <ArticleTitle>&amp;lt;i&amp;gt;Genome&amp;lt;/i&amp;gt; \n &amp;amp; nanopore</ArticleTitle>
+        <Abstract>
+          <AbstractText>&amp;lt;p&amp;gt;A sufficiently long abstract\nwith variant\ncalling &amp;quot;quoted&amp;quot; \u0026 results.&amp;lt;/p&amp;gt;</AbstractText>
+        </Abstract>
+        <AuthorList>
+          <Author><ForeName>Ada</ForeName><LastName>&amp;quot;Lovelace&amp;quot;</LastName></Author>
+          <Author><CollectiveName>Genome \u0026amp; Consortium</CollectiveName></Author>
+        </AuthorList>
+        <ArticleDate><Year>2026</Year><Month>12</Month><Day>19</Day></ArticleDate>
+      </Article>
+      <KeywordList>
+        <Keyword>&amp;lt;i&amp;gt;long&amp;lt;/i&amp;gt; \n read</Keyword>
+        <Keyword>&amp;amp;nbsp;</Keyword>
+      </KeywordList>
+    </MedlineCitation>
+    <PubmedData>
+      <ArticleIdList>
+        <ArticleId IdType="pubmed">42424242</ArticleId>
+        <ArticleId IdType="doi">10.1000/PUBMED.2</ArticleId>
+        <ArticleId IdType="pmc">PMC777</ArticleId>
+      </ArticleIdList>
+    </PubmedData>
+  </PubmedArticle>
+</PubmedArticleSet>"#
+        .to_owned();
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            200,
+            json!({"esearchresult": {"idlist": ["42424242"]}}).to_string(),
+        ),
+        MockResponse::xml(200, xml),
+    ])
+    .await;
+    let provider = PubMedProvider::new(config(&server.base_url), fetcher());
+    let report = provider.collect(&request()).await;
+
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.candidates.len(), 1);
+    let candidate = &report.candidates[0];
+    assert_eq!(candidate.title, "Genome & nanopore");
+    assert_eq!(
+        candidate.abstract_text,
+        "A sufficiently long abstract with variant calling \"quoted\" & results."
+    );
+    assert_eq!(
+        candidate.authors,
+        vec![
+            "Ada \"Lovelace\"".to_owned(),
+            "Genome & Consortium".to_owned()
+        ]
+    );
+    assert!(candidate.tags.contains(&"long read".to_owned()));
+    assert!(candidate.tags.iter().all(|tag| !tag.is_empty()));
 }
 
 #[tokio::test]

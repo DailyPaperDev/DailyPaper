@@ -1,10 +1,21 @@
+use std::collections::BTreeMap;
+
 use serde_json::json;
 use tempfile::tempdir;
 
 use dailypaper_collector::{
-    USER_CONFIG_PATH, ensure_user_config, load_config, save_schedule_config,
+    USER_CONFIG_PATH, ensure_user_config, load_config, save_collector_preferences_config,
+    save_schedule_config,
 };
 use dailypaper_storage::Storage;
+
+const DEFAULT_BIORXIV_CATEGORIES: [&str; 5] = [
+    "Bioinformatics",
+    "Genomics",
+    "Genetics",
+    "Molecular Biology",
+    "Cell Biology",
+];
 
 async fn new_storage() -> (tempfile::TempDir, Storage) {
     let temp = tempdir().unwrap();
@@ -20,6 +31,7 @@ async fn loads_bundled_defaults_and_ensures_user_config_once() {
     assert!(config.source_enabled("europepmc"));
     assert!(config.source_enabled("pubmed"));
     assert!(config.source_enabled("biorxiv"));
+    assert!(config.source_enabled("arxiv"));
     assert_eq!(config.schedule.times, vec!["06:00"]);
     assert!(config.schedule.enabled);
     assert!(config.schedule.hour == 6);
@@ -198,6 +210,12 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         loaded.biorxiv_base_url(),
         "https://api.biorxiv.org/details/biorxiv"
     );
+    assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
+    assert!(loaded.source_enabled("arxiv"));
+    assert_eq!(
+        loaded.arxiv_categories(),
+        ["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"]
+    );
 
     ensure_user_config(&storage).await.unwrap();
     let raw = storage
@@ -205,7 +223,7 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(3));
+    assert_eq!(raw["version"], json!(4));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(
@@ -215,6 +233,14 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
     assert_eq!(
         raw["sources"]["biorxiv"]["baseUrl"],
         json!("https://api.biorxiv.org/details/biorxiv")
+    );
+    assert_eq!(
+        raw["sources"]["biorxiv"]["categories"],
+        json!(DEFAULT_BIORXIV_CATEGORIES)
+    );
+    assert_eq!(
+        raw["sources"]["arxiv"]["categories"],
+        json!(["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"])
     );
     assert_eq!(raw["schedule"]["times"], json!(["05:30"]));
 }
@@ -260,9 +286,10 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(3));
+    assert_eq!(raw["version"], json!(4));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
+    assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
     assert_eq!(
         raw["journalIssns"]["Plant Phenomics"],
         json!(["2643-6515", "2097-0374"])
@@ -274,5 +301,140 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
             .last()
             .unwrap(),
         "The International Journal of Robotics Research"
+    );
+    assert_eq!(
+        raw["sources"]["arxiv"]["baseUrl"],
+        json!("https://export.arxiv.org/api/query")
+    );
+    assert_eq!(
+        raw["sources"]["biorxiv"]["categories"],
+        json!(DEFAULT_BIORXIV_CATEGORIES)
+    );
+}
+
+#[tokio::test]
+async fn upgrades_v3_config_with_arxiv_and_biorxiv_sources_and_preserves_existing_settings() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 3,
+                "keywords": ["custom"],
+                "sources": {
+                    "pubmed": {"enabled": true},
+                    "arxiv": {"enabled": false, "baseUrl": "https://arxiv.example/query"}
+                }
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert!(!loaded.source_enabled("arxiv"));
+    assert_eq!(loaded.arxiv_base_url(), "https://arxiv.example/query");
+    assert_eq!(loaded.arxiv_categories().len(), 5);
+    assert!(loaded.source_enabled("biorxiv"));
+    assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(4));
+    assert_eq!(raw["sources"]["arxiv"]["enabled"], json!(false));
+    assert_eq!(
+        raw["sources"]["arxiv"]["baseUrl"],
+        json!("https://arxiv.example/query")
+    );
+    assert_eq!(
+        raw["sources"]["arxiv"]["categories"],
+        json!(["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"])
+    );
+    assert_eq!(
+        raw["sources"]["biorxiv"]["categories"],
+        json!(DEFAULT_BIORXIV_CATEGORIES)
+    );
+}
+
+#[tokio::test]
+async fn fills_biorxiv_categories_for_existing_source_without_changing_settings() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 3,
+                "keywords": ["custom"],
+                "sources": {
+                    "biorxiv": {"enabled": false, "baseUrl": "https://biorxiv.example/details"}
+                }
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert!(!loaded.source_enabled("biorxiv"));
+    assert_eq!(loaded.biorxiv_base_url(), "https://biorxiv.example/details");
+    assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["sources"]["biorxiv"]["enabled"], json!(false));
+    assert_eq!(
+        raw["sources"]["biorxiv"]["baseUrl"],
+        json!("https://biorxiv.example/details")
+    );
+    assert_eq!(
+        raw["sources"]["biorxiv"]["categories"],
+        json!(DEFAULT_BIORXIV_CATEGORIES)
+    );
+}
+
+#[tokio::test]
+async fn saves_preferences_with_default_categories_for_new_sources() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 1,
+                "keywords": ["custom"],
+                "sources": {"pubmed": {"enabled": true}}
+            }),
+        )
+        .await
+        .unwrap();
+    let mut enabled_sources = BTreeMap::new();
+    enabled_sources.insert("pubmed".to_owned(), false);
+    enabled_sources.insert("arxiv".to_owned(), true);
+    enabled_sources.insert("biorxiv".to_owned(), false);
+
+    save_collector_preferences_config(&storage, 8, 40, &enabled_sources)
+        .await
+        .unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["concurrency"], json!(8));
+    assert_eq!(raw["maxPerSource"], json!(40));
+    assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
+    assert_eq!(
+        raw["sources"]["arxiv"]["categories"],
+        json!(["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"])
+    );
+    assert_eq!(raw["sources"]["biorxiv"]["enabled"], json!(false));
+    assert_eq!(
+        raw["sources"]["biorxiv"]["categories"],
+        json!(DEFAULT_BIORXIV_CATEGORIES)
     );
 }
