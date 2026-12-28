@@ -127,7 +127,7 @@ beforeEach(() => {
 });
 
 describe("SettingsPage navigation and app section", () => {
-  it("renders the settings shell, six nav entries and the default app section", async () => {
+  it("renders the settings shell, grouped nav entries and the default app section", async () => {
     const { wrapper } = await mountPage(SettingsPage, {
       route: { name: "settings" },
       settleRounds: 8,
@@ -139,22 +139,33 @@ describe("SettingsPage navigation and app section", () => {
     const nav = wrapper.find("aside.settings-nav");
     expect(nav.exists()).toBe(true);
     expect(nav.attributes("aria-label")).toBe(t("settingsPage.navAria"));
+    const navGroups = nav.findAll(".settings-nav-group");
+    expect(navGroups.map((group) => group.attributes("data-nav-group"))).toEqual([
+      "application",
+      "content",
+      "storage",
+    ]);
+    expect(navGroups.map((group) => group.find(".settings-nav-group-title").text())).toEqual([
+      t("settingsPage.navGroups.application"),
+      t("settingsPage.navGroups.content"),
+      t("settingsPage.navGroups.storage"),
+    ]);
     const navItems = nav.findAll(".settings-nav-item");
     expect(navItems.map((item) => item.attributes("data-settings-section"))).toEqual([
       "app",
       "appearance",
       "collector",
+      "recommend",
       "ai",
       "data",
-      "recommend",
     ]);
     expect(navItems.map((item) => item.find(".settings-nav-label").text())).toEqual([
       t("settingsPage.nav.app"),
       t("settingsPage.nav.appearance"),
       t("settingsPage.nav.collector"),
+      t("settingsPage.nav.recommend"),
       t("settingsPage.nav.ai"),
       t("settingsPage.nav.data"),
-      t("settingsPage.nav.recommend"),
     ]);
     expect(navItems[0].classes()).toContain("is-active");
     expect(navItems[0].attributes("aria-current")).toBe("page");
@@ -334,7 +345,13 @@ describe("SettingsPage collector section", () => {
 
     const panel = wrapper.find("#collector-settings");
     expect(panel.exists()).toBe(true);
-    expect(panel.findAll(".settings-card")).toHaveLength(6);
+    expect(panel.findAll(".settings-card")).toHaveLength(8);
+    expect(panel.findAll(".settings-group")).toHaveLength(2);
+    expect(panel.findAll(".settings-group-title").map((node) => node.text())).toEqual([
+      t("settingsPage.collector.sections.scope"),
+      t("settingsPage.collector.sections.run"),
+    ]);
+    expect(panel.find("#collection-preset-settings").exists()).toBe(true);
     expect((panel.find("#collector-concurrency").element as HTMLInputElement).value).toBe("16");
     expect((panel.find("#collector-max-per-source").element as HTMLInputElement).value).toBe("25");
     expect(panel.findAll(".settings-source-row")).toHaveLength(4);
@@ -480,6 +497,62 @@ describe("SettingsPage collector section", () => {
       categories: ["cs.LG", "q-bio.GN", "cs.CV"],
     });
     expect(inputs[1].element.checked).toBe(true);
+  });
+
+  it("applies a professional preset and marks subsequent manual edits as customized", async () => {
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const panel = wrapper.find("#collector-settings");
+    const presetCard = panel.find("#collection-preset-settings");
+    expect(presetCard.find(".collector-preset-title").text()).toBe(t("collectorPresets.title"));
+
+    const fields = presetCard.findAll(".collector-preset-field");
+    expect(fields.map((field) => field.text())).toEqual([
+      "生命科学",
+      "物理学",
+      "数学",
+      "计算机与人工智能",
+      "化学",
+      "工程与技术",
+      "经济与金融",
+    ]);
+    await fields[1].trigger("click");
+    expect(presetCard.findAll(".collector-preset-option strong").map((node) => node.text())).toEqual(
+      expect.arrayContaining(["力学", "电磁学与光学", "凝聚态物理"]),
+    );
+
+    await fields[0].trigger("click");
+    const applyMolecularCell = presetCard.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    );
+    await applyMolecularCell.trigger("click");
+    await settle(8);
+
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature", "Science", "Cell"],
+    });
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["Molecular Biology", "Cell Biology"],
+    });
+    expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(0);
+    const activePreset = presetCard.find(".collector-preset-active");
+    expect(activePreset.text()).toBe(t("collectorPresets.active", { name: "分子与细胞生物学" }));
+    expect(activePreset.classes()).not.toContain("is-custom");
+
+    const journalInputs = panel.findAll<HTMLInputElement>(
+      ".collector-journals:not(.arxiv-categories):not(.biorxiv-categories) .collector-journal-item input",
+    );
+    expect(journalInputs.every((input) => input.element.checked)).toBe(true);
+    await journalInputs[0].setValue(false);
+    await settle(6);
+
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Science", "Cell"],
+    });
+    expect(activePreset.text()).toBe(t("collectorPresets.custom"));
+    expect(activePreset.classes()).toContain("is-custom");
   });
 
   it("loads and persists selected bioRxiv categories", async () => {

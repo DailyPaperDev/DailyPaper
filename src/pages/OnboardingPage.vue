@@ -14,6 +14,7 @@ import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
 import CollectorCategoryPicker from "../components/settings/CollectorCategoryPicker.vue";
+import CollectorPresetPicker from "../components/settings/CollectorPresetPicker.vue";
 import ProviderForm from "../components/settings/ProviderForm.vue";
 import JournalPicker from "../components/settings/JournalPicker.vue";
 import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
@@ -162,6 +163,19 @@ async function submitJournals(): Promise<void> {
   const ok = await collector.saveJournals(true);
   if (!ok) return;
   onboarding.go(3);
+}
+
+function applyJournalsPreset(payload: { journals: string[] }): void {
+  if (payload.journals.length) collector.selectedJournals = [...payload.journals];
+}
+
+function applyCategoryPreset(payload: { arxiv: string[]; biorxiv: string[] }): void {
+  if (payload.arxiv.length) {
+    collector.selectedArxivCategories = payload.arxiv.slice(0, collector.maxSelectedArxivCategories);
+  }
+  if (payload.biorxiv.length) {
+    collector.selectedBiorxivCategories = payload.biorxiv.slice(0, collector.maxSelectedBiorxivCategories);
+  }
 }
 
 async function submitProvider(): Promise<void> {
@@ -345,6 +359,13 @@ function onPagePointerDown(event: PointerEvent): void {
         </div>
 
         <div v-else-if="step === 2" key="2" class="onboarding-step onboarding-step-journals">
+          <CollectorPresetPicker
+            variant="onboarding"
+            scope="journals"
+            :available-journals="collector.availableJournals"
+            :selected-journals="collector.selectedJournals"
+            @apply="applyJournalsPreset"
+          />
           <JournalPicker
             variant="onboarding"
             :core="coreJournals"
@@ -392,6 +413,19 @@ function onPagePointerDown(event: PointerEvent): void {
                 <span>{{ source.label }}</span>
               </label>
             </div>
+          </div>
+          <div v-if="arxivEnabled || biorxivEnabled" class="onboarding-preset-block">
+            <CollectorPresetPicker
+              variant="onboarding"
+              scope="categories"
+              :available-journals="collector.availableJournals"
+              :available-arxiv="collector.availableArxivCategories"
+              :available-biorxiv="collector.availableBiorxivCategories"
+              :selected-journals="collector.selectedJournals"
+              :selected-arxiv="collector.selectedArxivCategories"
+              :selected-biorxiv="collector.selectedBiorxivCategories"
+              @apply="applyCategoryPreset"
+            />
           </div>
           <div v-if="arxivEnabled" class="onboarding-arxiv-block">
             <span class="onboarding-kicker">

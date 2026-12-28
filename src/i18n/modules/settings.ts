@@ -4,12 +4,17 @@ export const settingsMessages = {
       aria: "设置",
       navAria: "设置目录",
       nav: {
-        app: "应用",
-        appearance: "外观",
+        app: "应用与更新",
+        appearance: "外观与语言",
         collector: "论文采集",
-        ai: "AI",
-        data: "数据",
-        recommend: "推荐",
+        ai: "AI 服务",
+        data: "本地数据与 PDF",
+        recommend: "推荐与偏好",
+      },
+      navGroups: {
+        application: "应用与外观",
+        content: "内容与智能",
+        storage: "数据与存储",
       },
       reopenOnboarding: "重新运行首次引导",
       updates: {
@@ -52,6 +57,13 @@ export const settingsMessages = {
         sidebarDefault: "默认折叠侧栏",
       },
       collector: {
+        sourcesTitle: "采集来源",
+        sections: {
+          scope: "采集范围",
+          scopeHint: "先用专业预设快速起步，再按需微调期刊与预印本分区。",
+          run: "采集执行",
+          runHint: "调整并发、自动采集时间和时间范围，随后立即开始采集。",
+        },
         paramsTitle: "采集参数",
         concurrency: "并发数",
         maxPerSource: "单来源篇数",
@@ -217,12 +229,17 @@ export const settingsMessages = {
       aria: "Settings",
       navAria: "Settings sections",
       nav: {
-        app: "App",
-        appearance: "Appearance",
-        collector: "Collection",
-        ai: "AI",
-        data: "Data",
+        app: "App & Updates",
+        appearance: "Appearance & Language",
+        collector: "Paper Collection",
+        ai: "AI Services",
+        data: "Local Data & PDF",
         recommend: "Recommendations",
+      },
+      navGroups: {
+        application: "App & Appearance",
+        content: "Content & Intelligence",
+        storage: "Data & Storage",
       },
       reopenOnboarding: "Re-run first-time onboarding",
       updates: {
@@ -265,6 +282,13 @@ export const settingsMessages = {
         sidebarDefault: "Collapse sidebar by default",
       },
       collector: {
+        sourcesTitle: "Collection Sources",
+        sections: {
+          scope: "Collection Scope",
+          scopeHint: "Start from a field preset, then fine-tune journals and preprint categories as needed.",
+          run: "Collection Run",
+          runHint: "Adjust concurrency, scheduled times and range, then start collecting.",
+        },
         paramsTitle: "Collection Parameters",
         concurrency: "Concurrency",
         maxPerSource: "Max papers per source",

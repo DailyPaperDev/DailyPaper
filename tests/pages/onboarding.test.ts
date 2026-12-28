@@ -290,6 +290,31 @@ describe("OnboardingPage step 2 journals", () => {
     await settle();
     expect(useOnboardingStore(pinia).step).toBe(1);
   });
+
+  it("applies a field preset and keeps explicit saving for the next step", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(2),
+    });
+    const preset = wrapper.get(".collector-preset-picker--onboarding");
+    expect(preset.find(".collector-preset-title").text()).toBe(t("collectorPresets.title"));
+    await preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).trigger("click");
+    await settle();
+
+    expect(useCollectorStore(pinia).selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(wrapper.find(".onboarding-count").text()).toBe("3 / 3");
+    expect(invocationsOf("save_collector_journals")).toHaveLength(0);
+
+    await wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!.trigger("click");
+    await settle(6);
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature", "Science", "Cell"],
+    });
+    expect(useOnboardingStore(pinia).step).toBe(3);
+  });
 });
 
 describe("OnboardingPage step 3 AI provider", () => {
@@ -499,6 +524,34 @@ describe("OnboardingPage step 4 collection and completion", () => {
     await settle(8);
     expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
       categories: ["Bioinformatics"],
+    });
+    expect(invocationsOf("trigger_collect").at(-1)?.args).toMatchObject({ apply: true });
+  });
+
+  it("applies a category preset before starting collection without saving early", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(4),
+    });
+    const preset = wrapper.get(".onboarding-preset-block .collector-preset-picker--onboarding");
+    await preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "生物信息与计算生物学" })}"]`,
+    ).trigger("click");
+    await settle();
+
+    expect(useCollectorStore(pinia).selectedArxivCategories).toEqual(["q-bio.GN", "cs.LG", "stat.ML"]);
+    expect(useCollectorStore(pinia).selectedBiorxivCategories).toEqual(["Bioinformatics", "Genomics"]);
+    expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(0);
+    expect(invocationsOf("save_collector_biorxiv_categories")).toHaveLength(0);
+
+    await wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!.trigger("click");
+    await settle(8);
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["q-bio.GN", "cs.LG", "stat.ML"],
+    });
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["Bioinformatics", "Genomics"],
     });
     expect(invocationsOf("trigger_collect").at(-1)?.args).toMatchObject({ apply: true });
   });

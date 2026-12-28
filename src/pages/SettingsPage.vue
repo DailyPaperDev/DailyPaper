@@ -4,7 +4,7 @@ import AppIcon from "../components/ui/AppIcon.vue";
 import { computed, nextTick, onMounted, ref, watch, type Ref } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { copyTextToClipboard, errorMessage, formatDataDir, sourceLabel, type IconName } from "../domain";
+import { copyTextToClipboard, errorMessage, formatDataDir, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import {
   MAX_PROVIDER_MODELS,
@@ -17,21 +17,12 @@ import { openDesktopExternalUrl, openDesktopOnboardingWindow } from "../services
 import { getLocalPathsApi, getPathMigrationStatusApi, migrateDataDirApi } from "../services/paths";
 import { pickDirectory } from "../services/system";
 import RecommendationSettings from "../components/preferences/RecommendationSettings.vue";
-import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
 import AiProviderEditor from "../components/settings/AiProviderEditor.vue";
 import AiProvidersSection from "../components/settings/AiProvidersSection.vue";
-import CollectorCategoryPicker from "../components/settings/CollectorCategoryPicker.vue";
-import JournalPicker from "../components/settings/JournalPicker.vue";
+import CollectorSettingsPanel from "../components/settings/CollectorSettingsPanel.vue";
 import IconButton from "../components/ui/IconButton.vue";
 import ToggleRow from "../components/ui/ToggleRow.vue";
 import CollectionProgress from "../components/ui/CollectionProgress.vue";
-import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
-import {
-  collectRangeError,
-  collectRangeRequest,
-  defaultCollectRangeValue,
-  type CollectRangeValue,
-} from "../domain/collectRange";
 import { useAppStore } from "../stores/app";
 import { useConfirmStore } from "../stores/confirm";
 import { useCollectorStore } from "../stores/collector";
@@ -62,14 +53,39 @@ interface SettingsNavItem {
   icon: IconName;
 }
 
-const NAV_ITEMS = computed<SettingsNavItem[]>(() => [
-  { id: "app", label: t("settingsPage.nav.app"), icon: "settings" },
-  { id: "appearance", label: t("settingsPage.nav.appearance"), icon: "sun" },
-  { id: "collector", label: t("settingsPage.nav.collector"), icon: "library" },
-  { id: "ai", label: t("settingsPage.nav.ai"), icon: "sparkles" },
-  { id: "data", label: t("settingsPage.nav.data"), icon: "database" },
-  { id: "recommend", label: t("settingsPage.nav.recommend"), icon: "sliders-horizontal" },
+interface SettingsNavGroup {
+  id: string;
+  label: string;
+  items: SettingsNavItem[];
+}
+
+const NAV_GROUPS = computed<SettingsNavGroup[]>(() => [
+  {
+    id: "application",
+    label: t("settingsPage.navGroups.application"),
+    items: [
+      { id: "app", label: t("settingsPage.nav.app"), icon: "settings" },
+      { id: "appearance", label: t("settingsPage.nav.appearance"), icon: "sun" },
+    ],
+  },
+  {
+    id: "content",
+    label: t("settingsPage.navGroups.content"),
+    items: [
+      { id: "collector", label: t("settingsPage.nav.collector"), icon: "library" },
+      { id: "recommend", label: t("settingsPage.nav.recommend"), icon: "sliders-horizontal" },
+      { id: "ai", label: t("settingsPage.nav.ai"), icon: "sparkles" },
+    ],
+  },
+  {
+    id: "storage",
+    label: t("settingsPage.navGroups.storage"),
+    items: [
+      { id: "data", label: t("settingsPage.nav.data"), icon: "database" },
+    ],
+  },
 ]);
+const NAV_ITEMS = computed(() => NAV_GROUPS.value.flatMap((group) => group.items));
 
 const THEME_OPTIONS = computed(() => [
   { value: "system", label: t("settingsPage.appearance.themeSystem") },
@@ -102,9 +118,6 @@ const currentSection = computed(() => NAV_ITEMS.value.find((item) => item.id ===
 const showJournals = ref(true);
 const showSchedule = ref(false);
 const providerAdvancedOpen = ref(false);
-const scheduleDraft = ref<string[]>([]);
-const scheduleEnabled = ref(true);
-const scheduleError = ref("");
 const showProviderForm = ref(false);
 const localPaths = ref<PathsResponse | null>(null);
 const pathReadError = ref("");
@@ -118,10 +131,6 @@ const providerSaving = ref(false);
 const appVersion = ref("");
 const autostartBusy = ref(false);
 const trayBusy = ref(false);
-const collectorConcurrency = ref(config.config.collector.concurrency);
-const collectorMaxPerSource = ref(config.config.collector.maxPerSource);
-const collectorSources = ref<Record<string, boolean>>({ ...config.config.collector.sources });
-const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 
 const {
   form,
@@ -139,9 +148,6 @@ const editingProviderKey = computed(() => editing.value?.id ?? "new");
 const providerDefaultLocked = computed(() => (
   editing.value ? editing.value.isDefault : settings.providers.length === 0
 ));
-const coreJournals = computed(() => collector.journalGroups.core);
-const extendedJournals = computed(() => collector.journalGroups.extended);
-const selectedCount = computed(() => collector.selectedJournals.length);
 const updateStatusText = computed(() => {
   switch (app.appUpdateStatus) {
     case "checking":
@@ -169,16 +175,6 @@ const updateActionLabel = computed(() => {
 });
 const updateActionIsPrimary = computed(() => app.appUpdateStatus === "ready" || app.appUpdateStatus === "error");
 let urlHydrated = false;
-
-watch(
-  () => config.config.collector,
-  (value) => {
-    collectorConcurrency.value = value.concurrency;
-    collectorMaxPerSource.value = value.maxPerSource;
-    collectorSources.value = { ...value.sources };
-  },
-  { deep: true },
-);
 
 async function onUpdateAction(): Promise<void> {
   if (app.appUpdateStatus === "ready") {
@@ -208,13 +204,6 @@ function writeUrlState(): void {
   });
 }
 
-function initScheduleDraft(): void {
-  scheduleError.value = "";
-  const configured = collector.schedule.times || [];
-  scheduleDraft.value = configured.length ? [...configured] : ["06:00"];
-  scheduleEnabled.value = collector.schedule.enabled;
-}
-
 function applyUrlState(): void {
   if (route.name !== "settings") return;
   const state = parseSettingsRouteState(route.query);
@@ -231,14 +220,7 @@ function applyUrlState(): void {
     showPathEditor.value = false;
   }
 
-  if (state.schedule) {
-    if (!showSchedule.value) {
-      initScheduleDraft();
-      showSchedule.value = true;
-    }
-  } else if (showSchedule.value) {
-    showSchedule.value = false;
-  }
+  showSchedule.value = state.schedule;
 
   if (state.provider === null) {
     if (showProviderForm.value) cancelForm();
@@ -395,67 +377,6 @@ async function onSidebarDefaultChange(wanted: boolean): Promise<void> {
   await saveAppearance({ sidebarCollapsedByDefault: wanted });
 }
 
-async function saveCollectorPrefs(silent = false): Promise<void> {
-  const concurrency = Math.round(Number(collectorConcurrency.value));
-  const maxPerSource = Math.round(Number(collectorMaxPerSource.value));
-  if (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 32) {
-    if (!silent) ui.showToast(t("settingsPage.toasts.concurrencyRange"), true);
-    return;
-  }
-  if (!Number.isFinite(maxPerSource) || maxPerSource < 1 || maxPerSource > 200) {
-    if (!silent) ui.showToast(t("settingsPage.toasts.maxPerSourceRange"), true);
-    return;
-  }
-  if (!Object.values(collectorSources.value).some(Boolean)) {
-    if (!silent) ui.showToast(t("settingsPage.toasts.atLeastOneSource"), true);
-    return;
-  }
-  const ok = await config.update({
-    collector: {
-      concurrency,
-      maxPerSource,
-      sources: { ...collectorSources.value },
-    },
-  });
-  if (!ok) ui.showToast(t("settingsPage.toasts.saveCollectorFailed", { error: config.lastError || t("common.unknownError") }), true);
-}
-
-async function collectNow(): Promise<void> {
-  if (collector.running || migrating.value) return;
-  if (collectorSources.value.arxiv) {
-    if (!collector.selectedArxivCategories.length) {
-      ui.showToast(t("settingsPage.toasts.needArxivCategory"), true);
-      return;
-    }
-    if (!(await saveArxivCategoriesAuto())) return;
-  }
-  if (collectorSources.value.biorxiv) {
-    if (!collector.selectedBiorxivCategories.length) {
-      ui.showToast(t("settingsPage.toasts.needBiorxivCategory"), true);
-      return;
-    }
-    if (!(await saveBiorxivCategoriesAuto())) return;
-  }
-  const rangeError = collectRangeError(collectRange.value);
-  if (rangeError) {
-    ui.showToast(t(`collectRange.errors.${rangeError}`), true);
-    return;
-  }
-  const range = collectRangeRequest(collectRange.value);
-  if (!range) return;
-  await collector.trigger(true, range);
-}
-
-function onCollectorSourceChange(sourceId: string, wanted: boolean): void {
-  const next = { ...collectorSources.value, [sourceId]: wanted };
-  if (!Object.values(next).some(Boolean)) {
-    ui.showToast(t("settingsPage.toasts.atLeastOneSource"), true);
-    return;
-  }
-  collectorSources.value = next;
-  void saveCollectorPrefs();
-}
-
 async function onAutoDownloadChange(wanted: boolean): Promise<void> {
   void pdf.setAutoDownload(wanted);
 }
@@ -527,102 +448,6 @@ async function saveProvider(clearKey: boolean): Promise<void> {
 
 function onProviderSave(payload: { clearApiKey: boolean }): void {
   void saveProvider(payload.clearApiKey);
-}
-
-function toggleSchedule(): void {
-  if (showSchedule.value) {
-    scheduleError.value = "";
-    showSchedule.value = false;
-    return;
-  }
-  initScheduleDraft();
-  showSchedule.value = true;
-}
-
-function addScheduleTime(): void {
-  const taken = new Set(scheduleDraft.value);
-  const preferred = ["06:00", "12:00", "18:00", "21:00"];
-  let next = preferred.find((item) => !taken.has(item));
-  if (!next) {
-    for (let hour = 0; hour < 24; hour += 1) {
-      const candidate = `${String(hour).padStart(2, "0")}:00`;
-      if (!taken.has(candidate)) {
-        next = candidate;
-        break;
-      }
-    }
-  }
-  scheduleDraft.value.push(next || "12:00");
-  void saveSchedule(true);
-}
-
-function removeScheduleTime(index: number): void {
-  if (scheduleDraft.value.length <= 1) {
-    scheduleError.value = t("settingsPage.toasts.keepOneSchedule");
-    return;
-  }
-  scheduleDraft.value.splice(index, 1);
-  void saveSchedule(true);
-}
-
-function onScheduleCommit(): void {
-  void saveSchedule(true);
-}
-
-async function saveSchedule(silent = false): Promise<void> {
-  scheduleError.value = "";
-  if (!scheduleDraft.value.length) {
-    scheduleError.value = t("settingsPage.toasts.keepOneSchedule");
-    return;
-  }
-  if (scheduleDraft.value.some((item) => !item)) {
-    scheduleError.value = t("settingsPage.toasts.scheduleTimeIncomplete");
-    return;
-  }
-  const ok = await collector.saveSchedule([...scheduleDraft.value], scheduleEnabled.value, true);
-  if (!ok) scheduleError.value = t("settingsPage.toasts.saveScheduleFailed");
-  else if (!silent) ui.showToast(t("settingsPage.toasts.scheduleSaved"));
-}
-
-async function saveJournalsAuto(): Promise<void> {
-  if (!collector.selectedJournals.length) return;
-  await collector.saveJournals(true);
-}
-
-function onJournalsChange(next: string[]): void {
-  collector.selectedJournals = next;
-  void saveJournalsAuto();
-}
-
-async function selectJournals(kind: "all" | "core"): Promise<void> {
-  if (kind === "all") collector.selectAll();
-  else collector.selectCore();
-  await saveJournalsAuto();
-}
-
-function clearJournalsAuto(): void {
-  collector.clearJournals();
-  ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
-}
-
-async function saveArxivCategoriesAuto(): Promise<boolean> {
-  if (!collector.selectedArxivCategories.length) return false;
-  return collector.saveArxivCategories(true);
-}
-
-function onArxivCategoriesChange(next: string[]): void {
-  collector.selectedArxivCategories = next;
-  void saveArxivCategoriesAuto();
-}
-
-async function saveBiorxivCategoriesAuto(): Promise<boolean> {
-  if (!collector.selectedBiorxivCategories.length) return false;
-  return collector.saveBiorxivCategories(true);
-}
-
-function onBiorxivCategoriesChange(next: string[]): void {
-  collector.selectedBiorxivCategories = next;
-  void saveBiorxivCategoriesAuto();
 }
 
 // The separate onboarding window can change the directory while settings is cached.
@@ -724,19 +549,22 @@ async function migrateDataDir(): Promise<void> {
     <div class="settings-layout">
       <aside class="settings-nav" :aria-label="t('settingsPage.navAria')">
         <nav class="settings-nav-list">
-          <button
-            v-for="item in NAV_ITEMS"
-            :key="item.id"
-            type="button"
-            class="settings-nav-item"
-            :class="{ 'is-active': activeSection === item.id }"
-            :data-settings-section="item.id"
-            :aria-current="activeSection === item.id ? 'page' : undefined"
-            @click="selectSection(item.id)"
-          >
-            <AppIcon :name="item.icon" class="settings-nav-icon" />
-            <span class="settings-nav-label">{{ item.label }}</span>
-          </button>
+          <div v-for="group in NAV_GROUPS" :key="group.id" class="settings-nav-group" :data-nav-group="group.id">
+            <p class="settings-nav-group-title">{{ group.label }}</p>
+            <button
+              v-for="item in group.items"
+              :key="item.id"
+              type="button"
+              class="settings-nav-item"
+              :class="{ 'is-active': activeSection === item.id }"
+              :data-settings-section="item.id"
+              :aria-current="activeSection === item.id ? 'page' : undefined"
+              @click="selectSection(item.id)"
+            >
+              <AppIcon :name="item.icon" class="settings-nav-icon" />
+              <span class="settings-nav-label">{{ item.label }}</span>
+            </button>
+          </div>
         </nav>
         <div class="settings-nav-foot">
           <button type="button" class="text-btn" id="onboarding-reopen-btn" @click="reopenOnboarding">{{ t("settingsPage.reopenOnboarding") }}</button>
@@ -867,113 +695,12 @@ async function migrateDataDir(): Promise<void> {
         </div>
 
         <!-- 论文采集 -->
-        <div v-else-if="activeSection === 'collector'" class="settings-panel" id="collector-settings">
-          <div class="settings-card">
-            <h3 class="settings-card-title">{{ t("settingsPage.collector.paramsTitle") }}</h3>
-            <div class="settings-grid-2">
-              <label class="settings-field" for="collector-concurrency">
-                <span class="settings-field-label">{{ t("settingsPage.collector.concurrency") }}</span>
-                <input id="collector-concurrency" v-model.number="collectorConcurrency" type="number" min="1" max="32" @change="saveCollectorPrefs()">
-              </label>
-              <label class="settings-field" for="collector-max-per-source">
-                <span class="settings-field-label">{{ t("settingsPage.collector.maxPerSource") }}</span>
-                <input id="collector-max-per-source" v-model.number="collectorMaxPerSource" type="number" min="1" max="200" @change="saveCollectorPrefs()">
-              </label>
-            </div>
-            <div class="settings-source-list" role="group" :aria-label="t('settingsPage.collector.sourcesAria')">
-              <ToggleRow
-                v-for="source in COLLECT_SOURCE_OPTIONS"
-                :key="source.id"
-                class="settings-source-row"
-                :label="source.label"
-                :checked="collectorSources[source.id]"
-                :aria-label="t('settingsPage.collector.sourceEnabledAria', { source: source.label })"
-                @change="onCollectorSourceChange(source.id, $event)"
-              />
-            </div>
-          </div>
-
-          <div v-if="collectorSources.arxiv" class="settings-card" id="arxiv-category-settings">
-            <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("settingsPage.collector.arxivCategoriesTitle") }}</h3>
-            </div>
-            <CollectorCategoryPicker
-              source="arxiv"
-              :groups="collector.arxivCategoryGroups"
-              :selected="collector.selectedArxivCategories"
-              :defaults="collector.arxivCategoryDefaults"
-              :max-selected="collector.maxSelectedArxivCategories"
-              @update:selected="onArxivCategoriesChange"
-            />
-          </div>
-
-          <div v-if="collectorSources.biorxiv" class="settings-card" id="biorxiv-category-settings">
-            <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("settingsPage.collector.biorxivCategoriesTitle") }}</h3>
-            </div>
-            <CollectorCategoryPicker
-              source="biorxiv"
-              :groups="collector.biorxivCategoryGroups"
-              :selected="collector.selectedBiorxivCategories"
-              :defaults="collector.biorxivCategoryDefaults"
-              :max-selected="collector.maxSelectedBiorxivCategories"
-              @update:selected="onBiorxivCategoriesChange"
-            />
-          </div>
-
-          <div class="settings-card">
-            <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("collectRange.title") }}</h3>
-            </div>
-            <CollectRangePicker v-model="collectRange" :disabled="collector.running || migrating" />
-            <div class="settings-actions">
-              <button type="button" class="primary-btn" id="collect-apply-btn" :disabled="collector.running || migrating" @click="collectNow">{{ collector.running ? t("settingsPage.collector.collecting") : t("settingsPage.collector.collectNow") }}</button>
-            </div>
-          </div>
-
-          <div class="settings-card">
-            <div class="settings-card-head">
-              <div class="settings-card-heading">
-                <h3 class="settings-card-title">{{ t("settingsPage.collector.scheduleTitle") }}</h3>
-                <p v-if="!showSchedule" class="settings-status schedule-summary" id="schedule-summary">{{ collector.scheduleSummary }}</p>
-              </div>
-              <button type="button" class="text-btn" id="toggle-schedule-btn" @click="toggleSchedule">{{ showSchedule ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.scheduleConfigure") }}</button>
-            </div>
-            <div v-if="showSchedule" id="schedule-editor" class="schedule-editor">
-              <label class="provider-check">
-                <input id="schedule-enabled" v-model="scheduleEnabled" type="checkbox" @change="onScheduleCommit">
-                {{ t("settingsPage.collector.enableSchedule") }}
-              </label>
-              <div v-if="scheduleDraft.length" class="schedule-times">
-                <div v-for="(_, index) in scheduleDraft" :key="index" class="schedule-row">
-                  <input v-model="scheduleDraft[index]" type="time" :aria-label="t('settingsPage.collector.scheduleTimeAria', { index: index + 1 })" @change="onScheduleCommit">
-                  <button type="button" class="text-btn" :disabled="scheduleDraft.length <= 1" @click="removeScheduleTime(index)">{{ t("settingsPage.collector.remove") }}</button>
-                </div>
-              </div>
-              <p v-else class="settings-status">{{ t("settingsPage.collector.noSchedule") }}</p>
-              <button v-if="scheduleDraft.length < 12" type="button" class="text-btn" id="add-schedule-time-btn" @click="addScheduleTime">{{ t("settingsPage.collector.addTime") }}</button>
-              <p v-if="scheduleError" class="settings-status settings-error" role="alert">{{ scheduleError }}</p>
-            </div>
-          </div>
-
-          <div class="settings-card">
-            <div class="settings-card-head">
-              <h3 class="settings-card-title">{{ t("settingsPage.collector.journalsTitle") }}</h3>
-              <button type="button" class="text-btn" id="toggle-journals-btn" @click="showJournals = !showJournals">{{ showJournals ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.journalsCount", { selected: selectedCount, total: collector.availableJournals.length }) }}</button>
-            </div>
-            <p v-for="source in collector.failedSources" :key="source.source" class="settings-status settings-error" role="status">{{ t("settingsPage.toasts.failedSource", { source: sourceLabel(source.source), error: source.error || t("common.unknownError") }) }}</p>
-            <JournalPicker
-              v-if="showJournals"
-              :core="coreJournals"
-              :extended="extendedJournals"
-              :selected="collector.selectedJournals"
-              @update:selected="onJournalsChange"
-              @select-all="selectJournals('all')"
-              @select-core="selectJournals('core')"
-              @clear="clearJournalsAuto"
-            />
-          </div>
-        </div>
+        <CollectorSettingsPanel
+          v-else-if="activeSection === 'collector'"
+          v-model:show-journals="showJournals"
+          v-model:show-schedule="showSchedule"
+          :migrating="migrating"
+        />
 
         <!-- AI -->
         <div v-else-if="activeSection === 'ai'" class="settings-panel" id="ai-settings-form">
