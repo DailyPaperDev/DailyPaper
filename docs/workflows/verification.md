@@ -274,3 +274,10 @@ git diff --check
 - 测试：`cargo test -p dailypaper-net --offline`（14 单元 + 5 集成）通过，覆盖 Windows 单地址/分协议代理独立与 macOS 独立 HTTP/HTTPS/SOCKS 开关、loopback 绕过、通配 `NO_PROXY`/`NO_PROXY=*` 绕过、HTTP/HTTPS 分协议代理与动态代理切换；`cargo test -p dailypaper-collector -p dailypaper-pdf -p dailypaper-ai --offline` 通过（collector 69 + pdf 69 + ai 13，共 151 项）。
 - 真实代理：WSL 中经本机代理 `http://172.25.32.1:7897` 请求 bioRxiv 与 GitHub release `latest.json` 均返回 `200 OK`。
 - 代码检查：`git diff --check` 通过。
+
+## DP-058 Agent 对话记录增强验证（2026-12-28）
+
+- Rust 静态检查：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、清除代理后 `cargo clippy --workspace --all-targets --offline -- -D warnings` 通过。
+- Rust 测试：清除代理后 `cargo test --workspace --offline -- --test-threads=1` 通过；`dailypaper-agent` 50 单元 + 6 conversation + 3 pdf_context + 13 service，`dailypaper-pdf` 覆盖多行引文几何，`dailypaper-api` 覆盖窗口与索引。
+- 前端：`npm run typecheck`、`npm test`（78 文件 / 1134 项）、`npm run test:css`（8 文件 / 138 项）、`npm run build`、`git diff --check` 通过。
+- 未完成项：未运行 `npm run tauri:dev` 做真实桌面人工验收；后端窗口查询当前仍完整加载解压分段后内存分页。

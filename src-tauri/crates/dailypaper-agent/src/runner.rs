@@ -391,6 +391,7 @@ impl RunEventSink {
     }
 
     pub fn finish(&self, run_id: &str, finish_reason: &str, usage: Value) -> RunOutput {
+        let usage = normalize_usage(usage);
         let mut accumulator = self
             .accumulator
             .lock()
@@ -443,6 +444,56 @@ fn record_and_emit(
         accumulator.apply_chunk(&chunk);
     }
     emit(chunk);
+}
+
+fn normalize_usage(value: Value) -> Value {
+    let Value::Object(map) = value else {
+        return value;
+    };
+    let mut normalized = serde_json::Map::new();
+    for (key, mut value) in map {
+        let target = match key.as_str() {
+            "input_tokens" => "inputTokens",
+            "output_tokens" => "outputTokens",
+            "total_tokens" => "totalTokens",
+            "cached_input_tokens" | "cache_read_tokens" => "cachedInputTokens",
+            "cache_creation_input_tokens" | "cache_write_tokens" => "cacheCreationInputTokens",
+            "tool_use_prompt_tokens" => "toolUsePromptTokens",
+            "reasoning_tokens" => "reasoningTokens",
+            "cost" => {
+                value = normalize_usage_cost(value);
+                "cost"
+            }
+            other => other,
+        };
+        normalized.insert(target.to_owned(), value);
+    }
+    if !normalized.contains_key("totalTokens")
+        && let (Some(input), Some(output)) = (
+            normalized.get("inputTokens").and_then(Value::as_u64),
+            normalized.get("outputTokens").and_then(Value::as_u64),
+        )
+        && let Some(total) = input.checked_add(output)
+    {
+        normalized.insert("totalTokens".to_owned(), json!(total));
+    }
+    Value::Object(normalized)
+}
+
+fn normalize_usage_cost(value: Value) -> Value {
+    let Value::Object(map) = value else {
+        return value;
+    };
+    let mut normalized = serde_json::Map::new();
+    for (key, value) in map {
+        let target = match key.as_str() {
+            "cache_read" => "cacheRead",
+            "cache_write" => "cacheWrite",
+            other => other,
+        };
+        normalized.insert(target.to_owned(), value);
+    }
+    Value::Object(normalized)
 }
 
 fn build_agent(
@@ -719,7 +770,9 @@ async fn run_agent_stream_inner(
                 part_ids.clear();
             }
             MultiTurnStreamItem::FinalResponse(response) => {
-                let usage = serde_json::to_value(response.usage).unwrap_or_else(|_| json!({}));
+                let usage = normalize_usage(
+                    serde_json::to_value(response.usage).unwrap_or_else(|_| json!({})),
+                );
                 final_result = Some(RunResult {
                     final_text: response.output(),
                     usage,
@@ -1005,6 +1058,32 @@ mod tests {
             ))),
             "error"
         );
+    }
+
+    #[test]
+    fn normalize_usage_converts_provider_keys_and_derives_total_tokens() {
+        let usage = normalize_usage(json!({
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "cached_input_tokens": 400,
+            "cache_creation_input_tokens": 50,
+            "reasoning_tokens": 80,
+            "cost": {
+                "input": 0.01,
+                "output": 0.02,
+                "cache_read": 0.001,
+                "cache_write": 0.002
+            }
+        }));
+
+        assert_eq!(usage["inputTokens"], 1200);
+        assert_eq!(usage["outputTokens"], 300);
+        assert_eq!(usage["totalTokens"], 1500);
+        assert_eq!(usage["cachedInputTokens"], 400);
+        assert_eq!(usage["cacheCreationInputTokens"], 50);
+        assert_eq!(usage["reasoningTokens"], 80);
+        assert_eq!(usage["cost"]["cacheRead"], 0.001);
+        assert_eq!(usage["cost"]["cacheWrite"], 0.002);
     }
 
     #[tokio::test]

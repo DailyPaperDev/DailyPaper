@@ -210,11 +210,21 @@ pub enum AgentStreamChunk {
         finish_reason: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     Error {
         error_text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         category: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
 }
 

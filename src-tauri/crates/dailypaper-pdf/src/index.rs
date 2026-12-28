@@ -888,6 +888,11 @@ fn match_passage_in_page(
     element_id: Option<&str>,
 ) -> Option<PdfPassageMatch> {
     let page = &document.page;
+    if !quote.trim().is_empty()
+        && let Some(matched) = match_quote_in_page(page, quote)
+    {
+        return Some(matched);
+    }
     if let Some(element_id) = element_id {
         if let Some(span) = page.spans.iter().find(|span| span.id == element_id) {
             return Some(passage_from_spans(page.page_index, &[span]));
@@ -908,7 +913,10 @@ fn match_passage_in_page(
             });
         }
     }
+    None
+}
 
+fn match_quote_in_page(page: &PdfPageIndex, quote: &str) -> Option<PdfPassageMatch> {
     let needle = normalize_quote_chars(quote);
     if needle.is_empty() {
         return None;
@@ -946,12 +954,7 @@ fn match_passage_in_page(
         .iter()
         .map(|span| page_v1_quad(span.bbox))
         .collect();
-    let quote = matched_spans
-        .iter()
-        .map(|span| span.text.trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let quote = passage_quote(&matched_spans);
     Some(PdfPassageMatch {
         page_index: page.page_index,
         element_id: matched_spans[0].id.clone(),
@@ -971,12 +974,44 @@ fn passage_from_spans(page_index: usize, spans: &[&PdfTextSpan]) -> PdfPassageMa
             .unwrap_or_default(),
         bbox,
         quads: spans.iter().map(|span| page_v1_quad(span.bbox)).collect(),
-        quote: spans
-            .iter()
-            .map(|span| span.text.trim())
-            .collect::<Vec<_>>()
-            .join(" "),
+        quote: passage_quote(spans),
     }
+}
+
+fn passage_quote(spans: &[&PdfTextSpan]) -> String {
+    let mut quote = String::new();
+    let mut previous_bbox = None;
+    for span in spans {
+        let text = span.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if !quote.is_empty() {
+            if previous_bbox.is_some_and(|bbox| spans_share_line(bbox, span.bbox)) {
+                quote.push(' ');
+            } else {
+                quote.push('\n');
+            }
+        }
+        quote.push_str(text);
+        previous_bbox = Some(span.bbox);
+    }
+    quote
+}
+
+fn spans_share_line(left: [f64; 4], right: [f64; 4]) -> bool {
+    let left_top = left[1].min(left[3]);
+    let left_bottom = left[1].max(left[3]);
+    let right_top = right[1].min(right[3]);
+    let right_bottom = right[1].max(right[3]);
+    let min_height = (left_bottom - left_top)
+        .min(right_bottom - right_top)
+        .max(0.0);
+    if min_height <= 0.0 {
+        return false;
+    }
+    let overlap = (left_bottom.min(right_bottom) - left_top.max(right_top)).max(0.0);
+    overlap / min_height >= 0.5
 }
 
 fn union_bboxes(mut bboxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {

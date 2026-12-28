@@ -1,3 +1,4 @@
+import { normalizeAgentDurationMs, normalizeAgentTokenUsage } from "./reducer";
 import { AGENT_TOOL_STATE_LABEL_KEYS } from "./types";
 import type {
   AgentDynamicToolPart,
@@ -350,7 +351,17 @@ export function normalizeAgentMessages(messages: readonly unknown[]): AgentUIMes
       role: raw.role as AgentMessageRole,
       parts,
     };
-    if (isRecord(raw.metadata)) message.metadata = { ...raw.metadata };
+    if (isRecord(raw.metadata)) {
+      const metadata = { ...raw.metadata };
+      if (metadata.usage !== undefined) {
+        const usage = normalizeAgentTokenUsage(metadata.usage);
+        if (usage) metadata.usage = usage;
+      }
+      const durationMs = normalizeAgentDurationMs(metadata.durationMs)
+        ?? normalizeAgentDurationMs(metadata.duration_ms);
+      if (durationMs !== undefined) metadata.durationMs = durationMs;
+      message.metadata = metadata;
+    }
     const createdAt = normalizeOptionalString(raw.createdAt);
     if (createdAt !== undefined) message.createdAt = createdAt;
     normalized.push(message);

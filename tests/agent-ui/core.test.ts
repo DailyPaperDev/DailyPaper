@@ -8,7 +8,9 @@ import {
   extractConversationText,
   formatAgentToolName,
   isToolPart,
+  normalizeAgentDurationMs,
   normalizeAgentMessages,
+  normalizeAgentTokenUsage,
   reduceAgentStream,
   serializeConversationForStorage,
   toolPartStateLabelKey,
@@ -161,6 +163,49 @@ describe("agent-ui-core messages", () => {
     });
   });
 
+  it("normalizes telemetry usage and duration metadata on stored messages", () => {
+    const normalized = normalizeAgentMessages([
+      {
+        id: "m-telemetry",
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+        metadata: {
+          runId: "r1",
+          duration_ms: 4321.9,
+          model: "gpt-4o",
+          usage: {
+            input_tokens: 1200,
+            output_tokens: 300,
+            cached_input_tokens: 200,
+            cache_creation_input_tokens: 50,
+            reasoning_tokens: 80,
+            cost: { cache_read: 0.002, cache_write: 0.003 },
+            provider: "custom",
+          },
+        },
+        createdAt: "2026-12-26T01:02:03.000Z",
+      },
+    ]);
+
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0].createdAt).toBe("2026-12-26T01:02:03.000Z");
+    expect(normalized[0].metadata).toMatchObject({
+      runId: "r1",
+      durationMs: 4321,
+      model: "gpt-4o",
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 300,
+        totalTokens: 1500,
+        cachedInputTokens: 200,
+        cacheCreationInputTokens: 50,
+        reasoningTokens: 80,
+        cost: { cacheRead: 0.002, cacheWrite: 0.003 },
+        provider: "custom",
+      },
+    });
+  });
+
   it("preserves source document geometry, excerpts and kinds when storing and normalizing", () => {
     const message: AgentUIMessage = {
       id: "a-source",
@@ -210,6 +255,29 @@ describe("agent-ui-core messages", () => {
 });
 
 describe("agent-ui-core reducer", () => {
+  it("normalizes snake_case token usage and rejects invalid telemetry values", () => {
+    expect(normalizeAgentTokenUsage({
+      input_tokens: 100,
+      output_tokens: 25,
+      cached_input_tokens: 10,
+      cache_read_tokens: 40,
+      cost: { cache_read: 0.1, cache_write: 0.2, total: 0.3 },
+      extra: "keep",
+    })).toEqual({
+      inputTokens: 100,
+      outputTokens: 25,
+      totalTokens: 125,
+      cachedInputTokens: 10,
+      cost: { cacheRead: 0.1, cacheWrite: 0.2, total: 0.3 },
+      extra: "keep",
+    });
+    expect(normalizeAgentTokenUsage({ inputTokens: -5, outputTokens: Number.NaN })).toBeUndefined();
+    expect(normalizeAgentTokenUsage("bad")).toBeUndefined();
+    expect(normalizeAgentDurationMs(12.9)).toBe(12);
+    expect(normalizeAgentDurationMs(-1)).toBeUndefined();
+    expect(normalizeAgentDurationMs("12")).toBeUndefined();
+  });
+
   it("streams text, reasoning, tools, sources and steps in order and finalizes on finish", () => {
     const user = createUserMessage("Explain the figure", [], { id: "u1" });
     let messages: AgentUIMessage[] = [user];
@@ -273,6 +341,60 @@ describe("agent-ui-core reducer", () => {
       pageIndex: 2,
     });
     expect(assistant.parts[6]).toMatchObject({ type: "text", id: "t2", text: "Second!", state: "done" });
+  });
+
+  it("attaches finish and error telemetry to the assistant message", () => {
+    const user = createUserMessage("Hi", [], { id: "u1" });
+    const withRun = reduceAgentStream([user], {
+      type: "run-start",
+      runId: "r-telemetry",
+      conversationId: "c1",
+    });
+
+    const finished = reduceAgentStream(withRun, {
+      type: "finish",
+      messageId: "assistant-server",
+      finishReason: "stop",
+      usage: {
+        input_tokens: 1000,
+        output_tokens: 200,
+        cost: { cache_read: 0.01 },
+      },
+      createdAt: "2026-12-26T01:02:03.000Z",
+      durationMs: 2500,
+    });
+    expect(finished[1].createdAt).toBe("2026-12-26T01:02:03.000Z");
+    expect(finished[1].metadata).toEqual({
+      runId: "r-telemetry",
+      conversationId: "c1",
+      messageId: "assistant-server",
+      finishReason: "stop",
+      usage: {
+        inputTokens: 1000,
+        outputTokens: 200,
+        totalTokens: 1200,
+        cost: { cacheRead: 0.01 },
+      },
+      durationMs: 2500,
+    });
+
+    const errored = reduceAgentStream(withRun, {
+      type: "error",
+      errorText: "provider unavailable",
+      category: "provider",
+      usage: { outputTokens: 40 },
+      createdAt: "2026-12-26T01:02:04.000Z",
+      durationMs: 900,
+    });
+    expect(errored[1].createdAt).toBe("2026-12-26T01:02:04.000Z");
+    expect(errored[1].metadata).toMatchObject({
+      runId: "r-telemetry",
+      conversationId: "c1",
+      errorText: "provider unavailable",
+      errorCategory: "provider",
+      usage: { outputTokens: 40, totalTokens: 40 },
+      durationMs: 900,
+    });
   });
 
   it("is immutable for every chunk type", () => {

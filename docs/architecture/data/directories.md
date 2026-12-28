@@ -15,7 +15,7 @@
 | `radar.db`（及临时 SQLite WAL/事务文件） | 全部论文与读者状态、配置、缓存元数据 |
 | `pdfs/` | 下载的开放获取 PDF；`pdfs/library/` 保存 Library 上传与自动下载附件 |
 | `pdf-index/` | PDF 预解析逐页索引缓存（`<source>/<pdfSha1>/manifest.json`、`pages/`、`markdown/`、`images/`），可重建 |
-| `agent/` | Agent 对话 `conversations/<conversationId>.jsonl` 与内容寻址 `artifacts/<conversationId>/` |
+| `agent/` | Agent 对话 `conversations/`（活动 `<conversationId>.jsonl` 与封存 `<conversationId>.part-NNNNNN.jsonl.zst` 分段）及内容寻址 `artifacts/<conversationId>/` |
 | `agent-citations/` | 被引论文按需下载的隔离 PDF 缓存与索引记录，不进入 Library/论文池，可重建 |
 | `fulltext-cache/` | `pdf_oxide` 全文 Markdown、图片与校验 meta |
 | `config/collector.json` | 采集配置本地副本（首次启动写入默认配置） |

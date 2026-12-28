@@ -130,6 +130,77 @@ async fn conversation_jsonl_roundtrip_list_and_search_index_sync() {
 }
 
 #[tokio::test]
+async fn conversation_window_loads_recent_messages_and_pages_backward() {
+    let context = test_context().await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let conversations_dir = context.agent_root.join("conversations");
+    fs::create_dir_all(&conversations_dir).expect("conversations dir");
+    let mut lines = vec![meta_line("conv-paged", "Paged conversation")];
+    for index in 1..=5 {
+        lines.push(message_line(
+            &format!("m{index}"),
+            if index % 2 == 0 { "assistant" } else { "user" },
+            vec![json!({"type": "text", "text": format!("message {index}")})],
+            &format!("2026-01-01T00:00:0{index}.000Z"),
+        ));
+    }
+    write_jsonl(&conversations_dir.join("conv-paged.jsonl"), &lines);
+
+    let latest = service
+        .get_conversation_window("conv-paged", None, Some(2))
+        .await
+        .expect("latest page");
+    assert_eq!(
+        latest
+            .conversation
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["m4", "m5"]
+    );
+    assert!(latest.has_more);
+    assert_eq!(latest.conversation.meta.message_count, 5);
+
+    let older = service
+        .get_conversation_window("conv-paged", Some("m4"), Some(2))
+        .await
+        .expect("older page");
+    assert_eq!(
+        older
+            .conversation
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["m2", "m3"]
+    );
+    assert!(older.has_more);
+
+    let oldest = service
+        .get_conversation_window("conv-paged", Some("m2"), Some(2))
+        .await
+        .expect("oldest page");
+    assert_eq!(
+        oldest
+            .conversation
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["m1"]
+    );
+    assert!(!oldest.has_more);
+
+    assert!(
+        service
+            .get_conversation_window("conv-paged", Some("missing"), Some(2))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn conversation_history_and_search_are_scoped_to_paper() {
     let context = test_context().await;
     let service = AgentService::new(context.storage.clone(), context.pdf.clone());

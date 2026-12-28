@@ -20,12 +20,16 @@ const props = withDefaults(defineProps<{
   autoScroll?: boolean;
   columnWidth?: number | null;
   resizable?: boolean;
+  hasMore?: boolean;
+  loadingOlder?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
   autoScroll: true,
   columnWidth: null,
   resizable: false,
+  hasMore: false,
+  loadingOlder: false,
 });
 
 const emit = defineEmits<{
@@ -36,6 +40,7 @@ const emit = defineEmits<{
   (event: "focus-source", payload: AgentSourceFocusPayload): void;
   (event: "column-width-change", width: number): void;
   (event: "column-width-reset"): void;
+  (event: "load-older"): void;
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
@@ -52,6 +57,8 @@ let scrollerObserver: ResizeObserver | null = null;
 let columnResize: ColumnResizeState | null = null;
 let columnResizeFrame: number | null = null;
 let scrollFrame: number | null = null;
+let autoLoadOlderAllowed = false;
+let olderRequestInFlight = false;
 
 type ColumnResizeSide = "left" | "right";
 
@@ -75,6 +82,7 @@ const COLUMN_VIEWPORT_GUTTER = 176;
 const COLUMN_RESIZE_SCALE = 2;
 const COLUMN_RESIZE_KEYBOARD_STEP = 40;
 const COLUMN_RESIZE_SIDES: ColumnResizeSide[] = ["left", "right"];
+const OLDER_LOAD_THRESHOLD_PX = 64;
 
 function measureScrollerWidth(): void {
   const width = scroller.value?.clientWidth ?? 0;
@@ -308,6 +316,26 @@ function updatePinnedState(): void {
   const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
   pinnedToBottom = distance <= 80;
   if (atBottom.value !== pinnedToBottom) atBottom.value = pinnedToBottom;
+  if (
+    props.hasMore
+    && autoLoadOlderAllowed
+    && !pinnedToBottom
+    && element.scrollTop <= OLDER_LOAD_THRESHOLD_PX
+  ) {
+    autoLoadOlderAllowed = false;
+    requestOlder();
+  }
+}
+
+function enableAutoLoadOlder(): void {
+  if (props.hasMore && !props.loadingOlder) autoLoadOlderAllowed = true;
+}
+
+function requestOlder(): void {
+  if (!props.hasMore || props.loadingOlder || olderRequestInFlight) return;
+  autoLoadOlderAllowed = false;
+  olderRequestInFlight = true;
+  emit("load-older");
 }
 
 function scrollToBottom(force = false, smooth = force): void {
@@ -349,6 +377,34 @@ function cancelScheduledScroll(): void {
 }
 
 watch(() => props.messages, (nextMessages, previousMessages) => {
+  const previousCount = previousMessages?.length ?? 0;
+  const previousFirstId = previousMessages?.[0]?.id;
+  const previousLastId = previousMessages?.[previousMessages.length - 1]?.id;
+  const nextFirstId = nextMessages[0]?.id;
+  const nextLastId = nextMessages[nextMessages.length - 1]?.id;
+  const prependedOlder = previousCount > 0
+    && nextMessages.length > previousCount
+    && previousFirstId !== undefined
+    && nextFirstId !== previousFirstId
+    && previousLastId !== undefined
+    && nextLastId === previousLastId;
+
+  if (prependedOlder) {
+    const element = scroller.value;
+    const previousHeight = element?.scrollHeight ?? 0;
+    const previousTop = element?.scrollTop ?? 0;
+    pinnedToBottom = false;
+    atBottom.value = false;
+    void nextTick(() => {
+      const current = scroller.value;
+      if (!current) return;
+      const heightDelta = current.scrollHeight - previousHeight;
+      if (heightDelta > 0) current.scrollTop = previousTop + heightDelta;
+      updatePinnedState();
+    });
+    return;
+  }
+
   if (nextMessages.length > (previousMessages?.length ?? 0)) {
     pinnedToBottom = true;
     atBottom.value = true;
@@ -357,10 +413,22 @@ watch(() => props.messages, (nextMessages, previousMessages) => {
     return;
   }
   scheduleScrollToBottom();
-}, { flush: "post" });
+}, { flush: "pre" });
 
 watch(() => props.busy, (busy) => {
   if (busy) void nextTick(() => scrollToBottom());
+});
+
+watch(() => props.loadingOlder, (loading) => {
+  if (loading) autoLoadOlderAllowed = false;
+  else olderRequestInFlight = false;
+});
+
+watch(() => props.hasMore, (hasMore) => {
+  if (!hasMore) {
+    autoLoadOlderAllowed = false;
+    olderRequestInFlight = false;
+  }
 });
 
 onMounted(() => {
@@ -445,6 +513,10 @@ defineExpose({ scrollToBottom, updatePinnedState });
         ref="scroller"
         class="agent-conversation__scroller"
         @scroll.passive="updatePinnedState"
+        @wheel.passive="enableAutoLoadOlder"
+        @touchmove.passive="enableAutoLoadOlder"
+        @pointerdown="enableAutoLoadOlder"
+        @keydown="enableAutoLoadOlder"
       >
         <div
           ref="columnRef"
@@ -465,7 +537,20 @@ defineExpose({ scrollToBottom, updatePinnedState });
           </div>
 
           <div
-            v-else
+            v-if="messages.length > 0 && (hasMore || loadingOlder)"
+            class="agent-conversation__history"
+          >
+            <button
+              type="button"
+              class="agent-conversation__load-older"
+              :disabled="loadingOlder"
+              :aria-busy="loadingOlder ? 'true' : undefined"
+              @click="requestOlder"
+            >{{ loadingOlder ? resolvedLabels.loadingOlder : resolvedLabels.loadOlder }}</button>
+          </div>
+
+          <div
+            v-if="messages.length > 0"
             class="agent-conversation__messages"
             role="log"
             aria-live="polite"
@@ -709,6 +794,46 @@ defineExpose({ scrollToBottom, updatePinnedState });
   gap: 16px;
   min-width: 0;
   padding-top: 16px;
+}
+
+.agent-conversation__history {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.agent-conversation__load-older {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1px solid var(--agent-border, #dfe3ea);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--agent-muted, #657083);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.agent-conversation__load-older:hover:not(:disabled),
+.agent-conversation__load-older:focus-visible {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 36%, var(--agent-border, #dfe3ea));
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 82%, transparent);
+  color: var(--agent-text, #1c2430);
+}
+
+.agent-conversation__load-older:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.agent-conversation__load-older:disabled {
+  cursor: default;
+  opacity: 0.72;
 }
 
 .agent-conversation__empty {

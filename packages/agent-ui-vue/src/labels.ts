@@ -1,4 +1,8 @@
-import type { AgentReasoningEffort, AgentToolPartState } from "@dailypaper/agent-ui-core";
+import type {
+  AgentReasoningEffort,
+  AgentTokenUsage,
+  AgentToolPartState,
+} from "@dailypaper/agent-ui-core";
 
 export interface AgentUiLabels {
   conversationLabel: string;
@@ -8,6 +12,20 @@ export interface AgentUiLabels {
   roleUser: string;
   roleAssistant: string;
   roleSystem: string;
+  clockMonthDay: string;
+  clockYearMonthDay: string;
+  durationLabel: string;
+  durationSeconds: string;
+  durationMinutes: string;
+  durationHours: string;
+  usageLabel: string;
+  tokenCount: string;
+  usageInput: string;
+  usageOutput: string;
+  usageReasoning: string;
+  usageCacheRead: string;
+  usageCacheWrite: string;
+  usageModel: string;
   reasoningTitle: string;
   reasoningStreamingTitle: string;
   fileLabel: string;
@@ -57,6 +75,8 @@ export interface AgentUiLabels {
   downloadHtml: string;
   conversationResize: string;
   scrollToBottom: string;
+  loadOlder: string;
+  loadingOlder: string;
   toolShowDetails: string;
   toolHideDetails: string;
   toolArguments: string;
@@ -122,6 +142,20 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   roleUser: "You",
   roleAssistant: "Agent",
   roleSystem: "System",
+  clockMonthDay: "{month}/{day}",
+  clockYearMonthDay: "{year}-{month}-{day}",
+  durationLabel: "Duration {duration}",
+  durationSeconds: "{seconds}s",
+  durationMinutes: "{minutes}m {seconds}s",
+  durationHours: "{hours}h {minutes}m {seconds}s",
+  usageLabel: "Usage {tokens}",
+  tokenCount: "{count} tok",
+  usageInput: "Input {tokens}",
+  usageOutput: "Output {tokens}",
+  usageReasoning: "Reasoning {tokens}",
+  usageCacheRead: "Cached input {tokens}",
+  usageCacheWrite: "Cache write {tokens}",
+  usageModel: "Model {model}",
   reasoningTitle: "Reasoning",
   reasoningStreamingTitle: "Reasoning…",
   fileLabel: "Attachment",
@@ -171,6 +205,8 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   downloadHtml: "Download HTML",
   conversationResize: "Resize conversation width",
   scrollToBottom: "Scroll to bottom",
+  loadOlder: "Load earlier",
+  loadingOlder: "Loading earlier…",
   toolShowDetails: "Show details",
   toolHideDetails: "Hide details",
   toolArguments: "Arguments",
@@ -264,4 +300,149 @@ export function formatAgentUiLabel(template: string, values: Record<string, stri
   return template.replace(/\{(\w+)\}/g, (match, key: string) => (
     Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match
   ));
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function formatAgentTokenCount(value: number): string {
+  const normalized = Number.isFinite(value) ? Math.max(0, value) : 0;
+  const scaled = (candidate: number): string => (
+    candidate >= 100
+      ? String(Math.round(candidate))
+      : String(Math.round(candidate * 10) / 10)
+  );
+  if (normalized < 1_000) return String(Math.round(normalized));
+  if (normalized < 1_000_000) return `${scaled(normalized / 1_000)}K`;
+  return `${scaled(normalized / 1_000_000)}M`;
+}
+
+export function formatAgentExactTokenCount(value: number): string {
+  const normalized = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  return String(normalized).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function agentUsageTotal(usage: AgentTokenUsage): number | undefined {
+  const total = nonNegativeNumber(usage.totalTokens);
+  if (total !== undefined) return total;
+  const input = nonNegativeNumber(usage.inputTokens);
+  const output = nonNegativeNumber(usage.outputTokens);
+  if (input === undefined && output === undefined) return undefined;
+  return (input ?? 0) + (output ?? 0);
+}
+
+export function formatAgentDuration(durationMs: number, labels: AgentUiLabels): string | undefined {
+  if (!Number.isFinite(durationMs)) return undefined;
+  const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = totalSeconds % 60;
+  let duration: string;
+  if (hours > 0) {
+    duration = formatAgentUiLabel(labels.durationHours, { hours, minutes, seconds });
+  } else if (totalSeconds >= 60) {
+    duration = formatAgentUiLabel(labels.durationMinutes, { minutes, seconds });
+  } else {
+    duration = formatAgentUiLabel(labels.durationSeconds, { seconds });
+  }
+  return formatAgentUiLabel(labels.durationLabel, { duration });
+}
+
+export function formatAgentMessageClock(
+  value: string | number | Date,
+  labels: AgentUiLabels,
+  now: string | number | Date = Date.now(),
+): string | undefined {
+  const timestamp = value instanceof Date
+    ? value.getTime()
+    : typeof value === "number"
+      ? value
+      : Date.parse(value);
+  if (!Number.isFinite(timestamp)) return undefined;
+  const referenceTimestamp = now instanceof Date
+    ? now.getTime()
+    : typeof now === "number"
+      ? now
+      : Date.parse(now);
+  if (!Number.isFinite(referenceTimestamp)) return undefined;
+  const date = new Date(timestamp);
+  const reference = new Date(referenceTimestamp);
+  const clock = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  if (
+    date.getFullYear() === reference.getFullYear()
+    && date.getMonth() === reference.getMonth()
+    && date.getDate() === reference.getDate()
+  ) {
+    return clock;
+  }
+  const values = {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+  };
+  const day = date.getFullYear() === reference.getFullYear()
+    ? formatAgentUiLabel(labels.clockMonthDay, values)
+    : formatAgentUiLabel(labels.clockYearMonthDay, values);
+  return `${day} ${clock}`;
+}
+
+function formatAgentUsageValue(labels: AgentUiLabels, value: number): string {
+  return formatAgentUiLabel(labels.tokenCount, {
+    count: formatAgentExactTokenCount(value),
+  });
+}
+
+export function formatAgentUsageSummary(
+  usage: AgentTokenUsage,
+  labels: AgentUiLabels,
+): string | undefined {
+  const total = agentUsageTotal(usage);
+  if (total === undefined) return undefined;
+  return formatAgentUiLabel(labels.usageLabel, {
+    tokens: formatAgentUiLabel(labels.tokenCount, { count: formatAgentTokenCount(total) }),
+  });
+}
+
+export function formatAgentUsageTitle(
+  usage: AgentTokenUsage,
+  labels: AgentUiLabels,
+  model?: string,
+): string | undefined {
+  const total = agentUsageTotal(usage);
+  if (total === undefined) return undefined;
+  const lines = [
+    formatAgentUiLabel(labels.usageLabel, {
+      tokens: formatAgentUiLabel(labels.tokenCount, { count: formatAgentExactTokenCount(total) }),
+    }),
+  ];
+  const input = nonNegativeNumber(usage.inputTokens);
+  if (input !== undefined) {
+    lines.push(formatAgentUiLabel(labels.usageInput, { tokens: formatAgentUsageValue(labels, input) }));
+  }
+  const output = nonNegativeNumber(usage.outputTokens);
+  if (output !== undefined) {
+    lines.push(formatAgentUiLabel(labels.usageOutput, { tokens: formatAgentUsageValue(labels, output) }));
+  }
+  const reasoning = nonNegativeNumber(usage.reasoningTokens);
+  if (reasoning !== undefined) {
+    lines.push(formatAgentUiLabel(labels.usageReasoning, { tokens: formatAgentUsageValue(labels, reasoning) }));
+  }
+  const cachedInput = nonNegativeNumber(usage.cachedInputTokens);
+  if (cachedInput !== undefined) {
+    lines.push(formatAgentUiLabel(labels.usageCacheRead, { tokens: formatAgentUsageValue(labels, cachedInput) }));
+  }
+  const cacheWrite = nonNegativeNumber(usage.cacheCreationInputTokens);
+  if (cacheWrite !== undefined) {
+    lines.push(formatAgentUiLabel(labels.usageCacheWrite, { tokens: formatAgentUsageValue(labels, cacheWrite) }));
+  }
+  const trimmedModel = model?.trim();
+  if (trimmedModel) {
+    lines.push(formatAgentUiLabel(labels.usageModel, { model: trimmedModel }));
+  }
+  return lines.join("\n");
 }

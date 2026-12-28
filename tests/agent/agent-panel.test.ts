@@ -837,7 +837,10 @@ describe("AgentPanel", () => {
     await wrapper.findAll(".agent-history__item")[1].trigger("click");
     await settle();
 
-    expect(callsOf("get_agent_conversation")[0].args).toEqual({ conversationId: "conv-2" });
+    expect(callsOf("get_agent_conversation")[0].args).toEqual({
+      conversationId: "conv-2",
+      limit: 40,
+    });
     expect(wrapper.findAll(".agent-message")).toHaveLength(2);
     expect(wrapper.text()).toContain("Explain protein folding");
     expect(wrapper.text()).toContain("Second answer");
@@ -852,6 +855,150 @@ describe("AgentPanel", () => {
     expect(request.messages[0].parts[0].text).toBe("Explain protein folding");
     expect(request.messages[2].parts[0].text).toBe("Follow up");
     expect(wrapper.text()).toContain("Follow-up answer");
+  });
+
+  it("loads the latest conversation page first and prepends older pages on demand", async () => {
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [
+        { id: "conv-long", paperId: "paper-1", title: "Long conversation", messageCount: 4 },
+      ],
+    }));
+    setHandler("get_agent_conversation", (args) => {
+      if (args.beforeMessageId === "m-3") {
+        return {
+          ok: true,
+          hasMore: false,
+          conversation: {
+            meta: { conversationId: "conv-long", title: "Long conversation", messageCount: 4 },
+            messages: [
+              { id: "m-1", role: "user", parts: [{ type: "text", text: "First question" }] },
+              { id: "m-2", role: "assistant", parts: [{ type: "text", text: "First answer" }] },
+            ],
+          },
+        };
+      }
+      return {
+        ok: true,
+        hasMore: true,
+        conversation: {
+          meta: { conversationId: "conv-long", title: "Long conversation", messageCount: 4 },
+          messages: [
+            { id: "m-3", role: "user", parts: [{ type: "text", text: "Latest question" }] },
+            { id: "m-4", role: "assistant", parts: [{ type: "text", text: "Latest answer" }] },
+          ],
+        },
+      };
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle();
+
+    expect(callsOf("get_agent_conversation")[0]?.args).toEqual({
+      conversationId: "conv-long",
+      limit: 40,
+    });
+    expect(wrapper.findAll(".agent-message__text").map((node) => node.text())).toEqual([
+      "Latest question",
+      "Latest answer",
+    ]);
+    const loadOlder = wrapper.find(".agent-conversation__load-older");
+    expect(loadOlder.exists()).toBe(true);
+
+    await loadOlder.trigger("click");
+    await settle();
+
+    expect(callsOf("get_agent_conversation")[1]?.args).toEqual({
+      conversationId: "conv-long",
+      beforeMessageId: "m-3",
+      limit: 40,
+    });
+    expect(wrapper.findAll(".agent-message__text").map((node) => node.text())).toEqual([
+      "First question",
+      "First answer",
+      "Latest question",
+      "Latest answer",
+    ]);
+    expect(wrapper.find(".agent-conversation__load-older").exists()).toBe(false);
+  });
+
+  it("keeps paging older messages until a searched message is loaded and highlighted", async () => {
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [
+        { id: "conv-search", paperId: "paper-1", title: "Searchable", messageCount: 4 },
+      ],
+    }));
+    setHandler("search_agent_conversations", () => ({
+      ok: true,
+      hits: [
+        {
+          conversationId: "conv-search",
+          messageId: "m-1",
+          role: "user",
+          textSnippet: "Oldest matching question",
+          createdAt: "2026-01-01T00:00:01Z",
+          rank: 0.5,
+        },
+      ],
+    }));
+    setHandler("get_agent_conversation", (args) => {
+      if (args.beforeMessageId === "m-3") {
+        return {
+          ok: true,
+          hasMore: false,
+          conversation: {
+            meta: { conversationId: "conv-search", title: "Searchable", messageCount: 4 },
+            messages: [
+              { id: "m-1", role: "user", parts: [{ type: "text", text: "Oldest matching question" }] },
+              { id: "m-2", role: "assistant", parts: [{ type: "text", text: "Oldest answer" }] },
+            ],
+          },
+        };
+      }
+      return {
+        ok: true,
+        hasMore: true,
+        conversation: {
+          meta: { conversationId: "conv-search", title: "Searchable", messageCount: 4 },
+          messages: [
+            { id: "m-3", role: "user", parts: [{ type: "text", text: "Latest question" }] },
+            { id: "m-4", role: "assistant", parts: [{ type: "text", text: "Latest answer" }] },
+          ],
+        },
+      };
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+
+    vi.useFakeTimers();
+    await wrapper.find(".agent-history__search input").setValue("oldest");
+    await vi.advanceTimersByTimeAsync(230);
+    await settle();
+
+    const item = wrapper.find(".agent-history__item");
+    expect(item.exists()).toBe(true);
+    await item.trigger("click");
+    await settle(5);
+
+    expect(callsOf("get_agent_conversation").map((call) => call.args)).toEqual([
+      { conversationId: "conv-search", limit: 40 },
+      { conversationId: "conv-search", beforeMessageId: "m-3", limit: 40 },
+    ]);
+    expect(wrapper.findAll(".agent-message__text").map((node) => node.text())).toEqual([
+      "Oldest matching question",
+      "Oldest answer",
+      "Latest question",
+      "Latest answer",
+    ]);
+    expect(wrapper.find(".agent-message.is-search-highlight").attributes("data-message-id"))
+      .toBe("m-1");
   });
 
   it("renames the active conversation from the header and the history panel", async () => {

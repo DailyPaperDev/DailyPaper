@@ -22,6 +22,12 @@ pub struct AgentConversationsResponse {
 pub struct AgentConversationResponse {
     pub ok: bool,
     pub conversation: AgentConversationDetail,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_more: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -106,19 +112,26 @@ pub async fn list_agent_conversations(
 pub async fn get_agent_conversation(
     service: State<'_, Arc<AgentService>>,
     conversation_id: String,
+    before_message_id: Option<String>,
+    limit: Option<usize>,
 ) -> Result<AgentConversationResponse, String> {
     let conversation_id = conversation_id.trim();
     if conversation_id.is_empty() {
         return Err("conversationId 不能为空".to_owned());
     }
-    let conversation = service
+    let before_message_id = match before_message_id.as_deref().map(str::trim) {
+        Some("") => return Err("beforeMessageId 不能为空".to_owned()),
+        other => other,
+    };
+    let window = service
         .inner()
-        .get_conversation(conversation_id)
+        .get_conversation_window(conversation_id, before_message_id, limit)
         .await
         .map_err(|error| error.to_string())?;
     Ok(AgentConversationResponse {
         ok: true,
-        conversation,
+        conversation: window.conversation,
+        has_more: window.has_more,
     })
 }
 
@@ -140,6 +153,7 @@ pub async fn rename_agent_conversation(
     Ok(AgentConversationResponse {
         ok: true,
         conversation,
+        has_more: false,
     })
 }
 

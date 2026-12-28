@@ -8,9 +8,16 @@ import {
   AgentMessage,
   AgentSidebar,
   AgentToolPart,
+  agentUsageTotal,
   defaultAgentUiLabels,
   firstReasoningLine,
+  formatAgentDuration,
+  formatAgentExactTokenCount,
+  formatAgentMessageClock,
+  formatAgentTokenCount,
   formatAgentUiLabel,
+  formatAgentUsageSummary,
+  formatAgentUsageTitle,
   latestCompletedReasoningParagraphFirstLine,
   reasoningEffortLabelKey,
   reasoningPreview,
@@ -73,6 +80,49 @@ describe("agent-ui-vue labels", () => {
     expect(reasoningEffortLabelKey("off")).toBe("reasoningOff");
     expect(reasoningEffortLabelKey("high")).toBe("reasoningHigh");
   });
+
+  it("formats message clocks, durations and token usage", () => {
+    const labels = defaultAgentUiLabels;
+    expect(formatAgentTokenCount(999)).toBe("999");
+    expect(formatAgentTokenCount(1500)).toBe("1.5K");
+    expect(formatAgentTokenCount(1250000)).toBe("1.3M");
+    expect(formatAgentExactTokenCount(1234567)).toBe("1,234,567");
+    expect(agentUsageTotal({ inputTokens: 100, outputTokens: 25 })).toBe(125);
+    expect(formatAgentDuration(12_300, labels)).toBe("Duration 12s");
+    expect(formatAgentDuration(65_000, labels)).toBe("Duration 1m 5s");
+    expect(formatAgentDuration(3_665_000, labels)).toBe("Duration 1h 1m 5s");
+    expect(formatAgentMessageClock(
+      new Date(2026, 2, 4, 5, 6),
+      labels,
+      new Date(2026, 2, 4, 12, 0),
+    )).toBe("05:06");
+    expect(formatAgentMessageClock(
+      new Date(2026, 2, 3, 5, 6),
+      labels,
+      new Date(2026, 2, 4, 12, 0),
+    )).toBe("3/3 05:06");
+    expect(formatAgentMessageClock(
+      new Date(2025, 2, 3, 5, 6),
+      labels,
+      new Date(2026, 2, 4, 12, 0),
+    )).toBe("2025-3-3 05:06");
+    expect(formatAgentUsageSummary({ totalTokens: 1500 }, labels)).toBe("Usage 1.5K tok");
+    expect(formatAgentUsageTitle({
+      inputTokens: 1200,
+      outputTokens: 300,
+      reasoningTokens: 80,
+      cachedInputTokens: 400,
+      cacheCreationInputTokens: 50,
+    }, labels, "gpt-4o")).toBe([
+      "Usage 1,500 tok",
+      "Input 1,200 tok",
+      "Output 300 tok",
+      "Reasoning 80 tok",
+      "Cached input 400 tok",
+      "Cache write 50 tok",
+      "Model gpt-4o",
+    ].join("\n"));
+  });
 });
 
 describe("reasoning helpers", () => {
@@ -92,6 +142,36 @@ describe("reasoning helpers", () => {
 });
 
 describe("AgentMessage", () => {
+  it("renders message time, duration and token usage metadata", () => {
+    const createdAt = new Date().toISOString();
+    const message: AgentUIMessage = {
+      id: "assistant-meta",
+      role: "assistant",
+      parts: [{ type: "text", text: "Answer" }],
+      createdAt,
+      metadata: {
+        durationMs: 4200,
+        model: "gpt-4o",
+        usage: { input_tokens: 1200, output_tokens: 300 },
+      },
+    };
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const meta = wrapper.find(".agent-message__meta");
+    expect(meta.exists()).toBe(true);
+    expect(meta.find("time").attributes("datetime")).toBe(createdAt);
+    expect(meta.find("time").text()).toMatch(/^\d{2}:\d{2}$/);
+    expect(meta.text()).toContain("Duration 4s");
+    const usage = meta.find(".agent-message__usage");
+    expect(usage.text()).toBe("Usage 1.5K tok");
+    expect(usage.attributes("title")).toContain("Input 1,200 tok");
+    expect(usage.attributes("title")).toContain("Model gpt-4o");
+
+    const plain = mountTracked(AgentMessage, {
+      props: { message: assistantWith([{ type: "text", text: "No metadata" }]) },
+    });
+    expect(plain.find(".agent-message__meta").exists()).toBe(false);
+  });
+
   it("renders text, collapsed reasoning, file previews, sources and tool parts in order", async () => {
     const message = assistantWith([
       { type: "reasoning", text: "Inspect the figure first", state: "done" },
@@ -943,6 +1023,83 @@ describe("AgentToolPart", () => {
 });
 
 describe("AgentConversation", () => {
+  it("renders the load-older control and forwards click events", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Hello" }] }],
+        hasMore: true,
+      },
+    });
+    expect(wrapper.findAll(".agent-message")).toHaveLength(1);
+    const button = wrapper.find(".agent-conversation__load-older");
+    expect(button.exists()).toBe(true);
+    expect(button.text()).toBe("Load earlier");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    expect(wrapper.emitted("load-older")).toHaveLength(1);
+
+    await wrapper.setProps({ loadingOlder: true });
+    expect(wrapper.find(".agent-conversation__load-older").text()).toBe("Loading earlier…");
+    expect(wrapper.find(".agent-conversation__load-older").attributes("disabled")).toBeDefined();
+
+    await wrapper.setProps({ hasMore: false, loadingOlder: false });
+    expect(wrapper.find(".agent-conversation__load-older").exists()).toBe(false);
+  });
+
+  it("auto-loads older messages when the user scrolls near the top", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Hello" }] }],
+        hasMore: true,
+      },
+    });
+    const scroller = wrapper.find(".agent-conversation__scroller");
+    const element = scroller.element as HTMLElement;
+    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(element, "clientHeight", { configurable: true, value: 300 });
+    Object.defineProperty(element, "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 500,
+    });
+
+    await scroller.trigger("wheel");
+    await scroller.trigger("scroll");
+    expect(wrapper.emitted("load-older")).toBeUndefined();
+
+    element.scrollTop = 40;
+    await scroller.trigger("scroll");
+    expect(wrapper.emitted("load-older")).toHaveLength(1);
+
+    await scroller.trigger("scroll");
+    expect(wrapper.emitted("load-older")).toHaveLength(1);
+  });
+
+  it("preserves scroll position when older messages are prepended", async () => {
+    const recent: AgentUIMessage[] = [
+      { id: "u2", role: "user", parts: [{ type: "text", text: "Recent" }] },
+    ];
+    const wrapper = mountTracked(AgentConversation, { props: { messages: recent } });
+    const element = wrapper.find(".agent-conversation__scroller").element as HTMLElement;
+    Object.defineProperty(element, "scrollHeight", {
+      configurable: true,
+      get: () => element.querySelectorAll(".agent-message").length > 1 ? 800 : 500,
+    });
+    Object.defineProperty(element, "clientHeight", { configurable: true, value: 300 });
+    element.scrollTop = 100;
+
+    await wrapper.setProps({
+      messages: [
+        { id: "u1", role: "user", parts: [{ type: "text", text: "Older" }] },
+        ...recent,
+      ],
+    });
+    await nextTick();
+    await nextTick();
+
+    expect(element.scrollTop).toBe(400);
+  });
+
   it("renders empty state, header and composer slots", () => {
     const wrapper = mountTracked(AgentConversation, {
       props: { messages: [], labels: { emptyTitle: "问点什么", emptyDescription: "从当前页开始" } },

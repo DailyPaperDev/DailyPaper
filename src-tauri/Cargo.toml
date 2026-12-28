@@ -87,6 +87,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 url = "2.5.9"
 futures = "0.3.31"
+zstd = "0.13.6"
 
 [lib]
 name = "dailypaper_tauri_lib"
