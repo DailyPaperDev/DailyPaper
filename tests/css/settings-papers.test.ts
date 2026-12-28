@@ -774,6 +774,28 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       color: "var(--ink)",
       "font-weight": "500",
     });
+    expectDecls(main(".pool-keyword-add-btn"), {
+      width: "24px",
+      height: "24px",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(main(".keyword-filter:hover .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(main(".keyword-filter:focus-within .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(main(".keyword-filter .pool-keyword-add-btn:disabled"), {
+      cursor: "default",
+      opacity: "0.32",
+    });
+    expectDeclsInMedia("hover: none", main(".keyword-filter .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
     expectDecls(main(".view-head"), {
       display: "flex",
       "align-items": "center",

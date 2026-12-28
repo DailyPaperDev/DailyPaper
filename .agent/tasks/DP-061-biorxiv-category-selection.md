@@ -34,14 +34,15 @@ claimed_at: 2026-12-28
 
 - 新增 `biorxiv_categories.rs`、`biorxiv_selection.rs`，并在 `providers/biorxiv.rs` 实现逐分区查询、全量请求、本地规范化过滤与分区候选构建。
 - `config.rs`/`config_store.rs`/`state.rs`/`service.rs`/`scheduler.rs`/`lib.rs` 接入 bioRxiv 分区配置、v4 迁移与采集注入；`dailypaper-api` 与 Tauri 壳层新增 IPC。
-- 前端复用 `CollectorCategoryPicker.vue` 提供 bioRxiv 分区选择，接入 `SettingsPage.vue`、`OnboardingPage.vue`、collector store、service、类型与中英文文案；设置页 450ms 防抖保存，引导页开始采集前保存。
+- 前端复用 `CollectorCategoryPicker.vue` 提供 bioRxiv 分区选择，接入 `SettingsPage.vue`、`OnboardingPage.vue`、collector store、service、类型与中英文文案；设置页选择变更立即保存，引导页开始采集前保存。
 - 补充 `tests/biorxiv.rs` 分区查询/过滤/错误用例、`tests/biorxiv_selection.rs` 持久化与边界用例，并更新 collator/config/manager/service、设置页、引导页与 CSS 测试。
 
 ## 验证结果
 
-- 前端：`npm run typecheck`、`npm test`（79 文件 / 1140 项）、`npm run test:css`（8 文件 / 139 项）、`npm run build` 通过。
-- Rust：`cargo fmt --all -- --check` 通过；`cargo test --workspace --offline -- --test-threads=1` 通过。
-- 备注：当前工作区为 detached HEAD（基于 `18df30f`），未创建任务分支、提交或 PR。
+- 前端：`npm run typecheck`、`npm test`（81 文件 / 1165 项）、`npm run test:css`（8 文件 / 139 项）、`npm run build` 通过。
+- Rust：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline -- --test-threads=1` 通过。
+- 已合入最新 `origin/main` 并解决设置页与文档合并冲突，分区勾选遵循设置页即时保存规范。
+- `git diff --check` 通过；工作位于任务分支 `task/DP-060-062-collector-sources`。
 
 ## 待确认项
 

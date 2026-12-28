@@ -14,7 +14,7 @@ mod util;
 
 pub use conversation::{
     AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
-    AgentStoredMessage,
+    AgentConversationWindow, AgentStoredMessage,
 };
 pub use error::AgentError;
 pub use pdf_context::{IndexedPdf, paper_references, resolve_active_pdf};

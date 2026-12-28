@@ -29,8 +29,15 @@ export {
 
 export {
   AGENT_TOOL_STATE_LABEL_FIELDS,
+  agentUsageTotal,
   defaultAgentUiLabels,
+  formatAgentDuration,
+  formatAgentExactTokenCount,
+  formatAgentMessageClock,
+  formatAgentTokenCount,
   formatAgentUiLabel,
+  formatAgentUsageSummary,
+  formatAgentUsageTitle,
   reasoningEffortLabelKey,
   resolveAgentUiLabels,
 } from "./labels";

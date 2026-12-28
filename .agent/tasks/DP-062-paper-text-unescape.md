@@ -38,10 +38,9 @@ claimed_at: 2026-12-28
 
 ## 验证结果
 
-- `cargo test -p dailypaper-collector --tests --offline -- --test-threads=1` 通过。
-- `cargo test --workspace --offline -- --test-threads=1` 通过。
-- `cargo fmt --all -- --check` 通过；`git diff --check` 通过。
-- 备注：当前工作区为 detached HEAD（基于 `18df30f`），未创建任务分支、提交或 PR。
+- 前端：`npm run typecheck`、`npm test`（81 文件 / 1165 项）、`npm run test:css`（8 文件 / 139 项）、`npm run build` 通过。
+- Rust：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test -p dailypaper-collector --tests --offline -- --test-threads=1` 与 `cargo test --workspace --offline -- --test-threads=1` 通过。
+- 已合入最新 `origin/main` 并解决文档合并冲突；`git diff --check` 通过，工作位于任务分支 `task/DP-060-062-collector-sources`。
 
 ## 待确认项
 

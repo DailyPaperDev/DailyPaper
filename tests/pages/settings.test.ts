@@ -375,9 +375,13 @@ describe("SettingsPage collector section", () => {
     const panel = wrapper.find("#collector-settings");
     const config = useConfigStore(pinia);
 
-    // Debounced numeric preference save happens via change event.
-    await panel.find("#collector-concurrency").setValue("20");
-    await panel.find("#collector-concurrency").trigger("change");
+    // Typing updates only the local draft; leaving the field commits it.
+    const concurrencyInput = panel.find("#collector-concurrency");
+    (concurrencyInput.element as HTMLInputElement).value = "20";
+    await concurrencyInput.trigger("input");
+    await settle(6);
+    expect(config.config.collector.concurrency).toBe(16);
+    await concurrencyInput.trigger("change");
     await settle(6);
     expect(config.config.collector.concurrency).toBe(20);
     expect((invocationsOf("save_app_config").at(-1)?.args?.config as { collector: { concurrency: number } } | undefined)
@@ -400,14 +404,34 @@ describe("SettingsPage collector section", () => {
     expect(panel.find("#schedule-editor").exists()).toBe(true);
     const timeInputs = panel.findAll("#schedule-editor .schedule-row input");
     expect(timeInputs.map((input) => (input.element as HTMLInputElement).value)).toEqual(["06:00", "12:00"]);
+    (timeInputs[0].element as HTMLInputElement).value = "07:30";
+    await timeInputs[0].trigger("input");
+    await settle(6);
+    expect(invocationsOf("update_collector_schedule")).toHaveLength(0);
+    await timeInputs[0].trigger("change");
+    await settle(6);
+    expect(invocationsOf("update_collector_schedule").at(-1)?.args).toMatchObject({
+      times: ["07:30", "12:00"],
+      enabled: true,
+    });
     await panel.find("#add-schedule-time-btn").trigger("click");
     await settle(6);
     expect(invocationsOf("update_collector_schedule").at(-1)?.args).toMatchObject({
-      times: ["06:00", "12:00", "18:00"],
+      times: ["07:30", "12:00", "06:00"],
       enabled: true,
     });
     expect(panel.findAll("#schedule-editor .schedule-row input").map((input) => (input.element as HTMLInputElement).value))
-      .toEqual(["06:00", "12:00", "18:00"]);
+      .toEqual(["07:30", "12:00", "06:00"]);
+
+    // Individual journal checkbox changes save immediately.
+    const journalCheckboxes = panel.findAll(
+      ".collector-journals:not(.arxiv-categories):not(.biorxiv-categories) .collector-journal-item input",
+    );
+    await journalCheckboxes[2].setValue(true);
+    await settle(6);
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature", "Cell"],
+    });
 
     // Journal shortcuts save immediately.
     const journalButtons = panel.findAll(
@@ -449,14 +473,8 @@ describe("SettingsPage collector section", () => {
     expect(invocationsOf("get_collector_arxiv_categories")).toHaveLength(1);
 
     const inputs = card.findAll<HTMLInputElement>(".collector-journal-item input");
-    vi.useFakeTimers();
-    try {
-      await inputs[1].setValue(true);
-      await vi.advanceTimersByTimeAsync(450);
-      await settle(6);
-    } finally {
-      vi.useRealTimers();
-    }
+    await inputs[1].setValue(true);
+    await settle(6);
 
     expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
       categories: ["cs.LG", "q-bio.GN", "cs.CV"],
@@ -479,14 +497,8 @@ describe("SettingsPage collector section", () => {
 
     const inputs = card.findAll<HTMLInputElement>(".collector-journal-item input");
     expect(inputs.map((input) => input.element.checked)).toEqual([false, true, false, false, true]);
-    vi.useFakeTimers();
-    try {
-      await inputs[0].setValue(true);
-      await vi.advanceTimersByTimeAsync(450);
-      await settle(6);
-    } finally {
-      vi.useRealTimers();
-    }
+    await inputs[0].setValue(true);
+    await settle(6);
 
     expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
       categories: ["Genomics", "Cell Biology", "Bioinformatics"],

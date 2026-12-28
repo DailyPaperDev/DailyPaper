@@ -4,7 +4,7 @@
 
 ## 启动、路由壳层与全局交互
 
-- `index.html` 在 `#app` 内联主题化启动 splash；`main.ts` 在挂载前并行加载 runtime、配置中心、bootstrap、引导状态与初始路由 chunk，再替换 splash，并执行 Tauri runtime 检查与 release 保护。
+- `index.html` 在 `#app` 内联主题化启动 splash；`main.ts` 在挂载前并行加载 runtime、配置中心、bootstrap、引导状态与初始路由 chunk，再替换 splash，并执行 Tauri runtime 检查与 release 保护；在创建业务 store 前安装 `analytics-instrumentation.ts`，路由就绪后启动路由/DOM/Pinia 自动采集，挂载完成后为非 PDF 窗口发送 `app_open`，上报失败不影响启动。接入细节见 [analytics.md](analytics.md)。
 - `App.vue` 全局挂载 `ToastHost` 与 `ConfirmDialog`，同步全局主题/URL 状态，捕获 HTTP(S) 外链并调用 `open_external_url`，渲染主窗口或独立 `onboarding` 窗口，提供页签壳、全局采集进度、`<router-view>` + `<keep-alive>` 页面缓存与回到顶部按钮。
 - `html/body` 禁止滚动，`#app` 是页面滚动容器；滚动条位于标题栏下方，滚动恢复与 PDF 背景锁均经 `appScroller()`。
 - 全局 `data-tooltip` 由 `domain/tooltip.ts` 管理：hover 延迟 1000ms，移出/按下/滚动/视口变化/Escape 取消，键盘 `:focus-visible` 即时显示。

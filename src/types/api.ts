@@ -843,6 +843,20 @@ export interface PdfWindowResponse {
   label: string;
 }
 
+export interface AnalyticsEvent {
+  name: string;
+  params?: Record<string, unknown>;
+}
+
+export interface AnalyticsTrackRequest {
+  events: AnalyticsEvent[];
+}
+
+export interface AnalyticsTrackResponse {
+  ok: boolean;
+  status: string;
+}
+
 export type AppLanguage = "zh-CN" | "en-US";
 type AppFontFamily = "system" | "sans" | "serif" | "mono";
 

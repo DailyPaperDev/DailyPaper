@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } f
 import {
   formatAgentToolName,
   isToolPart,
+  normalizeAgentTokenUsage,
 } from "@dailypaper/agent-ui-core";
 import type {
   AgentDynamicToolPart,
@@ -11,7 +12,11 @@ import type {
   AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
 import {
+  formatAgentDuration,
+  formatAgentMessageClock,
   formatAgentUiLabel,
+  formatAgentUsageSummary,
+  formatAgentUsageTitle,
   resolveAgentUiLabels,
   type AgentUiLabels,
 } from "../labels";
@@ -396,6 +401,39 @@ const messageError = computed(() => {
   const value = props.message.metadata?.errorText;
   return typeof value === "string" && value.trim() ? value.trim() : "";
 });
+
+const messageClock = computed(() => {
+  const createdAt = props.message.createdAt;
+  if (typeof createdAt !== "string" || !createdAt.trim()) return undefined;
+  return formatAgentMessageClock(createdAt, resolvedLabels.value);
+});
+
+const messageDuration = computed(() => {
+  const durationMs = props.message.metadata?.durationMs;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
+    return undefined;
+  }
+  return formatAgentDuration(durationMs, resolvedLabels.value);
+});
+
+const messageUsage = computed(() => {
+  const usage = normalizeAgentTokenUsage(props.message.metadata?.usage);
+  if (!usage) return undefined;
+  const labels = resolvedLabels.value;
+  const model = props.message.metadata?.model;
+  return {
+    summary: formatAgentUsageSummary(usage, labels),
+    title: formatAgentUsageTitle(
+      usage,
+      labels,
+      typeof model === "string" ? model : undefined,
+    ),
+  };
+});
+
+const hasMessageMeta = computed(() => Boolean(
+  messageClock.value || messageDuration.value || messageUsage.value?.summary,
+));
 
 const processOpenOverride = ref<boolean | null>(null);
 
@@ -1381,6 +1419,20 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
     </div>
 
     <p v-if="messageError" class="agent-message__error" role="alert">{{ messageError }}</p>
+
+    <footer v-if="hasMessageMeta" class="agent-message__meta">
+      <time
+        v-if="messageClock"
+        class="agent-message__meta-item"
+        :datetime="message.createdAt"
+      >{{ messageClock }}</time>
+      <span v-if="messageDuration" class="agent-message__meta-item">{{ messageDuration }}</span>
+      <span
+        v-if="messageUsage?.summary"
+        class="agent-message__meta-item agent-message__usage"
+        :title="messageUsage.title"
+      >{{ messageUsage.summary }}</span>
+    </footer>
   </article>
 
   <Teleport to="body">
@@ -1999,6 +2051,37 @@ a.agent-message__card-title:hover {
   line-height: 1.45;
   overflow-wrap: anywhere;
   animation: agent-message-enter 240ms ease both;
+}
+
+.agent-message__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  margin-top: 4px;
+  color: var(--agent-muted, #657083);
+  font-size: 11px;
+  line-height: 16px;
+  user-select: none;
+}
+
+.agent-message.is-user .agent-message__meta {
+  justify-content: flex-end;
+}
+
+.agent-message__meta-item {
+  white-space: nowrap;
+}
+
+.agent-message__meta-item + .agent-message__meta-item::before {
+  margin-right: 6px;
+  opacity: 0.55;
+  content: "·";
+}
+
+.agent-message__usage {
+  cursor: help;
 }
 
 .agent-image-lightbox {

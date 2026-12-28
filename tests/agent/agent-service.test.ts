@@ -92,9 +92,21 @@ describe("agent service IPC wrappers", () => {
     });
   });
 
-  it("loads a conversation by conversationId", async () => {
+  it("loads a conversation by conversationId with optional pagination", async () => {
     await getAgentConversationApi("conv-7");
     expect(hoisted.invoke).toHaveBeenCalledWith("get_agent_conversation", {
+      conversationId: "conv-7",
+    });
+
+    await getAgentConversationApi("conv-7", { beforeMessageId: " m-20 ", limit: 40 });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("get_agent_conversation", {
+      conversationId: "conv-7",
+      beforeMessageId: "m-20",
+      limit: 40,
+    });
+
+    await getAgentConversationApi("conv-7", { beforeMessageId: "   " });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("get_agent_conversation", {
       conversationId: "conv-7",
     });
   });

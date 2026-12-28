@@ -203,9 +203,9 @@ describe("RecommendationSettings", () => {
 
     preferences.profileSaving = true;
     await nextTick();
-    expect(wrapper.find("#recommend-keywords-input").attributes("disabled")).toBeDefined();
-    expect(wrapper.find("#recommend-description-input").attributes("disabled")).toBeDefined();
-    expect(wrapper.find("#recommend-ai-toggle").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("#recommend-keywords-input").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find("#recommend-description-input").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find("#recommend-ai-toggle").attributes("disabled")).toBeUndefined();
     preferences.profileSaving = false;
     await nextTick();
 
@@ -267,7 +267,7 @@ describe("RecommendationSettings", () => {
     expect(wrapper.find(".pref-error").exists()).toBe(false);
   });
 
-  it("debounces keyword input auto-save, deduplicates keywords and trims description", async () => {
+  it("saves keyword and description only when leaving the field, deduplicating and trimming", async () => {
     vi.useFakeTimers();
     const { wrapper, spies } = setup({
       configured: true,
@@ -280,11 +280,16 @@ describe("RecommendationSettings", () => {
     });
     await settle();
     const keywords = wrapper.find("#recommend-keywords-input");
-    await keywords.setValue("LLM，agent; llm、搜索、 ");
-    await wrapper.find("#recommend-description-input").setValue("  关注推理  ");
+    const description = wrapper.find("#recommend-description-input");
+    (keywords.element as HTMLInputElement).value = "LLM，agent; llm、搜索、 ";
+    await keywords.trigger("input");
+    (description.element as HTMLTextAreaElement).value = "  关注推理  ";
+    await description.trigger("input");
+    vi.advanceTimersByTime(5000);
+    await settle();
     expect(spies.saveProfile).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(900);
+    await keywords.trigger("change");
     await settle();
     expect(spies.saveProfile).toHaveBeenCalledTimes(1);
     expect(spies.saveProfile).toHaveBeenLastCalledWith(
@@ -295,8 +300,37 @@ describe("RecommendationSettings", () => {
     );
   });
 
-  it("shows local error when AI is enabled but not configured during autosave", async () => {
-    vi.useFakeTimers();
+  it("queues a blur save without dropping later edits while a save is in flight", async () => {
+    let resolveFirst: () => void = () => {};
+    const firstSave = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const { wrapper, spies } = setup({
+      configured: true,
+      profile: { keywords: [], description: "", aiEnabled: true },
+    });
+    spies.saveProfile.mockReturnValueOnce(firstSave);
+    await settle();
+
+    const keywords = wrapper.find("#recommend-keywords-input");
+    const description = wrapper.find("#recommend-description-input");
+    (keywords.element as HTMLInputElement).value = "first";
+    await keywords.trigger("input");
+    await keywords.trigger("change");
+    expect(spies.saveProfile).toHaveBeenCalledTimes(1);
+
+    (description.element as HTMLTextAreaElement).value = "second";
+    await description.trigger("input");
+    await description.trigger("change");
+    expect(spies.saveProfile).toHaveBeenCalledTimes(1);
+
+    resolveFirst();
+    await settle();
+    expect(spies.saveProfile).toHaveBeenCalledTimes(2);
+    expect(spies.saveProfile).toHaveBeenLastCalledWith(["first"], "second", true, true);
+  });
+
+  it("shows local error after leaving an invalid field when AI is not configured", async () => {
     const { wrapper, spies } = setup({
       configured: false,
       profile: {
@@ -309,8 +343,12 @@ describe("RecommendationSettings", () => {
     await settle();
     const keywords = wrapper.find("#recommend-keywords-input");
     expect((keywords.element as HTMLInputElement).value).toBe("existing");
-    await keywords.setValue("existing, next");
-    vi.advanceTimersByTime(900);
+    (keywords.element as HTMLInputElement).value = "existing, next";
+    await keywords.trigger("input");
+    await settle();
+    expect(spies.saveProfile).not.toHaveBeenCalled();
+    expect(wrapper.find(".pref-error").exists()).toBe(false);
+    await keywords.trigger("change");
     await settle();
     expect(spies.saveProfile).not.toHaveBeenCalled();
     expect(wrapper.find(".pref-error").text()).toBe(t("recommendationSettings.needAiConfig"));

@@ -17,6 +17,7 @@
 | [architecture/backend/ai.md](architecture/backend/ai.md) | AI provider、Rig 模型与单轮任务 |
 | [architecture/backend/pdf.md](architecture/backend/pdf.md) | PDF 来源发现、下载、元信息/全文与预解析索引 |
 | [architecture/backend/agent.md](architecture/backend/agent.md) | 阅读 Agent、JSONL 对话、工具与产物/标注 |
+| [architecture/backend/ga.md](architecture/backend/ga.md) | Google Analytics 4 Loopback WebView 隔离传输、`client_id` 持久化与安全约束 |
 | [architecture/data.md](architecture/data.md) | 数据架构概览与跨层约束 |
 | [architecture/data/sqlite.md](architecture/data/sqlite.md) | SQLite migrations、数据域与读模型 |
 | [architecture/data/directories.md](architecture/data/directories.md) | 数据目录解析、位置指针与运行时布局 |
@@ -57,6 +58,7 @@
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
 | `crates/dailypaper-ai/` | AI provider、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
 | `crates/dailypaper-pdf/` | PDF 来源发现、下载、解析、元信息与预解析索引 | [pdf](architecture/backend/pdf.md) |
+| `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
 | `crates/dailypaper-api/` | 前端 IPC 薄适配层 | [workspace-ipc](architecture/backend/workspace-ipc.md) |
 | `crates/*/tests/` | crate 级集成测试（按模块拆分，共享 `tests/support/mod.rs`） | [testing](workflows/testing.md) |
 
@@ -80,6 +82,7 @@
 | `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
 | `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
+| `dailypaper-ga` | `client_id.rs`, `protocol.rs`, `server.rs`, `transport.rs` |
 | `dailypaper-net` | `proxy.rs` |
 | `dailypaper-paths` | `paths.rs` |
 | `dailypaper-pdf` | `download.rs`, `fulltext.rs`, `fulltext_service.rs`, `local.rs`, `lookup.rs`, `metadata.rs`, `paper_metadata.rs`, `pdf_index.rs`, `resolver.rs`, `service.rs`, `url_policy.rs` |

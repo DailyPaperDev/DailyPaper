@@ -1433,6 +1433,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zstd",
 ]
 
 [[package]]
@@ -1456,6 +1457,7 @@ dependencies = [
  "dailypaper-ai",
  "dailypaper-collector",
  "dailypaper-core",
+ "dailypaper-ga",
  "dailypaper-paths",
  "dailypaper-pdf",
  "dailypaper-recommend",
@@ -1493,6 +1495,21 @@ version = "0.5.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dailypaper-ga"
+version = "0.5.3"
+dependencies = [
+ "dailypaper-storage",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

@@ -8,6 +8,7 @@
 | --- | --- |
 | [architecture/frontend.md](architecture/frontend.md) | 前端架构总览、跨功能分层规则与 URL 状态约定 |
 | [architecture/frontend/desktop-shell.md](architecture/frontend/desktop-shell.md) | 桌面壳层、公共 UI Kit、标题栏/侧栏、更新、主题与发布保护 |
+| [architecture/frontend/analytics.md](architecture/frontend/analytics.md) | 无侵入 Analytics 插桩、批量队列、事件白名单与隐私边界 |
 | [architecture/frontend/onboarding-settings.md](architecture/frontend/onboarding-settings.md) | 首次引导窗口、设置页、配置中心与系统集成 |
 | [architecture/frontend/collection.md](architecture/frontend/collection.md) | 采集范围选择、实时进度与调度前端接入 |
 | [architecture/frontend/recommendations.md](architecture/frontend/recommendations.md) | 推荐页、论文池、评分、偏好与归档 |
@@ -46,7 +47,7 @@
 | --- | --- | --- |
 | `App.vue` | 应用壳：全局弹层、主题/URL 同步、外链、窗口/页签、页面缓存与常驻 PDF 实例 | [desktop-shell](architecture/frontend/desktop-shell.md)、[paper-reading](architecture/frontend/paper-reading.md) |
 | `i18n/` | `vue-i18n` 初始化与按功能拆分的中英文文案；`setAppLocale` 同步语言属性 | [desktop-shell](architecture/frontend/desktop-shell.md) |
-| `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、预加载、Tauri runtime 检查与 release 保护 | [desktop-shell](architecture/frontend/desktop-shell.md) |
+| `main.ts`, `env.d.ts` | Vue/Pinia/router 启动、预加载、Tauri runtime 检查、release 保护、Analytics 插桩接入与 `app_open` 上报 | [desktop-shell](architecture/frontend/desktop-shell.md)、[analytics](architecture/frontend/analytics.md) |
 | `router/index.ts` | hash 路由表、旧日期链接重定向与当前页签同步 | [frontend](architecture/frontend.md) |
 | `pages/OnboardingPage.vue` | 独立首次引导窗口页面 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `pages/RecommendPage.vue` | 推荐页与论文池视图切换 | [recommendations](architecture/frontend/recommendations.md) |
@@ -109,6 +110,8 @@
 | `stores/ui.ts` | toast、页面大小、隐藏、PDF 标签/附件与阅读视图暂存 | [frontend](architecture/frontend.md)、[paper-reading](architecture/frontend/paper-reading.md) |
 | `stores/agent.ts` | Agent 会话、搜索与标注状态 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `services/desktop.ts` | Tauri IPC invoke/listen 唯一封装 | [frontend](architecture/frontend.md) |
+| `services/analytics.ts` | GA4 事件批量队列（600ms/25 条）、IPC 转发与失败隔离 | [analytics](features/analytics.md)、[frontend analytics](architecture/frontend/analytics.md) |
+| `services/analytics-instrumentation.ts` | 无侵入路由/DOM/Pinia 白名单插桩与匿名页上下文 | [frontend analytics](architecture/frontend/analytics.md) |
 | `services/system.ts` | 系统对话框与开机自启封装 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `services/agent.ts` | Agent IPC 与产物保存对话框 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `services/*.ts` | 其余按功能划分的薄 IPC 服务（`aiproviders`/`collector`/`content`/`daily`/`favorites`/`feedback`/`insights`/`library`/`paths`/`pdf`/`pool`/`preferences`/`recommendation`/`settings`/`setup`/`translation`） | [frontend](architecture/frontend.md) |
@@ -137,6 +140,6 @@
 | `tests/components/` | Vue Test Utils 组件交互与结构契约 | [testing](workflows/testing.md) |
 | `tests/components/collector-category-picker.test.ts` | arXiv/bioRxiv 分区选择器分组、计数、上下限与恢复默认契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
 | `tests/pages/` | App 壳层与各页面集成（mock IPC） | [testing](workflows/testing.md) |
-| `tests/unit/` | domain、composables 与 Pinia stores 单元测试 | [testing](workflows/testing.md) |
+| `tests/unit/` | domain、composables、services 与 Pinia stores 单元测试 | [testing](workflows/testing.md) |
 | `tests/agent-ui/` | Agent UI 四包 reducer/组件/工具/transport 与产物契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |
 | `tests/agent/` | AgentPanel、Agent IPC/service/store 与 PDF 侧栏/高亮契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |

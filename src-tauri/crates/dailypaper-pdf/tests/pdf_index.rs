@@ -91,6 +91,18 @@ fn minimal_text_pdf(text: &str) -> Vec<u8> {
     ])
 }
 
+fn multiline_text_pdf() -> Vec<u8> {
+    let content =
+        b"BT /F1 12 Tf 72 720 Td (First line stays on top.) Tj 0 -40 Td (Second line continues below.) Tj ET\n";
+    build_pdf(vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+        stream_object(content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ])
+}
+
 fn cropped_text_pdf(text: &str) -> Vec<u8> {
     build_pdf(vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -216,6 +228,45 @@ fn builds_cache_with_page_v1_layout_and_reuses_manifest() {
         .unwrap();
     assert_eq!(region.page_index, 0);
     assert!(region.spans.iter().any(|item| item.id == span.id));
+}
+
+#[test]
+fn matches_multiline_quotes_across_spans_before_using_element_id() {
+    let temp = tempdir().unwrap();
+    let pdf_path = temp.path().join("multiline.pdf");
+    fs::write(&pdf_path, multiline_text_pdf()).unwrap();
+    let store = PdfIndexStore::new(temp.path().join(PDF_INDEX_DIRNAME));
+    let manifest = store.ensure_index("paper-multiline", &pdf_path).unwrap();
+    let document = store
+        .load_page("paper-multiline", &manifest.pdf_sha1, 0)
+        .unwrap();
+    assert!(
+        document.page.spans.len() >= 2,
+        "multiline PDF should produce separate spans"
+    );
+    let first_span = document.page.spans.first().unwrap();
+    let quote = "First line stays on top.\nSecond line continues below.";
+
+    let by_quote = store
+        .find_passage("paper-multiline", &manifest.pdf_sha1, Some(0), quote, None)
+        .unwrap()
+        .expect("multiline quote should match");
+    assert_eq!(by_quote.quote, quote);
+    assert!(by_quote.quads.len() >= 2);
+    assert!(by_quote.bbox[3] - by_quote.bbox[1] > 20.0);
+
+    let with_element_id = store
+        .find_passage(
+            "paper-multiline",
+            &manifest.pdf_sha1,
+            Some(0),
+            quote,
+            Some(&first_span.id),
+        )
+        .unwrap()
+        .expect("complete quote should take priority over elementId");
+    assert_eq!(with_element_id.quads.len(), by_quote.quads.len());
+    assert!(with_element_id.quads.len() >= 2);
 }
 
 #[test]

@@ -5,9 +5,123 @@ import type {
   AgentSourceDocumentPart,
   AgentStreamChunk,
   AgentTextPart,
+  AgentTokenCost,
+  AgentTokenUsage,
   AgentToolApproval,
   AgentUIMessage,
 } from "./types";
+
+const TOKEN_USAGE_ALIAS_KEYS = new Set([
+  "inputTokens",
+  "input_tokens",
+  "promptTokens",
+  "prompt_tokens",
+  "outputTokens",
+  "output_tokens",
+  "completionTokens",
+  "completion_tokens",
+  "totalTokens",
+  "total_tokens",
+  "cachedInputTokens",
+  "cached_input_tokens",
+  "cacheReadTokens",
+  "cache_read_tokens",
+  "cacheCreationInputTokens",
+  "cache_creation_input_tokens",
+  "cacheWriteTokens",
+  "cache_write_tokens",
+  "toolUsePromptTokens",
+  "tool_use_prompt_tokens",
+  "reasoningTokens",
+  "reasoning_tokens",
+  "cost",
+]);
+
+const TOKEN_COST_ALIAS_KEYS = new Set([
+  "input",
+  "output",
+  "cacheRead",
+  "cache_read",
+  "cacheWrite",
+  "cache_write",
+  "total",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function finiteNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function firstUsageNumber(raw: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const value = finiteNonNegativeNumber(raw[key]);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function normalizeAgentTokenCost(value: unknown): AgentTokenCost | undefined {
+  if (!isRecord(value)) return undefined;
+  const normalized: AgentTokenCost = {};
+  const fields: Array<readonly [keyof AgentTokenCost & string, readonly string[]]> = [
+    ["input", ["input"]],
+    ["output", ["output"]],
+    ["cacheRead", ["cacheRead", "cache_read"]],
+    ["cacheWrite", ["cacheWrite", "cache_write"]],
+    ["total", ["total"]],
+  ];
+  for (const [target, keys] of fields) {
+    const number = firstUsageNumber(value, keys);
+    if (number !== undefined) normalized[target] = number;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (!TOKEN_COST_ALIAS_KEYS.has(key)) normalized[key] = item;
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+export function normalizeAgentTokenUsage(value: unknown): AgentTokenUsage | undefined {
+  if (!isRecord(value)) return undefined;
+  const normalized: AgentTokenUsage = {};
+  const fields: Array<readonly [keyof AgentTokenUsage & string, readonly string[]]> = [
+    ["inputTokens", ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]],
+    ["outputTokens", ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]],
+    ["totalTokens", ["totalTokens", "total_tokens"]],
+    ["cachedInputTokens", ["cachedInputTokens", "cached_input_tokens", "cacheReadTokens", "cache_read_tokens"]],
+    [
+      "cacheCreationInputTokens",
+      ["cacheCreationInputTokens", "cache_creation_input_tokens", "cacheWriteTokens", "cache_write_tokens"],
+    ],
+    ["toolUsePromptTokens", ["toolUsePromptTokens", "tool_use_prompt_tokens"]],
+    ["reasoningTokens", ["reasoningTokens", "reasoning_tokens"]],
+  ];
+  for (const [target, keys] of fields) {
+    const number = firstUsageNumber(value, keys);
+    if (number !== undefined) normalized[target] = number;
+  }
+  if (value.cost !== undefined) {
+    const cost = normalizeAgentTokenCost(value.cost);
+    if (cost) normalized.cost = cost;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (!TOKEN_USAGE_ALIAS_KEYS.has(key)) normalized[key] = item;
+  }
+  if (
+    normalized.totalTokens === undefined
+    && (normalized.inputTokens !== undefined || normalized.outputTokens !== undefined)
+  ) {
+    normalized.totalTokens = (normalized.inputTokens ?? 0) + (normalized.outputTokens ?? 0);
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+export function normalizeAgentDurationMs(value: unknown): number | undefined {
+  const duration = finiteNonNegativeNumber(value);
+  return duration === undefined ? undefined : Math.floor(duration);
+}
 
 function findLastIndex<T>(items: readonly T[], predicate: (item: T, index: number) => boolean): number {
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -295,6 +409,24 @@ function failOpenToolParts(parts: readonly AgentMessagePart[], errorText: string
   return changed ? next : parts.slice();
 }
 
+function normalizeCreatedAt(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function telemetryMetadataPatch(chunk: {
+  usage?: AgentTokenUsage;
+  durationMs?: number;
+}): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  if (chunk.usage !== undefined) {
+    const usage = normalizeAgentTokenUsage(chunk.usage);
+    if (usage) patch.usage = usage;
+  }
+  const durationMs = normalizeAgentDurationMs(chunk.durationMs);
+  if (durationMs !== undefined) patch.durationMs = durationMs;
+  return patch;
+}
+
 export function applyAgentChunk(message: AgentUIMessage, chunk: AgentStreamChunk): AgentUIMessage {
   switch (chunk.type) {
     case "run-start":
@@ -346,30 +478,35 @@ export function applyAgentChunk(message: AgentUIMessage, chunk: AgentStreamChunk
     case "snapshot-request":
       return message;
     case "finish": {
-      const metadataPatch: Record<string, unknown> = {};
+      const metadataPatch = telemetryMetadataPatch(chunk);
       if (chunk.messageId !== undefined) metadataPatch.messageId = chunk.messageId;
       if (chunk.finishReason !== undefined) metadataPatch.finishReason = chunk.finishReason;
-      if (chunk.usage !== undefined) metadataPatch.usage = chunk.usage;
       const metadata = { ...(message.metadata ?? {}), ...metadataPatch };
       const finalized = finalizeStreamingParts(message.parts);
       const next: AgentUIMessage = {
         ...message,
         parts: finalized,
       };
+      const createdAt = normalizeCreatedAt(chunk.createdAt);
+      if (createdAt !== undefined) next.createdAt = createdAt;
       if (Object.keys(metadata).length > 0) next.metadata = metadata;
       return next;
     }
     case "error": {
       const finalized = finalizeStreamingParts(message.parts);
-      return {
+      const next: AgentUIMessage = {
         ...message,
         parts: failOpenToolParts(finalized, chunk.errorText),
         metadata: {
           ...(message.metadata ?? {}),
+          ...telemetryMetadataPatch(chunk),
           errorText: chunk.errorText,
           ...(chunk.category !== undefined ? { errorCategory: chunk.category } : {}),
         },
       };
+      const createdAt = normalizeCreatedAt(chunk.createdAt);
+      if (createdAt !== undefined) next.createdAt = createdAt;
+      return next;
     }
     default:
       return message;

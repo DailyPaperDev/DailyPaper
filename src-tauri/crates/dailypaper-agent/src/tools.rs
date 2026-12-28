@@ -302,11 +302,15 @@ fn normalize_highlight_color(value: Option<String>) -> String {
 }
 
 fn search_probe(quote: &str, max_chars: usize) -> String {
-    let trimmed = quote.trim();
-    if trimmed.chars().count() <= max_chars {
-        return trimmed.to_owned();
+    let first_line = quote
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    if first_line.chars().count() <= max_chars {
+        return first_line.to_owned();
     }
-    let prefix = trimmed.chars().take(max_chars).collect::<String>();
+    let prefix = first_line.chars().take(max_chars).collect::<String>();
     if let Some(index) = prefix.rfind(char::is_whitespace) {
         let candidate = prefix[..index].trim();
         if !candidate.is_empty() {
@@ -1451,10 +1455,24 @@ async fn tool_highlight_passage(
                     &runtime.active_pdf.source_id,
                     &runtime.active_pdf.pdf_sha1,
                     &probe,
-                    1,
+                    5,
                 )
                 .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-            if let Some(hit) = hits.first() {
+            for hit in hits {
+                matched = runtime
+                    .active_pdf
+                    .index_store
+                    .find_passage(
+                        &runtime.active_pdf.source_id,
+                        &runtime.active_pdf.pdf_sha1,
+                        Some(hit.page_index),
+                        &quote,
+                        None,
+                    )
+                    .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+                if matched.is_some() {
+                    break;
+                }
                 matched = runtime
                     .active_pdf
                     .index_store
@@ -1466,6 +1484,9 @@ async fn tool_highlight_passage(
                         Some(&hit.element_id),
                     )
                     .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+                if matched.is_some() {
+                    break;
+                }
             }
         }
     }
@@ -1901,8 +1922,8 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index; defaults to current page." },
                     "pageNumber": { "type": "integer", "description": "1-based page number." },
-                    "quote": { "type": "string", "description": "Exact text to highlight." },
-                    "elementId": { "type": "string", "description": "Optional element ID from read_page/search_paper." },
+                    "quote": { "type": "string", "description": "Exact text to highlight. May contain multiple sentences and line breaks; preserve the complete wording and newline boundaries." },
+                    "elementId": { "type": "string", "description": "Optional element ID from read_page/search_paper. Do not use it to replace a multi-line quote." },
                     "color": { "type": "string", "description": "yellow, green, blue, pink or #RRGGBB." },
                     "note": { "type": "string", "description": "Short explanation for the highlight." },
                 }),
@@ -2095,6 +2116,10 @@ mod tests {
         assert_eq!(probe, "alpha beta gamma delta epsilon zeta eta");
         assert!(!probe.contains('…'));
         assert_eq!(search_probe("short quote", 40), "short quote");
+        assert_eq!(
+            search_probe("\n  first line of passage  \nsecond line of passage", 40),
+            "first line of passage"
+        );
     }
 
     #[test]

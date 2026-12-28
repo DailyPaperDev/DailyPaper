@@ -100,6 +100,7 @@ const AGENT_FULLSCREEN_COLUMN_STORAGE_KEY = "dailypaper.agentFullscreenColumnWid
 const AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH = 748;
 const AGENT_FULLSCREEN_COLUMN_MIN_WIDTH = 320;
 const AGENT_FULLSCREEN_COLUMN_MAX_WIDTH = 1200;
+const AGENT_CONVERSATION_PAGE_SIZE = 40;
 
 function storedAgentModel(): string {
   try {
@@ -141,6 +142,8 @@ const titleRenameError = ref("");
 const historyActionError = ref("");
 const titleInput = ref<HTMLInputElement | null>(null);
 const conversationLoading = ref(false);
+const conversationLoadingOlder = ref(false);
+const conversationHasMore = ref(false);
 const conversationError = ref("");
 const draft = ref("");
 const selectedModel = ref(storedAgentModel());
@@ -288,6 +291,20 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   roleUser: t("agent.ui.roleUser"),
   roleAssistant: t("agent.ui.roleAssistant"),
   roleSystem: t("agent.ui.roleSystem"),
+  clockMonthDay: t("agent.ui.clockMonthDay"),
+  clockYearMonthDay: t("agent.ui.clockYearMonthDay"),
+  durationLabel: t("agent.ui.durationLabel"),
+  durationSeconds: t("agent.ui.durationSeconds"),
+  durationMinutes: t("agent.ui.durationMinutes"),
+  durationHours: t("agent.ui.durationHours"),
+  usageLabel: t("agent.ui.usageLabel"),
+  tokenCount: t("agent.ui.tokenCount"),
+  usageInput: t("agent.ui.usageInput"),
+  usageOutput: t("agent.ui.usageOutput"),
+  usageReasoning: t("agent.ui.usageReasoning"),
+  usageCacheRead: t("agent.ui.usageCacheRead"),
+  usageCacheWrite: t("agent.ui.usageCacheWrite"),
+  usageModel: t("agent.ui.usageModel"),
   reasoningTitle: t("agent.ui.reasoningTitle"),
   reasoningStreamingTitle: t("agent.ui.reasoningStreamingTitle"),
   fileLabel: t("agent.ui.fileLabel"),
@@ -337,6 +354,8 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   downloadHtml: t("agent.ui.downloadHtml"),
   conversationResize: t("agent.ui.conversationResize"),
   scrollToBottom: t("agent.ui.scrollToBottom"),
+  loadOlder: t("agent.ui.loadOlder"),
+  loadingOlder: t("agent.ui.loadingOlder"),
   toolShowDetails: t("agent.ui.toolShowDetails"),
   toolHideDetails: t("agent.ui.toolHideDetails"),
   toolArguments: t("agent.ui.toolArguments"),
@@ -626,6 +645,18 @@ function compactText(text: string, maxLength: number): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length <= maxLength) return compact;
   return `${compact.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+function mergeOlderMessages(
+  olderMessages: readonly AgentUIMessage[],
+  currentMessages: readonly AgentUIMessage[],
+): AgentUIMessage[] {
+  if (olderMessages.length === 0) return currentMessages.slice();
+  const existingIds = new Set(currentMessages.map((message) => message.id));
+  return [
+    ...olderMessages.filter((message) => !existingIds.has(message.id)),
+    ...currentMessages,
+  ];
 }
 
 function startTitleRename(): void {
@@ -951,6 +982,8 @@ function startNewConversation(): void {
   historyActionError.value = "";
   messages.value = [];
   conversationLoading.value = false;
+  conversationLoadingOlder.value = false;
+  conversationHasMore.value = false;
   conversationError.value = "";
   runError.value = "";
   snapshotError.value = "";
@@ -966,12 +999,17 @@ async function openConversation(conversationId: string, focusMessageId?: string 
   cancelActiveRun(true);
   const seq = ++conversationSeq;
   conversationLoading.value = true;
+  conversationLoadingOlder.value = false;
+  conversationHasMore.value = false;
   conversationError.value = "";
   runError.value = "";
   snapshotError.value = "";
   toolActionError.value = "";
   try {
-    const detail = await agentStore.loadConversation(conversationId);
+    const page = await agentStore.loadConversationWindow(conversationId, {
+      limit: AGENT_CONVERSATION_PAGE_SIZE,
+    });
+    const detail = page.detail;
     if (seq !== conversationSeq) return;
     activeConversationId.value = detail.meta.conversationId || detail.meta.id || conversationId;
     const summary = summaryById.value.get(conversationId);
@@ -983,18 +1021,68 @@ async function openConversation(conversationId: string, focusMessageId?: string 
     titleRenameError.value = "";
     historyActionError.value = "";
     messages.value = normalizeAgentMessages(detail.messages);
+    conversationHasMore.value = page.hasMore;
     clearMessageHighlight();
     historyOpen.value = false;
     resetHistorySearch();
     await nextTick();
     await nextTick();
-    if (focusMessageId) await focusMessage(focusMessageId);
+    if (focusMessageId) {
+      while (
+        seq === conversationSeq
+        && conversationHasMore.value
+        && !messages.value.some((message) => message.id === focusMessageId)
+      ) {
+        const loaded = await loadOlderMessagesForSequence(seq);
+        if (!loaded) break;
+      }
+      if (seq === conversationSeq) {
+        await nextTick();
+        await focusMessage(focusMessageId);
+      }
+    }
   } catch (error) {
     if (seq !== conversationSeq) return;
     conversationError.value = t("agent.history.error", { error: errorMessage(error) });
   } finally {
     if (seq === conversationSeq) conversationLoading.value = false;
   }
+}
+
+async function loadOlderMessagesForSequence(sequence: number): Promise<boolean> {
+  if (conversationLoadingOlder.value || !conversationHasMore.value) return false;
+  const conversationId = activeConversationId.value;
+  const beforeMessageId = messages.value[0]?.id;
+  if (!conversationId || !beforeMessageId) {
+    conversationHasMore.value = false;
+    return false;
+  }
+  conversationLoadingOlder.value = true;
+  try {
+    const page = await agentStore.loadConversationWindow(conversationId, {
+      beforeMessageId,
+      limit: AGENT_CONVERSATION_PAGE_SIZE,
+    });
+    if (sequence !== conversationSeq) return false;
+    const olderMessages = normalizeAgentMessages(page.detail.messages);
+    if (olderMessages.length > 0) {
+      messages.value = mergeOlderMessages(olderMessages, messages.value);
+    }
+    conversationHasMore.value = page.hasMore;
+    return olderMessages.length > 0;
+  } catch (error) {
+    if (sequence === conversationSeq) {
+      conversationError.value = t("agent.history.error", { error: errorMessage(error) });
+    }
+    return false;
+  } finally {
+    if (sequence === conversationSeq) conversationLoadingOlder.value = false;
+  }
+}
+
+function loadOlderMessages(): void {
+  if (conversationLoadingOlder.value || !conversationHasMore.value) return;
+  void loadOlderMessagesForSequence(conversationSeq);
 }
 
 function selectHistoryItem(id: string): void {
@@ -1470,12 +1558,15 @@ onBeforeUnmount(() => {
         :tool-titles="toolTitles"
         :column-width="fullscreen ? fullscreenColumnWidth : null"
         :resizable="fullscreen"
+        :has-more="conversationHasMore"
+        :loading-older="conversationLoadingOlder"
         :save-artifact="onSaveArtifact"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"
         @focus-source="onFocusSource"
         @column-width-change="onFullscreenColumnWidthChange"
         @column-width-reset="resetFullscreenColumnWidth"
+        @load-older="loadOlderMessages"
       >
         <template #composer="{ hero }">
           <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">

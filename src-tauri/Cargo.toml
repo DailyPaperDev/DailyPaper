@@ -10,6 +10,7 @@ rust-version = "1.95"
 [workspace]
 members = [
   "crates/dailypaper-core",
+  "crates/dailypaper-ga",
   "crates/dailypaper-net",
   "crates/dailypaper-runtime",
   "crates/dailypaper-storage",
@@ -29,6 +30,7 @@ dailypaper-agent = { path = "crates/dailypaper-agent" }
 dailypaper-api = { path = "crates/dailypaper-api" }
 dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-core = { path = "crates/dailypaper-core" }
+dailypaper-ga = { path = "crates/dailypaper-ga" }
 dailypaper-net = { path = "crates/dailypaper-net" }
 dailypaper-paths = { path = "crates/dailypaper-paths" }
 dailypaper-pdf = { path = "crates/dailypaper-pdf" }
@@ -37,6 +39,7 @@ dailypaper-runtime = { path = "crates/dailypaper-runtime" }
 dailypaper-storage = { path = "crates/dailypaper-storage" }
 open = "5.4.5"
 base64 = "0.22.1"
+rand = "0.9.5"
 pdf_oxide = { version = "0.3.80", default-features = false, features = ["legacy-crypto"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "rustls",
@@ -87,6 +90,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 url = "2.5.9"
 futures = "0.3.31"
+zstd = "0.13.6"
 
 [lib]
 name = "dailypaper_tauri_lib"

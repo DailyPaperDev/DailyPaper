@@ -42,14 +42,14 @@
 - 新增 `arxiv` 公开来源与 Atom API provider；默认启用并带 5 个分区，查询限定在用户选择的学科分区与采集时间窗口内，避免对 arXiv 全量抓取。
 - 后端提供 8 组 155 个官方分区目录、默认值、1–20 个选择边界与校验；选择持久化到 `collector-arxiv-categories.json`，每次手动/定时采集触发前读取并注入 `CollectOptions.arxiv_categories`。
 - arXiv 结果仍经过全局关键词过滤、版本归一化、已知论文跳过、10 页上限与候选数量限制；规范 DOI 为 `10.48550/arXiv.{base_id}`，来源元信息与预印本升级沿用现有流程。
-- 设置页与首次引导在启用 arXiv 时显示分组分区选择器；设置页 450ms 防抖保存，引导页在开始采集前保存，未选择任何分区时阻止采集并提示；关闭 arXiv 来源后保留已保存分区。
+- 设置页与首次引导在启用 arXiv 时显示分组分区选择器；设置页选择变更立即保存，引导页在开始采集前保存，未选择任何分区时阻止采集并提示；关闭 arXiv 来源后保留已保存分区。
 
 ## DP-061：bioRxiv 来源与学科分区选择
 
 - 复用 `CollectorCategoryPicker` 为 bioRxiv 提供 27 个官方学科分区（单个 `all` 分组）选择；默认选择 `Bioinformatics`、`Genomics`、`Genetics`、`Molecular Biology`、`Cell Biology`，至少 1 个、最多 27 个，支持恢复默认。
 - 选择持久化到 `collector-biorxiv-categories.json`，读取优先保存值、其次配置 `sources.biorxiv.categories`、最后内置默认值；每次手动/定时采集开始前注入 `CollectOptions.biorxiv_categories`，不意外启用未配置来源。
 - 采集时部分分区逐区请求（单个 `category` 参数）并在本地按规范化分区名过滤，全选 27 个时不传 `category` 请求全量；结果继续经过关键词过滤、版本去重、已知论文跳过、分页上限与候选数量限制。
-- 设置页与首次引导在启用 bioRxiv 时显示同款分区选择器；设置页 450ms 防抖保存，引导页在开始采集前保存，未选择分区时阻止采集并提示；关闭 bioRxiv 来源后保留已保存分区。
+- 设置页与首次引导在启用 bioRxiv 时显示同款分区选择器；设置页选择变更立即保存，引导页在开始采集前保存，未选择分区时阻止采集并提示；关闭 bioRxiv 来源后保留已保存分区。
 
 ## DP-062：采集论文文本转义清洗
 

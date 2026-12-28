@@ -6,7 +6,7 @@
 
 - 论文卡片标题的复制与中译切换按钮默认隐藏，仅在卡片 hover 或键盘 focus-within 时显示；无 hover 设备保持可见，隐藏时保留布局槽位避免标题抖动。
 
-- 关键词可点击跳转论文池 `?keyword=<词>`；已在论文池时点击卡片标签会追加到现有聚合关键词，保留其它筛选并清除 page。关键词筛选支持多个（AND，同时满足），可直接输入自定义词；聚合关键词按规范化关键词表匹配，自定义词回退规范化论文文本匹配。每个 chip 可单独移除；输入回车/点击“添加”加入，最多 20 个、每词 200 字符。单关键词 URL 仍写 `keyword`，多关键词写重复 `keywords`。
+- 关键词可点击跳转论文池 `?keyword=<词>`；已在论文池时点击卡片标签会追加到现有聚合关键词，保留其它筛选并清除 page。关键词筛选支持多个（AND，同时满足），可直接输入自定义词；聚合关键词按规范化关键词表匹配，自定义词回退规范化论文文本匹配。每个 chip 可单独移除；筛选行 `+` 默认隐藏，鼠标悬停或键盘聚焦时显示，点击后就地变为单个输入框，回车加入并收起为 chip（Escape 取消），不保留常驻输入区；最多 20 个、每词 200 字符。单关键词 URL 仍写 `keyword`，多关键词写重复 `keywords`。
 - 资源/操作按类型显示 inline SVG 图标（GitHub/GitLab/Gitee/Hugging Face/Kaggle/Zenodo/Figshare/OSF/Mendeley/ORCID/arXiv/PubMed/PDF 等；缺少品牌图标使用 `附`/`数`/`链` 单字徽标）；PDF 使用专用图标并红色高亮。多链接合并为单图标 + 数量角标，hover/focus/点击/键盘打开上方链接面板，移出/外部点击/Escape 关闭；tooltip 在图标上方且不被指针遮挡，不超出视口。
 - 卡片顶部最左侧为 1–5 朵小红花图形化评分（`components/ui/FlowerIcon.vue`；默认折叠、未选仅红色描边、选中红色填充高亮对应数量，点击展开/外部点击或 Escape 收起）；与论文池/每日推荐/收藏夹的评分行为见 [recommendations.md](recommendations.md)；收藏星标即时更新收藏计数与数据源。
 - 补充材料仅在存在已验证直达链接时显示 `附` 图标，不显示重复回落入口。
@@ -97,7 +97,7 @@
 
 - **入口与布局**：工具栏 `PdfToolbarControls.vue` 在 `agentEnabled` 时显示 Agent（sparkles）按钮 `#pdf-agent-toggle`，点击展开/折叠 `PdfViewer.vue` 右侧 `.pdf-agent-panel` 侧栏；宽度持久化到 `localStorage` 的 `dailypaper.pdfAgentWidth`（默认 380px，最小 300px，最大为 `.pdf-reader-shell` 宽度的 70%，阅读区尺寸变化时重新夹取），拖拽 `.pdf-agent-resizer` 调整、双击恢复默认，窄屏（≤900px）为覆盖式面板；`AgentPanel` 头部可切换全屏/退出全屏（覆盖阅读区并隐藏拖拽条，Escape 优先退出全屏），主窗口与独立 PDF 窗口均可用，`AgentPanel` 仅按当前论文 `agentPaperId` 作为 key，切换论文时重置上下文，同一论文切换 PDF 时保留侧栏与历史并按当前附件更新页/选区上下文。
 - **上下文与快照**：侧栏向 Agent 传递当前 0-based 页码、页面尺寸、页面/视图 `rotation`、可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`AgentPanel` 内以可移除 chip 展示当前页/选区上下文。Agent 发出 `snapshot-request` 时，前端经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048px）PNG 并通过 `submit_agent_snapshot` 回传；切换论文/附件或关闭时取消，采集失败显示错误且不提交空数据。
-- **对话与标注**：侧栏支持新对话、续问、只显示当前论文的历史对话/跨对话搜索与消息定位、思考强度、流式文本/reasoning/工具卡片、停止/取消；同一论文多份 PDF 共享历史并可继续提问，跨论文历史仅只读、显示对应提示并禁用 composer；回答中的引用显示为柔和下划线超链接（页/段落/图表与多个目标），hover 查看原文与目的地，点击以纯边框定位并高亮所有目标（文字段落叠加绿色半透明背景并随边框同步淡出，不使用渐变发光），多目标可在 PDF 顶部用“下一个”循环查看；对话内图片与 SVG 支持点击放大，SVG 代码块右上角可切换 `Image`/`Source`；长对话流式更新按 32ms 合并 delta，历史消息与已冻结 Markdown 块使用 memo 与 `content-visibility`，避免内容过长时页面卡死。工具 `focus-pdf` 驱动阅读器定位页面/区域，`annotations-changed` 触发标注重载。Agent 通过 `highlight_passage` 创建的标注以 `pending` 状态显示（琥珀色虚线、`!` 徽标与备注卡片 pending 标记），可在 Agent 面板逐条或按当前会话保留（`confirmed`）或丢弃（`discarded`），丢弃后从 PDF 隐藏，确认/丢弃状态会回写历史会话工具输出。完整实现、数据契约与验证点见 [reading-agent.md](reading-agent.md)。
+- **对话与标注**：侧栏支持新对话、续问、只显示当前论文的历史对话/跨对话搜索与消息定位、思考强度、流式文本/reasoning/工具卡片、停止/取消；同一论文多份 PDF 共享历史并可继续提问，跨论文历史仅只读、显示对应提示并禁用 composer；每次回复在消息底部显示完成时间、耗时与 token 摘要，hover 查看输入/输出/推理/缓存 token 与模型；长对话默认只加载最近 40 条，支持“加载更早”或滚到顶部分页并保持阅读位置，搜索旧消息时自动翻页定位。回答中的引用显示为柔和下划线超链接（页/段落/图表与多个目标），hover 查看原文与目的地，点击以纯边框定位并高亮所有目标（文字段落叠加绿色半透明背景并随边框同步淡出，不使用渐变发光），多目标可在 PDF 顶部用“下一个”循环查看；对话内图片与 SVG 支持点击放大，SVG 代码块右上角可切换 `Image`/`Source`；长对话流式更新按 32ms 合并 delta，历史消息与已冻结 Markdown 块使用 memo 与 `content-visibility`，避免内容过长时页面卡死。工具 `focus-pdf` 驱动阅读器定位页面/区域，`annotations-changed` 触发标注重载。Agent 通过 `highlight_passage` 创建的标注以 `pending` 状态显示（琥珀色虚线、`!` 徽标与备注卡片 pending 标记），支持完整多句/多行引文与跨 span 标注，可在 Agent 面板逐条或按当前会话保留（`confirmed`）或丢弃（`discarded`），丢弃后从 PDF 隐藏，确认/丢弃状态会回写历史会话工具输出。完整实现、数据契约与验证点见 [reading-agent.md](reading-agent.md)。
 
 ## DP-053：Agent 侧栏宽度上限与聚焦高亮
 

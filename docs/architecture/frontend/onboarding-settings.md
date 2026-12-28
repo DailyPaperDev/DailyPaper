@@ -14,9 +14,9 @@
 ## 设置页
 
 - `SettingsPage.vue` 采用 `.page-width` 与两栏 `.settings-layout`；左侧无背景目录，右侧内容区；分区固定为应用、外观、论文采集、AI、数据、推荐，并与 URL `section` 同步，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数。
-- 各分区输入即自动保存，无通用保存按钮；文本/数字防抖或以 `change` 提交，开关/选择立即提交，失败回滚或保留错误。
+- 各分区无通用保存按钮；文本、数字与时间输入仅在用户主动离开（失焦/`change`）时提交，禁止输入期间的定时/防抖保存，也不在保存中禁用正在编辑的输入框以免丢失焦点；推荐偏好连续离开字段产生的保存串行排队，不丢弃最新编辑；开关、下拉与期刊/分区勾选立即提交，失败回滚或保留错误。
 - API Key 例外：失焦不保存，仅在点击“保存 API Key”或回车时显式提交；新建 provider 需完整填写后经该按钮创建，后续非 Key 字段自动保存。
-- 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠；采集分区复用 `CollectRangePicker`、`JournalPicker` 与 `CollectorCategoryPicker`（arXiv/bioRxiv 来源开启时分别显示分区卡片，变更 450ms 防抖保存，立即采集前强制保存）；推荐分区复用 `RecommendationSettings.vue`。
+- 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠；采集分区复用 `CollectRangePicker`、`JournalPicker` 与 `CollectorCategoryPicker`（arXiv/bioRxiv 来源开启时分别显示分区卡片，变更立即保存，立即采集前强制保存）；推荐分区复用 `RecommendationSettings.vue`。
 - 数据分区只读展示当前数据目录，不提供手动路径输入；点击选择文件夹进入系统目录选择器，迁移前连续两次确认，成功后刷新当前路径。
 - `domain/format.ts` 的 `formatDataDir` 仅用于界面显示 Windows 盘符与 UNC 共享路径；IPC 与持久化保留原始路径格式。每次进入数据分区重新读取 `get_local_paths`，离开后忽略未完成的旧响应。
 - `styles/settings.css` 使用 `min-width: 0`、`max-width: 100%`、`overflow-wrap: anywhere`、长路径换行与窄屏单列，防止控件横向溢出。

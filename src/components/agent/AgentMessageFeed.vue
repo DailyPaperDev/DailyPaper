@@ -16,6 +16,8 @@ withDefaults(defineProps<{
   toolTitles?: Record<string, string>;
   columnWidth?: number | null;
   resizable?: boolean;
+  hasMore?: boolean;
+  loadingOlder?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -23,6 +25,8 @@ withDefaults(defineProps<{
   toolTitles: () => ({}),
   columnWidth: null,
   resizable: false,
+  hasMore: false,
+  loadingOlder: false,
   saveArtifact: undefined,
 });
 
@@ -34,6 +38,7 @@ const emit = defineEmits<{
   (event: "focus-source", payload: AgentSourceFocusPayload): void;
   (event: "column-width-change", width: number): void;
   (event: "column-width-reset"): void;
+  (event: "load-older"): void;
 }>();
 </script>
 
@@ -45,6 +50,8 @@ const emit = defineEmits<{
     :tool-titles="toolTitles"
     :column-width="columnWidth"
     :resizable="resizable"
+    :has-more="hasMore"
+    :loading-older="loadingOlder"
     :save-artifact="saveArtifact"
     @approve="emit('approve', $event)"
     @reject="emit('reject', $event)"
@@ -53,6 +60,7 @@ const emit = defineEmits<{
     @focus-source="emit('focus-source', $event)"
     @column-width-change="emit('column-width-change', $event)"
     @column-width-reset="emit('column-width-reset')"
+    @load-older="emit('load-older')"
   >
     <template v-if="$slots.composer" #composer="scope">
       <slot name="composer" v-bind="scope" />

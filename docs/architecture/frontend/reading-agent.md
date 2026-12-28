@@ -9,6 +9,7 @@
 - 同一论文多 PDF 共用历史并携带当前 `attachmentId` 续问；跨论文历史只读提示并禁用 composer，后端同样拒绝跨论文续问；`stores/agent.ts` 按 `conversationsPaperId` 清空与忽略过期响应。
 - 流式更新将连续 `text-delta`/`reasoning-delta`/`tool-input-delta` 按 32ms 合并，非 delta 与停止/收尾前强制 flush；消息列表使用 `shallowRef` 并交由 `AgentMessageFeed.vue` 渲染，隔离高频更新与面板壳层。缺省 `AgentPanel` 传当前 locale 到 `AgentRunContext.language`。
 - `services/agent.ts` 封装 9 个 typed IPC 与 `saveAgentArtifactWithDialog`：调用系统 `save()` 选择路径，取消不写 IPC，确认后调用 `save_agent_artifact`，缺少扩展名时补 `.svg`/`.html`；成功/失败 toast。
+- **长对话分页与消息遥测**：`getAgentConversationApi` 支持 `beforeMessageId`/`limit`，`stores/agent.ts` 暴露 `loadConversationWindow` 并读取 `hasMore`；`AgentPanel` 打开会话时默认只请求最近 40 条，顶部通过 `AgentConversation` 的“加载更早”按钮或滚到顶部触发前向翻页，prepend 旧页后按 `scrollHeight` 差值恢复滚动位置；搜索命中未加载消息时循环分页直到目标进入列表。`packages/agent-ui-core` 归一化 snake_case/camelCase usage、duration 与消息元数据；`agent-ui-vue` 的 labels 与 `AgentMessage` 在消息底部渲染完成时间、耗时和 token 摘要，hover title 展示输入/输出/reasoning/缓存 token 与模型。
 
 ## Markdown、SVG/HTML 产物与引用
 
@@ -31,4 +32,4 @@
 
 ## 测试入口
 
-- `tests/agent-ui/` 覆盖 reducer/Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo；`tests/agent/` 覆盖 AgentPanel、服务/store、全屏列宽、侧栏 70% 上限、快照与 pending 标注、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。
+- `tests/agent-ui/` 覆盖 reducer、usage/duration 归一化、消息遥测 footer、Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo；`tests/agent/` 覆盖 AgentPanel 默认分页/加载更早/旧消息搜索翻页、服务/store 分页参数、全屏列宽、侧栏 70% 上限、快照与 pending 标注、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。

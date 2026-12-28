@@ -7,6 +7,8 @@ import type {
   AiProviderInput,
   AiProvidersResponse,
   AiSettingsResponse,
+  AnalyticsTrackRequest,
+  AnalyticsTrackResponse,
   BootstrapData,
   CollectRangeRequest,
   CollectorArxivCategoriesResponse,
@@ -68,6 +70,10 @@ export const PDF_RESTORE_EVENT = "pdf-restore-to-main";
 
 export function getDesktopRuntimeInfo(): Promise<unknown> {
   return invoke<unknown>("get_runtime_info");
+}
+
+export function trackDesktopAnalytics(request: AnalyticsTrackRequest): Promise<AnalyticsTrackResponse> {
+  return invoke<AnalyticsTrackResponse>("ga_track_events", { request });
 }
 
 export function openDesktopExternalUrl(url: string): Promise<void> {
