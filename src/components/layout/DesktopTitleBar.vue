@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { errorMessage } from "../../domain";
+import { errorMessage, isMacPlatform } from "../../domain";
 import AppIcon from "../ui/AppIcon.vue";
 import IconButton from "../ui/IconButton.vue";
 import { useConfigStore } from "../../stores/config";
@@ -24,6 +24,7 @@ const theme = useThemeStore();
 const ui = useUiStore();
 const confirmDialog = useConfirmStore();
 const currentWindow = getCurrentWindow();
+const isMac = isMacPlatform();
 const trayEnabled = computed(() => !props.pdfWindow && config.config.general.minimizeToTray);
 const closeToTray = computed(() => trayEnabled.value && config.trayAvailable);
 
@@ -125,9 +126,42 @@ onBeforeUnmount(() => {
 <template>
   <header
     class="desktop-titlebar"
+    :class="{ 'is-macos': isMac }"
     id="desktop-titlebar"
     data-tauri-drag-region
   >
+    <div v-if="isMac" class="desktop-titlebar-traffic-lights">
+      <button
+        type="button"
+        class="desktop-traffic-light is-close"
+        id="desktop-window-close"
+        :data-tooltip="t('titlebar.close')"
+        :aria-label="t('titlebar.closeWindow')"
+        @click="close"
+      >
+        <AppIcon name="x" />
+      </button>
+      <button
+        type="button"
+        class="desktop-traffic-light is-minimize"
+        id="desktop-window-minimize"
+        :data-tooltip="t('titlebar.minimize')"
+        :aria-label="t('titlebar.minimize')"
+        @click="minimize"
+      >
+        <AppIcon name="minus" />
+      </button>
+      <button
+        type="button"
+        class="desktop-traffic-light is-maximize"
+        id="desktop-window-maximize"
+        :data-tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
+        :aria-label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
+        @click="toggleMaximize"
+      >
+        <AppIcon :name="maximized ? 'copy' : 'plus'" />
+      </button>
+    </div>
     <div class="desktop-titlebar-brand" data-tauri-drag-region>
       <img class="desktop-titlebar-logo" src="/favicon.svg" alt="" draggable="false" data-tauri-drag-region>
     </div>
@@ -192,31 +226,33 @@ onBeforeUnmount(() => {
         :label="theme.resolved === 'dark' ? t('titlebar.switchToLight') : t('titlebar.switchToDark')"
         @click="toggleTheme"
       />
-      <span class="desktop-titlebar-divider" aria-hidden="true"></span>
-      <IconButton
-        icon="minus"
-        class="desktop-titlebar-btn window-control"
-        id="desktop-window-minimize"
-        :tooltip="t('titlebar.minimize')"
-        :label="t('titlebar.minimize')"
-        @click="minimize"
-      />
-      <IconButton
-        :icon="maximized ? 'copy' : 'square'"
-        class="desktop-titlebar-btn window-control"
-        id="desktop-window-maximize"
-        :tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
-        :label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
-        @click="toggleMaximize"
-      />
-      <IconButton
-        icon="x"
-        class="desktop-titlebar-btn window-control is-close"
-        id="desktop-window-close"
-        :tooltip="t('titlebar.close')"
-        :label="t('titlebar.closeWindow')"
-        @click="close"
-      />
+      <template v-if="!isMac">
+        <span class="desktop-titlebar-divider" aria-hidden="true"></span>
+        <IconButton
+          icon="minus"
+          class="desktop-titlebar-btn window-control"
+          id="desktop-window-minimize"
+          :tooltip="t('titlebar.minimize')"
+          :label="t('titlebar.minimize')"
+          @click="minimize"
+        />
+        <IconButton
+          :icon="maximized ? 'copy' : 'square'"
+          class="desktop-titlebar-btn window-control"
+          id="desktop-window-maximize"
+          :tooltip="maximized ? t('titlebar.restore') : t('titlebar.maximize')"
+          :label="maximized ? t('titlebar.restoreWindow') : t('titlebar.maximizeWindow')"
+          @click="toggleMaximize"
+        />
+        <IconButton
+          icon="x"
+          class="desktop-titlebar-btn window-control is-close"
+          id="desktop-window-close"
+          :tooltip="t('titlebar.close')"
+          :label="t('titlebar.closeWindow')"
+          @click="close"
+        />
+      </template>
     </div>
   </header>
 </template>

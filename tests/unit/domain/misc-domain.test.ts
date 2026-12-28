@@ -3,6 +3,7 @@ import { setAppLocale, translate as t } from "../../../src/i18n";
 import {
   appScroller,
   copyTextToClipboard,
+  isMacPlatform,
   paperAnchorTop,
   restorePaperAnchor,
 } from "../../../src/domain/dom";
@@ -450,6 +451,29 @@ describe("icon helpers", () => {
 });
 
 describe("dom helpers", () => {
+  it("detects macOS from navigator platform or user agent", () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    const setNavigator = (platform: string, userAgent: string): void => {
+      Object.defineProperty(navigator, "platform", { configurable: true, value: platform });
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: userAgent });
+    };
+
+    try {
+      setNavigator("MacIntel", "Mozilla/5.0");
+      expect(isMacPlatform()).toBe(true);
+      setNavigator("Linux x86_64", "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)");
+      expect(isMacPlatform()).toBe(true);
+      setNavigator("Linux x86_64", "Mozilla/5.0 (X11; Linux x86_64)");
+      expect(isMacPlatform()).toBe(false);
+    } finally {
+      for (const [name, descriptor] of [["platform", originalPlatform], ["userAgent", originalUserAgent]] as const) {
+        if (descriptor) Object.defineProperty(navigator, name, descriptor);
+        else Reflect.deleteProperty(navigator, name);
+      }
+    }
+  });
+
   it("returns #app as the scroller when present and documentElement otherwise", () => {
     expect(appScroller()).toBe(document.documentElement);
     const app = document.createElement("div");
