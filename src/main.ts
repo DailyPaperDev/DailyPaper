@@ -5,6 +5,7 @@ import App from "./App.vue";
 import { router } from "./router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { initTooltipLayer } from "./domain/tooltip";
+import { createAnalyticsInstrumentation } from "./services/analytics-instrumentation";
 import { getDesktopRuntimeInfo } from "./services/desktop";
 import { useAppStore } from "./stores/app";
 import { useConfigStore } from "./stores/config";
@@ -52,15 +53,25 @@ async function start(): Promise<void> {
   initTooltipLayer();
   const pinia = createPinia();
   setActivePinia(pinia);
-  const appStore = useAppStore(pinia);
-  const configStore = useConfigStore(pinia);
-  const onboardingStore = useOnboardingStore(pinia);
 
   // Load the window root and the initial route chunk while the backend/startup
   // IPC requests are in flight, keeping the inline splash visible until ready.
   const rootPromise = pdfWindow
     ? import("./pages/PdfWindowPage.vue").then((module) => module.default)
     : Promise.resolve(App);
+  const root = await rootPromise;
+  const app = createApp(root);
+  app.use(pinia);
+  app.use(i18n);
+  const analytics = createAnalyticsInstrumentation({
+    pinia,
+    router,
+    windowLabel: onboardingWindow ? "onboarding" : "main",
+    enabled: !pdfWindow,
+  });
+  const appStore = useAppStore(pinia);
+  const configStore = useConfigStore(pinia);
+  const onboardingStore = useOnboardingStore(pinia);
 
   const startup = (async () => {
     let desktopError = "";
@@ -83,14 +94,15 @@ async function start(): Promise<void> {
     await Promise.all([configReady, dataReady]);
   })();
 
-  const root = await rootPromise;
-  const app = createApp(root);
-  app.use(pinia);
-  app.use(i18n);
   app.use(router);
   const routerReady = router.isReady();
   await Promise.all([startup, routerReady]);
+  analytics.start();
   app.mount("#app");
+  analytics.track({
+    name: "app_open",
+    params: { window: onboardingWindow ? "onboarding" : "main" },
+  });
 }
 
 void start();
