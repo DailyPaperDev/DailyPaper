@@ -168,9 +168,6 @@ const updateActionLabel = computed(() => {
 });
 const updateActionIsPrimary = computed(() => app.appUpdateStatus === "ready" || app.appUpdateStatus === "error");
 let urlHydrated = false;
-let collectorPrefsTimer: number | undefined;
-let scheduleSaveTimer: number | undefined;
-let journalsSaveTimer: number | undefined;
 
 watch(
   () => config.config.collector,
@@ -390,19 +387,7 @@ async function onSidebarDefaultChange(wanted: boolean): Promise<void> {
   await saveAppearance({ sidebarCollapsedByDefault: wanted });
 }
 
-function scheduleCollectorPrefsSave(): void {
-  if (collectorPrefsTimer !== undefined) window.clearTimeout(collectorPrefsTimer);
-  collectorPrefsTimer = window.setTimeout(() => {
-    collectorPrefsTimer = undefined;
-    void saveCollectorPrefs(true);
-  }, 350);
-}
-
 async function saveCollectorPrefs(silent = false): Promise<void> {
-  if (collectorPrefsTimer !== undefined) {
-    window.clearTimeout(collectorPrefsTimer);
-    collectorPrefsTimer = undefined;
-  }
   const concurrency = Math.round(Number(collectorConcurrency.value));
   const maxPerSource = Math.round(Number(collectorMaxPerSource.value));
   if (!Number.isFinite(concurrency) || concurrency < 1 || concurrency > 32) {
@@ -558,28 +543,11 @@ function removeScheduleTime(index: number): void {
   void saveSchedule(true);
 }
 
-function scheduleScheduleSave(): void {
-  scheduleError.value = "";
-  if (scheduleSaveTimer !== undefined) window.clearTimeout(scheduleSaveTimer);
-  scheduleSaveTimer = window.setTimeout(() => {
-    scheduleSaveTimer = undefined;
-    void saveSchedule(true);
-  }, 350);
-}
-
 function onScheduleCommit(): void {
-  if (scheduleSaveTimer !== undefined) {
-    window.clearTimeout(scheduleSaveTimer);
-    scheduleSaveTimer = undefined;
-  }
   void saveSchedule(true);
 }
 
 async function saveSchedule(silent = false): Promise<void> {
-  if (scheduleSaveTimer !== undefined) {
-    window.clearTimeout(scheduleSaveTimer);
-    scheduleSaveTimer = undefined;
-  }
   scheduleError.value = "";
   if (!scheduleDraft.value.length) {
     scheduleError.value = t("settingsPage.toasts.keepOneSchedule");
@@ -594,26 +562,14 @@ async function saveSchedule(silent = false): Promise<void> {
   else if (!silent) ui.showToast(t("settingsPage.toasts.scheduleSaved"));
 }
 
-function scheduleJournalsSave(): void {
-  if (journalsSaveTimer !== undefined) window.clearTimeout(journalsSaveTimer);
-  journalsSaveTimer = window.setTimeout(() => {
-    journalsSaveTimer = undefined;
-    void saveJournalsAuto();
-  }, 450);
-}
-
 async function saveJournalsAuto(): Promise<void> {
-  if (journalsSaveTimer !== undefined) {
-    window.clearTimeout(journalsSaveTimer);
-    journalsSaveTimer = undefined;
-  }
   if (!collector.selectedJournals.length) return;
   await collector.saveJournals(true);
 }
 
 function onJournalsChange(next: string[]): void {
   collector.selectedJournals = next;
-  scheduleJournalsSave();
+  void saveJournalsAuto();
 }
 
 async function selectJournals(kind: "all" | "core"): Promise<void> {
@@ -875,11 +831,11 @@ async function migrateDataDir(): Promise<void> {
             <div class="settings-grid-2">
               <label class="settings-field" for="collector-concurrency">
                 <span class="settings-field-label">{{ t("settingsPage.collector.concurrency") }}</span>
-                <input id="collector-concurrency" v-model.number="collectorConcurrency" type="number" min="1" max="32" @input="scheduleCollectorPrefsSave" @change="saveCollectorPrefs()">
+                <input id="collector-concurrency" v-model.number="collectorConcurrency" type="number" min="1" max="32" @change="saveCollectorPrefs()">
               </label>
               <label class="settings-field" for="collector-max-per-source">
                 <span class="settings-field-label">{{ t("settingsPage.collector.maxPerSource") }}</span>
-                <input id="collector-max-per-source" v-model.number="collectorMaxPerSource" type="number" min="1" max="200" @input="scheduleCollectorPrefsSave" @change="saveCollectorPrefs()">
+                <input id="collector-max-per-source" v-model.number="collectorMaxPerSource" type="number" min="1" max="200" @change="saveCollectorPrefs()">
               </label>
             </div>
             <div class="settings-source-list" role="group" :aria-label="t('settingsPage.collector.sourcesAria')">
@@ -920,7 +876,7 @@ async function migrateDataDir(): Promise<void> {
               </label>
               <div v-if="scheduleDraft.length" class="schedule-times">
                 <div v-for="(_, index) in scheduleDraft" :key="index" class="schedule-row">
-                  <input v-model="scheduleDraft[index]" type="time" :aria-label="t('settingsPage.collector.scheduleTimeAria', { index: index + 1 })" @input="scheduleScheduleSave" @change="onScheduleCommit">
+                  <input v-model="scheduleDraft[index]" type="time" :aria-label="t('settingsPage.collector.scheduleTimeAria', { index: index + 1 })" @change="onScheduleCommit">
                   <button type="button" class="text-btn" :disabled="scheduleDraft.length <= 1" @click="removeScheduleTime(index)">{{ t("settingsPage.collector.remove") }}</button>
                 </div>
               </div>
