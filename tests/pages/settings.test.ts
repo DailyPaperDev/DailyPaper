@@ -22,6 +22,7 @@ import {
   resetPageTestState,
   settle,
 } from "./helpers";
+import { makeCollectorArxivCategories, makeCollectorBiorxivCategories } from "../unit/helpers";
 import {
   invocationsOf,
   mockState,
@@ -37,6 +38,9 @@ const JOURNALS = {
   selected: ["Nature"],
   groups: { core: ["Nature", "Science"], extended: ["Cell"] },
 };
+
+const ARXIV_CATEGORIES = makeCollectorArxivCategories();
+const BIORXIV_CATEGORIES = makeCollectorBiorxivCategories();
 
 function setupSettingsHandlers(): void {
   setInvokeHandlers({
@@ -54,6 +58,18 @@ function setupSettingsHandlers(): void {
     save_collector_journals: (args: Record<string, unknown>) => ({
       ...JOURNALS,
       selected: (args.journals as string[]) ?? [],
+    }),
+    get_collector_arxiv_categories: () => ARXIV_CATEGORIES,
+    save_collector_arxiv_categories: (args: Record<string, unknown>) => ({
+      ...ARXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
+    }),
+    get_collector_biorxiv_categories: () => BIORXIV_CATEGORIES,
+    save_collector_biorxiv_categories: (args: Record<string, unknown>) => ({
+      ...BIORXIV_CATEGORIES,
+      selected: (args.categories as string[]) ?? [],
+      modified: true,
     }),
     update_collector_schedule: (args: Record<string, unknown>) => ({
       ok: true,
@@ -318,10 +334,10 @@ describe("SettingsPage collector section", () => {
 
     const panel = wrapper.find("#collector-settings");
     expect(panel.exists()).toBe(true);
-    expect(panel.findAll(".settings-card")).toHaveLength(4);
+    expect(panel.findAll(".settings-card")).toHaveLength(6);
     expect((panel.find("#collector-concurrency").element as HTMLInputElement).value).toBe("16");
     expect((panel.find("#collector-max-per-source").element as HTMLInputElement).value).toBe("25");
-    expect(panel.findAll(".settings-source-row")).toHaveLength(3);
+    expect(panel.findAll(".settings-source-row")).toHaveLength(4);
     expect(panel.find(".collect-range").exists()).toBe(true);
     expect(panel.find("#collect-apply-btn").text()).toBe(t("settingsPage.collector.collectNow"));
     expect(panel.find("#schedule-summary").text()).toBe(
@@ -329,7 +345,19 @@ describe("SettingsPage collector section", () => {
     );
     expect(panel.find("#toggle-schedule-btn").exists()).toBe(true);
     expect(panel.find("#toggle-journals-btn").exists()).toBe(true);
-    const journals = panel.find(".collector-journals");
+    const arxivCard = panel.find("#arxiv-category-settings");
+    expect(arxivCard.exists()).toBe(true);
+    expect(arxivCard.findAll(".collector-journal-item input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["cs.LG", "cs.CV", "stat.ML", "q-bio.GN"]);
+    expect(arxivCard.findAll(".collector-journal-item input").map((input) => (input.element as HTMLInputElement).checked))
+      .toEqual([true, false, false, true]);
+    const biorxivCard = panel.find("#biorxiv-category-settings");
+    expect(biorxivCard.exists()).toBe(true);
+    expect(biorxivCard.findAll(".collector-journal-item input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(BIORXIV_CATEGORIES.available);
+    expect(biorxivCard.findAll(".collector-journal-item input").map((input) => (input.element as HTMLInputElement).checked))
+      .toEqual([true, true, true, true, true]);
+    const journals = panel.find(".collector-journals:not(.arxiv-categories):not(.biorxiv-categories)");
     expect(journals.exists()).toBe(true);
     expect(journals.findAll(".journal-group-title").map((node) => node.text())).toEqual([
       t("settingsPage.collector.coreJournals"),
@@ -363,7 +391,7 @@ describe("SettingsPage collector section", () => {
     expect(config.config.collector.sources.europepmc).toBe(false);
     expect((invocationsOf("save_app_config").at(-1)?.args?.config as {
       collector: { sources: Record<string, boolean> };
-    } | undefined)?.collector.sources).toMatchObject({ europepmc: false, pubmed: true, biorxiv: true });
+    } | undefined)?.collector.sources).toMatchObject({ europepmc: false, pubmed: true, biorxiv: true, arxiv: true });
 
     // Schedule editor toggles from URL parameter and persists added times.
     expect(panel.find("#schedule-summary").exists()).toBe(true);
@@ -382,7 +410,9 @@ describe("SettingsPage collector section", () => {
       .toEqual(["06:00", "12:00", "18:00"]);
 
     // Journal shortcuts save immediately.
-    const journalButtons = panel.findAll(".collector-journals .settings-actions .text-btn");
+    const journalButtons = panel.findAll(
+      ".collector-journals:not(.arxiv-categories):not(.biorxiv-categories) .settings-actions .text-btn",
+    );
     expect(journalButtons.map((button) => button.text())).toEqual([
       t("settingsPage.collector.selectAll"),
       t("settingsPage.collector.selectCore"),
@@ -397,10 +427,90 @@ describe("SettingsPage collector section", () => {
     // Collect now uses the default 30-day collect range.
     await panel.find("#collect-apply-btn").trigger("click");
     await settle(6);
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ARXIV_CATEGORIES.selected,
+    });
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: BIORXIV_CATEGORIES.selected,
+    });
     const trigger = invocationsOf("trigger_collect").at(-1);
     expect(trigger?.args).toMatchObject({ apply: true, range: { days: 30 } });
     expect(panel.find("#collect-apply-btn").attributes("disabled")).toBeDefined();
     expect(panel.find("#collect-apply-btn").text()).toBe(t("settingsPage.collector.collecting"));
+  });
+
+  it("loads and persists selected arXiv categories", async () => {
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const card = wrapper.find("#arxiv-category-settings");
+    expect(card.exists()).toBe(true);
+    expect(invocationsOf("get_collector_arxiv_categories")).toHaveLength(1);
+
+    const inputs = card.findAll<HTMLInputElement>(".collector-journal-item input");
+    vi.useFakeTimers();
+    try {
+      await inputs[1].setValue(true);
+      await vi.advanceTimersByTimeAsync(450);
+      await settle(6);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["cs.LG", "q-bio.GN", "cs.CV"],
+    });
+    expect(inputs[1].element.checked).toBe(true);
+  });
+
+  it("loads and persists selected bioRxiv categories", async () => {
+    setInvokeHandler(
+      "get_collector_biorxiv_categories",
+      () => makeCollectorBiorxivCategories({ selected: ["Genomics", "Cell Biology"] }),
+    );
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const card = wrapper.find("#biorxiv-category-settings");
+    expect(card.exists()).toBe(true);
+    expect(invocationsOf("get_collector_biorxiv_categories")).toHaveLength(1);
+
+    const inputs = card.findAll<HTMLInputElement>(".collector-journal-item input");
+    expect(inputs.map((input) => input.element.checked)).toEqual([false, true, false, false, true]);
+    vi.useFakeTimers();
+    try {
+      await inputs[0].setValue(true);
+      await vi.advanceTimersByTimeAsync(450);
+      await settle(6);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["Genomics", "Cell Biology", "Bioinformatics"],
+    });
+    expect(inputs[0].element.checked).toBe(true);
+  });
+
+  it("requires bioRxiv categories before starting collection", async () => {
+    setInvokeHandler(
+      "get_collector_biorxiv_categories",
+      () => makeCollectorBiorxivCategories({ selected: [] }),
+    );
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+
+    await wrapper.find("#collect-apply-btn").trigger("click");
+    await settle(4);
+    expect(invocationsOf("trigger_collect")).toHaveLength(0);
+    expect(useUiStore(pinia).toast).toMatchObject({
+      isError: true,
+      message: t("settingsPage.toasts.needBiorxivCategory"),
+    });
   });
 });
 

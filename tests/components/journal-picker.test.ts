@@ -123,6 +123,7 @@ describe("settings/sources", () => {
       { id: "europepmc", label: "Europe PMC" },
       { id: "pubmed", label: "PubMed" },
       { id: "biorxiv", label: "bioRxiv" },
+      { id: "arxiv", label: "arXiv" },
     ]);
   });
 });

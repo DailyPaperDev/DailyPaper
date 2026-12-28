@@ -338,6 +338,34 @@ describe("引导步骤一/二/四布局", () => {
       appearance: "none",
       "border-radius": "50%",
     });
+    expectDecls(".onboarding-arxiv-block", {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "10px",
+      width: "100%",
+      "max-width": "480px",
+    });
+    expectDecls(".onboarding-arxiv-block .onboarding-journals", {
+      "max-height": "220px",
+      padding: "4px 8px 4px 2px",
+    });
+    expectDecls(".onboarding-arxiv-block .collector-journal-list", {
+      "grid-template-columns": "repeat(2, minmax(0, 1fr))",
+    });
+    expectDecls(".onboarding-biorxiv-block", {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "10px",
+      width: "100%",
+      "max-width": "480px",
+    });
+    expectDecls(".onboarding-biorxiv-block .onboarding-journals", {
+      "max-height": "220px",
+      padding: "4px 8px 4px 2px",
+    });
+    expectDecls(".onboarding-biorxiv-block .collector-journal-list", {
+      "grid-template-columns": "repeat(2, minmax(0, 1fr))",
+    });
     expectDecls(".onboarding-range-block", {
       display: "flex",
       "flex-direction": "column",

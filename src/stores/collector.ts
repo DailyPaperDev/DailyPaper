@@ -3,15 +3,21 @@ import { schedule as defaultCollectorSchedule } from "../../config/collector.jso
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import {
+  getCollectorArxivCategoriesApi,
+  getCollectorBiorxivCategoriesApi,
   getCollectorJournalsApi,
   getCollectorStatusApi,
   onCollectorProgressApi,
+  saveCollectorArxivCategoriesApi,
+  saveCollectorBiorxivCategoriesApi,
   saveCollectorJournalsApi,
   saveCollectorScheduleApi,
   triggerCollectApi,
 } from "../services/collector";
 import type {
   CollectRangeRequest,
+  CollectorCategoryGroup,
+  CollectorCategorySelectionResponse,
   CollectorJournalGroups,
   CollectorProgress,
   CollectorSchedule,
@@ -29,6 +35,16 @@ export const useCollectorStore = defineStore("collector", () => {
   const availableJournals = ref<string[]>([]);
   const selectedJournals = ref<string[]>([]);
   const journalGroups = ref<CollectorJournalGroups>({ core: [], extended: [] });
+  const availableArxivCategories = ref<string[]>([]);
+  const selectedArxivCategories = ref<string[]>([]);
+  const arxivCategoryGroups = ref<CollectorCategoryGroup[]>([]);
+  const arxivCategoryDefaults = ref<string[]>([]);
+  const maxSelectedArxivCategories = ref(20);
+  const availableBiorxivCategories = ref<string[]>([]);
+  const selectedBiorxivCategories = ref<string[]>([]);
+  const biorxivCategoryGroups = ref<CollectorCategoryGroup[]>([]);
+  const biorxivCategoryDefaults = ref<string[]>([]);
+  const maxSelectedBiorxivCategories = ref(27);
   let pollTimer: number | null = null;
   let finalizeTimer: number | null = null;
   let unlistenProgress: (() => void) | null = null;
@@ -156,6 +172,88 @@ export const useCollectorStore = defineStore("collector", () => {
     }
   }
 
+  function applyArxivCategories(data: CollectorCategorySelectionResponse): void {
+    const available = data.available || [];
+    availableArxivCategories.value = available;
+    selectedArxivCategories.value = data.selected || [];
+    arxivCategoryGroups.value = data.groups?.length
+      ? data.groups
+      : [{ id: "all", categories: available }];
+    arxivCategoryDefaults.value = data.defaults || [];
+    maxSelectedArxivCategories.value = data.maxSelected > 0 ? data.maxSelected : 20;
+  }
+
+  async function refreshArxivCategories(): Promise<void> {
+    try {
+      applyArxivCategories(await getCollectorArxivCategoriesApi());
+    } catch (error) {
+      ui.showToast(t("stores.collector.readArxivCategoriesFailed", { error: errorMessage(error) }), true);
+    }
+  }
+
+  async function saveArxivCategories(quiet = false): Promise<boolean> {
+    if (selectedArxivCategories.value.length === 0) {
+      ui.showToast(t("stores.collector.atLeastOneArxivCategory"), true);
+      return false;
+    }
+    try {
+      const data = await saveCollectorArxivCategoriesApi(selectedArxivCategories.value);
+      applyArxivCategories(data);
+      if (!quiet) ui.showToast(t("stores.collector.arxivCategoriesSaved", { count: data.selected.length }));
+      return true;
+    } catch (error) {
+      ui.showToast(t("stores.collector.saveArxivCategoriesFailed", { error: errorMessage(error) }), true);
+      return false;
+    }
+  }
+
+  function restoreDefaultArxivCategories(): void {
+    if (arxivCategoryDefaults.value.length) {
+      selectedArxivCategories.value = [...arxivCategoryDefaults.value];
+    }
+  }
+
+  function applyBiorxivCategories(data: CollectorCategorySelectionResponse): void {
+    const available = data.available || [];
+    availableBiorxivCategories.value = available;
+    selectedBiorxivCategories.value = data.selected || [];
+    biorxivCategoryGroups.value = data.groups?.length
+      ? data.groups
+      : [{ id: "all", categories: available }];
+    biorxivCategoryDefaults.value = data.defaults || [];
+    maxSelectedBiorxivCategories.value = data.maxSelected > 0 ? data.maxSelected : 27;
+  }
+
+  async function refreshBiorxivCategories(): Promise<void> {
+    try {
+      applyBiorxivCategories(await getCollectorBiorxivCategoriesApi());
+    } catch (error) {
+      ui.showToast(t("stores.collector.readBiorxivCategoriesFailed", { error: errorMessage(error) }), true);
+    }
+  }
+
+  async function saveBiorxivCategories(quiet = false): Promise<boolean> {
+    if (selectedBiorxivCategories.value.length === 0) {
+      ui.showToast(t("stores.collector.atLeastOneBiorxivCategory"), true);
+      return false;
+    }
+    try {
+      const data = await saveCollectorBiorxivCategoriesApi(selectedBiorxivCategories.value);
+      applyBiorxivCategories(data);
+      if (!quiet) ui.showToast(t("stores.collector.biorxivCategoriesSaved", { count: data.selected.length }));
+      return true;
+    } catch (error) {
+      ui.showToast(t("stores.collector.saveBiorxivCategoriesFailed", { error: errorMessage(error) }), true);
+      return false;
+    }
+  }
+
+  function restoreDefaultBiorxivCategories(): void {
+    if (biorxivCategoryDefaults.value.length) {
+      selectedBiorxivCategories.value = [...biorxivCategoryDefaults.value];
+    }
+  }
+
   async function saveSchedule(times: string[], enabled = true, quiet = false): Promise<boolean> {
     try {
       const data = await saveCollectorScheduleApi(times, enabled);
@@ -260,6 +358,12 @@ export const useCollectorStore = defineStore("collector", () => {
   return {
     status, running, schedule, scheduleSummary, progress, percent, progressMessage, failedSources,
     availableJournals, selectedJournals, journalGroups,
+    availableArxivCategories, selectedArxivCategories, arxivCategoryGroups,
+    arxivCategoryDefaults, maxSelectedArxivCategories,
+    availableBiorxivCategories, selectedBiorxivCategories, biorxivCategoryGroups,
+    biorxivCategoryDefaults, maxSelectedBiorxivCategories,
     refresh, refreshJournals, saveJournals, saveSchedule, selectAll, selectCore, clearJournals, trigger,
+    refreshArxivCategories, saveArxivCategories, restoreDefaultArxivCategories,
+    refreshBiorxivCategories, saveBiorxivCategories, restoreDefaultBiorxivCategories,
   };
 });

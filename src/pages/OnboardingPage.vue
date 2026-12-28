@@ -13,6 +13,7 @@ import { useThemeStore } from "../stores/theme";
 import { useOnboardingStore } from "../stores/onboarding";
 import { useSettingsStore } from "../stores/settings";
 import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
+import CollectorCategoryPicker from "../components/settings/CollectorCategoryPicker.vue";
 import ProviderForm from "../components/settings/ProviderForm.vue";
 import JournalPicker from "../components/settings/JournalPicker.vue";
 import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
@@ -62,9 +63,19 @@ const extendedJournals = computed(() => collector.journalGroups.extended);
 const selectedCount = computed(() => collector.selectedJournals.length);
 const providerConfigured = computed(() => Boolean(settings.activeProvider?.configured));
 const collectionStarted = computed(() => onboarding.collectionStarted);
-const hasSelectedSources = computed(() => (
-  COLLECT_SOURCE_OPTIONS.some((source) => Boolean(config.config.collector.sources[source.id]))
-));
+const arxivEnabled = computed(() => Boolean(config.config.collector.sources.arxiv));
+const hasArxivCategories = computed(() => collector.selectedArxivCategories.length > 0);
+const biorxivEnabled = computed(() => Boolean(config.config.collector.sources.biorxiv));
+const hasBiorxivCategories = computed(() => collector.selectedBiorxivCategories.length > 0);
+const sourceSelectionError = computed<"source" | "arxiv" | "biorxiv" | null>(() => {
+  if (!COLLECT_SOURCE_OPTIONS.some((source) => Boolean(config.config.collector.sources[source.id]))) {
+    return "source";
+  }
+  if (arxivEnabled.value && !hasArxivCategories.value) return "arxiv";
+  if (biorxivEnabled.value && !hasBiorxivCategories.value) return "biorxiv";
+  return null;
+});
+const hasSelectedSources = computed(() => sourceSelectionError.value === null);
 const collectionFailed = computed(() => (
   collectionStarted.value && !collector.running
   && (Boolean(collector.status?.lastError) || collector.failedSources.length > 0)
@@ -100,6 +111,8 @@ onMounted(async () => {
   await Promise.all([
     collector.refresh(true),
     collector.refreshJournals(),
+    collector.refreshArxivCategories(),
+    collector.refreshBiorxivCategories(),
     settings.refresh(),
   ]);
   resetProviderForm(settings.activeProvider);
@@ -204,8 +217,13 @@ async function completeFlow(skipped: boolean): Promise<void> {
 async function startCollection(): Promise<void> {
   if (collector.running) return;
   onboarding.lastError = "";
-  if (!hasSelectedSources.value) {
-    onboarding.lastError = t("onboarding.errors.needSource");
+  const selectionError = sourceSelectionError.value;
+  if (selectionError) {
+    onboarding.lastError = selectionError === "arxiv"
+      ? t("onboarding.errors.needArxivCategory")
+      : selectionError === "biorxiv"
+        ? t("onboarding.errors.needBiorxivCategory")
+        : t("onboarding.errors.needSource");
     return;
   }
   const saved = await config.update({
@@ -216,6 +234,14 @@ async function startCollection(): Promise<void> {
   });
   if (!saved) {
     onboarding.lastError = t("onboarding.errors.saveSourceFailed", { error: config.lastError || t("common.unknownError") });
+    return;
+  }
+  if (arxivEnabled.value && !(await collector.saveArxivCategories(true))) {
+    onboarding.lastError = t("onboarding.errors.saveArxivFailed");
+    return;
+  }
+  if (biorxivEnabled.value && !(await collector.saveBiorxivCategories(true))) {
+    onboarding.lastError = t("onboarding.errors.saveBiorxivFailed");
     return;
   }
   const rangeError = collectRangeError(collectRange.value);
@@ -366,6 +392,42 @@ function onPagePointerDown(event: PointerEvent): void {
                 <span>{{ source.label }}</span>
               </label>
             </div>
+          </div>
+          <div v-if="arxivEnabled" class="onboarding-arxiv-block">
+            <span class="onboarding-kicker">
+              <AppIcon name="tag" />
+              {{ t("onboarding.arxivCategories") }}
+            </span>
+            <CollectorCategoryPicker
+              source="arxiv"
+              variant="onboarding"
+              :groups="collector.arxivCategoryGroups"
+              :selected="collector.selectedArxivCategories"
+              :defaults="collector.arxivCategoryDefaults"
+              :max-selected="collector.maxSelectedArxivCategories"
+              @update:selected="collector.selectedArxivCategories = $event"
+            />
+            <p v-if="!hasArxivCategories" class="onboarding-error" role="alert">
+              {{ t("onboarding.errors.needArxivCategory") }}
+            </p>
+          </div>
+          <div v-if="biorxivEnabled" class="onboarding-biorxiv-block">
+            <span class="onboarding-kicker">
+              <AppIcon name="tag" />
+              {{ t("onboarding.biorxivCategories") }}
+            </span>
+            <CollectorCategoryPicker
+              source="biorxiv"
+              variant="onboarding"
+              :groups="collector.biorxivCategoryGroups"
+              :selected="collector.selectedBiorxivCategories"
+              :defaults="collector.biorxivCategoryDefaults"
+              :max-selected="collector.maxSelectedBiorxivCategories"
+              @update:selected="collector.selectedBiorxivCategories = $event"
+            />
+            <p v-if="!hasBiorxivCategories" class="onboarding-error" role="alert">
+              {{ t("onboarding.errors.needBiorxivCategory") }}
+            </p>
           </div>
           <div class="onboarding-range-block">
             <span class="onboarding-kicker">

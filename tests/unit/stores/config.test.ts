@@ -43,7 +43,7 @@ function configFixture(overrides: Partial<AppConfig> = {}): AppConfig {
     collector: {
       concurrency: 16,
       maxPerSource: 25,
-      sources: { europepmc: true, pubmed: true, biorxiv: true },
+      sources: { europepmc: true, pubmed: true, biorxiv: true, arxiv: true },
     },
     ...overrides,
   };
@@ -197,7 +197,7 @@ describe("useConfigStore update and save queue", () => {
       collector: {
         concurrency: 16,
         maxPerSource: 25,
-        sources: { europepmc: true, pubmed: false, biorxiv: true },
+        sources: { europepmc: true, pubmed: false, biorxiv: true, arxiv: true },
       },
     });
     expect(store.config.appearance.fontSize).toBe(16);

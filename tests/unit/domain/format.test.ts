@@ -99,6 +99,7 @@ describe("sourceLabel", () => {
     expect(sourceLabel("europepmc")).toBe("Europe PMC");
     expect(sourceLabel("pubmed")).toBe("PubMed");
     expect(sourceLabel("biorxiv")).toBe("bioRxiv");
+    expect(sourceLabel("arxiv")).toBe("arXiv");
   });
 
   it("falls back to the raw source identifier", () => {

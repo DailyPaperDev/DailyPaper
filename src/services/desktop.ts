@@ -9,6 +9,8 @@ import type {
   AiSettingsResponse,
   BootstrapData,
   CollectRangeRequest,
+  CollectorArxivCategoriesResponse,
+  CollectorBiorxivCategoriesResponse,
   CollectorJournalsResponse,
   CollectorProgress,
   CollectorScheduleResponse,
@@ -179,6 +181,26 @@ export function saveDesktopCollectorJournals(
   journals: string[],
 ): Promise<CollectorJournalsResponse> {
   return invoke<CollectorJournalsResponse>("save_collector_journals", { journals });
+}
+
+export function getDesktopCollectorArxivCategories(): Promise<CollectorArxivCategoriesResponse> {
+  return invoke<CollectorArxivCategoriesResponse>("get_collector_arxiv_categories");
+}
+
+export function saveDesktopCollectorArxivCategories(
+  categories: string[],
+): Promise<CollectorArxivCategoriesResponse> {
+  return invoke<CollectorArxivCategoriesResponse>("save_collector_arxiv_categories", { categories });
+}
+
+export function getDesktopCollectorBiorxivCategories(): Promise<CollectorBiorxivCategoriesResponse> {
+  return invoke<CollectorBiorxivCategoriesResponse>("get_collector_biorxiv_categories");
+}
+
+export function saveDesktopCollectorBiorxivCategories(
+  categories: string[],
+): Promise<CollectorBiorxivCategoriesResponse> {
+  return invoke<CollectorBiorxivCategoriesResponse>("save_collector_biorxiv_categories", { categories });
 }
 
 export function getDesktopAiFeatures(): Promise<AiFeaturesResponse> {

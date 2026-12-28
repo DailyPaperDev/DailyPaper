@@ -23,7 +23,7 @@ function defaultAppConfig(): AppConfig {
     collector: {
       concurrency: 16,
       maxPerSource: 25,
-      sources: { europepmc: true, pubmed: true, biorxiv: true },
+      sources: { europepmc: true, pubmed: true, biorxiv: true, arxiv: true },
     },
   };
 }
