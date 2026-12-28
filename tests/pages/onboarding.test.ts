@@ -123,6 +123,9 @@ describe("OnboardingPage step 1 data directory", () => {
       defaultPath: DATA_DIR,
     });
     expect(wrapper.find(".onboarding-picked-path").text()).toContain("/picked/data");
+    expect(step.find(".onboarding-current").text()).toBe("/picked/data");
+    expect(step.text()).not.toContain(DATA_DIR);
+    expect(invocationsOf("change_setup_data_dir")).toHaveLength(0);
 
     const continueButton = wrapper.find(".onboarding-footer .primary-btn");
     await continueButton.trigger("click");
@@ -137,6 +140,61 @@ describe("OnboardingPage step 1 data directory", () => {
     // Journals/model lists refresh after changing the data directory.
     expect(invocationsOf("get_collector_journals").length).toBeGreaterThan(1);
     expect(invocationsOf("get_ai_providers").length).toBeGreaterThan(1);
+    await wrapper.get(".onboarding-footer .text-btn").trigger("click");
+    expect(wrapper.get(".onboarding-current").text()).toBe("/picked/data");
+    expect(wrapper.get(".onboarding-kicker").text()).toContain(t("onboarding.currentDataDir"));
+    expect(wrapper.find('[data-action="reset-data-dir"]').exists()).toBe(false);
+  });
+
+  it("shows the chosen directory immediately and saves it before skipping the other steps", async () => {
+    mockState.windowLabel = "onboarding";
+    const picked = "\\\\?\\D:\\文献 库";
+    const { wrapper } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      beforeMount: () => prepareOnboardingStep(1, "\\\\?\\C:\\Default"),
+    });
+    const picker = wrapper.get("#onboarding-pick-data-dir-btn");
+    expect(wrapper.get(".onboarding-current").text()).toBe("C:\\Default");
+    mockState.dialogResults.push("C:\\Default", picked, null);
+    await picker.trigger("click");
+    await settle();
+    expect(wrapper.get('[data-action="skip-onboarding"]').text()).toBe(t("onboarding.skip"));
+    await picker.trigger("click");
+    await settle();
+    await picker.trigger("click");
+    await settle();
+    expect(wrapper.get(".onboarding-current").text()).toBe("D:\\文献 库");
+    const skip = wrapper.get('[data-action="skip-onboarding"]');
+    expect(skip.text()).toBe("保存并跳过");
+    await skip.trigger("click");
+    await settle();
+    expect(invocationsOf("change_setup_data_dir").map(call => call.args)).toEqual([{ dataDir: picked }]);
+    expect(mockState.invocations.map(call => call.command).filter(command =>
+      ["change_setup_data_dir", "complete_onboarding", "finish_onboarding_window"].includes(command),
+    )).toEqual([
+      "change_setup_data_dir", "complete_onboarding", "finish_onboarding_window",
+    ]);
+  });
+
+  it("stays on step one if saving before skip fails and lets the user undo the selection", async () => {
+    setInvokeHandler("change_setup_data_dir", () => { throw new Error("directory in use"); });
+    const { wrapper } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      beforeMount: () => prepareOnboardingStep(1),
+    });
+    mockState.dialogResults.push("/busy");
+    await wrapper.get("#onboarding-pick-data-dir-btn").trigger("click");
+    await settle();
+    const skip = wrapper.get('[data-action="skip-onboarding"]');
+    await skip.trigger("click");
+    await settle();
+    expect(invocationsOf("complete_onboarding")).toHaveLength(0);
+    expect(wrapper.get('[role="alert"]').text()).toContain("directory in use");
+    expect(wrapper.get(".onboarding-current").text()).toBe("/busy");
+    await wrapper.get('[data-action="reset-data-dir"]').trigger("click");
+    expect(wrapper.get(".onboarding-current").text()).toBe(DATA_DIR);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(skip.text()).toBe(t("onboarding.skip"));
   });
 
   it("skips onboarding from step 1 and completes the main-window flow", async () => {
@@ -151,6 +209,7 @@ describe("OnboardingPage step 1 data directory", () => {
     await skip.trigger("click");
     await settle(6);
 
+    expect(invocationsOf("change_setup_data_dir")).toHaveLength(0);
     expect(invocationsOf("complete_onboarding").at(-1)?.args).toMatchObject({ skipped: true });
     expect(useOnboardingStore(pinia).active).toBe(false);
     expect(router.currentRoute.value.name).toBe("recommend");

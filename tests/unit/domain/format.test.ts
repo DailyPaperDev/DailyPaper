@@ -1,12 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
   formatBytes,
+  formatDataDir,
   highlightText,
   parseQuery,
   shortTitleOf,
   sourceLabel,
 } from "../../../src/domain/format";
 import { makePaper } from "../helpers";
+
+describe("formatDataDir", () => {
+  it.each([
+    ["\\\\?\\D:\\DailyPaper", "D:\\DailyPaper"],
+    ["\\\\?\\c:\\", "c:\\"],
+    ["\\\\?\\UNC\\server\\文献 库", "\\\\server\\文献 库"],
+  ])("formats %s for display", (raw, expected) => {
+    expect(formatDataDir(raw)).toBe(expected);
+  });
+
+  it.each(["/var/lib/papers", "D:\\papers", "\\\\server\\share", "\\\\?\\Volume{abc}\\", "\\\\?\\UNC\\host"])(
+    "preserves ordinary paths and unsupported namespaces (%s)", (path) => {
+      expect(formatDataDir(path)).toBe(path);
+    },
+  );
+});
 
 describe("parseQuery", () => {
   it("splits whitespace tokens and keeps quoted phrases", () => {

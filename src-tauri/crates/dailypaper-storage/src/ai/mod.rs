@@ -9,5 +9,5 @@ pub use providers::{
 };
 pub use records::{
     AiFeaturesUpdateError, GeneratedInsightRecord, PaperAbstractSource, PaperInsightSource,
-    PaperTranslationRecord,
+    PaperTitleSource, PaperTitleTranslationRecord, PaperTranslationRecord,
 };

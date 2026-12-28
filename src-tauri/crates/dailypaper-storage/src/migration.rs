@@ -145,7 +145,16 @@ fn validate_target(raw: &str, source_dir: &Path) -> Result<PathBuf, MigrationErr
     if target == source {
         return Err(MigrationError::new("新数据目录与当前数据目录相同"));
     }
-    if target.starts_with(&source) || source.starts_with(&target) {
+    // A missing target cannot be canonicalized. Its nearest existing parent
+    // resolves aliases and uses the same Windows path prefix as the source.
+    let nested_in_source = target.starts_with(&source)
+        || (!target.exists()
+            && target
+                .ancestors()
+                .skip(1)
+                .find_map(|parent| std_fs::canonicalize(parent).ok())
+                .is_some_and(|parent| parent.starts_with(&source)));
+    if nested_in_source || source.starts_with(&target) {
         return Err(MigrationError::new(
             "新数据目录不能位于当前数据目录内，也不能包含当前数据目录",
         ));

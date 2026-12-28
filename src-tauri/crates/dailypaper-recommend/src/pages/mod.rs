@@ -18,7 +18,7 @@ mod recommendations;
 pub use daily::{DailyMutationResponse, ensure_daily_recommendation, rebuild_daily_recommendation};
 pub use pool::{
     PoolDateOption, PoolJournalOption, PoolPageResponse, get_pool_page,
-    get_pool_page_with_published,
+    get_pool_page_with_keywords, get_pool_page_with_published,
 };
 pub use preferences::{PreferencesRecommendation, PreferencesResponse, get_preferences};
 pub use recommendations::{

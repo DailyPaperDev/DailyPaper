@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
@@ -107,7 +107,27 @@
       "Trends in Cell Biology",
       "Annual Review of Biochemistry",
       "Annual Review of Genetics",
-      "Annual Review of Genomics and Human Genetics"
+      "Annual Review of Genomics and Human Genetics",
+      "Plant Phenomics",
+      "Artificial Intelligence in Agriculture",
+      "Computers and Electronics in Agriculture",
+      "Remote Sensing",
+      "Information Processing in Agriculture",
+      "The Plant Phenome Journal",
+      "Plant Methods",
+      "Journal of Experimental Botany",
+      "Frontiers in Plant Science",
+      "Biosystems Engineering",
+      "Precision Agriculture",
+      "Smart Agricultural Technology",
+      "Sensors",
+      "Journal of Field Robotics",
+      "Robotics and Autonomous Systems",
+      "Robotics",
+      "IEEE Robotics and Automation Letters",
+      "ISPRS Journal of Photogrammetry and Remote Sensing",
+      "IEEE Transactions on Robotics",
+      "The International Journal of Robotics Research"
     ]
   },
   "journalIssns": {
@@ -392,6 +412,79 @@
     "Annual Review of Genomics and Human Genetics": [
       "1527-8204",
       "1545-4496"
+    ],
+    "Plant Phenomics": [
+      "2643-6515",
+      "2097-0374"
+    ],
+    "Artificial Intelligence in Agriculture": [
+      "2097-2113",
+      "2589-7217"
+    ],
+    "Computers and Electronics in Agriculture": [
+      "0168-1699",
+      "1872-7107"
+    ],
+    "Remote Sensing": [
+      "2072-4292"
+    ],
+    "Information Processing in Agriculture": [
+      "2214-3173",
+      "2097-0153"
+    ],
+    "The Plant Phenome Journal": [
+      "2578-2703"
+    ],
+    "Plant Methods": [
+      "1746-4811"
+    ],
+    "Journal of Experimental Botany": [
+      "0022-0957",
+      "1460-2431"
+    ],
+    "Frontiers in Plant Science": [
+      "1664-462X"
+    ],
+    "Biosystems Engineering": [
+      "1537-5110",
+      "1537-5129"
+    ],
+    "Precision Agriculture": [
+      "1385-2256",
+      "1573-1618"
+    ],
+    "Smart Agricultural Technology": [
+      "2772-3755"
+    ],
+    "Sensors": [
+      "1424-8220"
+    ],
+    "Journal of Field Robotics": [
+      "1556-4959",
+      "1556-4967"
+    ],
+    "Robotics and Autonomous Systems": [
+      "0921-8890",
+      "1872-793X"
+    ],
+    "Robotics": [
+      "2218-6581"
+    ],
+    "IEEE Robotics and Automation Letters": [
+      "2377-3766",
+      "2377-3774"
+    ],
+    "ISPRS Journal of Photogrammetry and Remote Sensing": [
+      "0924-2716",
+      "1872-8235"
+    ],
+    "IEEE Transactions on Robotics": [
+      "1552-3098",
+      "1941-0468"
+    ],
+    "The International Journal of Robotics Research": [
+      "0278-3649",
+      "1741-3176"
     ]
   },
   "tagRules": [

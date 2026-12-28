@@ -59,12 +59,24 @@ describe("parsePoolRouteState", () => {
       date: "2026-02-01",
       query: "genome sequencing",
       keyword: "assembly",
+      keywords: ["assembly"],
       journal: "Nature",
       published: "2026-01-10",
       sort: "curated",
       page: 3,
       pageSize: 20,
     });
+  });
+
+  it("parses repeated custom keywords with normalization, dedupe and a cap", () => {
+    const state = parsePoolRouteState(null, {
+      keywords: ["  Long   Read ", "基因组组装", "LONG READ", "x", "y", "z", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o"],
+    });
+    expect(state.keywords).toHaveLength(20);
+    expect(state.keywords.slice(0, 3)).toEqual(["Long Read", "基因组组装", "x"]);
+    expect(state.keyword).toBe("Long Read");
+    expect(parsePoolRouteState(null, { keyword: "legacy", keywords: ["preferred"] }).keywords).toEqual(["preferred"]);
+    expect(parsePoolRouteState(null, { keyword: "  legacy  " }).keywords).toEqual(["legacy"]);
   });
 
   it("falls back for invalid dates, sorts, pages and page sizes", () => {

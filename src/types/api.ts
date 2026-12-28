@@ -17,6 +17,9 @@ export interface Paper {
   published: string;
   journal: string;
   title: string;
+  titleZh?: string;
+  titleTranslatedAt?: string;
+  titleTranslationModel?: string;
   doi: string;
   method: string;
   contribution: string;
@@ -396,6 +399,8 @@ export interface PageInfo {
 export interface RecommendationRecordSummary {
   date: string;
   poolCount: number;
+  /** Number of papers the recommendation page would currently show for this date. */
+  visibleCount?: number;
 }
 
 export interface RecommendationSection {
@@ -429,6 +434,9 @@ export interface PoolPageResponse extends PageInfo {
   date: string | null;
   query: string;
   tokens: string[];
+  /** Canonical display names of all active keyword filters (AND semantics). */
+  keywords: string[];
+  /** Legacy single-keyword field; mirrors the first item in keywords. */
   keyword: string;
   journal: string;
   published: string;

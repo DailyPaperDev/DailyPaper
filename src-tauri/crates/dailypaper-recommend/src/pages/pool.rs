@@ -38,6 +38,7 @@ pub struct PoolPageResponse {
     pub date: Option<String>,
     pub query: String,
     pub tokens: Vec<String>,
+    pub keywords: Vec<String>,
     pub keyword: String,
     pub journal: String,
     pub published: String,
@@ -83,6 +84,41 @@ pub async fn get_pool_page_with_published(
     page_size: i64,
     published: &str,
 ) -> Result<PoolPageResponse, RecommendError> {
+    get_pool_page_with_keywords(
+        storage,
+        local_pdfs,
+        date,
+        query,
+        keyword,
+        &[],
+        journal,
+        sort,
+        page,
+        page_size,
+        published,
+    )
+    .await
+}
+
+enum KeywordMatcher {
+    Tagged(BTreeSet<String>),
+    Text(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn get_pool_page_with_keywords(
+    storage: &Storage,
+    local_pdfs: &BTreeMap<String, LocalPdfRecord>,
+    date: Option<String>,
+    query: &str,
+    keyword: &str,
+    keywords: &[String],
+    journal: &str,
+    sort: &str,
+    page: i64,
+    page_size: i64,
+    published: &str,
+) -> Result<PoolPageResponse, RecommendError> {
     let (page_num, size) = parse_page(page, page_size)?;
     let sort_value = if POOL_SORTS.contains(&sort) {
         sort.to_owned()
@@ -91,8 +127,20 @@ pub async fn get_pool_page_with_published(
     };
     let date_value = clean_date(date.as_deref())?;
     let query_value = clean_optional_str(query, "query", 500)?;
-    let keyword_text = clean_optional_str(keyword, "keyword", 200)?;
-    let keyword_norm = normalize_keyword(&keyword_text);
+    let legacy_keyword = clean_optional_str(keyword, "keyword", 200)?;
+    if keywords.len() > 20 {
+        return Err(RecommendError::InvalidInput(
+            "keywords 最多 20 个".to_owned(),
+        ));
+    }
+    let keyword_inputs: Vec<String> = if keywords.is_empty() {
+        (!legacy_keyword.is_empty())
+            .then_some(legacy_keyword)
+            .into_iter()
+            .collect()
+    } else {
+        keywords.to_vec()
+    };
     let published_filter = clean_optional_str(published, "published", 32)?;
     let journal_text = clean_optional_str(journal, "journal", 200)?;
     let journal_input = if journal_text.is_empty() {
@@ -113,20 +161,26 @@ pub async fn get_pool_page_with_published(
     let recommendation_full =
         RecommendationModel::new(&papers).recommend(&ratings_all, &effective_profile);
 
-    let mut keyword_value = String::new();
-    let mut keyword_paper_ids: Option<BTreeSet<String>> = None;
-    if !keyword_norm.is_empty() {
-        match storage.keyword_lookup(&keyword_norm).await? {
+    let mut keyword_values: Vec<String> = Vec::new();
+    let mut keyword_matchers: Vec<KeywordMatcher> = Vec::new();
+    let mut seen_keywords: HashSet<String> = HashSet::new();
+    for raw_keyword in keyword_inputs {
+        let text = clean_optional_str(&raw_keyword, "keyword", 200)?;
+        if text.is_empty() {
+            continue;
+        }
+        let normalized = normalize_keyword(&text);
+        if normalized.is_empty() || !seen_keywords.insert(normalized.clone()) {
+            continue;
+        }
+        match storage.keyword_lookup(&normalized).await? {
             Some(lookup) => {
-                keyword_value = lookup.name;
-                keyword_paper_ids = Some(lookup.paper_ids);
+                keyword_values.push(lookup.name);
+                keyword_matchers.push(KeywordMatcher::Tagged(lookup.paper_ids));
             }
             None => {
-                keyword_value = keyword_text
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                keyword_paper_ids = Some(BTreeSet::new());
+                keyword_values.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                keyword_matchers.push(KeywordMatcher::Text(normalized));
             }
         }
     }
@@ -208,10 +262,16 @@ pub async fn get_pool_page_with_published(
     let filtered: Vec<(usize, &PaperRecord)> = base_pairs
         .into_iter()
         .filter(|(_, paper)| {
-            if let Some(allowed) = &keyword_paper_ids
-                && !allowed.contains(&paper.id)
-            {
-                return false;
+            let haystack = paper_text(paper);
+            for matcher in &keyword_matchers {
+                match matcher {
+                    KeywordMatcher::Tagged(allowed) if !allowed.contains(&paper.id) => {
+                        return false;
+                    }
+                    KeywordMatcher::Tagged(_) => {}
+                    KeywordMatcher::Text(text) if !haystack.contains(text) => return false,
+                    KeywordMatcher::Text(_) => {}
+                }
             }
             if journal_value != "all" && paper.journal != journal_value {
                 return false;
@@ -219,7 +279,7 @@ pub async fn get_pool_page_with_published(
             if !published_filter.is_empty() && paper.published.trim() != published_filter {
                 return false;
             }
-            matches_tokens(&tokens, &paper_text(paper))
+            matches_tokens(&tokens, &haystack)
         })
         .collect();
 
@@ -267,7 +327,8 @@ pub async fn get_pool_page_with_published(
         date: date_value,
         query: query_value,
         tokens,
-        keyword: keyword_value,
+        keywords: keyword_values.clone(),
+        keyword: keyword_values.first().cloned().unwrap_or_default(),
         journal: journal_value,
         published: published_filter,
         sort: sort_value,

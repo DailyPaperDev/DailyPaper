@@ -2,6 +2,7 @@ import "./setup-mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { enableAutoUnmount } from "@vue/test-utils";
 import RecommendPage from "../../src/pages/RecommendPage.vue";
+import AppSelect from "../../src/components/ui/AppSelect.vue";
 import { translate as t } from "../../src/i18n";
 import { useCollectorStore } from "../../src/stores/collector";
 import { useUiStore } from "../../src/stores/ui";
@@ -145,6 +146,32 @@ describe("RecommendPage", () => {
     });
   });
 
+  it("uses visible counts rather than raw pool counts for date option labels", async () => {
+    setInvokeHandler("get_recommendations_page", () => recommendationResponseFixture({
+      total: 2,
+      totalPages: 1,
+      records: [
+        { date: "2026-06-01", poolCount: 3, visibleCount: 2 },
+        { date: "2026-05-31", poolCount: 4, visibleCount: 1 },
+      ],
+    }));
+    const { wrapper } = await mountPage(RecommendPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+    });
+    const dateSelect = wrapper
+      .findAllComponents(AppSelect)
+      .find((component) => component.props("id") === "daily-date-select");
+    expect(dateSelect).toBeTruthy();
+    expect(dateSelect!.props("options")).toEqual([
+      { value: "2026-06-01", label: t("recommend.dateOption", { date: "2026-06-01", count: 2 }) },
+      { value: "2026-05-31", label: t("recommend.dateOption", { date: "2026-05-31", count: 1 }) },
+    ]);
+    expect(wrapper.find("#recommend-pagination .pagination-info").text()).toBe(
+      t("pager.info", { page: 1, totalPages: 1, total: 2 }),
+    );
+  });
+
   it("switches between recommendation and pool views through the URL query", async () => {
     const { wrapper, router } = await mountPage(RecommendPage, {
       route: { name: "recommend" },
@@ -197,6 +224,48 @@ describe("RecommendPage", () => {
     expect(wrapper.find("#paper-list .paper-entry[data-paper-id='pool-2']").exists()).toBe(true);
     const calls = invocationsOf("get_pool_page");
     expect(calls.at(-1)?.args).toMatchObject({ date: "2026-06-02", query: "cancer" });
+  });
+
+  it("allows adding multiple custom pool keywords and keeps them in the URL", async () => {
+    setInvokeHandler("get_pool_page", (args: Record<string, unknown>) => {
+      const keyword = typeof args.keyword === "string" ? args.keyword : "";
+      const keywords = Array.isArray(args.keywords)
+        ? args.keywords as string[]
+        : (keyword ? [keyword] : []);
+      return poolResponseFixture({ keyword, keywords, total: 0, items: [] });
+    });
+    const { wrapper, router } = await mountPage(RecommendPage, {
+      route: { name: "recommend", query: { view: "pool" } },
+      settleRounds: 6,
+    });
+    const input = wrapper.find("#pool-keyword-add-input");
+    expect(input.exists()).toBe(true);
+    await input.setValue("  Long  Read ");
+    await wrapper.find(".pool-keyword-add").trigger("submit");
+    await settle(6);
+
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({ keyword: "Long Read" });
+    expect(wrapper.findAll(".filter-chip-group.is-keyword").map((node) => node.find(".keyword-filter-chip").text()))
+      .toEqual(["#Long Read"]);
+    expect(router.currentRoute.value.query.keyword).toBe("Long Read");
+
+    await input.setValue("基因组组装");
+    await wrapper.find(".pool-keyword-add").trigger("submit");
+    await settle(6);
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({
+      keyword: "",
+      keywords: ["Long Read", "基因组组装"],
+    });
+    expect(wrapper.findAll(".filter-chip-group.is-keyword").map((node) => node.find(".keyword-filter-chip").text()))
+      .toEqual(["#Long Read", "#基因组组装"]);
+    expect(router.currentRoute.value.query.keywords).toEqual(["Long Read", "基因组组装"]);
+    expect(router.currentRoute.value.query.keyword).toBeUndefined();
+
+    await wrapper.find('[data-action="clear-keyword"][data-keyword="Long Read"]').trigger("click");
+    await settle(6);
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({ keyword: "基因组组装" });
+    expect(router.currentRoute.value.query.keyword).toBe("基因组组装");
+    expect(router.currentRoute.value.query.keywords).toBeUndefined();
   });
 
   it("renders first-run empty state, collector errors and triggers collection", async () => {
