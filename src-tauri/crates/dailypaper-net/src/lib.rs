@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use reqwest::{NoProxy, Proxy};
 use url::Url;
 
-const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+const LOOPBACK_NO_PROXY_ENTRIES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Effective proxy configuration used for outgoing requests.
@@ -52,9 +52,8 @@ impl ProxySettings {
         }
         match Self::detect_system() {
             Some(mut system) => {
-                if system.no_proxy.is_none() {
-                    system.no_proxy = env.no_proxy;
-                }
+                system.no_proxy =
+                    merge_no_proxy_values([system.no_proxy.as_deref(), env.no_proxy.as_deref()]);
                 system
             }
             None => env,
@@ -63,74 +62,101 @@ impl ProxySettings {
 
     /// Parse proxy settings from the current process environment.
     pub fn from_env() -> Self {
-        Self::from_env_lookup(|keys| {
-            keys.iter()
-                .find_map(|key| std::env::var(key).ok())
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        })
+        Self::from_env_lookup(|key| std::env::var(key).ok())
     }
 
-    fn from_env_lookup(lookup: impl Fn(&[&str]) -> Option<String>) -> Self {
-        let mut settings = Self {
-            http_proxy: normalize_proxy_url(
-                lookup(&["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]).as_deref(),
-            ),
-            https_proxy: normalize_proxy_url(
-                lookup(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]).as_deref(),
-            ),
-            all_proxy: normalize_proxy_url(lookup(&["ALL_PROXY", "all_proxy"]).as_deref()),
-            no_proxy: lookup(&["NO_PROXY", "no_proxy"]),
+    fn from_env_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let first_proxy = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| lookup(key).and_then(|value| normalize_proxy_url(Some(&value))))
         };
-        if settings.http_proxy.is_none() && settings.https_proxy.is_none() {
-            settings.all_proxy = settings.all_proxy.take();
+        let all_proxy = first_proxy(&["ALL_PROXY", "all_proxy"]);
+        let http_proxy = first_proxy(&["HTTP_PROXY", "http_proxy"]).or_else(|| all_proxy.clone());
+        let https_proxy =
+            first_proxy(&["HTTPS_PROXY", "https_proxy"]).or_else(|| all_proxy.clone());
+        let no_proxy = ["NO_PROXY", "no_proxy"].into_iter().find_map(|key| {
+            lookup(key)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        });
+        Self {
+            http_proxy,
+            https_proxy,
+            all_proxy,
+            no_proxy,
         }
-        settings
     }
 
     /// Apply this proxy configuration to a reqwest client builder.
     ///
     /// Explicitly configuring proxy/no_proxy also disables reqwest's own
     /// process-lifetime system proxy lookup, so stale detection cannot stick.
-    pub fn apply(&self, builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-        let http_url = self
-            .http_proxy
-            .as_deref()
-            .or(self.all_proxy.as_deref())
-            .and_then(|value| Url::parse(value).ok());
-        let https_url = self
-            .https_proxy
-            .as_deref()
-            .or(self.all_proxy.as_deref())
-            .and_then(|value| Url::parse(value).ok());
+    /// Explicit HTTP/HTTPS proxy rules are used because reqwest's custom proxy
+    /// matcher does not apply its `no_proxy` exclusion list.
+    pub fn apply(&self, mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+        let no_proxy_entries = self.merged_no_proxy_entries();
+        if no_proxy_entries.iter().any(|entry| entry == "*") {
+            return builder.no_proxy();
+        }
+        let no_proxy = NoProxy::from_string(&no_proxy_entries.join(","));
+        let http_url = self.effective_proxy_url(self.http_proxy.as_deref());
+        let https_url = self.effective_proxy_url(self.https_proxy.as_deref());
         if http_url.is_none() && https_url.is_none() {
             return builder.no_proxy();
         }
-        let proxy = Proxy::custom(move |url| match url.scheme() {
-            "http" => http_url.clone(),
-            "https" => https_url.clone(),
-            _ => None,
-        });
-        let no_proxy = self.merged_no_proxy();
-        builder.proxy(proxy.no_proxy(NoProxy::from_string(&no_proxy)))
+        if let (Some(http), Some(https)) = (&http_url, &https_url)
+            && http == https
+        {
+            match Proxy::all(http.clone()) {
+                Ok(proxy) => return builder.proxy(proxy.no_proxy(no_proxy)),
+                Err(error) => log_invalid_proxy_rule("all", error),
+            }
+        }
+        let mut configured = false;
+        if let Some(url) = http_url {
+            match Proxy::http(url) {
+                Ok(proxy) => {
+                    builder = builder.proxy(proxy.no_proxy(no_proxy.clone()));
+                    configured = true;
+                }
+                Err(error) => log_invalid_proxy_rule("http", error),
+            }
+        }
+        if let Some(url) = https_url {
+            match Proxy::https(url) {
+                Ok(proxy) => {
+                    builder = builder.proxy(proxy.no_proxy(no_proxy));
+                    configured = true;
+                }
+                Err(error) => log_invalid_proxy_rule("https", error),
+            }
+        }
+        if configured {
+            builder
+        } else {
+            builder.no_proxy()
+        }
     }
 
-    fn merged_no_proxy(&self) -> String {
+    fn effective_proxy_url(&self, explicit: Option<&str>) -> Option<Url> {
+        explicit
+            .and_then(parse_proxy_url)
+            .or_else(|| self.all_proxy.as_deref().and_then(parse_proxy_url))
+    }
+
+    fn merged_no_proxy_entries(&self) -> Vec<String> {
         let mut entries: Vec<String> = self
             .no_proxy
             .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .map(ToOwned::to_owned)
+            .into_iter()
+            .flat_map(no_proxy_entries)
             .collect();
-        for host in LOOPBACK_NO_PROXY.split(',') {
-            if !entries.iter().any(|entry| entry == host) {
+        for host in LOOPBACK_NO_PROXY_ENTRIES {
+            if !entries.iter().any(|entry| entry.eq_ignore_ascii_case(host)) {
                 entries.push(host.to_owned());
             }
         }
-        entries.join(",")
+        entries
     }
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -144,8 +170,16 @@ impl ProxySettings {
     }
 }
 
-fn normalize_proxy_url(raw: Option<&str>) -> Option<String> {
-    let raw = raw?.trim();
+fn log_invalid_proxy_rule(scheme: &str, error: reqwest::Error) {
+    tracing::warn!(
+        scheme,
+        error = %error.without_url(),
+        "代理规则初始化失败，已忽略该规则"
+    );
+}
+
+fn validated_proxy_url(raw: &str) -> Option<Url> {
+    let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
@@ -154,13 +188,29 @@ fn normalize_proxy_url(raw: Option<&str>) -> Option<String> {
     } else {
         format!("http://{raw}")
     };
-    let parsed = Url::parse(&with_scheme).ok()?;
+    let mut parsed = Url::parse(&with_scheme).ok()?;
+    match parsed.scheme() {
+        "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h" => {}
+        "socks" => {
+            parsed.set_scheme("socks5").ok()?;
+        }
+        _ => return None,
+    }
     parsed.host_str()?;
+    Some(parsed)
+}
+
+fn normalize_proxy_url(raw: Option<&str>) -> Option<String> {
+    let parsed = validated_proxy_url(raw?)?;
     let normalized = parsed.to_string();
     Some(match normalized.strip_suffix('/') {
         Some(trimmed) if parsed.path() == "/" && parsed.query().is_none() => trimmed.to_owned(),
         _ => normalized,
     })
+}
+
+fn parse_proxy_url(raw: &str) -> Option<Url> {
+    Url::parse(&normalize_proxy_url(Some(raw))?).ok()
 }
 
 fn redact_url(raw: &str) -> String {
@@ -180,23 +230,99 @@ fn redact_url(raw: &str) -> String {
 
 fn normalize_no_proxy_entry(entry: &str) -> Option<String> {
     let entry = entry.trim();
-    if entry.is_empty()
-        || entry.eq_ignore_ascii_case("<local>")
-        || entry.eq_ignore_ascii_case("<-loopback>")
-    {
+    if entry.is_empty() || is_ignored_no_proxy_token(entry) {
         return None;
     }
-    if let Some(rest) = entry.strip_prefix("*.") {
-        return Some(format!(".{rest}"));
+    if entry == "*" {
+        return Some("*".to_owned());
     }
-    Some(entry.to_owned())
+    if let Some(rest) = entry.strip_prefix("*.") {
+        let host = strip_no_proxy_port(rest);
+        if !host.is_empty() {
+            return Some(format!(".{host}"));
+        }
+        return None;
+    }
+    if let Some(cidr) = ipv4_wildcard_to_cidr(entry) {
+        return Some(cidr);
+    }
+    let host = strip_no_proxy_port(entry);
+    let host = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host);
+    if host.is_empty() || is_ignored_no_proxy_token(host) {
+        return None;
+    }
+    Some(host.to_owned())
+}
+
+fn is_ignored_no_proxy_token(entry: &str) -> bool {
+    entry.eq_ignore_ascii_case("<local>") || entry.eq_ignore_ascii_case("<-loopback>")
+}
+
+fn strip_no_proxy_port(entry: &str) -> &str {
+    if let Some(rest) = entry.strip_prefix('[')
+        && let Some((host, suffix)) = rest.split_once(']')
+    {
+        if suffix.is_empty()
+            || suffix
+                .strip_prefix(':')
+                .is_some_and(|port| port.parse::<u16>().is_ok())
+        {
+            return host;
+        }
+        return entry;
+    }
+    if entry.matches(':').count() == 1
+        && let Some((host, port)) = entry.rsplit_once(':')
+        && port.parse::<u16>().is_ok()
+    {
+        return host;
+    }
+    entry
+}
+
+fn ipv4_wildcard_to_cidr(entry: &str) -> Option<String> {
+    let parts: Vec<&str> = entry.split('.').collect();
+    if !(2..=4).contains(&parts.len()) {
+        return None;
+    }
+    let wildcard = parts.iter().position(|part| *part == "*")?;
+    if wildcard == 0 || parts[wildcard..].iter().any(|part| *part != "*") {
+        return None;
+    }
+    let mut octets = [0u8; 4];
+    for (index, part) in parts[..wildcard].iter().enumerate() {
+        octets[index] = part.parse().ok()?;
+    }
+    Some(format!(
+        "{}.{}.{}.{}/{}",
+        octets[0],
+        octets[1],
+        octets[2],
+        octets[3],
+        wildcard * 8
+    ))
+}
+
+fn no_proxy_entries(raw: &str) -> impl Iterator<Item = String> + '_ {
+    raw.split([',', ';']).filter_map(normalize_no_proxy_entry)
+}
+
+fn merge_no_proxy_values<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> Option<String> {
+    join_no_proxy(values.into_iter().flatten().flat_map(no_proxy_entries))
 }
 
 fn join_no_proxy(entries: impl IntoIterator<Item = String>) -> Option<String> {
     let mut result = Vec::new();
     for entry in entries {
         let entry = entry.trim();
-        if !entry.is_empty() && !result.iter().any(|item| item == entry) {
+        if !entry.is_empty()
+            && !result
+                .iter()
+                .any(|item: &String| item.eq_ignore_ascii_case(entry))
+        {
             result.push(entry.to_owned());
         }
     }
@@ -262,27 +388,22 @@ fn parse_windows_registry_proxy(output: &str) -> Option<ProxySettings> {
     for line in output.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("ProxyEnable") {
-            if rest.split_whitespace().last() == Some("0x1") {
+            if rest
+                .split_whitespace()
+                .last()
+                .and_then(parse_registry_dword)
+                .is_some_and(|value| value != 0)
+            {
                 enabled = true;
             }
-        } else if let Some(rest) = trimmed.strip_prefix("ProxyServer") {
-            let rest = rest
-                .trim_start()
-                .strip_prefix("REG_SZ")
-                .unwrap_or(rest)
-                .trim();
-            if !rest.is_empty() {
-                server = Some(rest.to_owned());
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("ProxyOverride") {
-            let rest = rest
-                .trim_start()
-                .strip_prefix("REG_SZ")
-                .unwrap_or(rest)
-                .trim();
-            if !rest.is_empty() {
-                overrides = Some(rest.to_owned());
-            }
+        } else if let Some(rest) = trimmed.strip_prefix("ProxyServer")
+            && let Some(value) = parse_registry_string(rest)
+        {
+            server = Some(value);
+        } else if let Some(rest) = trimmed.strip_prefix("ProxyOverride")
+            && let Some(value) = parse_registry_string(rest)
+        {
+            overrides = Some(value);
         }
     }
     if !enabled {
@@ -290,8 +411,7 @@ fn parse_windows_registry_proxy(output: &str) -> Option<ProxySettings> {
     }
     let server = server?;
     let (http_proxy, https_proxy, all_proxy) = parse_windows_proxy_server(&server);
-    let no_proxy = overrides
-        .and_then(|raw| join_no_proxy(raw.split(';').filter_map(normalize_no_proxy_entry)));
+    let no_proxy = overrides.and_then(|raw| join_no_proxy(no_proxy_entries(&raw)));
     let settings = ProxySettings {
         http_proxy,
         https_proxy,
@@ -302,11 +422,35 @@ fn parse_windows_registry_proxy(output: &str) -> Option<ProxySettings> {
 }
 
 #[cfg(any(windows, test))]
+fn parse_registry_dword(value: &str) -> Option<u64> {
+    let value = value.trim();
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        value.parse().ok()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_registry_string(rest: &str) -> Option<String> {
+    let rest = rest.trim_start();
+    let value = rest
+        .strip_prefix("REG_SZ")
+        .or_else(|| rest.strip_prefix("REG_EXPAND_SZ"))
+        .unwrap_or(rest)
+        .trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+#[cfg(any(windows, test))]
 fn parse_windows_proxy_server(raw: &str) -> (Option<String>, Option<String>, Option<String>) {
     let mut http = None;
     let mut https = None;
     let mut socks = None;
-    let mut fallback = None;
+    let mut single_proxy = None;
     for part in raw
         .split(';')
         .map(str::trim)
@@ -319,24 +463,17 @@ fn parse_windows_proxy_server(raw: &str) -> (Option<String>, Option<String>, Opt
                 "socks" => socks = normalize_socks_url(value),
                 _ => {}
             }
-        } else if fallback.is_none() {
-            fallback = normalize_proxy_url(Some(part));
+        } else if single_proxy.is_none() {
+            single_proxy = normalize_proxy_url(Some(part));
         }
     }
     if http.is_none()
         && https.is_none()
         && socks.is_none()
-        && let Some(proxy) = fallback
+        && let Some(proxy) = single_proxy
     {
         http = Some(proxy.clone());
         https = Some(proxy);
-    }
-    if https.is_none() {
-        https = http.clone();
-    }
-    if http.is_none() && https.is_none() && socks.is_some() {
-        let socks_url = socks.clone();
-        return (socks_url.clone(), socks_url, socks);
     }
     (http, https, socks)
 }
@@ -363,7 +500,7 @@ fn detect_macos_proxy() -> Option<ProxySettings> {
 #[cfg(any(target_os = "macos", test))]
 fn parse_macos_scutil_proxy(output: &str) -> Option<ProxySettings> {
     let mut http_enabled = false;
-    let mut https_enabled = false;
+    let mut https_enabled = None;
     let mut socks_enabled = false;
     let mut http_proxy = String::new();
     let mut http_port = String::new();
@@ -399,7 +536,7 @@ fn parse_macos_scutil_proxy(output: &str) -> Option<ProxySettings> {
         let value = value.trim().trim_matches('"');
         match key {
             "HTTPEnable" => http_enabled = value == "1",
-            "HTTPSEnable" => https_enabled = value == "1",
+            "HTTPSEnable" => https_enabled = Some(value == "1"),
             "SOCKSEnable" => socks_enabled = value == "1",
             "HTTPProxy" => http_proxy = value.to_owned(),
             "HTTPPort" => http_port = value.to_owned(),
@@ -413,10 +550,11 @@ fn parse_macos_scutil_proxy(output: &str) -> Option<ProxySettings> {
     let http = http_enabled
         .then(|| host_port_url("http", &http_proxy, &http_port))
         .flatten();
-    let https = https_enabled
-        .then(|| host_port_url("http", &https_proxy, &https_port))
-        .flatten()
-        .or_else(|| http.clone());
+    let https = match https_enabled {
+        Some(true) => host_port_url("http", &https_proxy, &https_port),
+        Some(false) => None,
+        None => http.clone(),
+    };
     let socks = socks_enabled
         .then(|| host_port_url("socks5", &socks_proxy, &socks_port))
         .flatten();
@@ -440,6 +578,11 @@ fn host_port_url(scheme: &str, host: &str, port: &str) -> Option<String> {
     if host.is_empty() {
         return None;
     }
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
     let value = if port.is_empty() || port == "0" {
         format!("{scheme}://{host}")
     } else {
@@ -561,6 +704,10 @@ pub fn refresh_proxy() -> bool {
         state.generation = state.generation.saturating_add(1);
         tracing::info!(
             proxy_enabled = state.settings.is_enabled(),
+            http_proxy = state.settings.http_proxy.is_some(),
+            https_proxy = state.settings.https_proxy.is_some(),
+            all_proxy = state.settings.all_proxy.is_some(),
+            no_proxy_entries = state.settings.merged_no_proxy_entries().len(),
             "自动检测到代理配置更新"
         );
     }
@@ -640,13 +787,29 @@ impl SharedClient {
             }
         }
         let builder = (self.configure)(reqwest::Client::builder());
-        let client = settings.apply(builder).build().unwrap_or_else(|error| {
-            tracing::warn!(%error, "使用当前代理重建 HTTP 客户端失败，回退到无代理客户端");
-            reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .expect("reqwest client without proxy must build")
-        });
+        let client = match settings.apply(builder).build() {
+            Ok(client) => client,
+            Err(error) => {
+                tracing::warn!(
+                    error = %error.without_url(),
+                    proxy_enabled = settings.is_enabled(),
+                    "使用当前代理重建 HTTP 客户端失败，回退到无代理客户端"
+                );
+                (self.configure)(reqwest::Client::builder())
+                    .no_proxy()
+                    .build()
+                    .unwrap_or_else(|fallback_error| {
+                        tracing::error!(
+                            error = %fallback_error.without_url(),
+                            "无代理 HTTP 客户端初始化失败，使用默认客户端"
+                        );
+                        reqwest::Client::builder()
+                            .no_proxy()
+                            .build()
+                            .expect("reqwest client without proxy must build")
+                    })
+            }
+        };
         let mut guard = self
             .inner
             .write()
@@ -678,7 +841,7 @@ mod tests {
 
     #[test]
     fn env_lookup_prefers_proxy_variables_and_normalizes_scheme() {
-        let settings = ProxySettings::from_env_lookup(|keys| match keys[0] {
+        let settings = ProxySettings::from_env_lookup(|key| match key {
             "HTTP_PROXY" => Some("127.0.0.1:7890".to_owned()),
             "HTTPS_PROXY" => Some("http://127.0.0.1:7890".to_owned()),
             "NO_PROXY" => Some("localhost,example.org".to_owned()),
@@ -693,15 +856,15 @@ mod tests {
             Some("http://127.0.0.1:7890")
         );
         assert_eq!(settings.no_proxy.as_deref(), Some("localhost,example.org"));
-        let merged = settings.merged_no_proxy();
+        let merged = settings.merged_no_proxy_entries().join(",");
         assert!(merged.contains("127.0.0.1"));
         assert!(merged.contains("::1"));
     }
 
     #[test]
     fn all_proxy_is_used_as_fallback_for_both_schemes() {
-        let settings = ProxySettings::from_env_lookup(|keys| {
-            if keys.contains(&"ALL_PROXY") {
+        let settings = ProxySettings::from_env_lookup(|key| {
+            if key == "ALL_PROXY" {
                 Some("socks5://127.0.0.1:1080".to_owned())
             } else {
                 None
@@ -718,6 +881,52 @@ mod tests {
         assert_eq!(
             settings.all_proxy.as_deref(),
             Some("socks5://127.0.0.1:1080")
+        );
+    }
+
+    #[test]
+    fn invalid_http_proxy_falls_back_to_all_proxy() {
+        let settings = ProxySettings::from_env_lookup(|key| match key {
+            "HTTP_PROXY" => Some("ftp://127.0.0.1:21".to_owned()),
+            "ALL_PROXY" => Some("socks://127.0.0.1:1080".to_owned()),
+            _ => None,
+        });
+        assert_eq!(
+            settings.http_proxy.as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        assert_eq!(
+            settings.https_proxy.as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        assert_eq!(
+            settings.all_proxy.as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+    }
+
+    #[test]
+    fn proxy_urls_are_validated_normalized_and_ipv6_ready() {
+        assert_eq!(normalize_proxy_url(Some("ftp://127.0.0.1:21")), None);
+        assert_eq!(
+            normalize_proxy_url(Some("socks://127.0.0.1:1080")),
+            Some("socks5://127.0.0.1:1080".to_owned())
+        );
+        assert_eq!(
+            normalize_proxy_url(Some("[::1]:7897")),
+            Some("http://[::1]:7897".to_owned())
+        );
+        assert_eq!(
+            normalize_proxy_url(Some("https://proxy.example:8443/")),
+            Some("https://proxy.example:8443".to_owned())
+        );
+        assert_eq!(
+            host_port_url("http", "::1", "7890").as_deref(),
+            Some("http://[::1]:7890")
+        );
+        assert_eq!(
+            host_port_url("http", "[::1]", "7890").as_deref(),
+            Some("http://[::1]:7890")
         );
     }
 
@@ -742,6 +951,55 @@ mod tests {
             Some("socks5://127.0.0.1:1080")
         );
         assert_eq!(settings.no_proxy.as_deref(), Some(".example.org,localhost"));
+    }
+
+    #[test]
+    fn windows_registry_parser_keeps_protocol_rules_independent() {
+        let output = "\
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    HTTP=127.0.0.1:7890
+";
+        let settings = parse_windows_registry_proxy(output).unwrap();
+        assert_eq!(
+            settings.http_proxy.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(settings.https_proxy, None);
+        assert_eq!(settings.all_proxy, None);
+
+        let output = "\
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    SOCKS=127.0.0.1:1080
+";
+        let settings = parse_windows_registry_proxy(output).unwrap();
+        assert_eq!(settings.http_proxy, None);
+        assert_eq!(settings.https_proxy, None);
+        assert_eq!(
+            settings.all_proxy.as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+    }
+
+    #[test]
+    fn windows_registry_parser_normalizes_proxy_override_wildcards() {
+        let output = "\
+    ProxyEnable    REG_DWORD    0x00000001
+    ProxyServer    REG_SZ    127.0.0.1:7897
+    ProxyOverride    REG_EXPAND_SZ    localhost;127.0.0.1;192.168.*;10.*;172.16.*;<local>
+";
+        let settings = parse_windows_registry_proxy(output).unwrap();
+        assert_eq!(
+            settings.http_proxy.as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            settings.https_proxy.as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            settings.no_proxy.as_deref(),
+            Some("localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/16")
+        );
     }
 
     #[test]
@@ -778,6 +1036,76 @@ mod tests {
             Some("http://127.0.0.1:7891")
         );
         assert_eq!(settings.no_proxy.as_deref(), Some(".local,localhost"));
+    }
+
+    #[test]
+    fn macos_scutil_parser_honors_independent_protocol_flags() {
+        let output = "\
+<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 0
+  HTTPSPort : 7891
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 0
+}
+";
+        let settings = parse_macos_scutil_proxy(output).unwrap();
+        assert_eq!(
+            settings.http_proxy.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(settings.https_proxy, None);
+        assert_eq!(settings.all_proxy, None);
+
+        let output = "\
+<dictionary> {
+  HTTPEnable : 0
+  HTTPSEnable : 0
+  SOCKSEnable : 1
+  SOCKSPort : 1080
+  SOCKSProxy : ::1
+}
+";
+        let settings = parse_macos_scutil_proxy(output).unwrap();
+        assert_eq!(settings.http_proxy, None);
+        assert_eq!(settings.https_proxy, None);
+        assert_eq!(settings.all_proxy.as_deref(), Some("socks5://[::1]:1080"));
+    }
+
+    #[test]
+    fn macos_scutil_parser_falls_back_to_http_only_when_https_flag_is_absent() {
+        let output = "\
+<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7890
+  HTTPProxy : 127.0.0.1
+}
+";
+        let settings = parse_macos_scutil_proxy(output).unwrap();
+        assert_eq!(
+            settings.https_proxy.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+    }
+
+    #[test]
+    fn no_proxy_entries_are_normalized_across_delimiters_and_loopback_is_merged() {
+        let settings = ProxySettings {
+            no_proxy: Some(
+                " localhost ; *.Example.org, 10.* ; [::1] ; example.net:443 ".to_owned(),
+            ),
+            ..ProxySettings::default()
+        };
+        assert_eq!(
+            settings.merged_no_proxy_entries().join(","),
+            "localhost,.Example.org,10.0.0.0/8,::1,example.net,127.0.0.1"
+        );
+        assert_eq!(
+            merge_no_proxy_values([Some("localhost;10.*"), Some("127.0.0.1,10.0.0.0/8")]),
+            Some("localhost,10.0.0.0/8,127.0.0.1".to_owned())
+        );
     }
 
     #[test]
