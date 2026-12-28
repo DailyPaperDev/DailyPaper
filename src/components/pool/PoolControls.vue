@@ -1,14 +1,18 @@
 <script setup lang="ts">
+import AppIcon from "../ui/AppIcon.vue";
 import AppSelect from "../ui/AppSelect.vue";
 import { usePoolStore } from "../../stores/pool";
 import type { PoolSort } from "../../types/api";
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { MAX_POOL_KEYWORDS } from "../../domain/urlState";
 
 const { t } = useI18n();
 const pool = usePoolStore();
 const keywordDraft = ref("");
+const keywordComposerOpen = ref(false);
+const keywordInputRef = ref<HTMLInputElement | null>(null);
+const keywordAddButtonRef = ref<HTMLButtonElement | null>(null);
 
 const sortOptions = computed(() => [
   { value: "published", label: t("pool.sortPublishedDesc") },
@@ -35,12 +39,22 @@ function onSortChange(value: string): void {
   pool.setSort(value as PoolSort);
 }
 
-function onKeywordDraftInput(event: Event): void {
-  keywordDraft.value = (event.target as HTMLInputElement).value;
+function openKeywordComposer(): void {
+  if (pool.keywords.length >= MAX_POOL_KEYWORDS) return;
+  keywordDraft.value = "";
+  keywordComposerOpen.value = true;
+  void nextTick(() => keywordInputRef.value?.focus());
+}
+
+function closeKeywordComposer(restoreFocus = false): void {
+  keywordComposerOpen.value = false;
+  keywordDraft.value = "";
+  if (restoreFocus) void nextTick(() => keywordAddButtonRef.value?.focus());
 }
 
 function addKeyword(): void {
-  if (pool.addKeyword(keywordDraft.value)) keywordDraft.value = "";
+  if (!pool.addKeyword(keywordDraft.value)) return;
+  closeKeywordComposer(true);
 }
 </script>
 
@@ -122,27 +136,37 @@ function addKeyword(): void {
       </span>
       <form
         class="pool-keyword-add"
+        :class="{ 'is-open': keywordComposerOpen }"
         :data-tooltip="t('pool.multipleKeywordsHint')"
         @submit.prevent="addKeyword"
       >
-        <label class="sr-only" for="pool-keyword-add-input">{{ t("pool.keywordInputLabel") }}</label>
-        <input
-          id="pool-keyword-add-input"
-          type="text"
-          autocomplete="off"
-          maxlength="200"
-          :placeholder="t('pool.keywordPlaceholder')"
+        <button
+          v-if="!keywordComposerOpen"
+          ref="keywordAddButtonRef"
+          type="button"
+          class="pool-keyword-add-btn"
+          data-action="add-keyword"
           :aria-label="t('pool.keywordInputLabel')"
           :disabled="pool.keywords.length >= MAX_POOL_KEYWORDS"
-          :value="keywordDraft"
-          @input="onKeywordDraftInput"
+          @click="openKeywordComposer"
         >
-        <button
-          type="submit"
-          class="text-btn pool-keyword-add-btn"
-          data-action="add-keyword"
-          :disabled="!keywordDraft.trim() || pool.keywords.length >= MAX_POOL_KEYWORDS"
-        >{{ t("pool.addKeyword") }}</button>
+          <AppIcon name="plus" />
+        </button>
+        <template v-else>
+          <label class="sr-only" for="pool-keyword-add-input">{{ t("pool.keywordInputLabel") }}</label>
+          <input
+            id="pool-keyword-add-input"
+            ref="keywordInputRef"
+            v-model="keywordDraft"
+            type="text"
+            autocomplete="off"
+            maxlength="200"
+            :placeholder="t('pool.keywordPlaceholder')"
+            :aria-label="t('pool.keywordInputLabel')"
+            :disabled="pool.keywords.length >= MAX_POOL_KEYWORDS"
+            @keydown.escape.stop.prevent="closeKeywordComposer(true)"
+          >
+        </template>
       </form>
       <span class="keyword-filter-count" role="status" aria-live="polite">{{ t("pool.total", { count: pool.total }) }}</span>
     </div>
