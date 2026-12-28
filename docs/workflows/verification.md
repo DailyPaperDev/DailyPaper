@@ -70,7 +70,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.2`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.3`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -249,4 +249,9 @@ git diff --check
 - **Rust 静态检查**：GNU 1.101 工具链下 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过（对 Windows-only 的上游基线 warning 做了 3 处无害兼容修复：Linux 专属 gsettings helper 的 cfg、仅 Linux 修改的 `mut config`、旧 clippy lint 名加 unknown_lints）。
 - **全量 Rust 测试环境限制**：`cargo test --workspace` 在单并发下可完成编译（先前高并发曾触发 rustc 1.101 GNU ICE）；`dailypaper-agent` 66 项通过；`dailypaper-ai --test client` 的 `completes_through_rig_responses_api_and_reports_safe_errors` 因本机对 `127.0.0.1:1` 连接错误的分类是 `Unknown` 而非 `Connection` 失败（该 client 文件本次未改）；排除 ai 重跑后 `dailypaper-api --lib` 测试 exe 以 `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND` 异常退出。两者为环境/基线问题；本次改动的所有受影响 crate 测试均通过。
 - **桌面启动**：`tauri build --no-bundle -- --offline --locked` 本地 release 构建成功（optimized，34m32s）；新 exe 替换 `D:\software\DailyPaper\dailypaper-tauri.exe`（旧 exe 已备份，新 SHA-256 `E91659015B8D9D261C201DA7EF784A1087AE0107AEA7AD5D3AB01EDFCD979368`）。CUA 启动单实例成功，真实界面确认 `0013 title translation` 迁移已应用、AppData 配置 v3（97 刊/97 ISSN）、`collector-journals.json` 已选 97（含 20 本新刊）、94 篇论文保留。界面验证：复制标题/标题翻译控件存在；论文池可见“添加聚合关键词（支持自定义）”，输入自定义 `genome` → 26 篇、再加 `cancer` → 2 篇且两个 chips 并存；论文卡片显示 `IF 28.2` 等，日期下拉与分页当前均 3 篇。
-- **发布状态**：按用户要求先不上线；PR #46 保持 Draft，未合并/未发布 Release，等待人工复查。
+- **发布状态**：首次本地验证后按用户要求保持 Draft；用户人工复查后指示合并并发布。本轮统一版本为 v0.5.3 并补充 v0.5.3 changelog；PR #46 合并后将推送 v0.5.3 标签触发 Release 工作流（结果以 GitHub Release 为准）。
+
+## DP-051 v0.5.3 发布准备（2026-12-28）
+
+- 版本号统一升至 `0.5.3`：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、12 个 `Cargo.toml`、`src-tauri/Cargo.lock` 的 12 个 `dailypaper-*` 包、PDF 解析 User-Agent；`changelog.json` 顶部新增 v0.5.3 中英文条目，`.github/workflows/release.yml` 与本文档的标签示例同步。
+- 发布前复验：版本一致性/JSON 解析/`git diff --check`、前端 typecheck/build 通过；发布由 PR #46 合并到 main 后推送 `v0.5.3` 标签触发。
