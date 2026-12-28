@@ -197,15 +197,17 @@ async fn validates_targets_and_preserves_source_on_failures() {
         assert_eq!(error.to_string(), expected);
     }
     let nested = source_dir.join("nested");
-    let error = validate_data_dir_migration(
-        &source_db,
-        &source_pdfs,
-        &source_dir,
-        &nested.to_string_lossy(),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("不能位于当前数据目录内"));
-    assert!(!nested.exists());
+    for target in [nested.clone(), nested.join("missing-child")] {
+        let error = validate_data_dir_migration(
+            &source_db,
+            &source_pdfs,
+            &source_dir,
+            &target.to_string_lossy(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("不能位于当前数据目录内"));
+        assert!(!nested.exists());
+    }
 
     let occupied = temp.path().join("occupied");
     fs::create_dir_all(&occupied).unwrap();

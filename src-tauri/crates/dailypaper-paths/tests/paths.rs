@@ -213,6 +213,32 @@ fn first_launch_default_is_persisted_and_reused_on_next_resolution() {
 }
 
 #[test]
+fn restores_canonical_directory_after_onboarding_switch() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let store = DataDirectoryStore::new(root.join("app-data"));
+    let mut inputs = inputs(root);
+    let runtime = dailypaper_paths::RuntimePaths::from_inputs(&inputs).unwrap();
+    let picked = root.join("custom data");
+    fs::create_dir(&picked).unwrap();
+    let target = fs::canonicalize(picked).unwrap();
+    let db = target.join("radar.db");
+    let pdfs = target.join("pdfs");
+    let config = dailypaper_paths::PathConfig::for_paths(&target, &db, &pdfs);
+    dailypaper_paths::write_path_config(runtime.config_path(), &config).unwrap();
+    store.save(&target).unwrap();
+    runtime.update(target.clone(), db, pdfs);
+    assert_eq!(
+        runtime.describe().unwrap().data_dir,
+        target.to_string_lossy()
+    );
+
+    inputs.persisted_data_dir = store.load().unwrap();
+    let restarted = dailypaper_paths::RuntimePaths::from_inputs(&inputs).unwrap();
+    assert_eq!(restarted.current(), runtime.current());
+}
+
+#[test]
 fn rejects_corrupt_or_relative_app_data_location_records() {
     let temp = tempdir().expect("temporary directory should be available");
     let app_data = temp.path().join("app-data");
@@ -265,7 +291,9 @@ fn describes_runtime_sources_and_updates_after_explicit_switch() {
     assert_eq!(description.pdf_source, "default");
     assert_eq!(
         description.config_path,
-        root.join("legacy-runtime/paths.json").to_string_lossy()
+        root.join("legacy-runtime")
+            .join("paths.json")
+            .to_string_lossy()
     );
     assert!(!description.config_exists);
 
