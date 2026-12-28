@@ -9,10 +9,12 @@
  * journals not returned by AILatest; overlapping values matched exactly.
  *
  * eLife has no verified 2025 JIF in JCR 2026 (ESCI), so its value is null and
- * the UI shows N/A instead of the stale 2023 value. Unknown journals such as
- * bioRxiv/preprints never get a fabricated metric.
+ * the UI shows N/A instead of the stale 2023 value. Journals added to the
+ * collector presets after this verification pass use source "unverified" with
+ * a null value until their metrics are checked; no values are fabricated.
+ * Unknown journals such as bioRxiv/preprints are absent from the map.
  */
-export type JournalImpactFactorSource = "ailatest" | "journal-if";
+export type JournalImpactFactorSource = "ailatest" | "journal-if" | "unverified";
 
 export interface JournalImpactFactorEntry {
   readonly value: number | null;
@@ -29,6 +31,7 @@ export const JOURNAL_IMPACT_FACTOR_META = {
 export const JOURNAL_IMPACT_FACTOR_SOURCES: Readonly<Record<JournalImpactFactorSource, string>> = {
   ailatest: "AILatest Journal public skill search (api.ailatest.org/skill/search)",
   "journal-if": "Agents365-ai/journal-if journals_if.csv (JCR 2026 release)",
+  unverified: "Not yet verified against the 2026 JCR release",
 };
 
 export const JOURNAL_IMPACT_FACTORS: Readonly<Record<string, JournalImpactFactorEntry>> = {
@@ -129,6 +132,102 @@ export const JOURNAL_IMPACT_FACTORS: Readonly<Record<string, JournalImpactFactor
   "ISPRS Journal of Photogrammetry and Remote Sensing": { value: 12.9, source: "ailatest" },
   "IEEE Transactions on Robotics": { value: 11.1, source: "ailatest" },
   "The International Journal of Robotics Research": { value: 7.7, source: "ailatest" },
+  "Physical Review Letters": { value: null, source: "unverified" },
+  "Physical Review B": { value: null, source: "unverified" },
+  "Physical Review D": { value: null, source: "unverified" },
+  "Physical Review E": { value: null, source: "unverified" },
+  "Physical Review X": { value: null, source: "unverified" },
+  "Reviews of Modern Physics": { value: null, source: "unverified" },
+  "Nature Physics": { value: null, source: "unverified" },
+  "Reports on Progress in Physics": { value: null, source: "unverified" },
+  "Applied Physics Letters": { value: null, source: "unverified" },
+  "Journal of Applied Physics": { value: null, source: "unverified" },
+  "Optics Express": { value: null, source: "unverified" },
+  "Optica": { value: null, source: "unverified" },
+  "New Journal of Physics": { value: null, source: "unverified" },
+  "Classical and Quantum Gravity": { value: null, source: "unverified" },
+  "The Astrophysical Journal": { value: null, source: "unverified" },
+  "Astronomy & Astrophysics": { value: null, source: "unverified" },
+  "Monthly Notices of the Royal Astronomical Society": { value: null, source: "unverified" },
+  "Journal of High Energy Physics": { value: null, source: "unverified" },
+  "Physics Reports": { value: null, source: "unverified" },
+  "Journal of Fluid Mechanics": { value: null, source: "unverified" },
+  "Physics of Fluids": { value: null, source: "unverified" },
+  "Plasma Physics and Controlled Fusion": { value: null, source: "unverified" },
+  "Physics of Plasmas": { value: null, source: "unverified" },
+  "Journal of the Mechanics and Physics of Solids": { value: null, source: "unverified" },
+  "Annals of Mathematics": { value: null, source: "unverified" },
+  "Journal of the American Mathematical Society": { value: null, source: "unverified" },
+  "Inventiones Mathematicae": { value: null, source: "unverified" },
+  "Duke Mathematical Journal": { value: null, source: "unverified" },
+  "Journal of Differential Geometry": { value: null, source: "unverified" },
+  "Communications in Mathematical Physics": { value: null, source: "unverified" },
+  "Advances in Mathematics": { value: null, source: "unverified" },
+  "Journal of Algebra": { value: null, source: "unverified" },
+  "Journal of Number Theory": { value: null, source: "unverified" },
+  "SIAM Journal on Applied Mathematics": { value: null, source: "unverified" },
+  "SIAM Journal on Numerical Analysis": { value: null, source: "unverified" },
+  "Annals of Probability": { value: null, source: "unverified" },
+  "Annals of Statistics": { value: null, source: "unverified" },
+  "Journal of the Royal Statistical Society Series B": { value: null, source: "unverified" },
+  "Biometrika": { value: null, source: "unverified" },
+  "Journal of Machine Learning Research": { value: null, source: "unverified" },
+  "IEEE Transactions on Pattern Analysis and Machine Intelligence": { value: null, source: "unverified" },
+  "Artificial Intelligence": { value: null, source: "unverified" },
+  "Journal of Artificial Intelligence Research": { value: null, source: "unverified" },
+  "ACM Transactions on Graphics": { value: null, source: "unverified" },
+  "International Journal of Computer Vision": { value: null, source: "unverified" },
+  "IEEE Transactions on Neural Networks and Learning Systems": { value: null, source: "unverified" },
+  "Pattern Recognition": { value: null, source: "unverified" },
+  "IEEE Transactions on Information Theory": { value: null, source: "unverified" },
+  "ACM Computing Surveys": { value: null, source: "unverified" },
+  "IEEE Transactions on Software Engineering": { value: null, source: "unverified" },
+  "Science Robotics": { value: null, source: "unverified" },
+  "Journal of the American Chemical Society": { value: null, source: "unverified" },
+  "Angewandte Chemie International Edition": { value: null, source: "unverified" },
+  "Chemical Science": { value: null, source: "unverified" },
+  "Chemical Reviews": { value: null, source: "unverified" },
+  "The Journal of Physical Chemistry Letters": { value: null, source: "unverified" },
+  "The Journal of Chemical Physics": { value: null, source: "unverified" },
+  "Physical Chemistry Chemical Physics": { value: null, source: "unverified" },
+  "Accounts of Chemical Research": { value: null, source: "unverified" },
+  "ACS Catalysis": { value: null, source: "unverified" },
+  "Nature Catalysis": { value: null, source: "unverified" },
+  "Chemistry of Materials": { value: null, source: "unverified" },
+  "Proceedings of the IEEE": { value: null, source: "unverified" },
+  "IEEE Transactions on Automatic Control": { value: null, source: "unverified" },
+  "IEEE Transactions on Signal Processing": { value: null, source: "unverified" },
+  "Automatica": { value: null, source: "unverified" },
+  "Nature Biomedical Engineering": { value: null, source: "unverified" },
+  "Nature Electronics": { value: null, source: "unverified" },
+  "Nature Photonics": { value: null, source: "unverified" },
+  "Nature Nanotechnology": { value: null, source: "unverified" },
+  "Nature Materials": { value: null, source: "unverified" },
+  "Nature Chemistry": { value: null, source: "unverified" },
+  "Nature Energy": { value: null, source: "unverified" },
+  "Nature Sustainability": { value: null, source: "unverified" },
+  "Advanced Materials": { value: null, source: "unverified" },
+  "American Economic Review": { value: null, source: "unverified" },
+  "Quarterly Journal of Economics": { value: null, source: "unverified" },
+  "Journal of Political Economy": { value: null, source: "unverified" },
+  "Econometrica": { value: null, source: "unverified" },
+  "The Journal of Finance": { value: null, source: "unverified" },
+  "Review of Financial Studies": { value: null, source: "unverified" },
+  "Journal of Financial Economics": { value: null, source: "unverified" },
+  "Management Science": { value: null, source: "unverified" },
+  "Journal of Animal Ecology": { value: null, source: "unverified" },
+  "Animal Behaviour": { value: null, source: "unverified" },
+  "Molecular Ecology": { value: null, source: "unverified" },
+  "Ecology Letters": { value: null, source: "unverified" },
+  "Plant Physiology": { value: null, source: "unverified" },
+  "New Phytologist": { value: null, source: "unverified" },
+  "Annual Review of Plant Biology": { value: null, source: "unverified" },
+  "mBio": { value: null, source: "unverified" },
+  "Biophysical Journal": { value: null, source: "unverified" },
+  "Journal of Neuroscience": { value: null, source: "unverified" },
+  "Development": { value: null, source: "unverified" },
+  "Genetics": { value: null, source: "unverified" },
+  "PLOS Biology": { value: null, source: "unverified" },
 };
 
 function normalizedJournalKey(name: string): string {

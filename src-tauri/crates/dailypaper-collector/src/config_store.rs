@@ -8,7 +8,7 @@ use crate::config::{CollectorConfig, CollectorSchedule, ConfigError, normalize_s
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
-const CURRENT_CONFIG_VERSION: u64 = 4;
+const CURRENT_CONFIG_VERSION: u64 = 5;
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -79,7 +79,7 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
             changed = true;
         }
     }
-    if version < 3 {
+    if version < 5 {
         let bundled = bundled_config_value()?;
         let default_extended: Vec<String> = bundled
             .pointer("/journals/extended")
