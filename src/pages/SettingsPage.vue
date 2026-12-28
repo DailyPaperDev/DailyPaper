@@ -4,7 +4,7 @@ import AppIcon from "../components/ui/AppIcon.vue";
 import { computed, nextTick, onMounted, ref, watch, type Ref } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { errorMessage, formatDataDir, sourceLabel, type IconName } from "../domain";
+import { copyTextToClipboard, errorMessage, formatDataDir, sourceLabel, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import {
   MAX_PROVIDER_MODELS,
@@ -21,6 +21,7 @@ import CollectRangePicker from "../components/collector/CollectRangePicker.vue";
 import AiProviderEditor from "../components/settings/AiProviderEditor.vue";
 import AiProvidersSection from "../components/settings/AiProvidersSection.vue";
 import JournalPicker from "../components/settings/JournalPicker.vue";
+import IconButton from "../components/ui/IconButton.vue";
 import ToggleRow from "../components/ui/ToggleRow.vue";
 import CollectionProgress from "../components/ui/CollectionProgress.vue";
 import { COLLECT_SOURCE_OPTIONS } from "../components/settings/sources";
@@ -52,6 +53,7 @@ import type {
 const { t } = useI18n();
 
 const GITHUB_URL = "https://github.com/DailyPaperDev/DailyPaper";
+const FEEDBACK_EMAIL = "suncoolhotice@gmail.com";
 
 interface SettingsNavItem {
   id: SettingsSection;
@@ -349,6 +351,14 @@ async function openGithub(): Promise<void> {
   } catch (error) {
     ui.showToast(t("settingsPage.toasts.githubFailed", { error: errorMessage(error) }), true);
   }
+}
+
+async function copyFeedbackEmail(): Promise<void> {
+  const copied = await copyTextToClipboard(FEEDBACK_EMAIL);
+  ui.showToast(
+    copied ? t("settingsPage.project.feedbackEmailCopied") : t("settingsPage.toasts.feedbackCopyFailed"),
+    !copied,
+  );
 }
 
 async function saveAppearance(patch: Partial<AppearanceConfig>): Promise<boolean> {
@@ -786,6 +796,17 @@ async function migrateDataDir(): Promise<void> {
                 <AppIcon name="github" />
                 <span>GitHub</span>
               </button>
+            </div>
+            <div class="settings-feedback-row">
+              <span class="settings-feedback-label">{{ t("settingsPage.project.feedbackEmail") }}</span>
+              <code class="settings-feedback-email" id="settings-feedback-email">{{ FEEDBACK_EMAIL }}</code>
+              <IconButton
+                id="settings-feedback-copy"
+                icon="copy"
+                :label="t('settingsPage.project.copyFeedbackEmailAria', { email: FEEDBACK_EMAIL })"
+                :tooltip="t('settingsPage.project.copyFeedbackEmail')"
+                @click="copyFeedbackEmail"
+              />
             </div>
             <details class="advanced-details settings-changelog" id="settings-changelog">
               <summary>{{ t("settingsPage.project.changelog") }}</summary>

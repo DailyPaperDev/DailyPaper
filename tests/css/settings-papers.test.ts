@@ -166,6 +166,28 @@ describe("设置页两栏与卡片布局", () => {
     });
   });
 
+  it("项目反馈邮箱行保持可换行且复制按钮可见", () => {
+    expectDecls(".settings-feedback-row", {
+      display: "flex",
+      "align-items": "center",
+      "flex-wrap": "wrap",
+      gap: "8px",
+      "min-width": "0",
+    });
+    expectDecls(".settings-feedback-label", {
+      color: "var(--muted)",
+      "font-size": "12.5px",
+    });
+    expectDecls(".settings-feedback-email", {
+      padding: "2px 6px",
+      "border-radius": "6px",
+      background: "var(--surface-subtle)",
+      color: "var(--ink)",
+      "font-size": "12px",
+      "overflow-wrap": "anywhere",
+    });
+  });
+
   it("Provider 表单网格、行布局与 key 输入约束", () => {
     expectDecls(".provider-grid", {
       display: "grid",

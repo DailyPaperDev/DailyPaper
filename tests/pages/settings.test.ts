@@ -157,6 +157,8 @@ describe("SettingsPage navigation and app section", () => {
     expect(appPanel.find("#settings-autostart").exists()).toBe(true);
     expect(appPanel.find("#settings-minimize-to-tray").exists()).toBe(true);
     expect(appPanel.find("#settings-github-btn").exists()).toBe(true);
+    expect(appPanel.find("#settings-feedback-email").text()).toBe("suncoolhotice@gmail.com");
+    expect(appPanel.find("#settings-feedback-copy").exists()).toBe(true);
     const changelog = appPanel.find("#settings-changelog.advanced-details");
     expect(changelog.exists()).toBe(true);
     expect(changelog.find("summary").text()).toBe(t("settingsPage.project.changelog"));
@@ -169,6 +171,27 @@ describe("SettingsPage navigation and app section", () => {
     expect(invocationsOf("get_collector_journals")).toHaveLength(1);
     expect(invocationsOf("get_pdf_settings")).toHaveLength(1);
     expect(invocationsOf("get_local_paths")).toHaveLength(0);
+  });
+
+  it("copies the feedback email and shows a confirmation toast", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings" },
+      settleRounds: 8,
+    });
+
+    await wrapper.find("#settings-feedback-copy").trigger("click");
+    await settle();
+
+    expect(writeText).toHaveBeenCalledWith("suncoolhotice@gmail.com");
+    expect(useUiStore(pinia).toast).toMatchObject({
+      message: t("settingsPage.project.feedbackEmailCopied"),
+      isError: false,
+    });
   });
 
   it("switches all six sections by click and mirrors the active section in the URL", async () => {
