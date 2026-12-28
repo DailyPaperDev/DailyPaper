@@ -4,6 +4,12 @@ export function appScroller(): HTMLElement {
   return element instanceof HTMLElement ? element : document.documentElement;
 }
 
+/** Detect macOS WebView so the custom title bar can use native-style window controls. */
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /mac/i.test(navigator.platform) || /macintosh|mac os x/i.test(navigator.userAgent);
+}
+
 export function paperAnchorTop(paperId: string): number | null {
   const entry = document.querySelector<HTMLElement>(`.paper-entry[data-paper-id="${CSS.escape(paperId)}"]`);
   return entry ? entry.getBoundingClientRect().top : null;

@@ -226,7 +226,7 @@ describe("RecommendPage", () => {
     expect(calls.at(-1)?.args).toMatchObject({ date: "2026-06-02", query: "cancer" });
   });
 
-  it("allows adding multiple custom pool keywords and keeps them in the URL", async () => {
+  it("adds multiple custom pool keywords from the inline plus composer and keeps them in the URL", async () => {
     setInvokeHandler("get_pool_page", (args: Record<string, unknown>) => {
       const keyword = typeof args.keyword === "string" ? args.keyword : "";
       const keywords = Array.isArray(args.keywords)
@@ -238,18 +238,27 @@ describe("RecommendPage", () => {
       route: { name: "recommend", query: { view: "pool" } },
       settleRounds: 6,
     });
+    expect(wrapper.find("#pool-keyword-add-input").exists()).toBe(false);
+    const addButton = wrapper.find('[data-action="add-keyword"]');
+    expect(addButton.exists()).toBe(true);
+    await addButton.trigger("click");
+    await settle(2);
     const input = wrapper.find("#pool-keyword-add-input");
     expect(input.exists()).toBe(true);
     await input.setValue("  Long  Read ");
     await wrapper.find(".pool-keyword-add").trigger("submit");
     await settle(6);
 
+    expect(wrapper.find("#pool-keyword-add-input").exists()).toBe(false);
     expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({ keyword: "Long Read" });
     expect(wrapper.findAll(".filter-chip-group.is-keyword").map((node) => node.find(".keyword-filter-chip").text()))
       .toEqual(["#Long Read"]);
     expect(router.currentRoute.value.query.keyword).toBe("Long Read");
 
-    await input.setValue("基因组组装");
+    await wrapper.find('[data-action="add-keyword"]').trigger("click");
+    await settle(2);
+    const secondInput = wrapper.find("#pool-keyword-add-input");
+    await secondInput.setValue("基因组组装");
     await wrapper.find(".pool-keyword-add").trigger("submit");
     await settle(6);
     expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({

@@ -39,6 +39,22 @@
   align-items: center;
   gap: 2px;
   margin: 8px 0 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.paper-entry:hover .entry-title-actions,
+.paper-entry:focus-within .entry-title-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .entry-title-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .entry-title a {

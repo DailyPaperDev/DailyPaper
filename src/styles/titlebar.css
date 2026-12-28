@@ -95,6 +95,84 @@ html .desktop-titlebar-btn.is-busy .icon-svg {
   animation: icon-spin 0.9s linear infinite;
 }
 
+html .desktop-titlebar.is-macos {
+  --mac-traffic-close: #ff5f57;
+  --mac-traffic-minimize: #ffbd2e;
+  --mac-traffic-maximize: #28c840;
+  --mac-traffic-symbol: rgba(0, 0, 0, 0.56);
+  padding-left: 10px;
+}
+
+html .desktop-titlebar.is-macos .desktop-titlebar-brand {
+  margin-left: 6px;
+}
+
+html .desktop-titlebar-traffic-lights {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+html .desktop-traffic-light {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mac-traffic-symbol);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: default;
+}
+
+html .desktop-traffic-light::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--mac-traffic-color);
+}
+
+html .desktop-traffic-light.is-close {
+  --mac-traffic-color: var(--mac-traffic-close);
+}
+
+html .desktop-traffic-light.is-minimize {
+  --mac-traffic-color: var(--mac-traffic-minimize);
+}
+
+html .desktop-traffic-light.is-maximize {
+  --mac-traffic-color: var(--mac-traffic-maximize);
+}
+
+html .desktop-traffic-light .icon-svg {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+html .desktop-traffic-light:hover .icon-svg,
+html .desktop-traffic-light:focus-visible .icon-svg {
+  opacity: 1;
+}
+
+html .desktop-traffic-light:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+html .desktop-traffic-light:active::before {
+  filter: brightness(0.88);
+}
+
 html .desktop-titlebar-btn:disabled,
 html .desktop-titlebar-btn[aria-disabled="true"] {
   cursor: wait;

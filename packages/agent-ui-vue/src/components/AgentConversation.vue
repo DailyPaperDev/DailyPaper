@@ -716,7 +716,7 @@ defineExpose({ scrollToBottom, updatePinnedState });
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 748px;
+  max-width: none;
   min-width: 0;
   min-height: 100%;
   margin: 0 auto;

@@ -25,7 +25,7 @@
 
 - `PdfToolbarControls` 在 `agentEnabled` 时显示 `#pdf-agent-toggle`；`PdfViewer` 右侧 `.pdf-agent-panel` 宽度持久化 `dailypaper.pdfAgentWidth`，默认 380px、最小 300px、最大 `.pdf-reader-shell` 70%，拖拽/重置/恢复/ResizeObserver 均夹取；≤900px 覆盖式。`AgentPanel` 仅按当前论文 `agentPaperId` 为 key，同论文切换附件不卸载。
 - 拖动 `.pdf-agent-resizer` 缓存边界/宽度，pointermove 只写 CSS 变量并合并 rAF，释放才提交；拖拽期间冻结 `.pdf-reader-stage` 并将面板绝对定位 `.is-resizing`。
-- `AgentPanel` 头部全屏切换：`.pdf-agent-panel.is-fullscreen` 覆盖阅读区、隐藏 resizer，`html.pdf-agent-fullscreen` 隐藏主窗口 PDF 覆盖层工具栏与独立窗口标题栏 PDF 控件；Escape 优先退出全屏，关闭侧栏重置。全屏对话列宽由 `AgentConversation` 的 `columnWidth`/`resizable` 与 rAF 拖拽实现，持久化 `dailypaper.agentFullscreenColumnWidth`（默认 748px），不改写侧栏宽度。
+- `AgentPanel` 头部全屏切换：`.pdf-agent-panel.is-fullscreen` 覆盖阅读区、隐藏 resizer，`html.pdf-agent-fullscreen` 隐藏主窗口 PDF 覆盖层工具栏与独立窗口标题栏 PDF 控件；Escape 优先退出全屏，关闭侧栏重置。全屏对话列宽由 `AgentConversation` 的 `columnWidth`/`resizable` 与 rAF 拖拽实现，持久化 `dailypaper.agentFullscreenColumnWidth`（默认 748px），不改写侧栏宽度。非全屏侧栏模式不设置固定列宽，`.agent-conversation__column` 以 `width: 100%; max-width: none` 铺满面板，用户气泡使用 `--agent-column-width`（无值时回退 `100%`）按列宽比例计算。
 - 上下文向 Agent 传 0-based 当前页/页面尺寸/旋转/可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`captureSnapshot` 经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048）PNG，切换/关闭 abort，失败不提交。
 - `PdfViewer` 响应 `focus-pdf`（单/多目标 `targets` 去重；优先 rect，其次 quote/figure 搜索，再回退整页）；多目标同时显示，非当前项降 opacity，顶部 `.pdf-agent-focus-nav` 显示当前/总数并可循环“下一个”。单目标 2.2 秒自动清除；多目标在重跳、关闭侧栏/阅读器、切 PDF、卸载时清除。高亮只保留纯边框与文字段绿色半透明背景，共用 2.2 秒淡出，无渐变/发光。
 - `source=agent`、`status=pending` 标注使用琥珀色虚线与 `!` 徽标/备注卡 pending 样式，保留后 `confirmed`，丢弃后 `discarded` 并隐藏；点击 pending 工具卡片经 `focus-source` 跳转定位。

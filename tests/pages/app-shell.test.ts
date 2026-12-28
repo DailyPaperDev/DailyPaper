@@ -137,6 +137,25 @@ describe("App shell and routing", () => {
     expect(useUiStore(pinia).currentPage).toBe("settings");
   });
 
+  it("opens Settings on the first sidebar click from a PDF preview on Library", async () => {
+    const { wrapper, pinia } = await mountPage(App, {
+      route: { name: "library" },
+      settleRounds: 8,
+    });
+    const ui = useUiStore(pinia);
+    ui.openPdfViewer("paper-1");
+    await settle(6);
+    expect(router.currentRoute.value.name).toBe("library");
+    expect(router.currentRoute.value.query.pdf).toBe("paper-1");
+
+    await wrapper.find("#sidebar-settings-tab").trigger("click");
+    await settle(8);
+
+    expect(router.currentRoute.value.name).toBe("settings");
+    expect(wrapper.find(".page-stub-settings").exists()).toBe(true);
+    expect(ui.pdfViewerVisible).toBe(false);
+  });
+
   it("redirects legacy routes to the expected pages and queries", async () => {
     const mounted = await mountPage(App, {
       route: { name: "recommend" },

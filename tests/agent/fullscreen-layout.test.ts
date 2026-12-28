@@ -83,6 +83,12 @@ function flushAnimationFrame(): Promise<void> {
   });
 }
 
+function cssRule(source: string, selector: string): string {
+  const start = source.indexOf(`${selector} {`);
+  if (start < 0) return "";
+  return source.slice(start, source.indexOf("}", start));
+}
+
 beforeEach(() => {
   i18n.global.locale.value = "zh-CN";
   window.localStorage.removeItem(FULLSCREEN_COLUMN_KEY);
@@ -247,6 +253,27 @@ describe("AgentConversation sticky top spacing", () => {
       source.indexOf("}", source.indexOf(".agent-conversation__messages {")),
     );
     expect(messagesRule).toContain("padding-top: 16px;");
+  });
+});
+
+describe("AgentConversation sidebar column width", () => {
+  it("fills the non-fullscreen sidebar width and scales user bubbles with the column", () => {
+    const conversationSource = readFileSync(
+      resolve(rootDir, "packages/agent-ui-vue/src/components/AgentConversation.vue"),
+      "utf8",
+    );
+    const columnRule = cssRule(conversationSource, ".agent-conversation__column");
+    expect(columnRule).toContain("width: 100%;");
+    expect(columnRule).toContain("max-width: none;");
+    expect(columnRule).not.toContain("max-width: 748px;");
+
+    const messageSource = readFileSync(
+      resolve(rootDir, "packages/agent-ui-vue/src/components/AgentMessage.vue"),
+      "utf8",
+    );
+    expect(messageSource).toContain(
+      "max-width: min(calc(var(--agent-column-width, 100%) * 0.702), 82%);",
+    );
   });
 });
 

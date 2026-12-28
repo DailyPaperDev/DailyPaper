@@ -30,14 +30,21 @@ const descriptionDraft = ref("");
 const aiEnabledDraft = ref(false);
 const localError = ref("");
 let autoSaveReady = false;
-let autoSaveTimer: number | undefined;
+let activeProfileSave = false;
+let pendingProfileSave: ProfileSavePayload | null = null;
+
+interface ProfileSavePayload {
+  keywords: string[];
+  description: string;
+  wantAi: boolean;
+}
 
 function syncProfileDraft(): void {
   autoSaveReady = false;
   const active = document.activeElement;
   const editingText = active instanceof HTMLElement
     && active.id.startsWith("recommend-") && active.id.endsWith("-input");
-  if (!editingText) {
+  if (!editingText && !pendingProfileSave) {
     keywordDraft.value = (profile.value?.keywords || []).join("，");
     descriptionDraft.value = profile.value?.description || "";
   }
@@ -68,44 +75,46 @@ function parseKeywords(): string[] {
   return result;
 }
 
-function autoSaveProfile(): void {
-  if (!autoSaveReady) return;
-  if (preferences.profileSaving) {
-    scheduleAutoSave();
-    return;
-  }
+function buildProfilePayload(): ProfileSavePayload | null {
   localError.value = "";
   const keywords = parseKeywords();
   const description = descriptionDraft.value.trim();
   const wantAi = aiEnabledDraft.value && aiFeatureEnabled.value;
   if (wantAi && !aiAvailable.value) {
     localError.value = t("recommendationSettings.needAiConfig");
-    return;
+    return null;
   }
   if (wantAi && !keywords.length && !description) {
     localError.value = t("recommendationSettings.needKeywords");
+    return null;
+  }
+  return { keywords, description, wantAi };
+}
+
+async function persistProfile(payload: ProfileSavePayload): Promise<void> {
+  if (activeProfileSave) {
+    pendingProfileSave = payload;
     return;
   }
-  void preferences.saveProfile(keywords, description, wantAi, true);
-}
-
-function scheduleAutoSave(): void {
-  if (!autoSaveReady) return;
-  if (autoSaveTimer !== undefined) window.clearTimeout(autoSaveTimer);
-  autoSaveTimer = window.setTimeout(() => {
-    autoSaveTimer = undefined;
-    autoSaveProfile();
-  }, 900);
-}
-
-watch([keywordDraft, descriptionDraft], scheduleAutoSave);
-watch(aiEnabledDraft, () => {
-  if (!autoSaveReady) return;
-  if (autoSaveTimer !== undefined) {
-    window.clearTimeout(autoSaveTimer);
-    autoSaveTimer = undefined;
+  activeProfileSave = true;
+  try {
+    await preferences.saveProfile(payload.keywords, payload.description, payload.wantAi, true);
+  } finally {
+    activeProfileSave = false;
+    const next = pendingProfileSave;
+    pendingProfileSave = null;
+    if (next) void persistProfile(next);
   }
-  autoSaveProfile();
+}
+
+function saveProfileDraft(): void {
+  if (!autoSaveReady) return;
+  const payload = buildProfilePayload();
+  if (payload) void persistProfile(payload);
+}
+
+watch(aiEnabledDraft, () => {
+  saveProfileDraft();
 });
 
 function formatArchiveTime(value: string): string {
@@ -171,7 +180,7 @@ function archiveSourceLabel(source: string): string {
         type="text"
         maxlength="500"
         :placeholder="t('recommendationSettings.keywordsPlaceholder')"
-        :disabled="preferences.profileSaving"
+        @change="saveProfileDraft"
       >
       <label class="pref-field" for="recommend-description-input">{{ t("recommendationSettings.descriptionLabel") }}</label>
       <textarea
@@ -181,7 +190,7 @@ function archiveSourceLabel(source: string): string {
         rows="2"
         maxlength="1000"
         :placeholder="t('recommendationSettings.descriptionPlaceholder')"
-        :disabled="preferences.profileSaving"
+        @change="saveProfileDraft"
       ></textarea>
       <div v-if="aiFeatureEnabled" class="pref-ai-row">
         <label class="provider-check" for="recommend-ai-toggle">
@@ -189,7 +198,7 @@ function archiveSourceLabel(source: string): string {
             id="recommend-ai-toggle"
             v-model="aiEnabledDraft"
             type="checkbox"
-            :disabled="!aiAvailable || preferences.profileSaving"
+            :disabled="!aiAvailable"
           >
           <span>{{ t("recommendationSettings.enableAi") }}</span>
         </label>

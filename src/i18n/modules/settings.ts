@@ -34,6 +34,10 @@ export const settingsMessages = {
       },
       project: {
         title: "项目",
+        feedbackEmail: "反馈邮箱",
+        copyFeedbackEmail: "复制反馈邮箱",
+        copyFeedbackEmailAria: "复制反馈邮箱 {email}",
+        feedbackEmailCopied: "已复制反馈邮箱",
         changelog: "更新日志",
       },
       appearance: {
@@ -155,6 +159,7 @@ export const settingsMessages = {
         trayOff: "已关闭“关闭时最小化到托盘”",
         onboardingFailed: "无法打开首次引导：{error}",
         githubFailed: "无法打开 GitHub：{error}",
+        feedbackCopyFailed: "复制反馈邮箱失败，请手动选择邮箱地址",
         appearanceFailed: "保存外观设置失败：{error}",
         themeFailed: "切换主题失败：{error}",
         languageFailed: "保存语言设置失败：{error}",
@@ -218,6 +223,10 @@ export const settingsMessages = {
       },
       project: {
         title: "Project",
+        feedbackEmail: "Feedback email",
+        copyFeedbackEmail: "Copy feedback email",
+        copyFeedbackEmailAria: "Copy feedback email {email}",
+        feedbackEmailCopied: "Feedback email copied",
         changelog: "Changelog",
       },
       appearance: {
@@ -339,6 +348,7 @@ export const settingsMessages = {
         trayOff: "Minimize to tray on close disabled",
         onboardingFailed: "Failed to open onboarding: {error}",
         githubFailed: "Failed to open GitHub: {error}",
+        feedbackCopyFailed: "Failed to copy the feedback email; select the address manually",
         appearanceFailed: "Failed to save appearance settings: {error}",
         themeFailed: "Failed to switch theme: {error}",
         languageFailed: "Failed to save language settings: {error}",

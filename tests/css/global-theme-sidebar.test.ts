@@ -168,6 +168,76 @@ describe("桌面标题栏与侧栏布局", () => {
     });
   });
 
+  it("macOS 标题栏使用左侧红绿灯并保持 Windows 右侧控制样式", () => {
+    expectDecls("html .desktop-titlebar.is-macos", {
+      "--mac-traffic-close": "#ff5f57",
+      "--mac-traffic-minimize": "#ffbd2e",
+      "--mac-traffic-maximize": "#28c840",
+      "--mac-traffic-symbol": "rgba(0, 0, 0, 0.56)",
+      "padding-left": "10px",
+    });
+    expectCascadeWinner(
+      ["html .desktop-titlebar", "html .desktop-titlebar.is-macos"],
+      "padding-left",
+      "html .desktop-titlebar.is-macos",
+      "10px",
+    );
+    expectDecls("html .desktop-titlebar.is-macos .desktop-titlebar-brand", {
+      "margin-left": "6px",
+    });
+    expectDecls("html .desktop-titlebar-traffic-lights", {
+      display: "inline-flex",
+      flex: "none",
+      "align-items": "center",
+      gap: "2px",
+    });
+    expectDecls("html .desktop-traffic-light", {
+      position: "relative",
+      display: "inline-flex",
+      "align-items": "center",
+      "justify-content": "center",
+      width: "18px",
+      height: "18px",
+      padding: "0",
+      border: "0",
+      "border-radius": "50%",
+      background: "transparent",
+      color: "var(--mac-traffic-symbol)",
+      appearance: "none",
+      "-webkit-appearance": "none",
+      cursor: "default",
+    });
+    expectDecls("html .desktop-traffic-light::before", {
+      content: '""',
+      position: "absolute",
+      inset: "3px",
+      "border-radius": "50%",
+      background: "var(--mac-traffic-color)",
+    });
+    expectDecls("html .desktop-traffic-light.is-close", {
+      "--mac-traffic-color": "var(--mac-traffic-close)",
+    });
+    expectDecls("html .desktop-traffic-light.is-minimize", {
+      "--mac-traffic-color": "var(--mac-traffic-minimize)",
+    });
+    expectDecls("html .desktop-traffic-light.is-maximize", {
+      "--mac-traffic-color": "var(--mac-traffic-maximize)",
+    });
+    expectDecls("html .desktop-traffic-light .icon-svg", {
+      position: "relative",
+      width: "9px",
+      height: "9px",
+      opacity: "0",
+    });
+    expectDecls("html .desktop-traffic-light:hover .icon-svg", { opacity: "1" });
+    expectDecls("html .desktop-traffic-light:focus-visible .icon-svg", { opacity: "1" });
+    expectDecls(mainSelector(".desktop-titlebar-btn.window-control"), {
+      width: "40px",
+      height: "auto",
+      "border-radius": "0",
+    });
+  });
+
   it("侧栏固定宽度变量、顶部偏移与纵向 flex 容器", () => {
     expectDecls("html #sticky-bar", {
       position: "fixed",

@@ -760,9 +760,13 @@ html:not(.onboarding-window-mode) .keyword-filter-clear:hover {
 html:not(.onboarding-window-mode) .pool-keyword-add {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 260px;
-  gap: 4px;
-  min-width: 190px;
+  flex: none;
+  min-width: 0;
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add.is-open {
+  flex: 0 1 220px;
+  min-width: 170px;
 }
 
 html:not(.onboarding-window-mode) .pool-keyword-add input {
@@ -770,21 +774,55 @@ html:not(.onboarding-window-mode) .pool-keyword-add input {
   min-width: 0;
   height: 28px;
   padding: 2px 8px;
+  border-radius: 7px;
   font-size: 12px;
 }
 
 html:not(.onboarding-window-mode) .pool-keyword-add-btn {
-  flex: 0 0 auto;
-  min-height: 26px;
-  padding: 2px 6px;
-  color: var(--blue);
-  font-size: 12px;
-  font-weight: 500;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-html:not(.onboarding-window-mode) .pool-keyword-add-btn:disabled {
+html:not(.onboarding-window-mode) .keyword-filter:hover .pool-keyword-add-btn,
+html:not(.onboarding-window-mode) .keyword-filter:focus-within .pool-keyword-add-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add-btn:hover:not(:disabled),
+html:not(.onboarding-window-mode) .pool-keyword-add-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+html:not(.onboarding-window-mode) .pool-keyword-add-btn .icon-svg {
+  width: 12px;
+  height: 12px;
+}
+
+html:not(.onboarding-window-mode) .keyword-filter .pool-keyword-add-btn:disabled {
   cursor: default;
-  opacity: 0.45;
+  opacity: 0.32;
+}
+
+@media (hover: none) {
+  html:not(.onboarding-window-mode) .keyword-filter .pool-keyword-add-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* ---------- 卡片与论文列表 ---------- */

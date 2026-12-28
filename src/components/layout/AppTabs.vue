@@ -53,18 +53,21 @@ const tabs = computed<Array<{ id: string; label: string; icon: IconName }>>(() =
 ]);
 const settingsTab = computed(() => ({ id: "settings", label: t("tabs.settings"), icon: "settings" as IconName }));
 
-function go(name: string): void {
-  if (ui.pdfViewerId) ui.closePdfViewer();
+async function go(name: string): Promise<void> {
   if (route.name === name) {
     if (name === "recommend" && route.query.view === "pool") {
       const query = { ...route.query };
       delete query.view;
       delete query.page;
-      void router.push({ name: "recommend", query });
+      await router.push({ name: "recommend", query });
+      if (ui.pdfViewerVisible) ui.closePdfViewer();
+      return;
     }
+    if (ui.pdfViewerVisible) ui.closePdfViewer();
     return;
   }
-  void router.push({ name });
+  await router.push({ name });
+  if (ui.pdfViewerVisible) ui.closePdfViewer();
 }
 
 const showSidebarUpdate = computed(() => app.appUpdateStatus === "downloading"

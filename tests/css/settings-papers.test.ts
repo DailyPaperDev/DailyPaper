@@ -166,6 +166,28 @@ describe("设置页两栏与卡片布局", () => {
     });
   });
 
+  it("项目反馈邮箱行保持可换行且复制按钮可见", () => {
+    expectDecls(".settings-feedback-row", {
+      display: "flex",
+      "align-items": "center",
+      "flex-wrap": "wrap",
+      gap: "8px",
+      "min-width": "0",
+    });
+    expectDecls(".settings-feedback-label", {
+      color: "var(--muted)",
+      "font-size": "12.5px",
+    });
+    expectDecls(".settings-feedback-email", {
+      padding: "2px 6px",
+      "border-radius": "6px",
+      background: "var(--surface-subtle)",
+      color: "var(--ink)",
+      "font-size": "12px",
+      "overflow-wrap": "anywhere",
+    });
+  });
+
   it("Provider 表单网格、行布局与 key 输入约束", () => {
     expectDecls(".provider-grid", {
       display: "grid",
@@ -528,6 +550,25 @@ describe("论文卡片、论文池与收藏列表样式", () => {
     });
   });
 
+  it("论文卡片标题操作默认隐藏，卡片悬停或键盘聚焦时显示", () => {
+    expectDecls(".entry-title-actions", {
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(".paper-entry:hover .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(".paper-entry:focus-within .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDeclsInMedia("hover: none", ".entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+  });
+
   it("摘要/方法/贡献行 grid 与中英文列宽", () => {
     expectDecls(".entry-line", { display: "grid" });
     expectDecls(main(".entry-line"), {
@@ -732,6 +773,28 @@ describe("论文卡片、论文池与收藏列表样式", () => {
       background: "transparent",
       color: "var(--ink)",
       "font-weight": "500",
+    });
+    expectDecls(main(".pool-keyword-add-btn"), {
+      width: "24px",
+      height: "24px",
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(main(".keyword-filter:hover .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(main(".keyword-filter:focus-within .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(main(".keyword-filter .pool-keyword-add-btn:disabled"), {
+      cursor: "default",
+      opacity: "0.32",
+    });
+    expectDeclsInMedia("hover: none", main(".keyword-filter .pool-keyword-add-btn"), {
+      opacity: "1",
+      "pointer-events": "auto",
     });
     expectDecls(main(".view-head"), {
       display: "flex",

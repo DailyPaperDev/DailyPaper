@@ -12,10 +12,12 @@
 
 `SettingsPage.vue` 按面板展开并同步 URL（`journals`/`schedule`/`paths`/`provider`/`advanced`/`tech`）：
 
+- **应用**：展示更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com`（可选中，点击复制按钮写入剪贴板并 toast 提示）与更新日志。
 - **论文采集**：查看/选择期刊范围并保存；编辑多个每日采集时间（Asia/Shanghai）与启用开关，卡片默认展示当前定时（默认取 `config/collector.json` 的每日 06:00，状态加载前亦回退该默认值）；触发手动采集并查看进度/最近报告/来源错误。
 - **AI provider**：列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
-- **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；本地回环地址始终绕过代理，支持 HTTP(S) 与 SOCKS 代理。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
+- **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；自动适配 Windows 单地址/分协议代理与 macOS 独立 HTTP/HTTPS/SOCKS 开关，支持 HTTP(S) 与 SOCKS 代理，校验代理地址并在协议变量无效时回退 `ALL_PROXY`。本地回环地址始终绕过代理，`NO_PROXY`/Windows `ProxyOverride` 支持逗号/分号、端口、通配域名与 IPv4 通配（如 `192.168.*`），且错误日志不输出代理凭据。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；设置页开关采用乐观更新（点击后立即反映目标状态并禁用防重入，保存失败回滚并 toast 提示，推荐 AI 变更成功后刷新已加载的推荐/论文池/收藏/偏好）；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配。
+- **输入保存**：文本、数字与时间输入仅在用户主动离开字段（失焦或 `change`）时保存，不在输入过程中定时/防抖保存，也不在保存期间禁用正在编辑的输入框以免丢失焦点；推荐偏好连续失焦提交串行排队，不丢弃后一次编辑。开关、下拉与期刊勾选等明确选择立即保存。
 - **本地数据与路径**：每次进入「数据」分区都调用 `get_local_paths` 读取当前目录，读取失败显示错误。迁移前预览新目录并二次确认，成功后以 `get_path_migration_status` 返回的目录更新当前路径。详见[数据迁移](data-management.md)。
 - 摘要翻译/解读使用已配置的默认 provider；未配置时页面引导用户进入设置页并聚焦相应输入。
 
