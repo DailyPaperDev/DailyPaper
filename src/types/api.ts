@@ -399,6 +399,8 @@ export interface PageInfo {
 export interface RecommendationRecordSummary {
   date: string;
   poolCount: number;
+  /** Number of papers the recommendation page would currently show for this date. */
+  visibleCount?: number;
 }
 
 export interface RecommendationSection {

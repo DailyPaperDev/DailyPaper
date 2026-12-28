@@ -140,8 +140,8 @@ export function recommendationResponseFixture(
     totalPages: 1,
     date: "2026-06-01",
     records: [
-      { date: "2026-06-01", poolCount: 5 },
-      { date: "2026-05-31", poolCount: 4 },
+      { date: "2026-06-01", poolCount: 5, visibleCount: 5 },
+      { date: "2026-05-31", poolCount: 4, visibleCount: 4 },
     ],
     record: {
       date: "2026-06-01",
