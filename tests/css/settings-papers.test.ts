@@ -528,6 +528,25 @@ describe("论文卡片、论文池与收藏列表样式", () => {
     });
   });
 
+  it("论文卡片标题操作默认隐藏，卡片悬停或键盘聚焦时显示", () => {
+    expectDecls(".entry-title-actions", {
+      opacity: "0",
+      "pointer-events": "none",
+    });
+    expectDecls(".paper-entry:hover .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDecls(".paper-entry:focus-within .entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+    expectDeclsInMedia("hover: none", ".entry-title-actions", {
+      opacity: "1",
+      "pointer-events": "auto",
+    });
+  });
+
   it("摘要/方法/贡献行 grid 与中英文列宽", () => {
     expectDecls(".entry-line", { display: "grid" });
     expectDecls(main(".entry-line"), {
