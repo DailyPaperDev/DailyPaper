@@ -252,9 +252,17 @@ git diff --check
 - **Rust 静态检查**：GNU 1.101 工具链下 `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过（对 Windows-only 的上游基线 warning 做了 3 处无害兼容修复：Linux 专属 gsettings helper 的 cfg、仅 Linux 修改的 `mut config`、旧 clippy lint 名加 unknown_lints）。
 - **全量 Rust 测试环境限制**：`cargo test --workspace` 在单并发下可完成编译（先前高并发曾触发 rustc 1.101 GNU ICE）；`dailypaper-agent` 66 项通过；`dailypaper-ai --test client` 的 `completes_through_rig_responses_api_and_reports_safe_errors` 因本机对 `127.0.0.1:1` 连接错误的分类是 `Unknown` 而非 `Connection` 失败（该 client 文件本次未改）；排除 ai 重跑后 `dailypaper-api --lib` 测试 exe 以 `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND` 异常退出。两者为环境/基线问题；本次改动的所有受影响 crate 测试均通过。
 - **桌面启动**：`tauri build --no-bundle -- --offline --locked` 本地 release 构建成功（optimized，34m32s）；新 exe 替换 `D:\software\DailyPaper\dailypaper-tauri.exe`（旧 exe 已备份，新 SHA-256 `E91659015B8D9D261C201DA7EF784A1087AE0107AEA7AD5D3AB01EDFCD979368`）。CUA 启动单实例成功，真实界面确认 `0013 title translation` 迁移已应用、AppData 配置 v3（97 刊/97 ISSN）、`collector-journals.json` 已选 97（含 20 本新刊）、94 篇论文保留。界面验证：复制标题/标题翻译控件存在；论文池可见“添加聚合关键词（支持自定义）”，输入自定义 `genome` → 26 篇、再加 `cancer` → 2 篇且两个 chips 并存；论文卡片显示 `IF 28.2` 等，日期下拉与分页当前均 3 篇。
-- **发布状态**：首次本地验证后按用户要求保持 Draft；用户人工复查后指示合并并发布。本轮统一版本为 v0.5.3 并补充 v0.5.3 changelog；PR #46 合并后将推送 v0.5.3 标签触发 Release 工作流（结果以 GitHub Release 为准）。
+- **发布状态**：首次本地验证后按用户要求保持 Draft；用户人工复查后指示合并。PR #46 已合并；DP-052 与 DP-053 后续纳入同一 v0.5.3 发布，最终发布准备见 DP-054（尚未推送标签）。
 
 ## DP-051 v0.5.3 发布准备（2026-12-28）
 
 - 版本号统一升至 `0.5.3`：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、12 个 `Cargo.toml`、`src-tauri/Cargo.lock` 的 12 个 `dailypaper-*` 包、PDF 解析 User-Agent；`changelog.json` 顶部新增 v0.5.3 中英文条目，`.github/workflows/release.yml` 与本文档的标签示例同步。
-- 发布前复验：版本一致性/JSON 解析/`git diff --check`、前端 typecheck/build 通过；发布由 PR #46 合并到 main 后推送 `v0.5.3` 标签触发。
+- 发布前复验：版本一致性/JSON 解析/`git diff --check`、前端 typecheck/build 通过。此处为 PR #46 的历史准备记录；最终 v0.5.3 发布范围与验证见下节 DP-054。
+
+## DP-054 v0.5.3 最终发布准备（2026-12-28）
+
+- 发布范围：汇总 `v0.5.2` 之后合并的 DP-051（2026 期刊 IF、标题翻译与复制、论文池多关键词、推荐日期计数）、DP-052（数据目录显示与迁移校验）与 DP-053（Agent SVG/HTML 产物、侧栏 70% 上限与 PDF 聚焦高亮）；`changelog.json` 顶部 v0.5.3 已补齐为 8 条中英文条目。
+- 版本核对：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、workspace 与 11 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 的 12 个 `dailypaper-*` 包及 PDF 解析 User-Agent 均为 `0.5.3`；`cargo metadata --offline --no-deps --locked` 与 JSON 解析校验通过。
+- 前端：`npm run typecheck`、`npm run build`、`npm run test:css`（8 文件 / 135 项）、`npm test -- --testTimeout=15000`（78 文件 / 1113 项）通过。
+- Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked` 通过。
+- 发布：PR #49 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.3` 标签触发 Release 工作流。当前未推送标签、未触发发布。
