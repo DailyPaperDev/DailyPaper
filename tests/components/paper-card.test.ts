@@ -168,6 +168,30 @@ describe("PaperCard title actions", () => {
   });
 });
 
+describe("PaperCard pool keyword aggregation", () => {
+  it("appends a clicked aggregate keyword when already filtering the pool", async () => {
+    const { wrapper, router } = mountCard({
+      paper: makePaper({ tags: ["基因组组装"] }),
+    });
+    await router.push({
+      name: "recommend",
+      query: { view: "pool", keyword: "genome", journal: "Nature", page: "2" },
+    });
+    await flushPromises();
+    const tag = wrapper.find('[data-action="aggregate-keyword"][data-keyword="基因组组装"]');
+    expect(tag.exists()).toBe(true);
+    await tag.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({
+      view: "pool",
+      keywords: ["genome", "基因组组装"],
+      journal: "Nature",
+    });
+    expect(router.currentRoute.value.query.keyword).toBeUndefined();
+    expect(router.currentRoute.value.query.page).toBeUndefined();
+  });
+});
+
 describe("PaperCard send-to-library button", () => {
   it("is an icon-only button that keeps its label and menu semantics", () => {
     const { wrapper } = mountCard();

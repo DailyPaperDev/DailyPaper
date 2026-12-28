@@ -5,6 +5,7 @@ interface PoolQuery {
   date?: string | null;
   q?: string;
   keyword?: string;
+  keywords?: string[];
   journal?: string;
   published?: string;
   sort?: PoolSort;

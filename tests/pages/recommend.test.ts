@@ -226,6 +226,48 @@ describe("RecommendPage", () => {
     expect(calls.at(-1)?.args).toMatchObject({ date: "2026-06-02", query: "cancer" });
   });
 
+  it("allows adding multiple custom pool keywords and keeps them in the URL", async () => {
+    setInvokeHandler("get_pool_page", (args: Record<string, unknown>) => {
+      const keyword = typeof args.keyword === "string" ? args.keyword : "";
+      const keywords = Array.isArray(args.keywords)
+        ? args.keywords as string[]
+        : (keyword ? [keyword] : []);
+      return poolResponseFixture({ keyword, keywords, total: 0, items: [] });
+    });
+    const { wrapper, router } = await mountPage(RecommendPage, {
+      route: { name: "recommend", query: { view: "pool" } },
+      settleRounds: 6,
+    });
+    const input = wrapper.find("#pool-keyword-add-input");
+    expect(input.exists()).toBe(true);
+    await input.setValue("  Long  Read ");
+    await wrapper.find(".pool-keyword-add").trigger("submit");
+    await settle(6);
+
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({ keyword: "Long Read" });
+    expect(wrapper.findAll(".filter-chip-group.is-keyword").map((node) => node.find(".keyword-filter-chip").text()))
+      .toEqual(["#Long Read"]);
+    expect(router.currentRoute.value.query.keyword).toBe("Long Read");
+
+    await input.setValue("基因组组装");
+    await wrapper.find(".pool-keyword-add").trigger("submit");
+    await settle(6);
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({
+      keyword: "",
+      keywords: ["Long Read", "基因组组装"],
+    });
+    expect(wrapper.findAll(".filter-chip-group.is-keyword").map((node) => node.find(".keyword-filter-chip").text()))
+      .toEqual(["#Long Read", "#基因组组装"]);
+    expect(router.currentRoute.value.query.keywords).toEqual(["Long Read", "基因组组装"]);
+    expect(router.currentRoute.value.query.keyword).toBeUndefined();
+
+    await wrapper.find('[data-action="clear-keyword"][data-keyword="Long Read"]').trigger("click");
+    await settle(6);
+    expect(invocationsOf("get_pool_page").at(-1)?.args).toMatchObject({ keyword: "基因组组装" });
+    expect(router.currentRoute.value.query.keyword).toBe("基因组组装");
+    expect(router.currentRoute.value.query.keywords).toBeUndefined();
+  });
+
   it("renders first-run empty state, collector errors and triggers collection", async () => {
     setInvokeHandlers({
       get_collector_status: () => collectorStatusFixture({

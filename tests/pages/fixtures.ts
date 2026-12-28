@@ -176,6 +176,7 @@ export function poolResponseFixture(overrides: Partial<PoolPageResponse> = {}): 
     date: null,
     query: "",
     tokens: [],
+    keywords: [],
     keyword: "",
     journal: "all",
     published: "",

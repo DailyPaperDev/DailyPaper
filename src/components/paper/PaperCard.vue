@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import {
   RATE_LEVELS,
   computeFit,
@@ -12,6 +12,7 @@ import {
 import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 import { useResourceGroupPopover } from "../../composables/useResourceGroupPopover";
 import { insightPoints } from "../../domain/insights";
+import { normalizePoolKeywords, parsePoolKeywords } from "../../domain/urlState";
 import { useContentStore } from "../../stores/content";
 import { useFavoritesStore } from "../../stores/favorites";
 import { useLibraryStore } from "../../stores/library";
@@ -38,6 +39,7 @@ const props = withDefaults(defineProps<{
 });
 
 const router = useRouter();
+const route = useRoute();
 const content = useContentStore();
 const favorites = useFavoritesStore();
 const pdf = usePdfStore();
@@ -109,6 +111,24 @@ const {
 function openPoolFilter(key: "keyword" | "journal" | "published", value: string): void {
   const query = value.trim();
   if (!query) return;
+  if (key === "keyword" && route.name === "recommend" && route.query.view === "pool") {
+    const current = parsePoolKeywords(route.query);
+    const next = normalizePoolKeywords([...current, query]);
+    if (next.length === current.length) return;
+    const nextQuery: LocationQueryRaw = {
+      ...route.query,
+      page: undefined,
+      keyword: undefined,
+      keywords: undefined,
+    };
+    if (next.length === 1) {
+      nextQuery.keyword = next[0];
+    } else {
+      nextQuery.keywords = next;
+    }
+    void router.push({ name: "recommend", query: nextQuery });
+    return;
+  }
   void router.push({ name: "recommend", query: { view: "pool", [key]: query } });
 }
 

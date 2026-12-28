@@ -12,6 +12,7 @@ pub async fn get_pool_page(
     date: Option<String>,
     query: Option<String>,
     keyword: Option<String>,
+    keywords: Option<Vec<String>>,
     journal: Option<String>,
     published: Option<String>,
     sort: Option<String>,
@@ -22,12 +23,13 @@ pub async fn get_pool_page(
         .local_pdfs_state()
         .await
         .map_err(|error| error.to_string())?;
-    recommend::get_pool_page_with_published(
+    recommend::get_pool_page_with_keywords(
         service.storage().as_ref(),
         &local_pdfs,
         date,
         query.as_deref().unwrap_or(""),
         keyword.as_deref().unwrap_or(""),
+        keywords.as_deref().unwrap_or(&[]),
         journal.as_deref().unwrap_or("all"),
         sort.as_deref().unwrap_or(recommend::DEFAULT_POOL_SORT),
         page.unwrap_or(1),

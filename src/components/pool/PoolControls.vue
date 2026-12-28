@@ -2,11 +2,13 @@
 import AppSelect from "../ui/AppSelect.vue";
 import { usePoolStore } from "../../stores/pool";
 import type { PoolSort } from "../../types/api";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { MAX_POOL_KEYWORDS } from "../../domain/urlState";
 
 const { t } = useI18n();
 const pool = usePoolStore();
+const keywordDraft = ref("");
 
 const sortOptions = computed(() => [
   { value: "published", label: t("pool.sortPublishedDesc") },
@@ -31,6 +33,14 @@ function onJournalChange(value: string): void {
 
 function onSortChange(value: string): void {
   pool.setSort(value as PoolSort);
+}
+
+function onKeywordDraftInput(event: Event): void {
+  keywordDraft.value = (event.target as HTMLInputElement).value;
+}
+
+function addKeyword(): void {
+  if (pool.addKeyword(keywordDraft.value)) keywordDraft.value = "";
 }
 </script>
 
@@ -78,21 +88,16 @@ function onSortChange(value: string): void {
         @update:model-value="onSortChange"
       />
     </div>
-    <div
-      v-if="pool.keyword || pool.journal !== 'all' || pool.published"
-      class="keyword-filter"
-      id="keyword-filter"
-      role="status"
-      aria-live="polite"
-    >
-      <span v-if="pool.keyword" class="filter-chip-group is-keyword">
-        <strong class="keyword-filter-chip">#{{ pool.keyword }}</strong>
+    <div class="keyword-filter" id="keyword-filter">
+      <span v-for="item in pool.keywords" :key="item" class="filter-chip-group is-keyword">
+        <strong class="keyword-filter-chip">#{{ item }}</strong>
         <button
           type="button"
           class="text-btn keyword-filter-clear"
           data-action="clear-keyword"
-          :aria-label="t('pool.clearKeywordAria', { keyword: pool.keyword })"
-          @click="pool.setKeyword('')"
+          :data-keyword="item"
+          :aria-label="t('pool.clearKeywordAria', { keyword: item })"
+          @click="pool.removeKeyword(item)"
         >{{ t("pool.clear") }}</button>
       </span>
       <span v-if="pool.journal !== 'all'" class="filter-chip-group is-journal">
@@ -115,7 +120,31 @@ function onSortChange(value: string): void {
           @click="pool.setPublished('')"
         >{{ t("pool.clear") }}</button>
       </span>
-      <span class="keyword-filter-count">{{ t("pool.total", { count: pool.total }) }}</span>
+      <form
+        class="pool-keyword-add"
+        :data-tooltip="t('pool.multipleKeywordsHint')"
+        @submit.prevent="addKeyword"
+      >
+        <label class="sr-only" for="pool-keyword-add-input">{{ t("pool.keywordInputLabel") }}</label>
+        <input
+          id="pool-keyword-add-input"
+          type="text"
+          autocomplete="off"
+          maxlength="200"
+          :placeholder="t('pool.keywordPlaceholder')"
+          :aria-label="t('pool.keywordInputLabel')"
+          :disabled="pool.keywords.length >= MAX_POOL_KEYWORDS"
+          :value="keywordDraft"
+          @input="onKeywordDraftInput"
+        >
+        <button
+          type="submit"
+          class="text-btn pool-keyword-add-btn"
+          data-action="add-keyword"
+          :disabled="!keywordDraft.trim() || pool.keywords.length >= MAX_POOL_KEYWORDS"
+        >{{ t("pool.addKeyword") }}</button>
+      </form>
+      <span class="keyword-filter-count" role="status" aria-live="polite">{{ t("pool.total", { count: pool.total }) }}</span>
     </div>
   </section>
 </template>

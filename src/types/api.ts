@@ -434,6 +434,9 @@ export interface PoolPageResponse extends PageInfo {
   date: string | null;
   query: string;
   tokens: string[];
+  /** Canonical display names of all active keyword filters (AND semantics). */
+  keywords: string[];
+  /** Legacy single-keyword field; mirrors the first item in keywords. */
   keyword: string;
   journal: string;
   published: string;
