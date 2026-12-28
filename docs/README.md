@@ -10,8 +10,8 @@
    - [testing.md](workflows/testing.md)：测试分层、文件放置、mock/隔离边界、断言规范与按变更类型的最低测试要求。
 2. **架构层 `docs/architecture/`**：跨功能系统结构与约束，细节按模块继续分层：
    - [overview.md](architecture/overview.md)：Tauri 桌面总体架构、边界与数据流。
-   - [backend.md](architecture/backend.md)：Rust workspace 分层与 crate 边界；细节位于 `architecture/backend/`（`workspace-ipc`、`runtime-config`、`net`、`storage`、`recommendations`、`collector`、`ai`、`pdf`、`agent`）。
-   - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、路由与 URL 状态；细节位于 `architecture/frontend/`（`desktop-shell`、`onboarding-settings`、`collection`、`recommendations`、`journal-metrics`、`data-management`、`paper-reading`、`library`、`reading-agent`）。
+   - [backend.md](architecture/backend.md)：Rust workspace 分层与 crate 边界；细节位于 `architecture/backend/`（`workspace-ipc`、`runtime-config`、`net`、`storage`、`recommendations`、`collector`、`ai`、`pdf`、`agent`、`ga`）。
+   - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、路由与 URL 状态；细节位于 `architecture/frontend/`（`desktop-shell`、`analytics`、`onboarding-settings`、`collection`、`recommendations`、`journal-metrics`、`data-management`、`paper-reading`、`library`、`reading-agent`）。
    - [data.md](architecture/data.md)：SQLite 模型、数据目录/路径解析、迁移与私有文件安全；细节位于 `architecture/data/`（`sqlite`、`directories`、`migration`、`security`）。
 3. **UI 规范层 `docs/ui/`**：
    - [design.md](ui/design.md)：跨页面视觉/布局/组件/交互/可访问性规范与评审清单（含 Agent 产物、PDF 高亮等专题约束）。
@@ -24,6 +24,7 @@
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv 公开来源采集、并发重试、去重、进度与调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、设置页、配置中心、AI provider 与数据目录迁移。
    - [desktop-shell.md](features/desktop-shell.md)：自绘标题栏、侧栏、更新/托盘、国际化、主题/UI Kit、全局滚动条与发布保护。
+   - [analytics.md](features/analytics.md)：GA4 无侵入自动埋点（页面/交互/业务白名单）、Loopback 隔离、环境变量开关与隐私边界。
    - [data-management.md](features/data-management.md)：本地数据模型、显式迁移、私有文件与环境变量。
 5. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果；不代替长期文档。
 6. `docs/architecture.md` 保留为旧链接的兼容跳转页。
