@@ -105,15 +105,15 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
                 }
                 added_journals = true;
             }
-            if added_journals {
-                if let Some(issns) = root.get_mut("journalIssns").and_then(Value::as_object_mut) {
-                    for name in &added {
-                        if let Some(value) = default_issns.get(name)
-                            && !issns.contains_key(name)
-                        {
-                            issns.insert(name.clone(), value.clone());
-                            changed = true;
-                        }
+            if added_journals
+                && let Some(issns) = root.get_mut("journalIssns").and_then(Value::as_object_mut)
+            {
+                for name in &added {
+                    if let Some(value) = default_issns.get(name)
+                        && !issns.contains_key(name)
+                    {
+                        issns.insert(name.clone(), value.clone());
+                        changed = true;
                     }
                 }
             }

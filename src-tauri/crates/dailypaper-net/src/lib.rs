@@ -502,7 +502,7 @@ fn detect_linux_proxy() -> Option<ProxySettings> {
     settings.is_enabled().then_some(settings)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn unquote_gsettings(value: &str) -> String {
     value
         .trim()
