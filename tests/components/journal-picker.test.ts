@@ -26,6 +26,7 @@ describe("JournalPicker", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0].find(".journal-group-title").text()).toBe(t("settingsPage.collector.coreJournals"));
     expect(groups[1].find(".journal-group-title").text()).toBe(t("settingsPage.collector.extendedJournals"));
+    expect(wrapper.findAll(".journal-group-count").map((node) => node.text())).toEqual(["1/2", "0/2"]);
 
     const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
     expect(boxes.map((b) => b.attributes("value"))).toEqual(["Nature", "Science", "Cell", "PNAS"]);
@@ -83,6 +84,47 @@ describe("JournalPicker", () => {
     expect(onlyExtended.find(".journal-group-title").text()).toBe(
       t("settingsPage.collector.extendedJournals"),
     );
+  });
+
+  it("searches journals, filters selected items and shows an empty state", async () => {
+    const wrapper = mountPicker({ selected: ["Nature", "Cell"] });
+    const search = wrapper.get<HTMLInputElement>(".collector-picker-search");
+
+    await search.setValue("cell");
+    expect(wrapper.findAll(".journal-group")).toHaveLength(1);
+    expect(wrapper.findAll(".collector-journal-item span").map((item) => item.text())).toEqual(["Cell"]);
+
+    await search.setValue("missing");
+    expect(wrapper.find(".collector-picker-empty").text()).toBe(t("collectorPicker.noMatches"));
+    expect(wrapper.findAll(".collector-journal-item")).toHaveLength(0);
+
+    await search.setValue("");
+    const selectedOnly = wrapper.get<HTMLInputElement>(".collector-picker-filter input");
+    await selectedOnly.setValue(true);
+    expect(wrapper.findAll(".collector-journal-item span").map((item) => item.text())).toEqual(["Nature", "Cell"]);
+    expect(wrapper.findAll(".journal-group-count").map((node) => node.text())).toEqual(["1/2", "1/2"]);
+  });
+
+  it("collapses groups manually and auto-expands them while searching", async () => {
+    const wrapper = mountPicker();
+    const toggle = wrapper.get(".journal-group-toggle");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.get(".collector-journal-list").attributes("style")).toContain("display: none");
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-search").setValue("science");
+    expect(wrapper.get(".journal-group-toggle").attributes("aria-expanded")).toBe("true");
+    expect(wrapper.findAll(".collector-journal-item")).toHaveLength(1);
+  });
+
+  it("collapses long extended journal lists by default", () => {
+    const extended = Array.from({ length: 25 }, (_, index) => `Journal ${index + 1}`);
+    const wrapper = mountPicker({ extended });
+    const toggles = wrapper.findAll(".journal-group-toggle");
+    expect(toggles[0].attributes("aria-expanded")).toBe("true");
+    expect(toggles[1].attributes("aria-expanded")).toBe("false");
+    expect(wrapper.findAll(".collector-journal-item")).toHaveLength(27);
   });
 
   it("renders onboarding variant with actions above list and count", async () => {

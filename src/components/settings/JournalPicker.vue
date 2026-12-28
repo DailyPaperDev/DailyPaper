@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 
@@ -22,8 +22,12 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const query = ref("");
+const selectedOnly = ref(false);
+const collapsedGroups = ref<Record<string, boolean>>({});
 const isOnboarding = computed(() => props.variant === "onboarding");
 const labelPrefix = computed(() => (isOnboarding.value ? "onboarding" : "settingsPage.collector"));
+const selectedSet = computed(() => new Set(props.selected));
 
 const labels = computed(() => ({
   core: t(`${labelPrefix.value}.coreJournals`),
@@ -31,12 +35,41 @@ const labels = computed(() => ({
   selectAll: t(`${labelPrefix.value}.selectAll`),
   selectCore: t(`${labelPrefix.value}.selectCore`),
   clear: t(`${labelPrefix.value}.clear`),
+  search: t("collectorPicker.searchJournals"),
+  selectedOnly: t("collectorPicker.selectedOnly"),
+  noMatches: t("collectorPicker.noMatches"),
 }));
 
-const groups = computed(() => [
-  { key: "core", title: labels.value.core, items: props.core },
-  { key: "extended", title: labels.value.extended, items: props.extended },
-].filter((group) => group.items.length));
+const groups = computed(() => {
+  const needle = query.value.trim().toLocaleLowerCase();
+  const filtering = Boolean(needle) || selectedOnly.value;
+  return [
+    { key: "core", title: labels.value.core, items: props.core },
+    { key: "extended", title: labels.value.extended, items: props.extended },
+  ]
+    .map((group) => {
+      const allItems = group.items;
+      const items = allItems.filter((name) => {
+        if (selectedOnly.value && !selectedSet.value.has(name)) return false;
+        return !needle || name.toLocaleLowerCase().includes(needle);
+      });
+      return {
+        ...group,
+        items,
+        selected: allItems.filter((name) => selectedSet.value.has(name)).length,
+        total: allItems.length,
+        collapsed: !filtering && (collapsedGroups.value[group.key]
+          ?? (group.key === "extended" && props.extended.length > 24)),
+      };
+    })
+    .filter((group) => group.items.length);
+});
+
+function toggleGroup(key: string): void {
+  const group = groups.value.find((item) => item.key === key);
+  if (!group) return;
+  collapsedGroups.value = { ...collapsedGroups.value, [key]: !group.collapsed };
+}
 
 function impactFactorLabel(name: string): string {
   const entry = journalImpactFactorFor(name);
@@ -67,11 +100,36 @@ function onToggle(name: string, event: Event): void {
     :class="isOnboarding ? 'onboarding-journals' : 'collector-journals'"
     :aria-label="isOnboarding ? undefined : t('settingsPage.collector.journalsAria')"
   >
+    <div class="collector-picker-toolbar">
+      <input
+        v-model="query"
+        type="search"
+        class="collector-picker-search"
+        :placeholder="labels.search"
+        :aria-label="labels.search"
+      >
+      <label class="collector-picker-filter">
+        <input v-model="selectedOnly" type="checkbox">
+        <span>{{ labels.selectedOnly }}</span>
+      </label>
+    </div>
+    <p v-if="!groups.length" class="collector-picker-empty">{{ labels.noMatches }}</p>
     <div v-for="group in groups" :key="group.key" class="journal-group">
-      <p class="journal-group-title">{{ group.title }}</p>
-      <div class="collector-journal-list">
-        <label v-for="name in group.items" :key="name" class="collector-journal-item">
-          <input type="checkbox" :value="name" :checked="selected.includes(name)" @change="onToggle(name, $event)">
+      <div class="journal-group-head">
+        <button
+          type="button"
+          class="journal-group-toggle"
+          :aria-expanded="!group.collapsed"
+          @click="toggleGroup(group.key)"
+        >
+          <span class="journal-group-caret" :class="{ 'is-collapsed': group.collapsed }" aria-hidden="true"></span>
+          <span class="journal-group-title">{{ group.title }}</span>
+        </button>
+        <small class="journal-group-count">{{ t("collectorPicker.groupCount", { selected: group.selected, total: group.total }) }}</small>
+      </div>
+      <div v-show="!group.collapsed" class="collector-journal-list">
+        <label v-for="name in group.items" :key="name" class="collector-journal-item" :class="{ 'is-selected': selectedSet.has(name) }">
+          <input type="checkbox" :value="name" :checked="selectedSet.has(name)" @change="onToggle(name, $event)">
           <span>{{ name }}</span>
           <small v-if="impactFactorLabel(name)" class="collector-journal-if">{{ impactFactorLabel(name) }}</small>
         </label>
