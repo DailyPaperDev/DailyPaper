@@ -10,6 +10,7 @@ mod config;
 mod favorite_pdf;
 mod favorites;
 mod feedback;
+mod ga;
 mod library;
 mod pages;
 mod paths;
@@ -50,6 +51,10 @@ pub use feedback::{
     FeedbackArchiveDeleteResponse, FeedbackArchiveResponse, FeedbackRestoreResponse,
     FeedbackSaveResponse, archive_feedback, delete_feedback_archive, restore_feedback_archive,
     save_feedback,
+};
+pub use ga::{
+    DEFAULT_GA_MEASUREMENT_ID, GA_DEBUG_ENV, GA_MEASUREMENT_ID_ENV, GaRuntimeState,
+    GaTrackResponse, ga_track_events,
 };
 pub use library::{
     LibraryCollectionResponse, LibraryDoiResponse, LibraryOkResponse, LibraryPageResponse,

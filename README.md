@@ -40,7 +40,7 @@ DailyPaper 是一款为科研工作者打造的**本地优先桌面论文雷达*
 - **自动跟随系统代理**：采集、PDF 与 AI 等网络请求自动检测系统代理及 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` 环境变量，自动适配 Windows、macOS 与 Linux 的代理协议和例外规则差异；支持 HTTP(S) 与 SOCKS，代理开启或切换后无需重启即可生效，并可靠绕过 `localhost`、`NO_PROXY` 与 Windows 内网例外规则。
 
 - **本地优先，数据属于你**  
-  论文、评分、笔记、文献库与阅读记录全部保存在本机，无需注册账号，也没有云端依赖；AI 是你的可选增强，而不是前提。
+  论文、评分、笔记、文献库与阅读记录全部保存在本机，无需注册账号；AI 是你的可选增强，而不是前提。应用默认通过 Google Analytics 4 上报启动、页面切换、匿名交互与业务结果事件以帮助改进产品，不包含论文、笔记、搜索词或输入值；可在启动前设置 `DAILYPAPER_GA_MEASUREMENT_ID=off` 关闭，详见[分析与隐私说明](docs/features/analytics.md)。
 
 ---
 

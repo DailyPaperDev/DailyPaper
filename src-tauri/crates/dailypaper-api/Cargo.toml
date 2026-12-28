@@ -13,6 +13,7 @@ dailypaper-ai = { workspace = true }
 dailypaper-agent = { workspace = true }
 dailypaper-core = { workspace = true }
 dailypaper-collector = { workspace = true }
+dailypaper-ga = { workspace = true }
 dailypaper-paths = { workspace = true }
 dailypaper-pdf = { workspace = true }
 dailypaper-recommend = { workspace = true }

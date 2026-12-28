@@ -376,6 +376,7 @@ pub fn run() {
         ))
         .invoke_handler(tauri::generate_handler![
             dailypaper_api::get_runtime_info,
+            dailypaper_api::ga_track_events,
             dailypaper_api::open_external_url,
             dailypaper_api::get_bootstrap,
             dailypaper_api::get_pool_page,
@@ -492,6 +493,7 @@ pub fn run() {
         })
         .setup(|app| {
             app.manage(TrayController::default());
+            app.manage(dailypaper_api::GaRuntimeState::from_env());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match initialize_backend(&handle).await {

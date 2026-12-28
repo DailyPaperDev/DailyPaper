@@ -15,6 +15,7 @@
 | [ai.md](backend/ai.md) | AI provider、Rig 模型构建、动态代理传输与单轮任务 |
 | [pdf.md](backend/pdf.md) | PDF 来源发现/落地页解析/下载、元信息/全文解析与逐页预解析索引 |
 | [agent.md](backend/agent.md) | PDF 阅读 Agent 运行/工具、JSONL 对话、待确认标注、回复语言与 HTML/SVG 提示词 |
+| [ga.md](backend/ga.md) | Google Analytics 4 Loopback WebView 隔离传输、`client_id` 持久化与安全约束 |
 
 跨层测试分层与断言要求见 [测试规范](../workflows/testing.md)。数据模型与迁移细节见 [数据架构](data.md)；跨功能行为、IPC 命令与验证点见 [文档索引](../README.md)。
 
@@ -22,7 +23,7 @@
 
 - **基础层**：`dailypaper-core`（共享错误/配置中心）、`dailypaper-runtime`（启动、tracing、外链）、`dailypaper-paths`（目录解析/私有权限）、`dailypaper-net`（动态代理与共享 HTTP 客户端）。
 - **数据层**：`dailypaper-storage`（SQLx/SQLite、私有文件、migrations、读模型与迁移）。
-- **领域层**：`dailypaper-collector`（公开来源采集/调度）、`dailypaper-ai`（provider 与单轮任务）、`dailypaper-pdf`（PDF 获取/解析/索引）、`dailypaper-recommend`（推荐/论文池）、`dailypaper-agent`（阅读 Agent 与工具循环）。
+- **领域层**：`dailypaper-collector`（公开来源采集/调度）、`dailypaper-ai`（provider 与单轮任务）、`dailypaper-pdf`（PDF 获取/解析/索引）、`dailypaper-recommend`（推荐/论文池）、`dailypaper-agent`（阅读 Agent 与工具循环）、`dailypaper-ga`（GA4 回环 WebView 隔离传输与 `client_id` 持久化）。
 - **适配层**：`dailypaper-api`（async Tauri commands、输入校验、安全错误与事件）→ `src-tauri/src/`（Tauri 壳与窗口/托盘生命周期）。
 
 ## 跨层约定
