@@ -108,6 +108,20 @@ export interface AgentTokenUsage {
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  toolUsePromptTokens?: number;
+  reasoningTokens?: number;
+  cost?: AgentTokenCost;
+  [key: string]: unknown;
+}
+
+export interface AgentTokenCost {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  total?: number;
   [key: string]: unknown;
 }
 
@@ -221,12 +235,17 @@ export interface AgentFinishChunk {
   messageId?: string;
   finishReason?: string;
   usage?: AgentTokenUsage;
+  createdAt?: string;
+  durationMs?: number;
 }
 
 export interface AgentErrorChunk {
   type: "error";
   errorText: string;
   category?: string;
+  usage?: AgentTokenUsage;
+  createdAt?: string;
+  durationMs?: number;
 }
 
 export type AgentStreamChunk =

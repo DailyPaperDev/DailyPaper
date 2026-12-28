@@ -13,6 +13,7 @@ import {
   type AgentAnnotation,
   type AgentConversationDetail,
   type AgentConversationMeta,
+  type AgentConversationPageOptions,
   type AgentConversationSummary,
   type AgentResolveAnnotationsParams,
   type AgentSearchHit,
@@ -52,6 +53,11 @@ function normalizeConversationDetail(
 function normalizePaperId(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
+}
+
+export interface AgentConversationWindow {
+  detail: AgentConversationDetail;
+  hasMore: boolean;
 }
 
 export const useAgentStore = defineStore("agent", () => {
@@ -135,6 +141,20 @@ export const useAgentStore = defineStore("agent", () => {
     return normalizeConversationDetail(response.conversation, conversationId);
   }
 
+  async function loadConversationWindow(
+    conversationId: string,
+    options?: AgentConversationPageOptions,
+  ): Promise<AgentConversationWindow> {
+    const response = await getAgentConversationApi(conversationId, options);
+    if (!response || response.ok === false || !response.conversation) {
+      throw new Error("Failed to load conversation");
+    }
+    return {
+      detail: normalizeConversationDetail(response.conversation, conversationId),
+      hasMore: response.hasMore === true,
+    };
+  }
+
   async function renameConversation(
     conversationId: string,
     title: string,
@@ -211,6 +231,7 @@ export const useAgentStore = defineStore("agent", () => {
     refreshConversations,
     ensureConversations,
     loadConversation,
+    loadConversationWindow,
     renameConversation,
     deleteConversation,
     searchConversations,

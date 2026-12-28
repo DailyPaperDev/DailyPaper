@@ -171,6 +171,66 @@ describe("agent store", () => {
     await expect(store.loadConversation("missing")).rejects.toThrow("Failed to load conversation");
   });
 
+  it("loads a conversation window with pagination options and normalized telemetry", async () => {
+    hoisted.getConversation.mockResolvedValueOnce({
+      ok: true,
+      hasMore: true,
+      conversation: {
+        meta: { conversationId: "conv-page", title: "Paged", messageCount: 80 },
+        messages: [
+          {
+            id: "m-40",
+            role: "assistant",
+            parts: [{ type: "text", text: "Recent" }],
+            metadata: {
+              usage: { input_tokens: 10, output_tokens: 5 },
+              duration_ms: 1500,
+            },
+            createdAt: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+    });
+    const store = useAgentStore();
+
+    const window = await store.loadConversationWindow("conv-page", {
+      beforeMessageId: "m-40",
+      limit: 40,
+    });
+
+    expect(hoisted.getConversation).toHaveBeenCalledWith("conv-page", {
+      beforeMessageId: "m-40",
+      limit: 40,
+    });
+    expect(window.hasMore).toBe(true);
+    expect(window.detail.meta).toMatchObject({
+      conversationId: "conv-page",
+      id: "conv-page",
+      title: "Paged",
+      messageCount: 80,
+    });
+    expect(window.detail.messages[0]).toMatchObject({
+      id: "m-40",
+      createdAt: "2026-01-01T00:00:00Z",
+      metadata: {
+        durationMs: 1500,
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      },
+    });
+
+    hoisted.getConversation.mockResolvedValueOnce({
+      ok: true,
+      conversation: { meta: { conversationId: "conv-last" }, messages: [] },
+    });
+    await expect(store.loadConversationWindow("conv-last")).resolves.toMatchObject({
+      hasMore: false,
+    });
+
+    hoisted.getConversation.mockResolvedValueOnce({ ok: false, conversation: null });
+    await expect(store.loadConversationWindow("missing"))
+      .rejects.toThrow("Failed to load conversation");
+  });
+
   it("renames a conversation and updates its local summary", async () => {
     hoisted.listConversations.mockResolvedValueOnce({
       ok: true,

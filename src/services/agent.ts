@@ -70,6 +70,12 @@ export interface AgentConversationsResponse {
 export interface AgentConversationResponse {
   ok: boolean;
   conversation: AgentConversationDetail;
+  hasMore?: boolean;
+}
+
+export interface AgentConversationPageOptions {
+  beforeMessageId?: string;
+  limit?: number;
 }
 
 export interface AgentDeleteConversationResponse {
@@ -144,8 +150,15 @@ export function listAgentConversationsApi(
   return invoke<AgentConversationsResponse>("list_agent_conversations");
 }
 
-export function getAgentConversationApi(conversationId: string): Promise<AgentConversationResponse> {
-  return invoke<AgentConversationResponse>("get_agent_conversation", { conversationId });
+export function getAgentConversationApi(
+  conversationId: string,
+  options?: AgentConversationPageOptions,
+): Promise<AgentConversationResponse> {
+  const args: Record<string, unknown> = { conversationId };
+  const beforeMessageId = options?.beforeMessageId?.trim();
+  if (beforeMessageId) args.beforeMessageId = beforeMessageId;
+  if (options?.limit !== undefined) args.limit = options.limit;
+  return invoke<AgentConversationResponse>("get_agent_conversation", args);
 }
 
 export function renameAgentConversationApi(
