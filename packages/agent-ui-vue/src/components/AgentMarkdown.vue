@@ -6,9 +6,14 @@ import {
   type MarkdownBlock,
   type MarkdownCitationNode,
 } from "../markdown";
-import { buildHtmlDocument, HTML_PDF_PAGE_MESSAGE_TYPE, isHtmlCodeBlock } from "../html";
-import { buildSafeSvgDataUrl, isSvgCodeBlock } from "../svg";
-import type { AgentImageZoomPayload } from "../types";
+import {
+  buildHtmlDocument,
+  extractHtmlTitle,
+  HTML_PDF_PAGE_MESSAGE_TYPE,
+  isHtmlCodeBlock,
+} from "../html";
+import { buildSafeSvgDataUrl, extractSvgTitle, isSvgCodeBlock } from "../svg";
+import type { AgentArtifactSaveHandler, AgentImageZoomPayload } from "../types";
 import AgentCodeBlock from "./AgentCodeBlock.vue";
 import AgentMarkdownInline from "./AgentMarkdownInline.vue";
 
@@ -24,8 +29,12 @@ const props = withDefaults(defineProps<{
   svgSourceLabel?: string;
   htmlPreviewLabel?: string;
   htmlSourceLabel?: string;
+  svgFullscreenLabel?: string;
   htmlFullscreenLabel?: string;
   htmlFullscreenCloseLabel?: string;
+  artifactFitHeightLabel?: string;
+  artifactRestoreHeightLabel?: string;
+  artifactResizeHeightLabel?: string;
   blockCollapseLabel?: string;
   blockExpandLabel?: string;
   copyLabel?: string;
@@ -36,6 +45,7 @@ const props = withDefaults(defineProps<{
   imageZoomLabel?: string;
   svgGeneratingLabel?: string;
   htmlGeneratingLabel?: string;
+  saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   source: "",
   citations: true,
@@ -45,8 +55,12 @@ const props = withDefaults(defineProps<{
   svgSourceLabel: "Source",
   htmlPreviewLabel: "Preview",
   htmlSourceLabel: "Source",
+  svgFullscreenLabel: "Fullscreen SVG",
   htmlFullscreenLabel: "Fullscreen HTML preview",
   htmlFullscreenCloseLabel: "Exit fullscreen",
+  artifactFitHeightLabel: "Fill available height",
+  artifactRestoreHeightLabel: "Restore default height",
+  artifactResizeHeightLabel: "Drag to resize height",
   blockCollapseLabel: "Collapse",
   blockExpandLabel: "Expand",
   copyLabel: "Copy",
@@ -57,6 +71,7 @@ const props = withDefaults(defineProps<{
   imageZoomLabel: "Zoom image",
   svgGeneratingLabel: "Generating SVG…",
   htmlGeneratingLabel: "Generating HTML…",
+  saveArtifact: undefined,
 });
 
 const emit = defineEmits<{
@@ -94,16 +109,23 @@ const parsedBlocks = computed(() => parsedChunks.value.blocks);
 const blockKeys = computed(() => parsedChunks.value.keys);
 const openFenceKey = computed(() => parsedChunks.value.openFenceKey);
 const svgPreviews = new WeakMap<MarkdownBlock, string>();
+const svgTitles = new WeakMap<MarkdownBlock, string>();
 const htmlDocuments = new WeakMap<MarkdownBlock, string>();
+const htmlTitles = new WeakMap<MarkdownBlock, string>();
 type BlockViewMode = "preview" | "source";
 const svgModes = reactive<Record<number, BlockViewMode>>({});
 const htmlModes = reactive<Record<number, BlockViewMode>>({});
 const collapsedBlocks = reactive<Record<number, boolean>>({});
+const htmlHeights = reactive<Record<number, number>>({});
+const htmlFitHeights = reactive<Record<number, boolean>>({});
+const htmlViewportSize = reactive({ width: 0, height: 0 });
+const rootRef = ref<HTMLElement | null>(null);
 
 interface HtmlFullscreenState {
   key: number;
   doc: string;
   code: string;
+  title?: string;
 }
 
 const htmlFullscreen = ref<HtmlFullscreenState | null>(null);
@@ -111,7 +133,23 @@ const htmlFullscreenClose = ref<HTMLButtonElement | null>(null);
 const htmlFullscreenFrame = ref<HTMLIFrameElement | null>(null);
 const htmlFrameRefs = new Map<number, HTMLIFrameElement>();
 let htmlFullscreenPreviousFocus: HTMLElement | null = null;
+let htmlViewportObserver: ResizeObserver | null = null;
+let htmlViewportObserved: Element[] = [];
 let disposed = false;
+
+interface HtmlResizeState {
+  key: number;
+  pointerId: number | undefined;
+  startY: number;
+  startHeight: number;
+  handle: HTMLElement | null;
+}
+
+let htmlResizeState: HtmlResizeState | null = null;
+const HTML_MIN_HEIGHT = 180;
+const HTML_FIT_HORIZONTAL_GUTTER = 32;
+const HTML_FIT_VERTICAL_GUTTER = 16;
+const HTML_FIT_FALLBACK_TOOLBAR_HEIGHT = 35;
 
 type CopyStatus = "idle" | "copied" | "failed";
 const COPY_FEEDBACK_DURATION_MS = 1500;
@@ -146,6 +184,15 @@ function svgPreviewFor(block: MarkdownBlock): string | undefined {
   return src || undefined;
 }
 
+function svgTitleFor(block: MarkdownBlock): string | undefined {
+  if (block.type !== "code") return undefined;
+  const cached = svgTitles.get(block);
+  if (cached !== undefined) return cached || undefined;
+  const title = isSvgCodeBlock(block) ? extractSvgTitle(block.code) ?? "" : "";
+  svgTitles.set(block, title);
+  return title || undefined;
+}
+
 function svgModeFor(key: number | undefined): BlockViewMode {
   return key !== undefined && svgModes[key] === "source" ? "source" : "preview";
 }
@@ -161,6 +208,15 @@ function htmlDocumentFor(block: MarkdownBlock): string | undefined {
   const doc = isHtmlCodeBlock(block) ? buildHtmlDocument(block.code) ?? "" : "";
   htmlDocuments.set(block, doc);
   return doc || undefined;
+}
+
+function htmlTitleFor(block: MarkdownBlock): string | undefined {
+  if (block.type !== "code") return undefined;
+  const cached = htmlTitles.get(block);
+  if (cached !== undefined) return cached || undefined;
+  const title = isHtmlCodeBlock(block) ? extractHtmlTitle(block.code) ?? "" : "";
+  htmlTitles.set(block, title);
+  return title || undefined;
 }
 
 function htmlModeFor(key: number | undefined): BlockViewMode {
@@ -316,12 +372,243 @@ function downloadTextFile(filename: string, content: string, mediaType: string):
   }
 }
 
-function downloadSvgSource(code: string): void {
-  downloadTextFile("diagram.svg", code, "image/svg+xml;charset=utf-8");
+function safeArtifactBaseName(title: string | undefined, fallback: string): string {
+  const cleaned = title
+    ?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "");
+  if (!cleaned) return fallback;
+  const shortened = Array.from(cleaned).slice(0, 80).join("").trim().replace(/[. ]+$/g, "");
+  return shortened || fallback;
 }
 
-function downloadHtmlSource(code: string): void {
-  downloadTextFile("preview.html", code, "text/html;charset=utf-8");
+function artifactFilename(title: string | undefined, fallback: string, extension: string): string {
+  return `${safeArtifactBaseName(title, fallback)}.${extension}`;
+}
+
+async function saveArtifactSource(
+  title: string | undefined,
+  content: string,
+  mediaType: string,
+  fallback: string,
+  extension: string,
+): Promise<void> {
+  const filename = artifactFilename(title, fallback, extension);
+  if (props.saveArtifact) {
+    await props.saveArtifact({ filename, content, mediaType });
+    return;
+  }
+  downloadTextFile(filename, content, mediaType);
+}
+
+function downloadSvgSource(code: string, title?: string): Promise<void> {
+  return saveArtifactSource(
+    title,
+    code,
+    "image/svg+xml;charset=utf-8",
+    "diagram",
+    "svg",
+  );
+}
+
+function downloadHtmlSource(code: string, title?: string): Promise<void> {
+  return saveArtifactSource(
+    title,
+    code,
+    "text/html;charset=utf-8",
+    "preview",
+    "html",
+  );
+}
+
+function htmlViewportContext(key?: number): {
+  viewport: HTMLElement | null;
+  scroller: HTMLElement | null;
+} {
+  const frame = key !== undefined ? htmlFrameRefs.get(key) : undefined;
+  const viewport = frame?.closest<HTMLElement>(".agent-conversation__viewport")
+    ?? rootRef.value?.closest<HTMLElement>(".agent-conversation__viewport")
+    ?? null;
+  const scroller = frame?.closest<HTMLElement>(".agent-conversation__scroller")
+    ?? rootRef.value?.closest<HTMLElement>(".agent-conversation__scroller")
+    ?? viewport?.querySelector<HTMLElement>(".agent-conversation__scroller")
+    ?? null;
+  return { viewport, scroller };
+}
+
+function measureHtmlViewport(key?: number): { width: number; height: number } {
+  const { viewport, scroller } = htmlViewportContext(key);
+  const rect = viewport?.getBoundingClientRect();
+  const fallbackWidth = typeof window !== "undefined" ? window.innerWidth : 0;
+  const fallbackHeight = typeof window !== "undefined" ? window.innerHeight : 0;
+  return {
+    width: Math.max(0, Math.round(scroller?.clientWidth || rect?.width || viewport?.clientWidth || fallbackWidth || 0)),
+    height: Math.max(0, Math.round(rect?.height || viewport?.clientHeight || fallbackHeight || 0)),
+  };
+}
+
+function updateHtmlViewportSize(key?: number): void {
+  const size = measureHtmlViewport(key);
+  if (size.width > 0) htmlViewportSize.width = size.width;
+  if (size.height > 0) htmlViewportSize.height = size.height;
+}
+
+function ensureHtmlViewportObserver(key?: number): void {
+  const { viewport, scroller } = htmlViewportContext(key);
+  const targets = [viewport, scroller].filter((element): element is HTMLElement => element !== null);
+  const unchanged = targets.length === htmlViewportObserved.length
+    && targets.every((element, index) => element === htmlViewportObserved[index]);
+  if (targets.length > 0 && !unchanged) {
+    htmlViewportObserver?.disconnect();
+    htmlViewportObserved = targets;
+    if (typeof ResizeObserver !== "undefined") {
+      htmlViewportObserver = new ResizeObserver(() => updateHtmlViewportSize(key));
+      for (const target of targets) htmlViewportObserver.observe(target);
+    }
+  }
+  updateHtmlViewportSize(key);
+}
+
+function isHtmlFit(key: number | undefined): boolean {
+  return key !== undefined && htmlFitHeights[key] === true;
+}
+
+function htmlFitFrameHeight(key: number | undefined): number {
+  const viewportHeight = htmlViewportSize.height
+    || (typeof window !== "undefined" ? window.innerHeight : 0)
+    || 480;
+  const frame = key !== undefined ? htmlFrameRefs.get(key) : undefined;
+  const block = frame?.closest<HTMLElement>(".agent-markdown__html-block");
+  const toolbar = block?.querySelector<HTMLElement>(".agent-markdown__html-toolbar");
+  const toolbarHeight = toolbar?.getBoundingClientRect().height || HTML_FIT_FALLBACK_TOOLBAR_HEIGHT;
+  return Math.max(
+    HTML_MIN_HEIGHT,
+    Math.round(viewportHeight - toolbarHeight - HTML_FIT_VERTICAL_GUTTER),
+  );
+}
+
+function htmlFrameStyle(key: number | undefined): CSSProperties | undefined {
+  if (key === undefined) return undefined;
+  if (htmlFitHeights[key]) {
+    const height = `${htmlFitFrameHeight(key)}px`;
+    return { height, minHeight: height };
+  }
+  const custom = htmlHeights[key];
+  if (custom === undefined || !Number.isFinite(custom) || custom <= 0) return undefined;
+  const height = `${Math.round(custom)}px`;
+  return { height, minHeight: height };
+}
+
+function htmlBlockStyle(key: number | undefined): CSSProperties | undefined {
+  if (key === undefined || !htmlFitHeights[key]) return undefined;
+  const viewportWidth = htmlViewportSize.width
+    || (typeof window !== "undefined" ? window.innerWidth : 0);
+  const targetWidth = viewportWidth > 0
+    ? Math.max(160, Math.round(viewportWidth - HTML_FIT_HORIZONTAL_GUTTER))
+    : undefined;
+  const style: CSSProperties = { maxWidth: "none" };
+  if (targetWidth !== undefined) style.width = `${targetWidth}px`;
+  const columnWidth = rootRef.value?.getBoundingClientRect().width
+    || rootRef.value?.clientWidth
+    || 0;
+  if (targetWidth !== undefined && columnWidth > 0) {
+    const expansion = Math.max(0, targetWidth - columnWidth);
+    style.marginLeft = `${-Math.round(expansion / 2)}px`;
+    style.marginRight = `${-Math.round(expansion / 2)}px`;
+  } else {
+    style.marginLeft = "50%";
+    style.transform = "translateX(-50%)";
+  }
+  return style;
+}
+
+function fitHeightActionLabel(key: number | undefined): string {
+  return isHtmlFit(key) ? props.artifactRestoreHeightLabel : props.artifactFitHeightLabel;
+}
+
+function toggleHtmlFitHeight(key: number | undefined): void {
+  if (key === undefined) return;
+  if (htmlFitHeights[key]) {
+    htmlFitHeights[key] = false;
+    delete htmlHeights[key];
+    return;
+  }
+  ensureHtmlViewportObserver(key);
+  htmlFitHeights[key] = true;
+  void nextTick(() => updateHtmlViewportSize(key));
+}
+
+function onHtmlResizeMove(event: PointerEvent): void {
+  if (!htmlResizeState) return;
+  if (
+    htmlResizeState.pointerId !== undefined
+    && typeof event.pointerId === "number"
+    && event.pointerId !== htmlResizeState.pointerId
+  ) {
+    return;
+  }
+  const viewportHeight = htmlViewportSize.height
+    || (typeof window !== "undefined" ? window.innerHeight : 0)
+    || 800;
+  const maxHeight = Math.max(600, Math.round(viewportHeight * 2));
+  const next = Math.min(
+    maxHeight,
+    Math.max(HTML_MIN_HEIGHT, Math.round(htmlResizeState.startHeight + event.clientY - htmlResizeState.startY)),
+  );
+  htmlHeights[htmlResizeState.key] = next;
+}
+
+function stopHtmlResize(): void {
+  if (!htmlResizeState) return;
+  const { pointerId, handle } = htmlResizeState;
+  htmlResizeState = null;
+  if (pointerId !== undefined) {
+    try {
+      if (handle?.hasPointerCapture?.(pointerId)) handle.releasePointerCapture?.(pointerId);
+    } catch {
+      // Ignore pointer capture cleanup failures after the handle is removed.
+    }
+  }
+  document.documentElement.classList.remove("agent-html-height-resizing");
+  window.removeEventListener("pointermove", onHtmlResizeMove);
+  window.removeEventListener("pointerup", stopHtmlResize);
+  window.removeEventListener("pointercancel", stopHtmlResize);
+  window.removeEventListener("blur", stopHtmlResize);
+}
+
+function startHtmlResize(event: PointerEvent, key: number | undefined): void {
+  if (key === undefined) return;
+  if (typeof event.button === "number" && event.button !== 0) return;
+  event.preventDefault();
+  const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const pointerId = typeof event.pointerId === "number" ? event.pointerId : undefined;
+  if (pointerId !== undefined) handle?.setPointerCapture?.(pointerId);
+  const frame = htmlFrameRefs.get(key);
+  const measuredHeight = frame?.getBoundingClientRect().height ?? 0;
+  const startHeight = htmlFitHeights[key]
+    ? htmlFitFrameHeight(key)
+    : htmlHeights[key] ?? (measuredHeight > 0 ? Math.round(measuredHeight) : 320);
+  htmlFitHeights[key] = false;
+  htmlHeights[key] = Math.max(HTML_MIN_HEIGHT, Math.round(startHeight));
+  htmlResizeState = {
+    key,
+    pointerId,
+    startY: event.clientY,
+    startHeight: htmlHeights[key],
+    handle,
+  };
+  document.documentElement.classList.add("agent-html-height-resizing");
+  window.addEventListener("pointermove", onHtmlResizeMove);
+  window.addEventListener("pointerup", stopHtmlResize);
+  window.addEventListener("pointercancel", stopHtmlResize);
+  window.addEventListener("blur", stopHtmlResize);
+}
+
+function resetHtmlHeight(key: number | undefined): void {
+  if (key === undefined) return;
+  delete htmlHeights[key];
+  htmlFitHeights[key] = false;
 }
 
 function openHtmlFullscreen(key: number | undefined, block: MarkdownBlock): void {
@@ -331,7 +618,7 @@ function openHtmlFullscreen(key: number | undefined, block: MarkdownBlock): void
   htmlFullscreenPreviousFocus = document.activeElement instanceof HTMLElement
     ? document.activeElement
     : null;
-  htmlFullscreen.value = { key: key ?? -1, doc, code: block.code };
+  htmlFullscreen.value = { key: key ?? -1, doc, code: block.code, title: htmlTitleFor(block) };
   void nextTick(() => htmlFullscreenClose.value?.focus());
 }
 
@@ -361,12 +648,23 @@ watch(htmlFullscreen, (state) => {
 
 onMounted(() => {
   window.addEventListener("message", onHtmlFrameMessage);
+  window.addEventListener("resize", onWindowResize);
+  ensureHtmlViewportObserver();
 });
+
+function onWindowResize(): void {
+  updateHtmlViewportSize();
+}
 
 onBeforeUnmount(() => {
   disposed = true;
+  stopHtmlResize();
+  htmlViewportObserver?.disconnect();
+  htmlViewportObserver = null;
+  htmlViewportObserved = [];
   window.removeEventListener("keydown", onHtmlFullscreenKeydown, true);
   window.removeEventListener("message", onHtmlFrameMessage);
+  window.removeEventListener("resize", onWindowResize);
   htmlFrameRefs.clear();
   clearAllCopyTimers();
 });
@@ -374,7 +672,7 @@ onBeforeUnmount(() => {
 function openSvgPreview(block: MarkdownBlock): void {
   const src = svgPreviewFor(block);
   if (!src) return;
-  emit("zoom-image", { src, alt: props.svgPreviewLabel });
+  emit("zoom-image", { src, alt: svgTitleFor(block) ?? props.svgPreviewLabel });
 }
 
 function forwardCitation(node: MarkdownCitationNode): void {
@@ -387,7 +685,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 </script>
 
 <template>
-  <div class="agent-markdown" :class="{ 'is-compact': compact, 'is-streaming': streaming }">
+  <div ref="rootRef" class="agent-markdown" :class="{ 'is-compact': compact, 'is-streaming': streaming }">
     <div
       v-for="(block, blockIndex) in parsedBlocks"
       :key="blockKeys[blockIndex]"
@@ -397,6 +695,10 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         svgModes[blockKeys[blockIndex]],
         htmlModes[blockKeys[blockIndex]],
         collapsedBlocks[blockKeys[blockIndex]],
+        htmlHeights[blockKeys[blockIndex]],
+        htmlFitHeights[blockKeys[blockIndex]],
+        htmlViewportSize.width,
+        htmlViewportSize.height,
         copyStatuses[blockKeys[blockIndex]],
         streaming && blockIndex === parsedBlocks.length - 1,
         streaming,
@@ -407,9 +709,14 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         citationTooltip,
         svgPreviewLabel,
         svgSourceLabel,
+        svgFullscreenLabel,
         htmlPreviewLabel,
         htmlSourceLabel,
         htmlFullscreenLabel,
+        htmlFullscreenCloseLabel,
+        artifactFitHeightLabel,
+        artifactRestoreHeightLabel,
+        artifactResizeHeightLabel,
         blockCollapseLabel,
         blockExpandLabel,
         copyLabel,
@@ -420,6 +727,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         imageZoomLabel,
         svgGeneratingLabel,
         htmlGeneratingLabel,
+        saveArtifact,
       ]"
       class="agent-markdown__block"
       :class="`is-${block.type}`"
@@ -464,7 +772,6 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         :aria-label="streamingArtifactLabel(streamingArtifactKind(block, blockIndex))"
       >
         <div class="agent-markdown__artifact-placeholder-header">
-          <span class="agent-markdown__svg-badge">{{ streamingArtifactKind(block, blockIndex) === "svg" ? "SVG" : "HTML" }}</span>
           <span class="agent-markdown__artifact-placeholder-label">{{ streamingArtifactLabel(streamingArtifactKind(block, blockIndex)) }}</span>
           <span class="agent-markdown__artifact-placeholder-dots" aria-hidden="true"><i /><i /><i /></span>
         </div>
@@ -481,8 +788,11 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
           :class="{ 'is-collapsed': isBlockCollapsed(blockKeys[blockIndex]) }"
         >
           <div class="agent-markdown__svg-toolbar">
-            <span class="agent-markdown__svg-badge">SVG</span>
-            <span class="agent-markdown__svg-caption">{{ svgPreviewLabel }}</span>
+            <span
+              v-if="svgTitleFor(block)"
+              class="agent-markdown__artifact-title"
+              :title="svgTitleFor(block)"
+            >{{ svgTitleFor(block) }}</span>
             <span
               v-if="copyStatusFor(blockKeys[blockIndex]) === 'failed'"
               class="agent-markdown__copy-status"
@@ -526,7 +836,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
                 class="agent-markdown__block-download"
                 :aria-label="downloadSvgLabel"
                 :title="downloadSvgLabel"
-                @click="downloadSvgSource(block.code)"
+                @click="downloadSvgSource(block.code, svgTitleFor(block))"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M8 2.5v7.3m0 0L5.2 7m2.8 2.8L10.8 7M3.25 12.75h9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -548,6 +858,18 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
                   @click="setSvgMode(blockKeys[blockIndex], 'source')"
                 >{{ svgSourceLabel }}</button>
               </div>
+              <button
+                v-if="!isBlockCollapsed(blockKeys[blockIndex]) && svgModeFor(blockKeys[blockIndex]) === 'preview'"
+                type="button"
+                class="agent-markdown__block-fullscreen"
+                :aria-label="svgFullscreenLabel"
+                :title="svgFullscreenLabel"
+                @click="openSvgPreview(block)"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
             </div>
           </div>
           <template v-if="!isBlockCollapsed(blockKeys[blockIndex])">
@@ -568,8 +890,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
                 <img
                   class="agent-markdown__svg-image"
                   :src="svgPreviewFor(block)"
-                  :alt="svgPreviewLabel"
-                  loading="lazy"
+                  :alt="svgTitleFor(block) || svgPreviewLabel"
                   referrerpolicy="no-referrer"
                 >
               </button>
@@ -581,11 +902,18 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
       <template v-else-if="block.type === 'code' && htmlDocumentFor(block)">
         <div
           class="agent-markdown__html-block"
-          :class="{ 'is-collapsed': isBlockCollapsed(blockKeys[blockIndex]) }"
+          :class="{
+            'is-collapsed': isBlockCollapsed(blockKeys[blockIndex]),
+            'is-fit-height': isHtmlFit(blockKeys[blockIndex]),
+          }"
+          :style="htmlBlockStyle(blockKeys[blockIndex])"
         >
           <div class="agent-markdown__html-toolbar">
-            <span class="agent-markdown__html-badge">HTML</span>
-            <span class="agent-markdown__html-caption">{{ htmlPreviewLabel }}</span>
+            <span
+              v-if="htmlTitleFor(block)"
+              class="agent-markdown__artifact-title"
+              :title="htmlTitleFor(block)"
+            >{{ htmlTitleFor(block) }}</span>
             <span
               v-if="copyStatusFor(blockKeys[blockIndex]) === 'failed'"
               class="agent-markdown__copy-status"
@@ -629,7 +957,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
                 class="agent-markdown__block-download"
                 :aria-label="downloadHtmlLabel"
                 :title="downloadHtmlLabel"
-                @click="downloadHtmlSource(block.code)"
+                @click="downloadHtmlSource(block.code, htmlTitleFor(block))"
               >
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M8 2.5v7.3m0 0L5.2 7m2.8 2.8L10.8 7M3.25 12.75h9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -651,6 +979,20 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
                   @click="setHtmlMode(blockKeys[blockIndex], 'source')"
                 >{{ htmlSourceLabel }}</button>
               </div>
+              <button
+                v-if="!isBlockCollapsed(blockKeys[blockIndex]) && htmlModeFor(blockKeys[blockIndex]) === 'preview'"
+                type="button"
+                class="agent-markdown__block-fit-height"
+                :class="{ 'is-active': isHtmlFit(blockKeys[blockIndex]) }"
+                :aria-pressed="isHtmlFit(blockKeys[blockIndex]) ? 'true' : 'false'"
+                :aria-label="fitHeightActionLabel(blockKeys[blockIndex])"
+                :title="fitHeightActionLabel(blockKeys[blockIndex])"
+                @click="toggleHtmlFitHeight(blockKeys[blockIndex])"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 2.2v11.6M5.2 5 8 2.2 10.8 5M5.2 11 8 13.8 10.8 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
               <button
                 v-if="!isBlockCollapsed(blockKeys[blockIndex]) && htmlModeFor(blockKeys[blockIndex]) === 'preview'"
                 type="button"
@@ -676,11 +1018,22 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
               <iframe
                 :ref="(element) => setHtmlFrameRef(blockKeys[blockIndex], element)"
                 class="agent-markdown__html-frame"
+                :style="htmlFrameStyle(blockKeys[blockIndex])"
                 :srcdoc="htmlDocumentFor(block)"
                 sandbox="allow-scripts allow-forms allow-modals"
                 referrerpolicy="no-referrer"
-                :title="`${htmlPreviewLabel} HTML`"
+                :title="htmlTitleFor(block) || htmlPreviewLabel"
               ></iframe>
+              <div
+                class="agent-markdown__html-resizer"
+                role="separator"
+                aria-orientation="horizontal"
+                :aria-label="artifactResizeHeightLabel"
+                :title="artifactResizeHeightLabel"
+                :data-html-resizer="blockKeys[blockIndex]"
+                @pointerdown="startHtmlResize($event, blockKeys[blockIndex])"
+                @dblclick="resetHtmlHeight(blockKeys[blockIndex])"
+              ></div>
             </div>
           </template>
         </div>
@@ -701,10 +1054,14 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
           :streaming="streaming && blockIndex === parsedBlocks.length - 1"
           :svg-preview-label="svgPreviewLabel"
           :svg-source-label="svgSourceLabel"
+          :svg-fullscreen-label="svgFullscreenLabel"
           :html-preview-label="htmlPreviewLabel"
           :html-source-label="htmlSourceLabel"
           :html-fullscreen-label="htmlFullscreenLabel"
           :html-fullscreen-close-label="htmlFullscreenCloseLabel"
+          :artifact-fit-height-label="artifactFitHeightLabel"
+          :artifact-restore-height-label="artifactRestoreHeightLabel"
+          :artifact-resize-height-label="artifactResizeHeightLabel"
           :block-collapse-label="blockCollapseLabel"
           :block-expand-label="blockExpandLabel"
           :copy-label="copyLabel"
@@ -713,6 +1070,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
           :download-svg-label="downloadSvgLabel"
           :download-html-label="downloadHtmlLabel"
           :image-zoom-label="imageZoomLabel"
+          :save-artifact="saveArtifact"
           @focus-citation="forwardCitation"
           @zoom-image="forwardZoomImage"
         />
@@ -739,10 +1097,14 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
             :streaming="streaming && blockIndex === parsedBlocks.length - 1 && itemIndex === block.items.length - 1"
             :svg-preview-label="svgPreviewLabel"
             :svg-source-label="svgSourceLabel"
+            :svg-fullscreen-label="svgFullscreenLabel"
             :html-preview-label="htmlPreviewLabel"
             :html-source-label="htmlSourceLabel"
             :html-fullscreen-label="htmlFullscreenLabel"
             :html-fullscreen-close-label="htmlFullscreenCloseLabel"
+            :artifact-fit-height-label="artifactFitHeightLabel"
+            :artifact-restore-height-label="artifactRestoreHeightLabel"
+            :artifact-resize-height-label="artifactResizeHeightLabel"
             :block-collapse-label="blockCollapseLabel"
             :block-expand-label="blockExpandLabel"
             :copy-label="copyLabel"
@@ -751,6 +1113,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
             :download-svg-label="downloadSvgLabel"
             :download-html-label="downloadHtmlLabel"
             :image-zoom-label="imageZoomLabel"
+            :save-artifact="saveArtifact"
             @focus-citation="forwardCitation"
             @zoom-image="forwardZoomImage"
           />
@@ -816,11 +1179,10 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
         data-agent-html-fullscreen="true"
         role="dialog"
         aria-modal="true"
-        :aria-label="htmlFullscreenLabel"
+        :aria-label="htmlFullscreen.title || htmlFullscreenLabel"
       >
         <div class="agent-html-fullscreen__bar">
-          <span class="agent-markdown__html-badge">HTML</span>
-          <span class="agent-html-fullscreen__title">{{ htmlFullscreenLabel }}</span>
+          <span class="agent-html-fullscreen__title">{{ htmlFullscreen.title || htmlFullscreenLabel }}</span>
           <span
             v-if="copyStatusFor(htmlFullscreen.key) === 'failed'"
             class="agent-html-fullscreen__copy-status"
@@ -852,7 +1214,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
               class="agent-html-fullscreen__action agent-html-fullscreen__download"
               :aria-label="downloadHtmlLabel"
               :title="downloadHtmlLabel"
-              @click="downloadHtmlSource(htmlFullscreen.code)"
+              @click="downloadHtmlSource(htmlFullscreen.code, htmlFullscreen.title)"
             >
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M8 2.5v7.3m0 0L5.2 7m2.8 2.8L10.8 7M3.25 12.75h9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -1106,28 +1468,13 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   border-radius: 12px;
 }
 
-.agent-markdown__svg-badge,
-.agent-markdown__html-badge {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-accent, #2563eb) 12%, transparent);
-  color: var(--agent-accent, #2563eb);
-  font-size: 9.5px;
-  font-weight: 750;
-  letter-spacing: 0.06em;
-}
-
-.agent-markdown__svg-caption,
-.agent-markdown__html-caption {
+.agent-markdown__artifact-title {
   min-width: 0;
   overflow: hidden;
-  color: var(--agent-muted, #657083);
-  font-size: 10.5px;
-  font-weight: 600;
+  flex: 1 1 auto;
+  color: var(--agent-text, #1c2430);
+  font-size: 11.5px;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1154,6 +1501,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 .agent-markdown__block-toggle,
 .agent-markdown__block-copy,
 .agent-markdown__block-download,
+.agent-markdown__block-fit-height,
 .agent-markdown__block-fullscreen {
   display: inline-flex;
   align-items: center;
@@ -1173,6 +1521,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 .agent-markdown__block-toggle svg,
 .agent-markdown__block-copy svg,
 .agent-markdown__block-download svg,
+.agent-markdown__block-fit-height svg,
 .agent-markdown__block-fullscreen svg {
   display: block;
   width: 14px;
@@ -1182,6 +1531,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 .agent-markdown__block-toggle:hover,
 .agent-markdown__block-copy:hover,
 .agent-markdown__block-download:hover,
+.agent-markdown__block-fit-height:hover,
 .agent-markdown__block-fullscreen:hover {
   background: color-mix(in srgb, var(--agent-surface-hover, #eef1f5) 88%, transparent);
   color: var(--agent-text, #1c2430);
@@ -1190,6 +1540,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 .agent-markdown__block-toggle:focus-visible,
 .agent-markdown__block-copy:focus-visible,
 .agent-markdown__block-download:focus-visible,
+.agent-markdown__block-fit-height:focus-visible,
 .agent-markdown__block-fullscreen:focus-visible {
   outline: 2px solid var(--agent-accent, #2563eb);
   outline-offset: 1px;
@@ -1210,6 +1561,11 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 
 .agent-markdown__block-copy.is-failed {
   color: var(--agent-danger, #dc2626);
+}
+
+.agent-markdown__block-fit-height.is-active {
+  background: color-mix(in srgb, var(--agent-accent, #2563eb) 12%, transparent);
+  color: var(--agent-accent, #2563eb);
 }
 
 .agent-markdown__svg-modes,
@@ -1260,6 +1616,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 44px;
   padding: 12px;
   overflow: auto;
   background: var(--agent-svg-bg, #ffffff);
@@ -1278,6 +1635,8 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   width: auto;
   max-width: 100%;
   height: auto;
+  min-width: 1px;
+  min-height: 1px;
   max-height: 460px;
   object-fit: contain;
 }
@@ -1327,6 +1686,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 }
 
 .agent-markdown__html-preview {
+  position: relative;
   background: #ffffff;
 }
 
@@ -1337,6 +1697,47 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   min-height: 220px;
   border: 0;
   background: #ffffff;
+}
+
+.agent-markdown__html-resizer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  height: 12px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.agent-markdown__html-resizer::after {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-muted, #657083) 58%, transparent);
+  content: "";
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 140ms ease;
+}
+
+.agent-markdown__html-preview:hover .agent-markdown__html-resizer::after,
+.agent-markdown__html-resizer:focus-visible::after,
+.agent-markdown__html-resizer:active::after {
+  opacity: 0.9;
+}
+
+:global(html.agent-html-height-resizing),
+:global(html.agent-html-height-resizing *) {
+  cursor: ns-resize !important;
+  user-select: none !important;
+}
+
+:global(html.agent-html-height-resizing) .agent-markdown__html-frame {
+  pointer-events: none;
 }
 
 .agent-markdown__code-header {
@@ -1589,18 +1990,13 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   -webkit-backdrop-filter: blur(12px);
 }
 
-.agent-html-fullscreen__bar .agent-markdown__html-badge {
-  background: color-mix(in srgb, var(--blue, #2563eb) 12%, transparent);
-  color: var(--blue, #2563eb);
-}
-
 .agent-html-fullscreen__title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--muted, #657083);
-  font-size: 11.5px;
-  font-weight: 600;
+  color: var(--ink, #1c2430);
+  font-size: 12px;
+  font-weight: 650;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1734,7 +2130,9 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
   .agent-markdown__block-toggle,
   .agent-markdown__block-copy,
   .agent-markdown__block-download,
+  .agent-markdown__block-fit-height,
   .agent-markdown__block-fullscreen,
+  .agent-markdown__html-resizer::after,
   .agent-markdown__block-toggle svg,
   .agent-markdown__artifact-placeholder-dots i,
   .agent-markdown__artifact-placeholder-line,

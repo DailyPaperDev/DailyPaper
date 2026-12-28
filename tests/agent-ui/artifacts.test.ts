@@ -4,15 +4,19 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import {
   AgentMarkdown,
   buildHtmlDocument,
+  buildSafeSvgDataUrl,
+  extractHtmlTitle,
+  extractSvgTitle,
   HTML_PDF_PAGE_BRIDGE_SCRIPT,
   HTML_PDF_PAGE_MESSAGE_TYPE,
 } from "@dailypaper/agent-ui-vue";
 
-const SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+const SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Square diagram</title><rect width="10" height="10"/></svg>';
+const UNTITLED_SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180"/></svg>';
 const HTML_SOURCE = [
   "<!DOCTYPE html>",
   '<html lang="en">',
-  '<head><meta charset="utf-8"><style>body{color:#123456}</style></head>',
+  '<head><meta charset="utf-8"><title>Artifact preview</title><style>body{color:#123456}</style></head>',
   '<body><h1 id="title">Artifact preview</h1></body>',
   "</html>",
 ].join("");
@@ -73,12 +77,51 @@ afterEach(() => {
 });
 
 describe("AgentMarkdown artifacts", () => {
+  it("extracts artifact titles and normalizes SVG intrinsic dimensions", () => {
+    expect(extractSvgTitle(SVG_SOURCE)).toBe("Square diagram");
+    expect(extractSvgTitle([
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">',
+      '<g><title>Nested title</title></g>',
+      "<title>Root title</title>",
+      "</svg>",
+    ].join(""))).toBe("Root title");
+    expect(extractHtmlTitle(HTML_SOURCE)).toBe("Artifact preview");
+    expect(extractHtmlTitle("<section><h2>Fallback heading</h2></section>")).toBe("Fallback heading");
+
+    const sized = buildSafeSvgDataUrl([
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="100%" height="100%" style="width:100%;height:100%">',
+      '<defs><linearGradient id="g"><stop offset="0" stop-color="#2563eb"/></linearGradient></defs>',
+      '<rect width="320" height="180" fill="url(#g)"/>',
+      "</svg>",
+    ].join(""))!;
+    const decoded = decodeURIComponent(sized.slice(sized.indexOf(",") + 1));
+    expect(decoded).toContain('width="320"');
+    expect(decoded).toContain('height="180"');
+    expect(decoded).toContain("width:320px; height:180px");
+    expect(decoded).toContain('fill="url(#g)"');
+
+    const unsized = buildSafeSvgDataUrl('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>')!;
+    const decodedUnsized = decodeURIComponent(unsized.slice(unsized.indexOf(",") + 1));
+    expect(decodedUnsized).toContain('width="300"');
+    expect(decodedUnsized).toContain('height="150"');
+    const lowercaseViewBox = buildSafeSvgDataUrl(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewbox="0 0 120 60"><rect width="120" height="60"/></svg>',
+    )!;
+    const decodedLowercase = decodeURIComponent(lowercaseViewBox.slice(lowercaseViewBox.indexOf(",") + 1));
+    expect(decodedLowercase).toContain('viewBox="0 0 120 60"');
+    expect(decodedLowercase).not.toContain('viewbox=');
+    expect(decodedLowercase).toContain('width="120"');
+    expect(decodedLowercase).toContain('height="60"');
+    expect(buildSafeSvgDataUrl('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')).toBeUndefined();
+  });
+
   it("shows a lightweight placeholder while SVG and HTML artifacts are still streaming", async () => {
     const wrapper = mountMarkdown({ streaming: true, source: "```svg" });
     let placeholder = wrapper.find(".agent-markdown__artifact-placeholder");
     expect(placeholder.exists()).toBe(true);
     expect(placeholder.attributes("data-artifact-kind")).toBe("svg");
     expect(placeholder.attributes("aria-busy")).toBe("true");
+    expect(placeholder.find(".agent-markdown__svg-badge").exists()).toBe(false);
     expect(placeholder.find(".agent-markdown__artifact-placeholder-label").text()).toBe("Generating SVG…");
     expect(wrapper.find(".agent-markdown__svg-block").exists()).toBe(false);
 
@@ -114,7 +157,8 @@ describe("AgentMarkdown artifacts", () => {
     expect(expectedDocument).toContain('<h1 id="title">Artifact preview</h1>');
 
     expect(block.exists()).toBe(true);
-    expect(block.find(".agent-markdown__html-badge").text()).toBe("HTML");
+    expect(block.find(".agent-markdown__artifact-title").text()).toBe("Artifact preview");
+    expect(block.find(".agent-markdown__html-badge").exists()).toBe(false);
     expect(block.find(".agent-markdown__html-preview").exists()).toBe(true);
     expect(block.find(".agent-markdown__html-source").exists()).toBe(false);
 
@@ -141,6 +185,8 @@ describe("AgentMarkdown artifacts", () => {
     expect(overlay).not.toBeNull();
     expect(overlay?.getAttribute("role")).toBe("dialog");
     expect(overlay?.getAttribute("aria-modal")).toBe("true");
+    expect(overlay?.getAttribute("aria-label")).toBe("Artifact preview");
+    expect(overlay?.querySelector(".agent-html-fullscreen__title")?.textContent).toBe("Artifact preview");
     expect(document.body.querySelector(".agent-html-fullscreen__close")).toBe(document.activeElement);
     const overlayFrame = overlay?.querySelector<HTMLIFrameElement>(".agent-html-fullscreen__frame");
     expect(overlayFrame?.getAttribute("srcdoc")).toBe(expectedDocument);
@@ -167,10 +213,18 @@ describe("AgentMarkdown artifacts", () => {
     expect(documentSource.indexOf("</script>")).toBeLessThan(documentSource.indexOf("</body>"));
 
     let clickHandler: ((event: Record<string, unknown>) => void) | undefined;
+    const scrolledTargets: string[] = [];
+    const hashTarget = {
+      scrollIntoView: vi.fn(() => {
+        scrolledTargets.push("section-2");
+      }),
+    };
     const fakeDocument = {
       addEventListener: (type: string, handler: (event: Record<string, unknown>) => void) => {
         if (type === "click") clickHandler = handler;
       },
+      getElementById: (id: string) => (id === "section-2" ? hashTarget : null),
+      getElementsByName: () => [],
     };
     const posted: Array<{ data: unknown; targetOrigin: string }> = [];
     const fakeWindow = {
@@ -211,9 +265,172 @@ describe("AgentMarkdown artifacts", () => {
     }
 
     posted.length = 0;
+    const hashLink = clickWith({ href: "#section-2" });
+    expect(hashLink.preventDefault).toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
+    expect(hashTarget.scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+
+    const emptyHash = clickWith({ href: "#" });
+    expect(emptyHash.preventDefault).toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
+    expect(hashTarget.scrollIntoView).toHaveBeenCalledTimes(1);
+
     const external = clickWith({ href: "https://example.com/paper" });
     expect(external.preventDefault).not.toHaveBeenCalled();
     expect(posted).toHaveLength(0);
+  });
+
+  it("shows artifact titles instead of generic labels and exposes SVG fullscreen", async () => {
+    const wrapper = mountMarkdown({
+      source: [fenced("svg", SVG_SOURCE), "", fenced("html", HTML_SOURCE)].join("\n"),
+    });
+    expect(wrapper.find(".agent-markdown__svg-block .agent-markdown__artifact-title").text())
+      .toBe("Square diagram");
+    expect(wrapper.find(".agent-markdown__svg-block .agent-markdown__svg-badge").exists()).toBe(false);
+    expect(wrapper.find(".agent-markdown__html-block .agent-markdown__artifact-title").text())
+      .toBe("Artifact preview");
+    expect(wrapper.find(".agent-markdown__svg-caption").exists()).toBe(false);
+    expect(wrapper.find(".agent-markdown__html-caption").exists()).toBe(false);
+
+    await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-fullscreen").trigger("click");
+    expect(wrapper.emitted("zoom-image")?.at(-1)?.[0]).toMatchObject({ alt: "Square diagram" });
+  });
+
+  it("resizes HTML card height by dragging and toggles conversation-height fit mode", async () => {
+    const wrapper = mountMarkdown({ source: fenced("html", HTML_SOURCE) });
+    const root = wrapper.find(".agent-markdown").element as HTMLElement;
+    Object.defineProperty(root, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ width: 360, height: 0, top: 0, left: 0, right: 360, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    const iframe = wrapper.find(".agent-markdown__html-frame");
+    const resizer = wrapper.find(".agent-markdown__html-resizer");
+    expect(resizer.exists()).toBe(true);
+    expect(resizer.attributes("role")).toBe("separator");
+
+    await resizer.trigger("pointerdown", { button: 0, clientY: 100, pointerId: 1 });
+    expect(document.documentElement.classList.contains("agent-html-height-resizing")).toBe(true);
+    window.dispatchEvent(new MouseEvent("pointermove", { clientY: 220 }));
+    await nextTick();
+    window.dispatchEvent(new MouseEvent("pointerup", { clientY: 220 }));
+    await nextTick();
+    expect(document.documentElement.classList.contains("agent-html-height-resizing")).toBe(false);
+    expect(iframe.attributes("style")).toContain("height: 440px");
+
+    await resizer.trigger("dblclick");
+    await nextTick();
+    expect(iframe.attributes("style") ?? "").not.toContain("height");
+
+    await resizer.trigger("pointerdown", { button: 0, clientY: 100, pointerId: 2 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientY: 220 }));
+    await nextTick();
+    window.dispatchEvent(new MouseEvent("pointerup", { clientY: 220 }));
+    await nextTick();
+    expect(iframe.attributes("style")).toContain("height: 440px");
+
+    const fitButton = wrapper.find(".agent-markdown__html-block .agent-markdown__block-fit-height");
+    expect(fitButton.exists()).toBe(true);
+    expect(fitButton.attributes("aria-pressed")).toBe("false");
+    await fitButton.trigger("click");
+    await nextTick();
+    await nextTick();
+    expect(wrapper.find(".agent-markdown__html-block").classes()).toContain("is-fit-height");
+    expect(fitButton.attributes("aria-pressed")).toBe("true");
+    expect(fitButton.attributes("aria-label")).toBe("Restore default height");
+    const expectedWidth = Math.max(160, Math.round(window.innerWidth - 32));
+    const expectedHeight = Math.max(180, Math.round(window.innerHeight - 35 - 16));
+    const expectedExpansion = Math.max(0, expectedWidth - 360);
+    expect(iframe.attributes("style")).toContain(`height: ${expectedHeight}px`);
+    const blockStyle = wrapper.find(".agent-markdown__html-block").attributes("style") ?? "";
+    expect(blockStyle).toContain(`width: ${expectedWidth}px`);
+    expect(blockStyle).toContain(`margin-left: ${-Math.round(expectedExpansion / 2)}px`);
+    expect(blockStyle).toContain(`margin-right: ${-Math.round(expectedExpansion / 2)}px`);
+    expect(blockStyle).not.toContain("translateX");
+
+    await fitButton.trigger("click");
+    await nextTick();
+    expect(wrapper.find(".agent-markdown__html-block").classes()).not.toContain("is-fit-height");
+    expect(fitButton.attributes("aria-pressed")).toBe("false");
+    expect(iframe.attributes("style") ?? "").not.toContain("height");
+  });
+
+  it("measures HTML fit width from the conversation scroller instead of the outer viewport", async () => {
+    const viewport = document.createElement("div");
+    viewport.className = "agent-conversation__viewport";
+    const scroller = document.createElement("div");
+    scroller.className = "agent-conversation__scroller";
+    viewport.appendChild(scroller);
+    document.body.appendChild(viewport);
+    cleanups.push(() => viewport.remove());
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(viewport, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ width: 805, height: 600, top: 0, left: 0, right: 805, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+
+    const wrapper = mount(AgentMarkdown as never, {
+      props: { source: fenced("html", HTML_SOURCE) },
+      attachTo: scroller,
+    } as never) as VueWrapper;
+    wrappers.push(wrapper);
+    const root = wrapper.find(".agent-markdown").element as HTMLElement;
+    Object.defineProperty(root, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ width: 360, height: 0, top: 0, left: 0, right: 360, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+
+    await wrapper.find(".agent-markdown__html-block .agent-markdown__block-fit-height").trigger("click");
+    await nextTick();
+    await nextTick();
+
+    const blockStyle = wrapper.find(".agent-markdown__html-block").attributes("style") ?? "";
+    expect(blockStyle).toContain("width: 768px");
+    expect(blockStyle).toContain("margin-left: -204px");
+    expect(wrapper.find(".agent-markdown__html-frame").attributes("style")).toContain("height: 549px");
+  });
+
+  it("keeps hash links inside the sandboxed HTML document", () => {
+    const clickHandlers: Array<(event: { target: unknown; preventDefault: () => void }) => void> = [];
+    const target = { scrollIntoView: vi.fn() };
+    const documentMock = {
+      addEventListener: vi.fn((type: string, handler: (event: { target: unknown; preventDefault: () => void }) => void) => {
+        if (type === "click") clickHandlers.push(handler);
+      }),
+      getElementById: vi.fn((id: string) => id === "details" ? target : null),
+      getElementsByName: vi.fn(() => []),
+    };
+    const windowMock = { parent: { postMessage: vi.fn() } };
+    new Function("window", "document", HTML_PDF_PAGE_BRIDGE_SCRIPT)(windowMock, documentMock);
+    expect(clickHandlers).toHaveLength(1);
+
+    const makeAnchor = (href: string) => {
+      const anchor = {
+        nodeType: 1,
+        getAttribute: (name: string) => name === "href" ? href : null,
+        closest: () => anchor,
+      };
+      return anchor;
+    };
+    const click = (href: string) => {
+      const preventDefault = vi.fn();
+      clickHandlers[0]!({ target: makeAnchor(href), preventDefault });
+      return preventDefault;
+    };
+
+    const hashPrevent = click("#details");
+    expect(hashPrevent).toHaveBeenCalledTimes(1);
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    expect(windowMock.parent.postMessage).not.toHaveBeenCalled();
+
+    const pagePrevent = click("#page=4");
+    expect(pagePrevent).toHaveBeenCalledTimes(1);
+    expect(windowMock.parent.postMessage).toHaveBeenCalledWith(
+      { type: HTML_PDF_PAGE_MESSAGE_TYPE, page: 4 },
+      "*",
+    );
+
+    const externalPrevent = click("https://example.com/paper");
+    expect(externalPrevent).not.toHaveBeenCalled();
   });
 
   it("forwards trusted PDF page link messages from inline and fullscreen HTML frames", async () => {
@@ -365,7 +582,7 @@ describe("AgentMarkdown artifacts", () => {
     expect(wrapper.find(".agent-markdown__svg-block .agent-markdown__copy-status").text()).toBe("Copy failed");
   });
 
-  it("downloads SVG and HTML artifacts as blob files", async () => {
+  it("downloads SVG and HTML artifacts as blob files via the fallback path", async () => {
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:artifact");
     const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     const clicks: Array<{ download: string; href: string }> = [];
@@ -379,7 +596,7 @@ describe("AgentMarkdown artifacts", () => {
 
     await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-download").trigger("click");
     expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(clicks.at(-1)).toEqual({ download: "diagram.svg", href: "blob:artifact" });
+    expect(clicks.at(-1)).toEqual({ download: "Square diagram.svg", href: "blob:artifact" });
     const svgBlob = createObjectURL.mock.calls[0]?.[0] as Blob;
     expect(svgBlob).toBeInstanceOf(Blob);
     expect(svgBlob.type).toBe("image/svg+xml;charset=utf-8");
@@ -388,7 +605,7 @@ describe("AgentMarkdown artifacts", () => {
 
     await wrapper.find(".agent-markdown__html-block .agent-markdown__block-download").trigger("click");
     expect(clickSpy).toHaveBeenCalledTimes(2);
-    expect(clicks.at(-1)).toEqual({ download: "preview.html", href: "blob:artifact" });
+    expect(clicks.at(-1)).toEqual({ download: "Artifact preview.html", href: "blob:artifact" });
     const htmlBlob = createObjectURL.mock.calls[1]?.[0] as Blob;
     expect(htmlBlob).toBeInstanceOf(Blob);
     expect(htmlBlob.type).toBe("text/html;charset=utf-8");
@@ -399,8 +616,34 @@ describe("AgentMarkdown artifacts", () => {
     await nextTick();
     document.body.querySelector<HTMLButtonElement>(".agent-html-fullscreen__download")!.click();
     expect(clickSpy).toHaveBeenCalledTimes(3);
-    expect(clicks.at(-1)?.download).toBe("preview.html");
+    expect(clicks.at(-1)?.download).toBe("Artifact preview.html");
     expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+  });
+
+  it("delegates SVG and HTML downloads to the native save handler", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:artifact");
+    const saveArtifact = vi.fn().mockResolvedValue(true);
+    const wrapper = mountMarkdown({
+      source: [fenced("svg", SVG_SOURCE), "", fenced("html", HTML_SOURCE)].join("\n"),
+      saveArtifact,
+    });
+
+    await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-download").trigger("click");
+    await flushAsync();
+    expect(saveArtifact).toHaveBeenLastCalledWith({
+      filename: "Square diagram.svg",
+      content: SVG_SOURCE,
+      mediaType: "image/svg+xml;charset=utf-8",
+    });
+
+    await wrapper.find(".agent-markdown__html-block .agent-markdown__block-download").trigger("click");
+    await flushAsync();
+    expect(saveArtifact).toHaveBeenLastCalledWith({
+      filename: "Artifact preview.html",
+      content: HTML_SOURCE,
+      mediaType: "text/html;charset=utf-8",
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
   it("renders tables with a scrollable wrapper and bounded table cells", () => {

@@ -10,6 +10,7 @@ import type {
 
 const hoisted = vi.hoisted(() => ({
   invoke: vi.fn(),
+  saveDialog: vi.fn(),
   FakeChannel: class FakeChannel {
     onmessage: (message: unknown) => void;
     messages: unknown[] = [];
@@ -30,9 +31,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: hoisted.FakeChannel,
 }));
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  save: hoisted.saveDialog,
+}));
+
 import AgentPanel from "../../src/components/agent/AgentPanel.vue";
 import { i18n } from "../../src/i18n";
 import { useConfirmStore } from "../../src/stores/confirm";
+import { useUiStore } from "../../src/stores/ui";
 
 interface TestPanelProps {
   paperId: string;
@@ -175,6 +181,7 @@ beforeEach(() => {
   setHandler("cancel_agent_run", () => undefined);
   setHandler("submit_agent_snapshot", () => undefined);
   hoisted.invoke.mockReset();
+  hoisted.saveDialog.mockReset();
   hoisted.invoke.mockImplementation(async (command: string, args?: Record<string, any>) => {
     invocations.push({ command, args });
     const handler = handlers.get(command);
@@ -1418,5 +1425,97 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Explain the method");
     await settle();
     expect(request?.model).toBe("gpt-4o-mini");
+  });
+
+  it("asks for a save path before writing downloaded SVG and HTML artifacts", async () => {
+    configureProvider();
+    const svgSource = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Square diagram</title><rect width="10" height="10"/></svg>';
+    const htmlSource = '<!DOCTYPE html><html><head><title>Artifact preview</title></head><body><h1>Artifact preview</h1></body></html>';
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-artifact", conversationId: "conv-artifact" });
+      channel.emit({ type: "text-start", id: "text-artifact" });
+      channel.emit({
+        type: "text-delta",
+        id: "text-artifact",
+        delta: [
+          "```svg",
+          svgSource,
+          "```",
+          "",
+          "```html",
+          htmlSource,
+          "```",
+        ].join("\n"),
+      });
+      channel.emit({ type: "text-end", id: "text-artifact" });
+      channel.emit({ type: "finish", finishReason: "stop" });
+      return undefined;
+    });
+    hoisted.saveDialog
+      .mockResolvedValueOnce("/tmp/Square diagram.svg")
+      .mockResolvedValueOnce("/tmp/Artifact preview.html");
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Draw a diagram");
+    await settle();
+
+    const ui = useUiStore();
+    await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-download").trigger("click");
+    await settle();
+    expect(hoisted.saveDialog).toHaveBeenNthCalledWith(1, {
+      title: "保存 SVG 文件",
+      defaultPath: "Square diagram.svg",
+      filters: [{ name: "SVG", extensions: ["svg"] }],
+    });
+    expect(callsOf("save_agent_artifact")[0]?.args).toEqual({
+      path: "/tmp/Square diagram.svg",
+      content: svgSource,
+    });
+    expect(ui.toast).toMatchObject({ message: "文件已保存", isError: false, visible: true });
+
+    await wrapper.find(".agent-markdown__html-block .agent-markdown__block-download").trigger("click");
+    await settle();
+    expect(hoisted.saveDialog).toHaveBeenNthCalledWith(2, {
+      title: "保存 HTML 文件",
+      defaultPath: "Artifact preview.html",
+      filters: [{ name: "HTML", extensions: ["html"] }],
+    });
+    expect(callsOf("save_agent_artifact")[1]?.args).toEqual({
+      path: "/tmp/Artifact preview.html",
+      content: htmlSource,
+    });
+  });
+
+  it("does not write or show success feedback when artifact saving is cancelled", async () => {
+    configureProvider();
+    const svgSource = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Square diagram</title><rect width="10" height="10"/></svg>';
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-cancel-save", conversationId: "conv-cancel-save" });
+      channel.emit({ type: "text-start", id: "text-cancel-save" });
+      channel.emit({
+        type: "text-delta",
+        id: "text-cancel-save",
+        delta: ["```svg", svgSource, "```"].join("\n"),
+      });
+      channel.emit({ type: "text-end", id: "text-cancel-save" });
+      channel.emit({ type: "finish", finishReason: "stop" });
+      return undefined;
+    });
+    hoisted.saveDialog.mockResolvedValueOnce(null);
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Draw a diagram");
+    await settle();
+    const ui = useUiStore();
+    await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-download").trigger("click");
+    await settle();
+
+    expect(hoisted.saveDialog).toHaveBeenCalledTimes(1);
+    expect(callsOf("save_agent_artifact")).toHaveLength(0);
+    expect(ui.toast.visible).toBe(false);
   });
 });

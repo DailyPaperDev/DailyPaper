@@ -20,6 +20,7 @@
     "dialog:allow-open",
     "dialog:allow-confirm",
     "dialog:allow-message",
+    "dialog:allow-save",
     "autostart:default",
     "core:window:allow-set-size",
     "core:window:allow-set-min-size",

@@ -37,12 +37,23 @@ export {
 export type { AgentUiLabels } from "./labels";
 export {
   buildHtmlDocument,
+  extractHtmlTitle,
   HTML_PDF_PAGE_BRIDGE_SCRIPT,
   HTML_PDF_PAGE_MESSAGE_TYPE,
   isHtmlCodeBlock,
   isHtmlLanguage,
 } from "./html";
+export {
+  buildSafeSvgDataUrl,
+  extractSvgTitle,
+  isSvgCodeBlock,
+  isSvgLanguage,
+  isSvgMediaType,
+  safeSvgImageSrc,
+} from "./svg";
 export type {
+  AgentArtifactSaveHandler,
+  AgentArtifactSavePayload,
   AgentComposerContext,
   AgentComposerSubmitPayload,
   AgentConversationSummary,

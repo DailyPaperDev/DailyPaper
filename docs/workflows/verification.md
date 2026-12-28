@@ -1,5 +1,7 @@
 # 运行与验证
 
+测试分层、用例放置、mock/隔离边界与断言规范见 [testing.md](testing.md)；本文件聚焦运行命令、发布/自动更新验证、真实桌面验收与数据安全。
+
 ## 环境与启动
 
 需要 Node.js/npm、Rust 1.95+、Cargo 与平台 Tauri 构建依赖：Linux GTK 3/WebKitGTK 4.1/librsvg 开发包，Windows WebView2，macOS Xcode Command Line Tools。首次使用先安装前端依赖：

@@ -41,7 +41,7 @@ vi.mock("@tauri-apps/plugin-autostart", async () => {
 
 vi.mock("@tauri-apps/plugin-dialog", async () => {
   const mocks = await import("./mocks");
-  return { open: mocks.openMock };
+  return { open: mocks.openMock, save: mocks.saveMock };
 });
 
 vi.mock("@tauri-apps/plugin-process", async () => {

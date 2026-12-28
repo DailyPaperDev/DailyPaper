@@ -77,6 +77,16 @@ export interface AgentImageZoomPayload {
   alt?: string;
 }
 
+export interface AgentArtifactSavePayload {
+  filename: string;
+  content: string;
+  mediaType: string;
+}
+
+export type AgentArtifactSaveHandler = (
+  payload: AgentArtifactSavePayload,
+) => Promise<boolean | void> | boolean | void;
+
 export type AgentMessagePartSlotProps = {
   part: AgentMessagePart;
   message: AgentUIMessage;

@@ -138,7 +138,7 @@ const THUMBNAIL_WORKERS = 2;
 const AGENT_STORAGE_KEY = "dailypaper.pdfAgentWidth";
 const AGENT_DEFAULT_WIDTH = 380;
 const AGENT_MIN_WIDTH = 300;
-const AGENT_MAX_WIDTH = 640;
+const AGENT_MAX_WIDTH_RATIO = 0.7;
 const AGENT_SNAPSHOT_MAX_EDGE = 2048;
 const AGENT_SNAPSHOT_CROP_SCALE = 2;
 const AGENT_SNAPSHOT_PAGE_SCALE = 1.5;
@@ -224,6 +224,7 @@ let toolbarPointerInside = false;
 let toolbarFocused = false;
 let unlistenResized: (() => void) | undefined;
 let unlistenCloseRequested: (() => void) | undefined;
+let shellResizeObserver: ResizeObserver | null = null;
 const {
   draftNotes,
   savedNotice,
@@ -363,6 +364,7 @@ function revealThumbnails(): void {
 
 const agentOpen = ref(false);
 const agentFullscreen = ref(false);
+const agentShellWidth = ref(0);
 const agentWidth = ref(initialAgentWidth());
 let agentResizeDragging = false;
 let agentResizeRight = 0;
@@ -371,8 +373,33 @@ let agentResizeMoved = false;
 let agentResizeStageFrozen = false;
 let agentResizeFrame: number | null = null;
 
-function clampAgentWidth(value: number): number {
-  return Math.min(AGENT_MAX_WIDTH, Math.max(AGENT_MIN_WIDTH, Math.round(value)));
+function measuredAgentShellWidth(): number {
+  const rect = shellRef.value?.getBoundingClientRect();
+  const width = rect?.width || shellRef.value?.clientWidth || 0;
+  if (Number.isFinite(width) && width > 0) return width;
+  if (typeof window !== "undefined" && Number.isFinite(window.innerWidth) && window.innerWidth > 0) {
+    return window.innerWidth;
+  }
+  return 0;
+}
+
+function clampAgentWidth(
+  value: number,
+  containerWidth = agentShellWidth.value || measuredAgentShellWidth(),
+): number {
+  const max = containerWidth > 0
+    ? Math.max(1, Math.floor(containerWidth * AGENT_MAX_WIDTH_RATIO))
+    : Number.POSITIVE_INFINITY;
+  const min = Math.min(AGENT_MIN_WIDTH, max);
+  if (!Number.isFinite(value)) return Math.round(Math.min(max, Math.max(min, AGENT_DEFAULT_WIDTH)));
+  return Math.round(Math.min(max, Math.max(min, value)));
+}
+
+const displayedAgentWidth = computed(() => clampAgentWidth(agentWidth.value));
+
+function syncAgentShellWidth(): void {
+  const width = measuredAgentShellWidth();
+  if (width > 0) agentShellWidth.value = width;
 }
 
 function persistAgentWidth(): void {
@@ -382,7 +409,7 @@ function persistAgentWidth(): void {
 function initialAgentWidth(): number {
   const stored = Number(readStorage(AGENT_STORAGE_KEY));
   if (Number.isFinite(stored) && stored > 0) return clampAgentWidth(stored);
-  return AGENT_DEFAULT_WIDTH;
+  return clampAgentWidth(AGENT_DEFAULT_WIDTH);
 }
 
 function applyAgentWidthToDom(width: number): void {
@@ -412,6 +439,7 @@ function scheduleAgentWidthPreview(width: number): void {
 function startAgentResize(event: PointerEvent): void {
   if (event.button !== 0 || !agentOpen.value || agentFullscreen.value) return;
   event.preventDefault();
+  syncAgentShellWidth();
   const rect = shellRef.value?.getBoundingClientRect();
   if (!rect) return;
   const panel = agentPanelRef.value;
@@ -426,7 +454,7 @@ function startAgentResize(event: PointerEvent): void {
     }
   }
   agentResizeRight = rect.right;
-  agentResizeWidth = agentWidth.value;
+  agentResizeWidth = displayedAgentWidth.value;
   agentResizeMoved = false;
   agentResizeDragging = true;
   document.documentElement.classList.add("pdf-agent-resizing");
@@ -438,7 +466,7 @@ function startAgentResize(event: PointerEvent): void {
 
 function onAgentResizeMove(event: PointerEvent): void {
   if (!agentResizeDragging) return;
-  const next = clampAgentWidth(agentResizeRight - event.clientX);
+  const next = clampAgentWidth(agentResizeRight - event.clientX, agentShellWidth.value);
   if (next === agentResizeWidth && agentResizeMoved) return;
   agentResizeWidth = next;
   agentResizeMoved = true;
@@ -471,8 +499,10 @@ function stopAgentResize(): void {
 }
 
 function resetAgentWidth(): void {
-  agentWidth.value = AGENT_DEFAULT_WIDTH;
-  applyAgentWidthToDom(AGENT_DEFAULT_WIDTH);
+  syncAgentShellWidth();
+  const next = clampAgentWidth(AGENT_DEFAULT_WIDTH);
+  agentWidth.value = next;
+  applyAgentWidthToDom(next);
   persistAgentWidth();
 }
 
@@ -488,7 +518,12 @@ function toggleAgent(): void {
     closeAgent();
     return;
   }
+  syncAgentShellWidth();
   agentOpen.value = true;
+  void nextTick(() => {
+    syncAgentShellWidth();
+    if (agentOpen.value) applyAgentWidthToDom(displayedAgentWidth.value);
+  });
 }
 
 interface PdfRouteViewState {
@@ -2070,8 +2105,14 @@ onMounted(async () => {
   document.addEventListener("focusin", onDocumentFocusIn);
   document.addEventListener("focusout", onDocumentFocusOut);
   window.addEventListener("pointermove", onOverlayPointerMove, { passive: true });
+  syncAgentShellWidth();
+  if (typeof ResizeObserver !== "undefined" && shellRef.value) {
+    shellResizeObserver = new ResizeObserver(() => syncAgentShellWidth());
+    shellResizeObserver.observe(shellRef.value);
+  }
   try {
     unlistenResized = await currentWindow.onResized(() => {
+      syncAgentShellWidth();
       void refreshFullscreenState();
     });
   } catch {
@@ -2095,6 +2136,8 @@ onBeforeUnmount(() => {
   document.removeEventListener("focusout", onDocumentFocusOut);
   window.removeEventListener("pointermove", onOverlayPointerMove);
   clearToolbarHideTimer();
+  shellResizeObserver?.disconnect();
+  shellResizeObserver = null;
   unlistenResized?.();
   unlistenCloseRequested?.();
   if (!props.standalone && fullscreen.value) {
@@ -2394,10 +2437,6 @@ onBeforeUnmount(() => {
                     >
                       <template v-if="highlight.rect">
                         <polygon
-                          class="pdf-agent-focus-highlight__glow"
-                          :points="agentFocusPolygonForHighlight(highlight, pageContext)"
-                        />
-                        <polygon
                           class="pdf-agent-focus-highlight__outline"
                           :points="agentFocusPolygonForHighlight(highlight, pageContext)"
                         />
@@ -2626,7 +2665,7 @@ onBeforeUnmount(() => {
           class="pdf-agent-panel"
           :class="{ 'is-fullscreen': agentFullscreen }"
           :id="domId('pdf-agent-panel')"
-          :style="{ '--pdf-agent-width': `${agentWidth}px` }"
+          :style="{ '--pdf-agent-width': `${displayedAgentWidth}px` }"
           :aria-label="t('agent.ui.sidebarLabel')"
         >
           <div

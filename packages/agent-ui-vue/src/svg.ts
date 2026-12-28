@@ -1,5 +1,6 @@
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MAX_SVG_SOURCE_LENGTH = 512_000;
+const MAX_ARTIFACT_TITLE_LENGTH = 160;
 const FORBIDDEN_SVG_ELEMENTS = new Set([
   "audio",
   "base",
@@ -65,9 +66,93 @@ function containsUnsafeCss(value: string): boolean {
   }
   for (const match of lower.matchAll(EXTERNAL_CSS_URL_RE)) {
     const target = (match[2] ?? "").trim();
-    if (!target.startsWith("#")) return true;
+    if (!isSafeSvgReference(target)) return true;
   }
   return false;
+}
+
+function cleanArtifactTitle(value: string | null | undefined): string | undefined {
+  const cleaned = value?.replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MAX_ARTIFACT_TITLE_LENGTH
+    ? `${cleaned.slice(0, MAX_ARTIFACT_TITLE_LENGTH - 1).trimEnd()}…`
+    : cleaned;
+}
+
+function parseSvgLength(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const match = /^(?:\d+(?:\.\d+)?|\.\d+)(?:px)?$/i.exec(value.trim());
+  if (!match) return null;
+  const parsed = Number.parseFloat(match[0]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseSvgViewBox(value: string | null | undefined): { width: number; height: number } | null {
+  if (!value) return null;
+  const parts = value.trim().split(/[\s,]+/).map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part))) return null;
+  const [, , width, height] = parts;
+  if (width === undefined || height === undefined || width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+function formatSvgDimension(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}
+
+function stripSvgRootSizeStyle(style: string): string {
+  return style
+    .replace(/(^|;)\s*width\s*:[^;]*(?=;|$)/gi, "$1")
+    .replace(/(^|;)\s*height\s*:[^;]*(?=;|$)/gi, "$1")
+    .replace(/;;+/g, ";")
+    .replace(/^;+|;+$/g, "")
+    .trim();
+}
+
+function normalizeSvgRootSize(root: Element): void {
+  const rawViewBox = root.getAttribute("viewBox") ?? root.getAttribute("viewbox");
+  const viewBox = parseSvgViewBox(rawViewBox);
+  if (viewBox && !root.getAttribute("viewBox")) {
+    root.setAttribute("viewBox", rawViewBox ?? "");
+    root.removeAttribute("viewbox");
+  }
+  let width = parseSvgLength(root.getAttribute("width"));
+  let height = parseSvgLength(root.getAttribute("height"));
+  if (width === null && height === null) {
+    width = viewBox?.width ?? 300;
+    height = viewBox?.height ?? 150;
+  } else if (width === null) {
+    width = viewBox && height !== null ? (height * viewBox.width) / viewBox.height : 300;
+  } else if (height === null) {
+    height = viewBox ? (width * viewBox.height) / viewBox.width : 150;
+  }
+  const formattedWidth = formatSvgDimension(width ?? 300);
+  const formattedHeight = formatSvgDimension(height ?? 150);
+  root.setAttribute("width", formattedWidth);
+  root.setAttribute("height", formattedHeight);
+  const originalStyle = root.getAttribute("style") ?? "";
+  const cleanedStyle = stripSvgRootSizeStyle(originalStyle);
+  root.setAttribute(
+    "style",
+    `${cleanedStyle ? `${cleanedStyle}; ` : ""}width:${formattedWidth}px; height:${formattedHeight}px`,
+  );
+}
+
+function parseSvgRoot(source: string): Element | null {
+  const trimmed = source.trim();
+  if (!trimmed || trimmed.length > MAX_SVG_SOURCE_LENGTH) return null;
+  if (trimmed.includes("\0")) return null;
+  if (/<!DOCTYPE|<!ENTITY/i.test(trimmed)) return null;
+  if (/<\?(?!xml(?:\s|\?))/i.test(trimmed)) return null;
+  if (typeof DOMParser === "undefined") return null;
+
+  const documentNode = new DOMParser().parseFromString(trimmed, "image/svg+xml");
+  const root = documentNode.documentElement;
+  if (!root || root.localName.toLowerCase() !== "svg") return null;
+  if (documentNode.getElementsByTagName("parsererror").length > 0) return null;
+  if (root.namespaceURI && root.namespaceURI !== SVG_NAMESPACE) return null;
+  if (!root.namespaceURI) root.setAttribute("xmlns", SVG_NAMESPACE);
+  return root;
 }
 
 function isValidSvgElement(element: Element): boolean {
@@ -93,23 +178,24 @@ function isValidSvgElement(element: Element): boolean {
 }
 
 export function buildSafeSvgDataUrl(source: string): string | undefined {
-  const trimmed = source.trim();
-  if (!trimmed || trimmed.length > MAX_SVG_SOURCE_LENGTH) return undefined;
-  if (trimmed.includes("\0")) return undefined;
-  if (/<!DOCTYPE|<!ENTITY/i.test(trimmed)) return undefined;
-  if (/<\?(?!xml(?:\s|\?))/i.test(trimmed)) return undefined;
-  if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return undefined;
-
-  const documentNode = new DOMParser().parseFromString(trimmed, "image/svg+xml");
-  const root = documentNode.documentElement;
-  if (!root || root.localName.toLowerCase() !== "svg") return undefined;
-  if (documentNode.getElementsByTagName("parsererror").length > 0) return undefined;
-  if (root.namespaceURI && root.namespaceURI !== SVG_NAMESPACE) return undefined;
-  if (!root.namespaceURI) root.setAttribute("xmlns", SVG_NAMESPACE);
+  if (typeof XMLSerializer === "undefined") return undefined;
+  const root = parseSvgRoot(source);
+  if (!root) return undefined;
   if (!isValidSvgElement(root)) return undefined;
+  normalizeSvgRootSize(root);
 
   const serialized = new XMLSerializer().serializeToString(root);
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
+}
+
+export function extractSvgTitle(source: string): string | undefined {
+  const root = parseSvgRoot(source);
+  if (!root) return undefined;
+  const directTitle = Array.from(root.children)
+    .find((child) => child.localName.toLowerCase() === "title")
+    ?.textContent;
+  const title = directTitle ?? root.getElementsByTagName("title")[0]?.textContent;
+  return cleanArtifactTitle(title) ?? cleanArtifactTitle(root.getAttribute("aria-label"));
 }
 
 function decodeBase64Utf8(value: string): string | undefined {

@@ -1,125 +1,34 @@
 # 后端架构（Rust workspace）
 
-后端全部为 Rust，位于 `src-tauri/`。所有成员与第三方依赖版本/特性集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员 `Cargo.toml` 只通过 `workspace = true` 引用。直接依赖使用最新稳定版本，不使用 rc/pre-release。Rust 集成测试统一放在各 crate 的 `tests/` 目录，按模块拆分为独立文件，共享支持放在 `tests/support/mod.rs`。
+后端全部为 Rust，位于 `src-tauri/`，由 Tauri 应用壳、`dailypaper-api` 薄 IPC 层与若干领域 crate 组成。所有成员与第三方依赖版本/特性集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员 `Cargo.toml` 只通过 `workspace = true` 引用；直接依赖使用最新稳定版本，不使用 rc/pre-release。Rust 集成测试统一放在各 crate 的 `tests/` 目录，按模块拆分，共享支持放在 `tests/support/mod.rs`。
 
-## Crates 与职责
+## 分层文档
 
-- `dailypaper-core`：共享错误与核心领域类型；`config.rs` 提供应用配置中心 `AppConfig`（general/appearance/collector）、默认值、范围校验与线程安全 `ConfigCenter`。
-- `dailypaper-runtime`：`RuntimeService` 初始化 data/log 目录、tracing 与 `RuntimeInfo`；`ExternalUrl::parse` 仅接受无凭据 HTTP(S) URL（拒绝控制字符、超长与凭据）；`open_external_url` 使用 `open` detached 启动系统默认浏览器。
-- `dailypaper-paths`：`RuntimePaths` 按资源级优先级解析数据/数据库/PDF/配置路径；`DataDirectoryStore` 在 OS app-data 读写私有 `data-location.json`；`PathConfig`/`PathsDescription` 读写 `paths.json`；显式切换后可刷新当前路径。
-- `dailypaper-storage`：全部本地数据管理，使用 SQLx/SQLite：
-  - `lib.rs`：`Storage` 共享热切换状态、migrations、完整性检查、健康摘要、轻量 `bootstrap`（元数据、期刊分组、运行摘要、计数、AI 配置/开关与签名）；`open_with_data_dir`/`swap_to`。
-  - `sql.rs` / `fs_util.rs`：内部共享辅助——SQLite UTC 时间与论文存在性检查，数据库 sidecar 判断、`VACUUM INTO` 快照与文件辅助，供迁移与各数据模块复用。
-  - `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段、`library_member` 读模型）、关键词查询与聚合计数；`list_papers()` 返回全部论文，`list_pool_papers()` 仅返回存在 `europepmc`/`pubmed`/`biorxiv` 来源或无 `paper_sources` 的兼容论文。
-  - `collection/mod.rs`：`apply_collection_batch` 事务写入 run/期刊/论文/关键词/来源元信息/meta；关键词 NFKC + 空白折叠 + 小写规范化。
-  - `daily.rs`：每日推荐快照列表、幂等插入与替换。
-  - `favorites.rs` / `favorites_page.rs`：收藏切换、笔记、Markdown 导出与收藏页服务端分页/隐藏过滤/标签；取消收藏或重新收藏时清理收藏 PDF 尝试记录，`is_favorite` 供后台任务确认收藏状态。
-  - `0003_favorite_pdf_attempts.sql` + `pdf_records.rs`：持久化收藏 PDF 自动尝试次数、最后错误与时间；`FAVORITE_PDF_MAX_AUTO_ATTEMPTS = 3`，支持仅更新错误不增加自动次数的 `record_favorite_pdf_attempt_failure(paper_id, count_as_auto_attempt, error)`、状态查询/列表与成功清理。
-  - `feedback.rs`：评分保存与评分档案归档/恢复（启用前自动归档）/删除。
-  - `recommendation_profile.rs`：推荐偏好关键词/描述校验；AI 扩展关键词/摘要/模型/时间/错误读写；旧/损坏 JSON 容错。
-  - `ai/providers.rs`, `ai/records.rs`：AI provider CRUD/默认切换/legacy Key 迁移与同步/掩码/脱敏、AI 功能开关部分更新、摘要/标题翻译与解读缓存。
-  - `papers.rs` 读模型返回 `titleZh` / `titleTranslatedAt` / `titleTranslationModel`；`ai/records.rs` 增加 `get_paper_title_source` / `set_title_translation` 独立标题缓存；`translate_paper` 的 `field` 接受 `abstract` | `title` 并分别加锁/缓存，不覆盖摘要列。
-  - `pdf_records.rs`, `annotations.rs`：PDF 自动下载开关、开放获取链接缓存、本地 PDF 记录、收藏 PDF 尝试状态、标注 page-space quads CRUD（兼容旧单页和跨页 version 2；Agent 标注字段 `attachment_id`/`source`/`status`/`conversation_id`/`run_id`/`tool_call_id` 与 legacy NULL 附件兼容）。
-  - `agent.rs` + `0011_agent.sql`：JSONL 会话索引镜像 `agent_conversations`/`agent_message_index`/`agent_message_fts`、按 `paper_id` 过滤的会话列表与跨对话搜索（FTS/LIKE 均 join `agent_conversations`）、索引重建与 pending Agent 标注确认/丢弃。
-  - `library.rs` + `0004_library.sql`/`0005_library_membership.sql`/`0006_paper_aliases.sql`/`0007_library_trash.sql`：Library 成员表、分组/标签/附件 CRUD、标签重命名、回收站软删除/恢复/列表、`upsert_library_paper`（DOI 去重、无 DOI 合成 `local:`、补全作者/关键词来源）、`refresh_library_paper_metadata`、`library_page` 仅查询库成员并支持多字段双向排序/筛选/分页读模型。
-  - `onboarding.rs`, `migration.rs`, `private_files.rs`：引导元数据、显式数据目录迁移（`VACUUM INTO` 快照、表计数/PDF SHA-1/配置校验、递归复制 `pdfs/`（含 `pdfs/library/`）与 Agent `agent/`、暂存安装与失败清理）与受控私有文件原子读写（拒绝绝对路径/`..`/反斜杠/符号链接，0600/0700 权限）。
-  - `paper_sources/mod.rs`：每篇论文的来源元信息读写与列表查询。
-- `dailypaper-recommend`：
-  - `profile.rs`：偏好关键词清理与 `IntentProfile::from_storage`（推荐 AI 功能关闭时清除 AI 扩展词，仅保留本地关键词/描述）。
-  - `engine/{mod,features,ranking}.rs`：`RecommendationModel` 可解释本地推荐。`features.rs` 负责中英文特征与信号提取（标题/标签/未生成解读的方法与贡献/摘要/期刊），`ranking.rs` 负责评分反馈加权内容与标签、期刊偏好、意图关键词/描述匹配、新鲜度、探索多样性及前 60 候选重排，输出每篇 `score`、`match`、`tone`、`signal`、维度百分比与理由、正/负评分来源、统计与标签偏好。
-  - `pool.rs`：`pool_day`/`papers_for_day`/`list_days`/`group_ids_by_day`、查询解析（引号短语）、论文全文匹配与 `published`/`published_asc`/`collected`/`interest`/`curated`/`journal` 排序；兴趣排序档位为 5 > 4 > 未评分(3.5) > 3 > 2 > 1，未评分仅在 `hasSignal` 时按推荐分排序。
-  - `pages/{mod,pool,recommendations,preferences,daily}.rs`：`get_pool_page`（含 `keywords` 多关键词/自定义词回退，旧 `get_pool_page_with_published` 兼容包装）、`get_recommendations_page`、`get_preferences`、`ensure_daily_recommendation`、`rebuild_daily_recommendation` 读模型与输入校验（日期 `YYYY-MM-DD`、`page >= 1`、`pageSize` 1–100、查询长度上限）；论文池、每日推荐候选与推荐上下文统一使用 `Storage::list_pool_papers()`，页面响应只带当前页评分/分数/收藏/本地 PDF。
-- `dailypaper-net`：共享网络层。`ProxySettings` 按环境变量优先，其次平台系统设置（Windows 注册表 `ProxyEnable`/`ProxyServer`/`ProxyOverride`，macOS `scutil --proxy` 含 `ExceptionsList`，Linux GNOME `gsettings` `manual` 模式）检测 HTTP/HTTPS/ALL 代理与 `NO_PROXY`，自动合并 `localhost,127.0.0.1,::1` 绕过、支持凭据/SOCKS；`SharedClient` 按检测结果缓存 `reqwest::Client`，设置变化时重建；`current_proxy_settings` 带 2 秒 TTL，应用启动时同时运行 2 秒后台 watcher；日志不输出代理 URL 凭据。
-- `dailypaper-collector`：配置解析与内嵌 `config/collector.json`、storage 私有文件配置/状态/暂存/期刊选择（启动时确保写入并按 `version` 迁移补齐新默认来源）、模型与规范化/去重、经 `SharedClient` 自动跟随代理的 `reqwest` 重试/限速客户端（限速器在锁内仅预留下一时间槽、锁外等待，避免持锁阻塞并发请求）、Europe PMC/PubMed/bioRxiv provider（共用 16 并发 worker 上限：Europe PMC 分页与长查询分批并发、PubMed esearch/EFetch 分批并发与 `spawn_blocking` XML 解析并允许 DTD、bioRxiv details API 30 条分页并发抓取与本地关键词/版本筛选、固定 `bioRxiv` 预印本期刊与 `extended` 分组，均通过共享 `SourceProgressReporter`/`Arc<CollectionProgress>` 上报页/批级进度）、窗口解析/多线程并发编排（`JoinSet` 为每个启用来源创建独立 HTTP 客户端/限流器并发执行）/dry-run/事务入库、线程安全 `CollectionProgress`/`ProgressListener`/`collector-progress` 事件常量、`CollectorManager` 监听器绑定与调度。Tauri 壳层在初始化时注册 listener，经 `Emitter::emit("collector-progress", snapshot)` 向前端实时推送并在运行结束后发送最终快照。
-- `dailypaper-ai`：AI provider 层，负责 provider 类型/URL/字段校验、Key 掩码与 Debug 脱敏、安全错误分类（`AiErrorCategory::as_str` 供上层复用）、推荐偏好 JSON 解析、基于 `rig` 的标题/摘要翻译/全文解读/推荐偏好扩展，以及共享 `completion_model`（返回 `DynModel<Completion>`，统一 OpenAI-compatible Responses、Anthropic Messages 与 Gemini 模型构建）。自定义 `DynamicReqwestClient` 每次请求从 `SharedClient` 取当前代理客户端，代理切换后立即生效；OpenAI-compatible 的 `opencode.ai`（含子域）base URL 通过中间件注入 `x-opencode-session: dailypaper` 并走 Responses 端点；`map_provider_error` 将 Rig 错误映射为安全 `AiError`。该 crate 只负责 provider/模型与单轮任务，不承载 Agent 工具循环或 Agent 事件协议。
-- `dailypaper-pdf`：开放获取 URL 策略、文件命名/路径校验、`%PDF-` 与流式下载（`SharedClient` 动态代理）、OpenAlex/Unpaywall 查找（共享动态代理客户端）、bioRxiv（`.full.pdf`，优先来源 `source_url` 版本路径并保留版本号/最新回退）与 Nature（`10.1038/*` → `nature.com/articles/{suffix}.pdf`）固定来源候选链；`PdfService` 并发锁/幂等下载/兼容旧查找缓存与自动下载、新增 `auto_fetch_favorite_pdf_with_endpoints`（自动最多 3 次、2 秒重试间隔、进度回调、取消与取消收藏检查）、`retry_favorite_pdf_with_endpoints`（强制完整刷新候选并下载，失败保留手动逐次重试状态）、本地 PDF 缓存与字节读取；`FullTextService` 本地/开放获取 PDF 的 `pdf_oxide` 解析与 Europe PMC JATS 回退（动态代理）；`metadata.rs` 用纯 Rust `pdf_oxide` 合并 Info 与 XMP 读取 PDF 文档元信息（标题/作者/主题/关键词/创建与修改时间/页数/文件大小及 `prism:doi`/`pdfx:doi`/`crossmark:DOI`/`dc:identifier`/自定义 `/doi` DOI），`PdfService::pdf_file_metadata` 经 `spawn_blocking` 提供本地 PDF 元信息读取；`paper_metadata.rs` 通过 `SharedClient` 动态代理调用 Crossref（可注入 `CrossrefEndpoints` 测试）提供 DOI/检索词元信息查询、`extract_doi` 文本 DOI 提取与安全错误映射；解析字段覆盖标题、作者与 ORCID 链接、期刊、ISSN、出版商、文献类型、语言、发表日期/在线/印刷日期、卷/期/页码（回退 article-number）、摘要、URL、关键词与参考文献（含 DOI/链接、期刊与题目；CrossRef 缺少 `article-title` 时从 `unstructured` 引文解析题目），OpenAlex 回退映射对应字段与引用链接。`index.rs` 提供按 source + PDF SHA-1 隔离的预解析逐页索引（`manifest.json`、`pages/page-NNNN.json`、`markdown/page-NNNN.md`、内容哈希去重图片、`page-v1` 几何、staging 原子落盘与 `PdfService` 并发去重）。
-- `dailypaper-agent`：PDF 阅读 Agent 领域 crate，含 `conversation`（JSONL 权威存储/回放/按论文过滤的搜索索引同步/compact 摘要）、`artifacts`（内容寻址图片）、`pdf_context`（当前论文/附件解析与被引论文隔离缓存）、`prompt`（系统提示、历史消息与图片消息构建）、`tools`（12 个工具与 `SnapshotHub`）、`runner`（通过 `dailypaper-ai::completion_model` 获取模型后直接驱动 Rig 多轮工具循环，统一累积并输出 `AgentStreamChunk`，支持思考强度、取消、12 轮与 300 秒超时）、`service`（运行编排、按 `paperId` 的历史/搜索过滤与标注确认）与 `protocol`（前端/后端事件）。Agent 事件只定义一套，AI 层不再维护重复事件或逐项转发桥接。
-- `dailypaper-api`：薄 Tauri commands，按模块拆分为 `runtime.rs`、`storage.rs`、`pages.rs`、`favorite_pdf.rs`、`favorites.rs`、`feedback.rs`、`recommendation.rs`、`pdf.rs`、`pdf_window.rs`、`library.rs`、`collector.rs`、`ai.rs`、`setup.rs`、`paths.rs`、`agent.rs`，共享 `validation.rs` 做论文/标注 ID 清理；错误统一转为安全的用户可读字符串。`favorite_pdf.rs` 管理 `FavoritePdfJobs`（任务去重、取消 token、自动重试状态机），`set_favorite(true)` 在自动下载开启、无本地 PDF 且未耗尽 3 次时启动后台任务并返回 `pdfAutoStarted`，取消收藏取消任务；任务进度经 `favorite-pdf-progress` Tauri 事件推送；`resume_favorite_pdf_downloads` 在启动后恢复未完成收藏任务；`get_favorites_page` 返回每一页的 `pdfStates`，`find_favorite_pdf` 改为执行完整手动重试。`pdf.rs` 新增 `get_pdf_metadata(paper_id)` 返回文件名称/大小/页数与 PDFium 文档元信息；`pdf_window.rs` 提供 `open_pdf_window`（校验论文 ID/标题，构造携带页面/缩放/备注面板/标注/标题/阅读锚点的 `index.html#/pdf-window?...` 路由，用唯一 `pdf-*` label 与无原生边框 `WebviewWindowBuilder` 创建独立窗口）与 `restore_pdf_window`（校验主窗口存在，通过 `pdf-restore-to-main` 事件传递实时 `PdfWindowViewState`，并还原/聚焦主窗口）；路由与标题纯函数由 `tests/pdf_window.rs` 离线测试覆盖。`src-tauri/capabilities/pdf-window.json` 以 `pdf-*` glob 为独立窗口授予自绘标题栏拖动/最小化/最大化还原/关闭/销毁、全屏与焦点权限；主窗口 `default.json` 增加全屏权限。`agent.rs` 接入 9 个阅读 Agent 命令（列表/搜索支持可选 `paperId`）；`pdf.rs` 与 `library.rs` 在 PDF 入库/下载/读取/附件路径异步触发预解析索引，并支持附件标注与 legacy NULL 附件兼容。
+| 文档 | 范围 |
+| --- | --- |
+| [workspace-ipc.md](backend/workspace-ipc.md) | Workspace 结构、Tauri 壳、`dailypaper-api` 模块/命令边界、事件与通用约定 |
+| [runtime-config.md](backend/runtime-config.md) | `dailypaper-core` 配置中心、`runtime`/`paths`、窗口/托盘/引导与系统集成 |
+| [storage.md](backend/storage.md) | `dailypaper-storage` 模块职责、SQLite/读模型不变量、迁移与私有文件钩子 |
+| [recommendations.md](backend/recommendations.md) | 推荐引擎、论文池查询、偏好与每日推荐读模型 |
+| [net.md](backend/net.md) | 动态代理检测、`SharedClient` 缓存/刷新与网络约束 |
+| [collector.md](backend/collector.md) | 采集配置/来源、时间范围、去重、并发编排、实时进度与调度 |
+| [ai.md](backend/ai.md) | AI provider、Rig 模型构建、动态代理传输与单轮任务 |
+| [pdf.md](backend/pdf.md) | PDF 来源发现/落地页解析/下载、元信息/全文解析与逐页预解析索引 |
+| [agent.md](backend/agent.md) | PDF 阅读 Agent 运行/工具、JSONL 对话、待确认标注、回复语言与 HTML/SVG 提示词 |
 
-## 通用约定
+跨层测试分层与断言要求见 [测试规范](../workflows/testing.md)。数据模型与迁移细节见 [数据架构](data.md)；跨功能行为、IPC 命令与验证点见 [文档索引](../README.md)。
 
-- 网络 I/O 使用 async `reqwest`，所有客户端经 `dailypaper-net::SharedClient` / `ProxySettings::apply` 跟随动态代理（Tauri updater 插件自身也读取系统代理）；CPU 密集任务（如 PDF 解析/并行处理）与异步 I/O 分工明确，不阻塞 UI 主线程；Tauri commands 全部为 async，初始化在 `tauri::async_runtime::spawn` 中完成后再经主线程创建窗口（启动时刷新代理并启动后台 watcher）。
-- SQLite 数据以 storage API 为唯一来源；不删除或重建既有数据库，schema 只做增量 migrations；迁移失败保持原库/原目标。
-- 迁移入口统一由 `dailypaper-storage::validate_data_dir_migration` 校验[源目录与目标目录的位置关系](../features/data-management.md)，校验通过前不创建目标目录。
-- 私有文件路径由数据目录解析并校验；不写绝对路径到数据库/响应；不向日志、URL 或错误输出 API Key、笔记、全文等私有内容。
-- 前端不直接调用 `@tauri-apps/api` 散布到页面/组件；`src/services/desktop.ts` 封装 IPC，页面经 Pinia stores 与 services 交互。
-- Tauri 壳层注册 `tauri-plugin-updater` 与 `tauri-plugin-process`，创建主窗口/引导窗口与 `pdf_window.rs` 创建独立 PDF 窗口时统一 `.devtools(cfg!(debug_assertions))`（release 关闭 WebView 检查器）；`src-tauri/tauri.conf.json` 启用 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名（`bundle.macOS.signingIdentity: "-"`）与 `plugins.updater`（公钥 + GitHub Release `latest.json` 端点），主窗口 `capabilities/default.json` 授予 `updater:default` 与 `process:default`；发布 CI 通过 `TAURI_SIGNING_PRIVATE_KEY` 为 Linux AppImage、Windows NSIS 与 macOS `.app.tar.gz` 生成更新签名及 `latest.json`。
-- 添加/修改后端行为时同步更新对应 crate `tests/` 的离线测试（临时数据库、合成论文、mock HTTP）。
+## Crates 与分层
 
+- **基础层**：`dailypaper-core`（共享错误/配置中心）、`dailypaper-runtime`（启动、tracing、外链）、`dailypaper-paths`（目录解析/私有权限）、`dailypaper-net`（动态代理与共享 HTTP 客户端）。
+- **数据层**：`dailypaper-storage`（SQLx/SQLite、私有文件、migrations、读模型与迁移）。
+- **领域层**：`dailypaper-collector`（公开来源采集/调度）、`dailypaper-ai`（provider 与单轮任务）、`dailypaper-pdf`（PDF 获取/解析/索引）、`dailypaper-recommend`（推荐/论文池）、`dailypaper-agent`（阅读 Agent 与工具循环）。
+- **适配层**：`dailypaper-api`（async Tauri commands、输入校验、安全错误与事件）→ `src-tauri/src/`（Tauri 壳与窗口/托盘生命周期）。
 
-## DP-031 后端补充
+## 跨层约定
 
-- `dailypaper-api/src/config.rs`：`load_app_config` 读取私有 `config/app.json`（缺失/损坏回退默认并校验），IPC `get_app_config`/`save_app_config` 使用 `ConfigCenter`，保存前调用 `CollectorManager::apply_preferences` 同步采集并发/单来源篇数/来源开关并持久化 `config/collector.json`。
-- `dailypaper-collector`：`CollectorConfig.concurrency` 默认 16（1–32），`providers` 三个来源用配置并发替代固定常量；`config_store::save_collector_preferences_config` 仅更新并发/上限/来源 enabled 并保留其余用户字段。
-- Tauri 壳 `src-tauri/src/lib.rs`：注册 `tauri-plugin-dialog` 与 `tauri-plugin-autostart`（LaunchAgent）；启用 `tauri` `tray-icon`/`image-png` 特性并实现 `TrayController`（动态创建/销毁托盘、显示主窗口/退出菜单与左键显示）及 `set_minimize_to_tray` 命令；启动时将配置中心 collector 偏好应用到采集配置。`capabilities/default.json` 增加 `core:window:allow-hide`、`dialog:allow-open`、`autostart:default`；`Cargo.toml` workspace 集中声明 `tauri-plugin-dialog`/`tauri-plugin-autostart` 与 tauri 托盘特性。
-- 测试：`dailypaper-core` 单元测试覆盖默认配置、非法值/未知来源清理、失败不覆盖旧快照；采集测试补齐 `concurrency` 字段，全 workspace 测试与 clippy 通过。
-
-## DP-031 追加：独立引导窗口与论文池发表日期过滤
-
-- **论文池日期聚合**：`dailypaper-recommend::pages::pool` 新增 `get_pool_page_with_published(..., published: &str)` 与响应字段 `published`，`clean_optional_str` 校验长度不超过 32 后按 `paper.published.trim() == published` 精确过滤；旧 `get_pool_page` 以空日期调用新函数保持兼容。`dailypaper-api::pages::get_pool_page` 增加可选 `published` 参数并转发；`tests/pool_page.rs` 新增 `filters_by_exact_published_date` 覆盖。
-- **独立引导窗口**：`tauri.conf.json` 增加 `label: onboarding` 配置（816×540 固定、居中、无边框、无阴影、不可最大化），主窗口也显式声明 `label: main` 且 `shadow: false`；`pdf_window.rs` 创建 PDF 窗口时 `.shadow(false)`。Tauri 壳启动时 `should_open_onboarding` 根据引导元数据与空库判断创建 `onboarding` 或 `main`；新增 IPC `finish_onboarding_window`（重载并显示主窗口、关闭引导窗口）与 `open_onboarding_window`（设置页重放引导，隐藏主窗口）；`on_window_event` 在引导窗口销毁时恢复主窗口。`capabilities/default.json` 窗口列表加入 `onboarding`。
-- **窗口兼容**：`src-tauri/src/main.rs` 在 WSL/WSLg 且未显式设置 `GDK_BACKEND` 时默认使用 `x11` 以便窗口精确居中；`lib.rs::create_window` 在 Linux Wayland 下为无边框 onboarding 窗口补偿 GTK CSD 边距（52px），确保可见内容区仍为配置尺寸。
-
-## DP-033：采集时间范围与已知论文跳过
-
-- `dailypaper-collector::service` 新增 `CollectRange`（`days` 或 `since`/`until`）、`ResolvedCollectRange` 与 `MAX_COLLECT_RANGE_DAYS = 3650`：`days` 表示含 Asia/Shanghai 今日的最近 N 天（`since = today - (days - 1)`），自定义起止日期校验 ISO 日期合法性、先后顺序与最大跨度；混用天数与日期、只填一端、`days = 0` 或超出范围均返回 `CollectError::InvalidRange`。`CollectorManager::trigger_with_range` 在启动任务前同步校验并解析范围，经 `CollectOptions.since/until` 透传至 provider；定时 `tick`/`trigger` 与默认窗口逻辑不变。
-- `collect_with_progress` 在启动来源任务前汇总 `collector-state.json`、`seen_keys` 与 `storage.existing_paper_keys()` 的规范化 DOI/标题去重键并传给各 provider；Europe PMC（含分批路径）、PubMed 与 bioRxiv 在候选构建/分页筛选阶段跳过已入库论文，直到凑满 `limit` 个新候选或范围耗尽；PubMed 在首页命中数达到 `limit` 且因已知论文跳过导致候选不足时追加 `retstart` 页（最多 20 页），Europe PMC 最多检索 50 页。`ProviderReport.skipped_known` 计入 `RunReport.deduplicated`，服务层 `deduplicate` 继续处理跨来源/同批重复，存储事务内 `paper_exists` 仍作为最终兜底。
-- `dailypaper-api::collector::trigger_collect` 新增可选参数 `range: Option<CollectRange>`，非法范围在启动前返回安全错误并记录到 `TriggerResult`/IPC；`RunReport` 继续记录实际 `since`/`until`，来源报告增加 `skippedKnown`。
-
-## DP-036：Library 存储、Crossref 元信息与附件命令
-
-- **存储层**：`0004_library.sql` 新增 Library 五张表，`0005_library_membership.sql` 新增 `library_papers` 并从文献库导入标记、历史附件/分组/标签关系回填成员；`0006_paper_aliases.sql` 新增 `paper_aliases` 保存旧 DOI/标题别名；`dailypaper-storage/src/library.rs` 实现分组 CRUD（含默认 `folder` 图标、重命名保留图标、`set_library_collection_icon` 白名单校验）/论文分组成员设置、标签大小写不敏感去重/论文标签设置（清理无引用标签）、多 PDF 附件 CRUD（`library_attachments` 与安全 `file_name`）、`normalize_library_doi`、`upsert_library_paper`（确保 run/journal、DOI 去重、local 合成 DOI、作者/关键词来源同步）与 `library_page`（标题/DOI/期刊/摘要/作者/用户标签/关键词搜索，分组/标签过滤，`added/published/title/rating/authors/journal` 及 `_asc`/`_desc` 排序与分页，返回 collections/tags/attachments/userTags/collectionIds/ratings/favorites/volume/issue/pages）。`upsert_source` 将 `volume/issue/pages` 写入 `paper_sources.extra_json`；成员相关新增 `add_library_paper`/`add_library_paper_to_collection`/`library_collection_ids_for_paper`，附件/分组/标签写入自动确保库成员。`collection/mod.rs` 的 `sync_paper_keywords` 提为 `pub(crate)` 供复用。去重能力：`normalize_dedup_doi`/`normalize_title_key`/`is_preprint_identifier`；`upsert_library_paper_with_options` 按 DOI/别名/规范化标题查找已有论文，预印本与期刊版本自动合并时以期刊为准并保留旧别名，`force_new` 拒绝重复 DOI；`update_library_paper_metadata` 替换 PDF 时更新元信息并保留旧别名；`find_library_duplicates` 仅在 `library_papers` 成员中按 DOI/标题/标题相似度（编辑距离 ≥ 0.92）返回带附件/分组的候选与匹配原因。`existing_paper_keys` 标记 `is_preprint`，`existing_alias_keys` 提供别名键。`tests/library.rs` 12 个离线测试覆盖规范化、重复候选、预印本/期刊合并、元信息更新别名、DOI 去重、PDF 合成 DOI、分组、标签、多附件、搜索排序分页与库成员/加入分组/卷期页。
-- **Crossref 元信息**：`dailypaper-pdf/src/paper_metadata.rs` 解析 Crossref 响应为 `LibraryPaperMetadata`（标题/作者/期刊/发表日期/卷/期/页码/JATS 清理摘要/URL/主题），404 视为 `found: false`，网络/非 2xx 返回安全错误；`tests/paper_metadata.rs` 使用本地 mock HTTP 覆盖 DOI 解析、未找到、检索词查询与 DOI 提取/错误。
-- **IPC 命令**：`dailypaper-api/src/library.rs` 注册 `library_get_page`（附带当前页 `localPdfs`；前端默认以 50 篇/页请求）、`library_create_collection`、`library_rename_collection`、`library_set_collection_icon`（校验 20 种图标白名单，非法值返回安全错误并更新 `library_collections.icon`/`updated_at`）、`library_delete_collection`、分组/标签/论文关系命令、`library_import_pdf`（支持可选 `collectionId`、`decision`、`metadata`/`metadataMatched`；校验 PDF 存在与 `%PDF-` 头；无 `paperId` 时按内嵌元信息/文件名 DOI → Crossref DOI/标题检索，失败回退内嵌元数据；无决策且命中 Library 成员 DOI/标题/相似标题时返回 `needsConfirmation` 与候选；决策 `new`/`addToPaper`/`replaceAttachment` 分别强制新增、追加附件或替换附件并按新元信息更新论文（先落盘新附件、更新元数据、再删除旧附件记录与文件）；复制到 `pdfs/library/<safe_file_name(attachment_id)>` 并登记附件，指定分组时自动归入；核心逻辑位于可测试的 `import_library_pdf_with_service`，`tests/library.rs` 2 个离线集成测试覆盖检测、替换清理/元信息更新/别名、追加附件、强制新增与重复 DOI 拒绝）、`library_add_by_doi`（Crossref 查找、upsert，自动查 OpenAlex/Unpaywall + bioRxiv/Nature 固定候选链下载并登记 `downloaded` 附件；失败保留论文并返回 `downloadError`）、`library_read_attachment`、`library_attachment_metadata`（PDFium 元信息）与 `library_delete_attachment`（删除记录及磁盘文件）、`library_send_paper`（加入库成员或指定分组，若 Library 尚无附件且论文已有本地 PDF 则复制登记为附件并返回 `LibrarySendResponse`）；PDF 导入、DOI 添加与发送到 Library 成功后均经注入式包装自动调用 CrossRef 刷新（`import_library_pdf_with_service_and_lookup`/`library_add_by_doi_with_service_and_lookup`/`library_send_paper_with_service_and_lookup`），用返回元信息完整更新标题/作者与作者链接/期刊/ISSN/出版商/文献类型/语言/发表日期与在线/印刷日期/摘要/DOI/链接/关键词/卷期页码/参考文献，查询失败保留入库数据并继续返回成功；`resolve_pdf_metadata_with_lookup` 优先使用 PDF 提取到的 DOI；`pdf_window.rs` 的 `PdfWindowView` 新增 `attachmentId` 并在路由输出 `pdfAttachment`，`tests/pdf_window.rs` 覆盖附件路由。
-- **采集去重升级**：采集服务把仅属于预印本的 DOI/标题键视为可升级键，不阻塞 provider 获取，也不作为最终重复键；期刊版本候选进入写入后，`apply_collection_batch` 通过别名/规范化标题查找已有预印本，更新其标题/期刊/DOI/摘要/标签/链接/来源元数据并记录旧别名；预印本晚到或同版本重复则跳过。`tests/service.rs` 增加预印本被期刊采集升级的离线测试。
-- **确认弹窗兼容**：`capabilities/default.json` 保留 `dialog:allow-confirm`/`dialog:allow-message`；`src-tauri/src/lib.rs` 的 `on_window_event` 在主窗口 `CloseRequested` 且托盘启用时 `prevent_close()` 并 `hide()`，配合前端关闭按钮实现关闭时隐藏到托盘（最小化按钮仍最小化到任务栏）。
-
-## DP-037：接口收敛、实现去重与依赖清理
-
-- **无调用接口与死代码**：删除 `dailypaper-api` 中已无前端调用的 legacy 导入/备份模块（`import.rs`、storage `backup.rs`、`legacy_import/`）、`list_local_pdfs` 命令及 `LocalPdfsResponse`、`get_keywords`、`get_recommendation_profile`、`list_favorites`、`list_feedback_archives`、`reset_feedback`、`save_feedback_bulk`、`get_collector_schedule`、`get_collector_history`、`get_ai_settings`、`library_lookup_metadata` 与不再使用的公开类型/函数（`LibraryAttachmentResponse`、`dailypaper_net::refresh_proxy_now`、`dailypaper_ai::empty_output_error`、collector `deduplicate` 包装等）。
-- **响应字段收敛**：`SetupStatusResponse` 保留 `ok/first_run/data_dir`；`PathsResponse` 保留 `ok/data_dir`（迁移报告用于内部状态更新）；`PdfMetadataResponse` 删除未消费的 `source_url`/`downloaded_at`；`RecommendationAiStatus` 删除未消费的 `keyword_count`/`summary`；前端 `types/api.ts` 与这些响应保持一致。
-- **共享实现**：`dailypaper-storage` 新增 `paper_aliases.rs` 与共享 `PaperLink`（collector `PaperLinkRecord`/`PaperLink` 合并为 storage 类型）；推荐偏好文本规范化统一放在 storage `recommendation_profile.rs` 并由 recommend re-export；文件/目录权限 helper 统一到 `dailypaper-paths`（`set_private_file_permissions`/`set_private_directory_permissions`，PDF crate 新增对 paths 的直接依赖），runtime/storage/API/PDF 删除重复实现；storage 内重复 `paper_exists`/时间 SQL 收敛到 `sql.rs`/`sqlite_utc_now`；PDF `sources.rs` 改用 `dailypaper_storage::normalize_dedup_doi`；API `paths::utc_now` 改用 collector `time::utc_now`。
-- **依赖清理**：移除 collector/recommend 未使用的 `unicode-normalization`；recommend 仅测试使用的 `serde_json` 移入 `[dev-dependencies]`；storage 的 `sha2`/`zip` 随备份模块移除，`tempfile` 移入 dev-dependencies；`Cargo.lock` 同步更新。
-- **反馈/存档/来源存储**：删除 `set_feedback_many`/`clear_feedback` 与批量/重置辅助、`existing_preprint_paper_keys`、无调用的 `upsert_paper_source`/`find_paper_by_source`/`validate` 与 `write_private_text`；评分档案保留归档/恢复/删除，来源元信息保留实际使用的读写查询。
-
-## DP-038：Library 回收站、标签重命名与 CrossRef 刷新
-
-- **存储层**：新增 `0007_library_trash.sql`（`library_trash` + `deleted_at` 索引）；`delete_library_paper` 校验活跃成员后移入回收站并保留关系/附件文件，`restore_library_paper` 按原 `added_at` 恢复，`purge_library_paper` 校验回收站/非活跃后开启事务删除附件记录、分组/标签关联与无引用标签并返回待删安全文件名（API 层随后删除 PDF 文件），`library_trash` 复用抽取的 Library 关系装配返回 `LibraryTrashItem`（`deletedAt` 排序倒序）；`ensure_library_member` 在论文重新加入时清理回收站；`rename_library_tag` 校验空名/重名/不存在并返回带 `paper_count` 的标签；`library_refresh_target`/`refresh_library_paper_metadata` 仅针对活跃 Library 论文以 `source=crossref` 更新元数据，并修正 `upsert_source` 显式覆盖时清理旧来源 authors/keywords，确保 Crossref 可刷新作者、卷期页码等（空字段保留旧值）。
-- **IPC 命令**：`library_delete_paper`、`library_restore_paper`、`library_purge_paper`（可测试 helper `purge_library_paper_with_service`）、`library_get_trash`、`library_rename_tag`、`library_refresh_metadata` 均在 `dailypaper-api/src/library.rs` 定义、`dailypaper-api/src/lib.rs` 导出并在 `src-tauri/src/lib.rs` 注册；`library_refresh_metadata` 通过可注入 `refresh_library_paper_metadata_with_lookup` 实现 DOI 优先、DOI 未找到或缺失时按标题查询 Crossref。
-- **测试**：`tests/library.rs` 增加回收站软删除/隐藏/关系保留/排序/恢复原 `added_at`/重读清理/彻底删除关联与孤立标签、标签重命名校验、CrossRef 元数据更新（作者、卷期页码、空字段保留、仅活跃成员）；`dailypaper-api/tests/library.rs` 覆盖 DOI 查询、DOI not found 回退标题、无真实 DOI 仅标题、非活跃/查询失败/未找到错误。
-
-## DP-039：最小化到托盘可靠性与元信息查询回退
-
-- **托盘可用性与失败回滚**：`src-tauri/src/lib.rs` 在 Linux 上先检查会话 DBus（`DBUS_SESSION_BUS_ADDRESS` 或 `$XDG_RUNTIME_DIR/bus`），再通过 DBus `NameHasOwner` 检测 `org.kde.StatusNotifierWatcher`/`org.freedesktop.StatusNotifierWatcher`；无托盘宿主时 `set_minimize_to_tray(true)` 返回错误且不创建托盘。`TrayController::set_enabled` 仅在 `TrayIconBuilder::build` 成功后才将 `enabled` 置真，失败/禁用时回滚为 false，避免 `CloseRequested` 在无托盘时仍拦截关闭并隐藏窗口；`src-tauri/Cargo.toml` 增加 Linux 目标依赖 `dbus`。
-- **元信息查询**：`dailypaper-pdf/src/paper_metadata.rs` 参照 Zotero `Crossref REST` 的 Crossref `/works` 查询（DOI 路径与 `query.bibliographic`），默认不发送占位 `mailto`（`research@example.org` 等保留示例邮箱会触发 CrossRef 429）；CrossRef 网络失败/限流/未收录时回退 OpenAlex（DOI 与 `search` 检索，解析作者/期刊/日期/摘要倒排索引/关键词/卷期页码），`MetadataLookup.source` 标注 `Crossref` 或 `OpenAlex`，原安全中文错误提示保持不变。
-- **测试**：`tests/paper_metadata.rs` 新增 CrossRef 429/503 回退 OpenAlex DOI/检索、双失败保留主错误与默认端点不携带占位 `mailto` 测试。
-
-## DP-047：论文池来源隔离、Library PDF 重试与附件标注
-
-- **论文池来源过滤**：`Storage::list_pool_papers()` 在共享论文读模型 SQL 上增加来源过滤：保留无 `paper_sources` 记录的旧论文与来源为 `europepmc`/`pubmed`/`biorxiv` 的论文，排除仅由 Library 入库（如 `pdf`/`crossref`）的论文；`PaperRecord.library_member` 通过 `EXISTS (SELECT 1 FROM library_papers ...)` 计算，序列化为 `libraryMember`（false 省略），用于 PaperCard 标记已加入状态。
-- **Library 自动 PDF 重试**：`dailypaper-api/src/library.rs` 的 `auto_download_attachment` 最多执行 3 轮候选下载（轮间约 300ms），候选来自 `collect_auto_pdf_candidates`（OpenAlex/Unpaywall 合并去重、出版商/仓库固定规则、论文来源信息与缓存 PDF，期刊版本优先）；直接候选失败时按 Zotero 风格解析落地页并携带 `Referer` 下载，均经 URL 安全策略与动态代理；空 DOI 或 `local:` 合成 DOI 跳过 OA 查询但继续尝试固定/缓存候选；`library_send_paper` 在插入库成员并刷新 CrossRef 后，若无附件且论文有 DOI，也走同一自动下载链并回写 `attachment`/`attachment_error`。新增 `library_download_pdf`（及可注入测试包装 `library_download_pdf_with_service_and_lookup`）供 Library 行右键手动触发，校验活跃库成员与无现有附件后复用同一候选/重试链并返回 `LibraryPdfDownloadResponse`。测试通过 `dailypaper-api/tests/support/mod.rs` 的本地 mock HTTP 服务注入 DOI/OA/PDF 响应。
-- **Library 附件标注**：`pdf.rs` 的 `create_annotation_with_service` 先校验本地 PDF；本地 PDF 不可用时调用 `library::verify_library_pdf_available` 校验任一 Library 附件的安全文件名、文件存在与 `%PDF-` 头，修复 Library 附件无法创建标记的问题。
-- **测试**：`dailypaper-storage/tests/papers.rs` 覆盖论文池来源过滤与 `library_member`；`dailypaper-recommend/tests/pool_page.rs` 覆盖 Library 入库论文不进入论文池；`dailypaper-api/tests/library.rs` 覆盖 3 轮重试/发送与手动下载、已存在附件拒绝、`local:` 缓存 PDF 跳过 OA 查询、附件标注校验与元信息刷新（17 项通过）。
-
-## DP-047 补充：Zotero 风格 PDF 来源发现、落地页解析与去重
-
-- **候选发现与排序去重**：`dailypaper-pdf/src/sources.rs` 新增 `PdfSourceCandidate`、`collect_pdf_candidates`/`collect_pdf_candidates_raw`、`collect_auto_pdf_candidates`、`sort_pdf_candidates`、`canonical_source_key` 与 `dedupe_pdf_candidates`。候选覆盖 OpenAlex/Unpaywall 全部位置、出版商/仓库固定规则（Nature/Springer/Wiley/T&F/SAGE/ScienceDirect/IEEE/MDPI/PMC/arXiv/bioRxiv/medRxiv）、正文链接、来源记录、缓存 PDF 与 DOI 落地页；排序按“非预印本 → 直接 PDF → 发布版本 → 出版商/OA/缓存/其他 → 预印本 → 落地页”。`dedupe_pdf_candidates` 合并协议/www/fragment/尾斜杠/追踪与下载参数差异、bioRxiv/medRxiv/arXiv 版本后缀、相同 PMC ID/PMID、出版商 PDF 与文章页变体，并在存在非 DOI 落地页时移除冗余 `doi.org`；详情页使用的 `collect_pdf_candidates` 启用完整去重，自动下载使用的 `collect_auto_pdf_candidates` 对直接候选与可信落地页分别去重后组合，保留直接 PDF 失败后的落地页回退。
-- **OA 合并去重**：`lookup.rs` 在 `collect_openalex_candidates`、`collect_unpaywall_candidates` 与 `merge_lookup_results` 中排序后调用 `dedupe_pdf_candidates`，保证合并后的最佳直接 PDF 与候选列表无等价重复项，且期刊/正式版本优先于预印本。
-- **落地页解析与 Referer**：新增 `dailypaper-pdf/src/resolver.rs`（跟随最多 10 次重定向、`Content-Type: application/pdf` 与 `application/octet-stream` 的 `%PDF-` 嗅探、HTML `citation_pdf_url`、延迟 ≤15 秒的 `meta refresh`、Nature 下载锚点、ScienceDirect `/pdfft?download=true` 及 PMC/arXiv/IEEE/HighWire/MDPI 回退规则）；`download.rs` 新增 `download_pdf_with_policy_and_referrer` 携带安全 `Referer`。`PdfService::new()` 默认开启页面发现，测试用 `new_with_policy()` 默认关闭。
-- **API 与详情页来源**：`dailypaper-api/src/library.rs` 新增 `library_pdf_sources`/`library_pdf_sources_with_service_and_lookup` 返回去重排序后的 `LibraryPdfSource[]`；`library_download_pdf` 增加可选 `source_url`，指定来源时按规范化 URL 匹配候选并追加为新增附件（不覆盖已有附件、不改写自动下载缓存）。测试覆盖等价 URL 变体去重、期刊优先、指定来源下载、自动下载落地页 `Referer` 与来源列表缺失错误。
-
-## DP-048：PDF 预解析索引、阅读 Agent 与待确认标注
-
-- **预解析索引**：`dailypaper-pdf/src/index.rs` 新增 `PdfIndexStore`/`PdfIndexManifest`/`PdfPageIndex`/`PdfPageDocument`/`PdfSearchHit`/`PdfRegionContext`/`PdfPassageMatch`；索引根目录 `<dataDir>/pdf-index`，schema version 为 1，解析器为 `pdf_oxide`，保存阅读顺序、文字 span、图片内容哈希去重、逐页 Markdown、`visibleBox`/`mediaBox` 与 rotation；导入/下载/读取/打开路径经 `spawn_pdf_index_for_paper`/`spawn_pdf_index_for_attachment` 异步触发，in-flight 表按 `(indexDir, kind:id)` 去重。
-- **Agent 后端**：新增 `dailypaper-agent` crate（workspace 成员与 `dailypaper-api` 依赖），`AgentService` 组合 storage、pdf index、模型 provider；`AgentRunRequest` 接收当前页/页面尺寸/旋转/视口/选区/焦点/快照，`runner::execute_agent_run` 通过 `dailypaper-ai::completion_model` 构建模型并限制 12 轮与 300 秒，取消经 `watch` 通道传播；Rig 流式结果直接更新 `PartAccumulator` 并产出 `AgentStreamChunk`；快照请求经 `SnapshotHub` 等待前端提交（25 秒超时）；12 个工具包括 `read_page`（按图文交错 `readingOrder` 输出）/`search_paper`/`get_figure`/`locate_region`/`get_references`/`lookup_reference`/`highlight_passage`/`focus_pdf`/`open_cited_paper`/`request_snapshot`/`list_paper_conversations`/`read_paper_conversation`。被引论文走隔离 `agent-citations/`，不写 Library/论文池；`AgentService::run` 拒绝跨论文续问，但允许同一论文的不同 PDF 附件继续同一对话（工具上下文使用本次请求的当前附件）。
-- **对话与搜索**：`dailypaper-agent/src/conversation.rs` 追加 JSONL（`meta`/`message`/`compaction`），消息写入前清理 base64 并转为 artifact 引用；会话元数据记录 `paperId`/`attachmentId`，历史域按 `paperId` 划分，`list_conversations(paper_id)` 与 `search_conversations(query, paper_id, limit)` 传入论文后只返回该论文会话；`agent_conversations`/`agent_message_index`/`agent_message_fts` 由 JSONL 同步，索引缺失/过期时重建；跨对话搜索支持 FTS 与 LIKE 回退（二者均按 `paper_id` 过滤）；达到阈值后自动追加确定性 compact 摘要并仅将摘要 + 最近消息送入模型上下文，原始 JSONL 不删除。
-- **待确认标注**：`0011_agent.sql` 扩展 `pdf_annotations`；`resolve_agent_annotations` 只处理指定论文的 agent 标注并支持持久化 `confirmed`/`discarded`，同时将状态回写到 JSONL 中对应 `highlight_passage` 工具输出并同步搜索索引；读取附件标注时同时返回当前附件与 `attachment_id IS NULL` 的旧标注。
-- **API 与迁移**：`dailypaper-api/src/agent.rs` 接入 9 个命令（`start_agent_run`/`cancel_agent_run`/`submit_agent_snapshot`/`list_agent_conversations`/`get_agent_conversation`/`rename_agent_conversation`/`delete_agent_conversation`/`search_agent_conversations`/`resolve_agent_annotations`），其中列表与搜索接受可选 `paperId` 并校验非空 ID；`dailypaper-storage/src/migration.rs` 递归复制 `pdfs/`（含 `pdfs/library/`）并复制 `agent/`，`pdf-index/`、`agent-citations/`、`fulltext-cache/` 作为可重建缓存不迁移。
-- **测试**：`dailypaper-pdf/tests/pdf_index.rs`、`dailypaper-storage/tests/{agent,annotations,migration}.rs`、`dailypaper-agent/tests/{conversation,pdf_context,service}.rs`、`dailypaper-agent/src/{prompt,runner}.rs` 单元测试与 `dailypaper-api/tests/agent.rs`；API/Library 测试按约定单线程执行。`dailypaper-ai/tests/{client,provider,errors,tasks,recommendation}.rs` 覆盖 Provider/模型层。
-
-## DP-049：回复语言、HTML 沙箱与产物提示
-
-- **运行上下文语言**：`AgentRunContext` 新增 `#[serde(default)] language: Option<String>`，保持对旧客户端和已有请求的向后兼容；前端从当前应用语言设置（`general.language` 同步的 `vue-i18n` locale）传递 `en-US`/`zh-CN`。
-- **系统提示词**：`dailypaper-agent/src/prompt.rs` 新增 `response_language(context)`，将 `en-US`/`en_us`/`en` 映射为 `English (en-US)`，其余缺失或未知值回退 `Simplified Chinese (zh-CN)`；系统提示词写入 `Response language` 字段与规则，要求用户可见正文遵循应用语言、仅在用户显式要求时切换，并保留代码、标识符、文件路径、论文原标题和逐字引文的原始语言。
-- **HTML/SVG 产物提示**：系统提示词说明 `html`/`htm`/`xhtml`/`text/html` 代码块由前端隔离 sandbox iframe 渲染，允许脚本、表单与弹窗但不授予 same-origin、无法访问宿主应用或 Tauri API；模型可生成自包含 HTML/CSS/JS 文档，但不得读取本地文件或尝试逃逸沙箱。提示词同时说明前端支持 SVG/HTML 的 Preview/Source、全屏、复制与下载，并要求输出整洁可读源码。
-- **测试**：`dailypaper-agent/src/prompt.rs` 的 `system_prompt_contains_document_boundaries` 扩展 HTML 沙箱与自包含文档断言，新增 `system_prompt_reflects_configured_response_language` 覆盖默认中文与 `en-US` 切换；`cargo test -p dailypaper-agent --offline --locked` 共 66 项通过（45 单元 + 5 conversation + 3 pdf_context + 13 service）。
+- 网络 I/O 使用 async `reqwest`，普通客户端统一经 `dailypaper-net::SharedClient` 跟随动态代理；CPU 密集型解析在阻塞线程池执行，不阻塞 UI 主线程。
+- SQLite 以 `dailypaper-storage` 为唯一来源，schema 只做向后兼容的增量 migrations；迁移失败保持原库/原目标。
+- 私有文件路径先经数据目录解析与校验；不把绝对路径写入数据库/响应，不向日志、URL 或错误输出 API Key、笔记、全文等私有内容。
+- `dailypaper-api` 只做薄适配，不承载领域算法或 SQL；错误统一转为安全可读字符串，前端只经 services 调用 IPC。
+- 添加/修改后端行为时同步更新对应 crate 的离线测试（临时数据库、合成数据、mock HTTP），不读取真实 `runtime/` 或访问外网。

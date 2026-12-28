@@ -1,4 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
+import type { AgentArtifactSavePayload } from "@dailypaper/agent-ui-vue";
 import type {
   AgentReasoningEffort,
   AgentStreamChunk,
@@ -100,6 +102,15 @@ export interface AgentResolveAnnotationsResponse {
   annotations: AgentAnnotation[];
 }
 
+export interface AgentArtifactSaveResponse {
+  ok: boolean;
+}
+
+export interface AgentArtifactSaveDialogOptions {
+  title?: string;
+  filterName?: string;
+}
+
 export interface AgentRunRequestInput {
   conversationId?: string;
   message?: AgentUIMessage;
@@ -172,4 +183,50 @@ export function resolveAgentAnnotationsApi(
   if (params.annotationIds !== undefined) args.annotationIds = params.annotationIds;
   if (params.conversationId) args.conversationId = params.conversationId;
   return invoke<AgentResolveAnnotationsResponse>("resolve_agent_annotations", args);
+}
+
+export function saveAgentArtifactApi(
+  path: string,
+  content: string,
+): Promise<AgentArtifactSaveResponse> {
+  return invoke<AgentArtifactSaveResponse>("save_agent_artifact", { path, content });
+}
+
+function ensureArtifactExtension(path: string, extension: string): string {
+  if (!extension) return path;
+  const normalized = path.trim();
+  const separator = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+  const base = normalized.slice(separator + 1);
+  const dot = base.lastIndexOf(".");
+  if (dot > 0 && dot < base.length - 1) return normalized;
+  return `${normalized}.${extension}`;
+}
+
+export async function saveAgentArtifactWithDialog(
+  payload: AgentArtifactSavePayload,
+  options: AgentArtifactSaveDialogOptions = {},
+): Promise<boolean> {
+  const filename = payload.filename.trim();
+  if (!filename) throw new Error("Missing artifact filename");
+  const mediaType = payload.mediaType.toLowerCase();
+  const extension = mediaType.includes("svg")
+    ? "svg"
+    : mediaType.includes("html")
+      ? "html"
+      : filename.includes(".")
+        ? filename.slice(filename.lastIndexOf(".") + 1).replace(/[^a-z0-9]/gi, "")
+        : "txt";
+  const selectedPath = await save({
+    title: options.title ?? filename,
+    defaultPath: filename,
+    filters: [{
+      name: options.filterName ?? extension.toUpperCase(),
+      extensions: extension ? [extension] : [],
+    }],
+  });
+  if (typeof selectedPath !== "string" || !selectedPath.trim()) return false;
+  const targetPath = ensureArtifactExtension(selectedPath, extension);
+  const result = await saveAgentArtifactApi(targetPath, payload.content);
+  if (!result.ok) throw new Error("Failed to save artifact");
+  return true;
 }

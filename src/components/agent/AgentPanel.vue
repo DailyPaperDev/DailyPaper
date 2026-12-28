@@ -23,6 +23,7 @@ import {
 import {
   AgentComposer,
   AgentHistoryPanel,
+  type AgentArtifactSavePayload,
   type AgentComposerContext,
   type AgentComposerSubmitPayload,
   type AgentConversationSummary,
@@ -35,7 +36,12 @@ import { errorMessage } from "../../domain";
 import { useAgentStore } from "../../stores/agent";
 import { useConfirmStore } from "../../stores/confirm";
 import { useSettingsStore } from "../../stores/settings";
-import type { AgentResolveAction, AgentSearchHit } from "../../services/agent";
+import { useUiStore } from "../../stores/ui";
+import {
+  saveAgentArtifactWithDialog,
+  type AgentResolveAction,
+  type AgentSearchHit,
+} from "../../services/agent";
 import IconButton from "../ui/IconButton.vue";
 import AgentMessageFeed from "./AgentMessageFeed.vue";
 
@@ -87,6 +93,7 @@ const { t, locale } = useI18n();
 const agentStore = useAgentStore();
 const confirmDialog = useConfirmStore();
 const settingsStore = useSettingsStore();
+const ui = useUiStore();
 const transport = createTauriAgentTransport();
 const AGENT_MODEL_STORAGE_KEY = "dailypaper.agentModel";
 const AGENT_FULLSCREEN_COLUMN_STORAGE_KEY = "dailypaper.agentFullscreenColumnWidth";
@@ -303,11 +310,15 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   svgPreview: t("agent.ui.svgPreview"),
   svgSource: t("agent.ui.svgSource"),
   svgGenerating: t("agent.ui.svgGenerating"),
+  svgFullscreen: t("agent.ui.svgFullscreen"),
   htmlPreview: t("agent.ui.htmlPreview"),
   htmlSource: t("agent.ui.htmlSource"),
   htmlGenerating: t("agent.ui.htmlGenerating"),
   htmlFullscreen: t("agent.ui.htmlFullscreen"),
   htmlFullscreenClose: t("agent.ui.htmlFullscreenClose"),
+  artifactFitHeight: t("agent.ui.artifactFitHeight"),
+  artifactRestoreHeight: t("agent.ui.artifactRestoreHeight"),
+  artifactResizeHeight: t("agent.ui.artifactResizeHeight"),
   blockCollapse: t("agent.ui.blockCollapse"),
   blockExpand: t("agent.ui.blockExpand"),
   processCompleted: t("agent.ui.processCompleted"),
@@ -383,6 +394,19 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   sidebarResize: t("agent.ui.sidebarResize"),
   ...(props.labels ?? {}),
 }));
+
+async function onSaveArtifact(payload: AgentArtifactSavePayload): Promise<void> {
+  const isSvg = payload.mediaType.toLowerCase().includes("svg");
+  try {
+    const saved = await saveAgentArtifactWithDialog(payload, {
+      title: isSvg ? t("agent.ui.saveSvgTitle") : t("agent.ui.saveHtmlTitle"),
+      filterName: isSvg ? "SVG" : "HTML",
+    });
+    if (saved) ui.showToast(t("agent.ui.artifactSaved"));
+  } catch (error) {
+    ui.showToast(t("agent.ui.artifactSaveFailed", { error: errorMessage(error) }), true);
+  }
+}
 
 const toolTitles = computed<Record<string, string>>(() => Object.fromEntries(
   AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, t(descriptor.labelKey)]),
@@ -1446,6 +1470,7 @@ onBeforeUnmount(() => {
         :tool-titles="toolTitles"
         :column-width="fullscreen ? fullscreenColumnWidth : null"
         :resizable="fullscreen"
+        :save-artifact="onSaveArtifact"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"
         @focus-source="onFocusSource"

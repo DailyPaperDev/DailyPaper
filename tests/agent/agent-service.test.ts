@@ -5,11 +5,16 @@ import type { AgentTauriSnapshotSubmission } from "@dailypaper/agent-ui-tauri";
 
 const hoisted = vi.hoisted(() => ({
   invoke: vi.fn(),
+  saveDialog: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: hoisted.invoke,
   Channel: class FakeChannel {},
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  save: hoisted.saveDialog,
 }));
 
 import {
@@ -19,6 +24,8 @@ import {
   listAgentConversationsApi,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
+  saveAgentArtifactApi,
+  saveAgentArtifactWithDialog,
   searchAgentConversationsApi,
   startAgentRunApi,
   submitAgentSnapshotApi,
@@ -33,6 +40,7 @@ const message: AgentUIMessage = {
 beforeEach(() => {
   hoisted.invoke.mockReset();
   hoisted.invoke.mockResolvedValue({ ok: true });
+  hoisted.saveDialog.mockReset();
 });
 
 describe("agent service IPC wrappers", () => {
@@ -138,6 +146,80 @@ describe("agent service IPC wrappers", () => {
     expect(hoisted.invoke).toHaveBeenLastCalledWith("resolve_agent_annotations", {
       paperId: "paper-2",
       action: "discard",
+    });
+  });
+
+  it("writes SVG artifacts through the native save dialog and IPC", async () => {
+    hoisted.saveDialog.mockResolvedValueOnce("/home/user/Chart square.svg");
+
+    await expect(saveAgentArtifactWithDialog({
+      filename: "Chart square.svg",
+      content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+      mediaType: "image/svg+xml;charset=utf-8",
+    }, {
+      title: "保存 SVG 文件",
+      filterName: "SVG",
+    })).resolves.toBe(true);
+
+    expect(hoisted.saveDialog).toHaveBeenCalledWith({
+      title: "保存 SVG 文件",
+      defaultPath: "Chart square.svg",
+      filters: [{ name: "SVG", extensions: ["svg"] }],
+    });
+    expect(hoisted.invoke).toHaveBeenCalledWith("save_agent_artifact", {
+      path: "/home/user/Chart square.svg",
+      content: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    });
+  });
+
+  it("skips IPC when the native save dialog is cancelled", async () => {
+    hoisted.saveDialog.mockResolvedValueOnce(null);
+
+    await expect(saveAgentArtifactWithDialog({
+      filename: "Preview.html",
+      content: "<html><body>Preview</body></html>",
+      mediaType: "text/html;charset=utf-8",
+    })).resolves.toBe(false);
+
+    expect(hoisted.invoke).not.toHaveBeenCalled();
+  });
+
+  it("appends the artifact extension when the selected path omits it", async () => {
+    hoisted.saveDialog.mockResolvedValueOnce("/home/user/Chart square");
+
+    await expect(saveAgentArtifactWithDialog({
+      filename: "Chart square.svg",
+      content: "<svg/>",
+      mediaType: "image/svg+xml;charset=utf-8",
+    })).resolves.toBe(true);
+
+    expect(hoisted.invoke).toHaveBeenCalledWith("save_agent_artifact", {
+      path: "/home/user/Chart square.svg",
+      content: "<svg/>",
+    });
+  });
+
+  it("rejects empty filenames and failed artifact save responses", async () => {
+    await expect(saveAgentArtifactWithDialog({
+      filename: "   ",
+      content: "content",
+      mediaType: "text/plain",
+    })).rejects.toThrow("Missing artifact filename");
+
+    hoisted.saveDialog.mockResolvedValueOnce("/home/user/Preview.html");
+    hoisted.invoke.mockResolvedValueOnce({ ok: false });
+    await expect(saveAgentArtifactWithDialog({
+      filename: "Preview.html",
+      content: "content",
+      mediaType: "text/html",
+    })).rejects.toThrow("Failed to save artifact");
+  });
+
+  it("exposes the direct artifact write IPC wrapper", async () => {
+    await saveAgentArtifactApi("/home/user/Preview.html", "<p>Hello</p>");
+    expect(hoisted.invoke).toHaveBeenCalledWith("save_agent_artifact", {
+      path: "/home/user/Preview.html",
+      content: "<p>Hello</p>",
     });
   });
 });
