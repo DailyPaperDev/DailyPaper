@@ -16,6 +16,7 @@ import {
   type AgentUiLabels,
 } from "../labels";
 import type {
+  AgentArtifactSaveHandler,
   AgentHighlightActionPayload,
   AgentImageZoomPayload,
   AgentSourceFocusPayload,
@@ -34,6 +35,7 @@ const props = defineProps<{
   labels?: Partial<AgentUiLabels>;
   toolRenderers?: AgentToolRendererRegistry;
   toolTitles?: Record<string, string>;
+  saveArtifact?: AgentArtifactSaveHandler;
 }>();
 
 const emit = defineEmits<{
@@ -1145,10 +1147,14 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             :citation-tooltip="citationTooltip"
             :svg-preview-label="resolvedLabels.svgPreview"
             :svg-source-label="resolvedLabels.svgSource"
+            :svg-fullscreen-label="resolvedLabels.svgFullscreen"
             :html-preview-label="resolvedLabels.htmlPreview"
             :html-source-label="resolvedLabels.htmlSource"
             :html-fullscreen-label="resolvedLabels.htmlFullscreen"
             :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+            :artifact-fit-height-label="resolvedLabels.artifactFitHeight"
+            :artifact-restore-height-label="resolvedLabels.artifactRestoreHeight"
+            :artifact-resize-height-label="resolvedLabels.artifactResizeHeight"
             :block-collapse-label="resolvedLabels.blockCollapse"
             :block-expand-label="resolvedLabels.blockExpand"
             :copy-label="resolvedLabels.copy"
@@ -1159,6 +1165,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
             :image-zoom-label="resolvedLabels.imageZoom"
             :svg-generating-label="resolvedLabels.svgGenerating"
             :html-generating-label="resolvedLabels.htmlGenerating"
+            :save-artifact="saveArtifact"
             :streaming="part.state === 'streaming'"
             @focus-citation="forwardCitation"
             @zoom-image="openImage"
@@ -1195,10 +1202,14 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               :citations="false"
               :svg-preview-label="resolvedLabels.svgPreview"
               :svg-source-label="resolvedLabels.svgSource"
+              :svg-fullscreen-label="resolvedLabels.svgFullscreen"
               :html-preview-label="resolvedLabels.htmlPreview"
               :html-source-label="resolvedLabels.htmlSource"
               :html-fullscreen-label="resolvedLabels.htmlFullscreen"
               :html-fullscreen-close-label="resolvedLabels.htmlFullscreenClose"
+              :artifact-fit-height-label="resolvedLabels.artifactFitHeight"
+              :artifact-restore-height-label="resolvedLabels.artifactRestoreHeight"
+              :artifact-resize-height-label="resolvedLabels.artifactResizeHeight"
               :block-collapse-label="resolvedLabels.blockCollapse"
               :block-expand-label="resolvedLabels.blockExpand"
               :copy-label="resolvedLabels.copy"
@@ -1209,6 +1220,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               :image-zoom-label="resolvedLabels.imageZoom"
               :svg-generating-label="resolvedLabels.svgGenerating"
               :html-generating-label="resolvedLabels.htmlGenerating"
+              :save-artifact="saveArtifact"
               compact
               @zoom-image="openImage"
             />
@@ -1233,7 +1245,6 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
               :alt="part.filename ?? resolvedLabels.fileLabel"
               class="agent-message__preview"
               :class="{ 'is-svg': isSvgMediaType(part.mediaType) }"
-              loading="lazy"
               referrerpolicy="no-referrer"
             >
           </button>

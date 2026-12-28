@@ -558,7 +558,7 @@ describe("AgentMessage", () => {
     const preview = safe.find(".agent-message__preview.is-svg");
     expect(preview.exists()).toBe(true);
     expect(preview.attributes("src")).toContain("data:image/svg+xml");
-    expect(preview.attributes("loading")).toBe("lazy");
+    expect(preview.attributes("loading")).toBeUndefined();
 
     const unsafeSource = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
     const unsafe = mountTracked(AgentMessage, {
@@ -655,6 +655,19 @@ describe("AgentMessage", () => {
     expect(document.body.querySelector(".agent-image-lightbox__image")?.getAttribute("src"))
       .toContain("data:image/svg+xml");
     document.body.querySelector<HTMLButtonElement>(".agent-image-lightbox__scrim")!.click();
+    await nextTick();
+    await nextTick();
+    expect(document.body.querySelector(".agent-image-lightbox")).toBeNull();
+
+    await wrapper.find(".agent-markdown__svg-block .agent-markdown__block-fullscreen").trigger("click");
+    await nextTick();
+    const fullscreenImage = document.body.querySelector(".agent-image-lightbox__image");
+    expect(fullscreenImage?.getAttribute("src")).toContain("data:image/svg+xml");
+    const zoomButtons = document.body.querySelectorAll<HTMLButtonElement>(".agent-image-lightbox__zoom-button");
+    zoomButtons[zoomButtons.length - 1]!.click();
+    await nextTick();
+    expect(document.body.querySelector(".agent-image-lightbox__zoom-value")?.textContent).toContain("110%");
+    document.body.querySelector<HTMLButtonElement>(".agent-image-lightbox__close")!.click();
     await nextTick();
     await nextTick();
     expect(document.body.querySelector(".agent-image-lightbox")).toBeNull();

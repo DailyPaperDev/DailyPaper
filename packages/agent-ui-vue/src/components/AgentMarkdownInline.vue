@@ -134,7 +134,6 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
         class="agent-markdown__image"
         :src="node.src"
         :alt="node.alt"
-        loading="lazy"
         referrerpolicy="no-referrer"
       >
     </button>
@@ -213,6 +212,8 @@ function citationTooltipFor(node: MarkdownCitationNode): string {
 
 .agent-markdown__image {
   display: block;
+  min-width: 1px;
+  min-height: 1px;
   max-width: 100%;
   height: auto;
   padding: 6px;

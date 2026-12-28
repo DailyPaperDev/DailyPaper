@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectDecls, expectDeclsInMedia } from "../css/helpers";
+import { allRules, expectDecls, expectDeclsInMedia } from "../css/helpers";
 
 describe("PDF Agent sidebar and pending marker styles", () => {
   it("defines the resizable right sidebar and narrow-screen overlay", () => {
@@ -8,8 +8,8 @@ describe("PDF Agent sidebar and pending marker styles", () => {
       display: "flex",
       flex: "0 1 var(--pdf-agent-width, 380px)",
       width: "var(--pdf-agent-width, 380px)",
-      "min-width": "300px",
-      "max-width": "640px",
+      "min-width": "min(300px, 70%)",
+      "max-width": "70%",
     });
     expectDecls(".pdf-agent-resizer", {
       position: "relative",
@@ -23,7 +23,9 @@ describe("PDF Agent sidebar and pending marker styles", () => {
     expectDeclsInMedia("max-width: 900px", ".pdf-agent-panel", {
       position: "absolute",
       "z-index": "21",
-      width: "min(var(--pdf-agent-width, 380px), 92vw)",
+      width: "min(var(--pdf-agent-width, 380px), 70%)",
+      "min-width": "min(300px, 70%)",
+      "max-width": "70%",
     });
   });
 
@@ -61,24 +63,26 @@ describe("PDF Agent sidebar and pending marker styles", () => {
     expectDecls(".pdf-agent-focus-highlight", {
       "pointer-events": "none",
     });
-    expectDecls(".pdf-agent-focus-highlight__glow", {
-      "vector-effect": "non-scaling-stroke",
-      animation: "pdf-agent-focus-glow 2.2s cubic-bezier(0.22, 1, 0.36, 1) both",
-    });
     for (const selector of [
       ".pdf-agent-focus-highlight__outline",
       ".pdf-agent-focus-highlight__page",
     ]) {
       expectDecls(selector, {
+        fill: "transparent",
         stroke: "var(--pdf-accent)",
+        "stroke-width": "2.5",
         "vector-effect": "non-scaling-stroke",
         animation: "pdf-agent-focus-outline 2.2s cubic-bezier(0.22, 1, 0.36, 1) both",
       });
     }
-    expectDeclsInMedia("prefers-reduced-motion: reduce", ".pdf-agent-focus-highlight__glow", {
-      animation: "none",
-      opacity: "0.55",
-    });
+    const highlightRules = allRules.filter((rule) => rule.selector.includes(".pdf-agent-focus-highlight"));
+    expect(highlightRules.some((rule) => rule.selector.includes("__glow"))).toBe(false);
+    for (const rule of highlightRules) {
+      for (const value of rule.declarations.values()) {
+        expect(value, rule.selector).not.toContain("gradient");
+        expect(value, rule.selector).not.toContain("pdf-agent-focus-glow");
+      }
+    }
     for (const selector of [
       ".pdf-agent-focus-highlight__outline",
       ".pdf-agent-focus-highlight__page",
@@ -89,18 +93,11 @@ describe("PDF Agent sidebar and pending marker styles", () => {
       });
     }
 
-    expectDecls(".pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__glow", {
-      fill: "color-mix(in srgb, var(--amber, #b45309) 16%, transparent)",
-      stroke: "color-mix(in srgb, var(--amber, #b45309) 58%, transparent)",
-    });
     expectDecls(".pdf-agent-focus-highlight.is-kind-figure .pdf-agent-focus-highlight__outline", {
       stroke: "var(--amber, #b45309)",
     });
-    expectDecls(".pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__glow", {
-      fill: "color-mix(in srgb, var(--green, #15803d) 16%, transparent)",
-      stroke: "color-mix(in srgb, var(--green, #15803d) 58%, transparent)",
-    });
     expectDecls(".pdf-agent-focus-highlight.is-kind-passage .pdf-agent-focus-highlight__outline", {
+      fill: "color-mix(in srgb, var(--green, #15803d) 16%, transparent)",
       stroke: "var(--green, #15803d)",
     });
     expectDecls("html:not(.onboarding-window-mode) .pdf-overlay .pdf-note-card.is-pending", {
@@ -118,7 +115,6 @@ describe("PDF Agent sidebar and pending marker styles", () => {
       opacity: "1",
     });
     for (const selector of [
-      ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__glow",
       ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__outline",
       ".pdf-agent-focus-highlight.is-multi .pdf-agent-focus-highlight__page",
     ]) {

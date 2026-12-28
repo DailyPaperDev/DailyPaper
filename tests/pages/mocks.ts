@@ -24,6 +24,8 @@ export const mockState = {
   eventListeners: new Map<string, Set<EventHandler>>(),
   dialogCalls: [] as Array<Record<string, unknown>>,
   dialogResults: [] as Array<string | string[] | null>,
+  saveDialogCalls: [] as Array<Record<string, unknown>>,
+  saveDialogResults: [] as Array<string | null>,
   autostartEnabled: false,
   autostartCalls: [] as string[],
   version: "0.4.1",
@@ -43,6 +45,8 @@ export function resetTauriMocks(): void {
   mockState.eventListeners.clear();
   mockState.dialogCalls = [];
   mockState.dialogResults = [];
+  mockState.saveDialogCalls = [];
+  mockState.saveDialogResults = [];
   mockState.autostartEnabled = false;
   mockState.autostartCalls = [];
   mockState.version = "0.4.1";
@@ -138,6 +142,12 @@ export function getCurrentWebviewWindowMock() {
 export function openMock(options: Record<string, unknown>): Promise<string | string[] | null> {
   mockState.dialogCalls.push(options);
   const next = mockState.dialogResults.length ? mockState.dialogResults.shift() : null;
+  return Promise.resolve(next ?? null);
+}
+
+export function saveMock(options: Record<string, unknown>): Promise<string | null> {
+  mockState.saveDialogCalls.push(options);
+  const next = mockState.saveDialogResults.length ? mockState.saveDialogResults.shift() : null;
   return Promise.resolve(next ?? null);
 }
 

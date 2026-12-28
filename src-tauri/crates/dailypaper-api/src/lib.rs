@@ -91,7 +91,10 @@ pub use pdf_window::{
 pub use recommendation::{
     RecommendationAiStatus, RecommendationProfileResponseWithAi, save_recommendation_profile,
 };
-pub use runtime::{OpenExternalUrlResponse, get_runtime_info, open_external_url};
+pub use runtime::{
+    OpenExternalUrlResponse, SaveAgentArtifactResponse, get_runtime_info, open_external_url,
+    save_agent_artifact,
+};
 pub use setup::{
     ChangeSetupDataDirResponse, SetupStatusResponse, change_setup_data_dir, complete_onboarding,
     get_setup_status,

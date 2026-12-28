@@ -2,6 +2,7 @@
 import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
 import {
   AgentConversation,
+  type AgentArtifactSaveHandler,
   type AgentHighlightActionPayload,
   type AgentSourceFocusPayload,
   type AgentToolActionPayload,
@@ -15,12 +16,14 @@ withDefaults(defineProps<{
   toolTitles?: Record<string, string>;
   columnWidth?: number | null;
   resizable?: boolean;
+  saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
   labels: () => ({}),
   toolTitles: () => ({}),
   columnWidth: null,
   resizable: false,
+  saveArtifact: undefined,
 });
 
 const emit = defineEmits<{
@@ -42,6 +45,7 @@ const emit = defineEmits<{
     :tool-titles="toolTitles"
     :column-width="columnWidth"
     :resizable="resizable"
+    :save-artifact="saveArtifact"
     @approve="emit('approve', $event)"
     @reject="emit('reject', $event)"
     @keep="emit('keep', $event)"

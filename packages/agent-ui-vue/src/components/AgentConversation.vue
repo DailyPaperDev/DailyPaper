@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
 import { resolveAgentUiLabels, type AgentUiLabels } from "../labels";
 import type {
+  AgentArtifactSaveHandler,
   AgentHighlightActionPayload,
   AgentSourceFocusPayload,
   AgentToolActionPayload,
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<{
   autoScroll?: boolean;
   columnWidth?: number | null;
   resizable?: boolean;
+  saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
   autoScroll: true,
@@ -473,11 +475,12 @@ defineExpose({ scrollToBottom, updatePinnedState });
             <template v-for="message in messages" :key="message.id">
               <AgentMessage
                 v-if="!$slots.tool"
-                v-memo="[message, resolvedLabels, toolRenderers, toolTitles]"
+                v-memo="[message, resolvedLabels, toolRenderers, toolTitles, saveArtifact]"
                 :message="message"
                 :labels="resolvedLabels"
                 :tool-renderers="toolRenderers"
                 :tool-titles="toolTitles"
+                :save-artifact="saveArtifact"
                 @approve="forwardApprove"
                 @reject="forwardReject"
                 @keep="forwardKeep"
@@ -486,11 +489,12 @@ defineExpose({ scrollToBottom, updatePinnedState });
               />
               <AgentMessage
                 v-else
-                v-memo="[message, resolvedLabels, toolRenderers, toolTitles, $slots.tool]"
+                v-memo="[message, resolvedLabels, toolRenderers, toolTitles, saveArtifact, $slots.tool]"
                 :message="message"
                 :labels="resolvedLabels"
                 :tool-renderers="toolRenderers"
                 :tool-titles="toolTitles"
+                :save-artifact="saveArtifact"
                 @approve="forwardApprove"
                 @reject="forwardReject"
                 @keep="forwardKeep"

@@ -121,3 +121,10 @@
 - **系统提示词**：`dailypaper-agent/src/prompt.rs` 新增 `response_language(context)`，将 `en-US`/`en_us`/`en` 映射为 `English (en-US)`，其余缺失或未知值回退 `Simplified Chinese (zh-CN)`；系统提示词写入 `Response language` 字段与规则，要求用户可见正文遵循应用语言、仅在用户显式要求时切换，并保留代码、标识符、文件路径、论文原标题和逐字引文的原始语言。
 - **HTML/SVG 产物提示**：系统提示词说明 `html`/`htm`/`xhtml`/`text/html` 代码块由前端隔离 sandbox iframe 渲染，允许脚本、表单与弹窗但不授予 same-origin、无法访问宿主应用或 Tauri API；模型可生成自包含 HTML/CSS/JS 文档，但不得读取本地文件或尝试逃逸沙箱。提示词同时说明前端支持 SVG/HTML 的 Preview/Source、全屏、复制与下载，并要求输出整洁可读源码。
 - **测试**：`dailypaper-agent/src/prompt.rs` 的 `system_prompt_contains_document_boundaries` 扩展 HTML 沙箱与自包含文档断言，新增 `system_prompt_reflects_configured_response_language` 覆盖默认中文与 `en-US` 切换；`cargo test -p dailypaper-agent --offline --locked` 共 66 项通过（45 单元 + 5 conversation + 3 pdf_context + 13 service）。
+
+## DP-053：Agent 产物原生保存与产物提示补强
+
+- **原生保存命令**：`dailypaper-api/src/runtime.rs` 新增 `save_agent_artifact(path, content) -> SaveAgentArtifactResponse { ok }`，在 `src-tauri/src/lib.rs` 注册，并由 `dailypaper-api/src/lib.rs` 导出。命令校验路径非空、路径/内容不含 NUL、内容不超过 2MB、路径必须为绝对路径、父路径存在且为目录、目标不能是目录，校验通过后以 `tokio::fs::write` 写入用户选定路径；校验失败返回中文错误，前端 `saveAgentArtifactWithDialog` 负责先在系统保存对话框确认路径，取消时不调用命令。
+- **能力配置**：`src-tauri/capabilities/default.json` 与 `src-tauri/capabilities/pdf-window.json` 增加 `dialog:allow-save`，使主窗口与独立 PDF 窗口中的 Agent 保存对话框可用。
+- **产物提示**：`dailypaper-agent/src/prompt.rs` 要求 SVG 根节点首个子元素包含简洁描述性 `<title>`、HTML 在 `<head>` 中提供 `<title>`，用于前端 block 标题与下载文件名；同时明确禁止 SVG/HTML 使用装饰性左侧色条或粗彩色强调条，要求用留白、字重、间距与分组建立层级。原有 sandbox 隔离、PDF 页面桥接与自包含要求保持不变。
+- **测试**：新增 `dailypaper-api/tests/runtime.rs` 覆盖绝对路径写入、覆盖已有文件、相对路径/缺失父目录/父路径为文件/NUL 拒绝、目标为目录/过大内容拒绝；`dailypaper-agent/src/prompt.rs` 扩展提示词断言，验证标题与禁止装饰性左侧色条规则。

@@ -30,11 +30,15 @@ export interface AgentUiLabels {
   svgPreview: string;
   svgSource: string;
   svgGenerating: string;
+  svgFullscreen: string;
   htmlPreview: string;
   htmlSource: string;
   htmlGenerating: string;
   htmlFullscreen: string;
   htmlFullscreenClose: string;
+  artifactFitHeight: string;
+  artifactRestoreHeight: string;
+  artifactResizeHeight: string;
   blockCollapse: string;
   blockExpand: string;
   processCompleted: string;
@@ -140,11 +144,15 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   svgPreview: "Image",
   svgSource: "Source",
   svgGenerating: "Generating SVG…",
+  svgFullscreen: "Fullscreen SVG",
   htmlPreview: "Preview",
   htmlSource: "Source",
   htmlGenerating: "Generating HTML…",
   htmlFullscreen: "Fullscreen HTML preview",
   htmlFullscreenClose: "Exit fullscreen",
+  artifactFitHeight: "Fill available height",
+  artifactRestoreHeight: "Restore default height",
+  artifactResizeHeight: "Drag to resize height",
   blockCollapse: "Collapse",
   blockExpand: "Expand",
   processCompleted: "Completed",
