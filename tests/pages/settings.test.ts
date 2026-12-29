@@ -4,6 +4,7 @@ import { enableAutoUnmount } from "@vue/test-utils";
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { joinList, translate as t } from "../../src/i18n";
 import { useConfigStore } from "../../src/stores/config";
+import { useCollectorStore } from "../../src/stores/collector";
 import { useConfirmStore } from "../../src/stores/confirm";
 import { useContentStore } from "../../src/stores/content";
 import { usePdfStore } from "../../src/stores/pdf";
@@ -345,7 +346,7 @@ describe("SettingsPage collector section", () => {
 
     const panel = wrapper.find("#collector-settings");
     expect(panel.exists()).toBe(true);
-    expect(panel.findAll(".settings-card")).toHaveLength(8);
+    expect(panel.findAll(".settings-card")).toHaveLength(7);
     expect(panel.findAll(".settings-group")).toHaveLength(2);
     expect(panel.findAll(".settings-group-title").map((node) => node.text())).toEqual([
       t("settingsPage.collector.sections.scope"),
@@ -362,6 +363,14 @@ describe("SettingsPage collector section", () => {
     );
     expect(panel.find("#toggle-schedule-btn").exists()).toBe(true);
     expect(panel.find("#toggle-journals-btn").exists()).toBe(true);
+    expect(panel.find("#journal-scope-count").text()).toBe(
+      t("settingsPage.collector.journalsCount", { selected: 1, total: 3 }),
+    );
+    const presetSection = panel.find("#collection-preset-settings");
+    expect(presetSection.classes()).toContain("collection-preset-section");
+    expect(presetSection.classes()).not.toContain("settings-card");
+    expect(presetSection.find(".settings-card-title").text()).toBe(t("collectorPresets.title"));
+    expect(presetSection.find(".collector-preset-head").exists()).toBe(false);
     const arxivCard = panel.find("#arxiv-category-settings");
     expect(arxivCard.exists()).toBe(true);
     expect(arxivCard.findAll(".collector-journal-item input").map((input) => (input.element as HTMLInputElement).value))
@@ -499,16 +508,74 @@ describe("SettingsPage collector section", () => {
     expect(inputs[1].element.checked).toBe(true);
   });
 
-  it("applies a professional preset and marks subsequent manual edits as customized", async () => {
-    const { wrapper } = await mountPage(SettingsPage, {
+  it("lets readers remove every arXiv category and blocks collection until one is selected", async () => {
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const card = wrapper.find("#arxiv-category-settings");
+    const collector = useCollectorStore(pinia);
+
+    await card.get<HTMLInputElement>('.collector-journal-item input[value="cs.LG"]').setValue(false);
+    await settle(6);
+    expect(collector.selectedArxivCategories).toEqual(["q-bio.GN"]);
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["q-bio.GN"],
+    });
+
+    await card.get<HTMLInputElement>('.collector-journal-item input[value="q-bio.GN"]').setValue(false);
+    await settle(6);
+    expect(collector.selectedArxivCategories).toEqual([]);
+    expect(card.get(".collector-category-hint").classes()).toContain("is-error");
+    expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(1);
+
+    await wrapper.find("#collect-apply-btn").trigger("click");
+    await settle(4);
+    expect(invocationsOf("trigger_collect")).toHaveLength(0);
+    expect(useUiStore(pinia).toast).toMatchObject({
+      isError: true,
+      message: t("settingsPage.toasts.needArxivCategory"),
+    });
+  });
+
+  it("blocks collection when no journal is selected", async () => {
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const journalCard = wrapper.find("#journal-scope-settings");
+    const clear = journalCard.findAll(".settings-actions .text-btn")
+      .find((button) => button.text() === t("settingsPage.collector.clear"));
+    expect(clear).toBeDefined();
+    await clear!.trigger("click");
+    await settle(4);
+    expect(useCollectorStore(pinia).selectedJournals).toEqual([]);
+    expect(useUiStore(pinia).toast).toMatchObject({
+      isError: true,
+      message: t("settingsPage.toasts.keepOneJournal"),
+    });
+
+    await wrapper.find("#collect-apply-btn").trigger("click");
+    await settle(4);
+    expect(invocationsOf("trigger_collect")).toHaveLength(0);
+    expect(invocationsOf("save_collector_journals")).toHaveLength(0);
+    expect(useUiStore(pinia).toast).toMatchObject({
+      isError: true,
+      message: t("settingsPage.toasts.needJournal"),
+    });
+  });
+
+  it("combines multiple professional presets and clears preset state after manual edits", async () => {
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
       route: { name: "settings", query: { section: "collector" } },
       settleRounds: 8,
     });
     const panel = wrapper.find("#collector-settings");
-    const presetCard = panel.find("#collection-preset-settings");
-    expect(presetCard.find(".collector-preset-title").text()).toBe(t("collectorPresets.title"));
+    const presetSection = panel.find("#collection-preset-settings");
+    const collector = useCollectorStore(pinia);
+    expect(presetSection.find(".collector-preset-head").exists()).toBe(false);
 
-    const fields = presetCard.findAll(".collector-preset-field");
+    const fields = presetSection.findAll(".collector-preset-field");
     expect(fields.map((field) => field.text())).toEqual([
       "生命科学",
       "物理学",
@@ -519,17 +586,18 @@ describe("SettingsPage collector section", () => {
       "经济与金融",
     ]);
     await fields[1].trigger("click");
-    expect(presetCard.findAll(".collector-preset-option strong").map((node) => node.text())).toEqual(
+    expect(presetSection.findAll(".collector-preset-option strong").map((node) => node.text())).toEqual(
       expect.arrayContaining(["力学", "电磁学与光学", "凝聚态物理"]),
     );
 
     await fields[0].trigger("click");
-    const applyMolecularCell = presetCard.get(
+    const applyMolecularCell = presetSection.get(
       `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
     );
     await applyMolecularCell.trigger("click");
     await settle(8);
 
+    expect(applyMolecularCell.attributes("aria-pressed")).toBe("true");
     expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
       journals: ["Nature", "Science", "Cell"],
     });
@@ -537,9 +605,29 @@ describe("SettingsPage collector section", () => {
       categories: ["Molecular Biology", "Cell Biology"],
     });
     expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(0);
-    const activePreset = presetCard.find(".collector-preset-active");
-    expect(activePreset.text()).toBe(t("collectorPresets.active", { name: "分子与细胞生物学" }));
-    expect(activePreset.classes()).not.toContain("is-custom");
+
+    await presetSection.findAll(".collector-preset-field")[3].trigger("click");
+    const machineLearning = presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "机器学习与人工智能" })}"]`,
+    );
+    await machineLearning.trigger("click");
+    await settle(8);
+
+    expect(machineLearning.attributes("aria-pressed")).toBe("true");
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG", "stat.ML", "cs.CV"]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature", "Science", "Cell"],
+    });
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["cs.LG", "stat.ML", "cs.CV"],
+    });
+
+    await presetSection.findAll(".collector-preset-field")[0].trigger("click");
+    expect(presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).attributes("aria-pressed")).toBe("true");
 
     const journalInputs = panel.findAll<HTMLInputElement>(
       ".collector-journals:not(.arxiv-categories):not(.biorxiv-categories) .collector-journal-item input",
@@ -551,8 +639,87 @@ describe("SettingsPage collector section", () => {
     expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
       journals: ["Science", "Cell"],
     });
-    expect(activePreset.text()).toBe(t("collectorPresets.custom"));
-    expect(activePreset.classes()).toContain("is-custom");
+    expect(presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).attributes("aria-pressed")).toBe("false");
+    await presetSection.findAll(".collector-preset-field")[3].trigger("click");
+    expect(presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "机器学习与人工智能" })}"]`,
+    ).attributes("aria-pressed")).toBe("false");
+  });
+
+  it("toggles presets off on a second click and removes their contributions from the union", async () => {
+    const { wrapper, pinia } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const collector = useCollectorStore(pinia);
+    const presetSection = wrapper.find("#collection-preset-settings");
+
+    await presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).trigger("click");
+    await settle(8);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+
+    await presetSection.findAll(".collector-preset-field")[3].trigger("click");
+    const machineLearning = presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "机器学习与人工智能" })}"]`,
+    );
+    await machineLearning.trigger("click");
+    await settle(8);
+
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG", "stat.ML", "cs.CV"]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
+      categories: ["cs.LG", "stat.ML", "cs.CV"],
+    });
+
+    await machineLearning.trigger("click");
+    await settle(8);
+    expect(machineLearning.attributes("aria-pressed")).toBe("false");
+    expect(collector.selectedArxivCategories).toEqual([]);
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(1);
+
+    await presetSection.findAll(".collector-preset-field")[0].trigger("click");
+    const molecularCell = presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    );
+    expect(molecularCell.attributes("aria-pressed")).toBe("true");
+    await molecularCell.trigger("click");
+    await settle(8);
+
+    expect(molecularCell.attributes("aria-pressed")).toBe("false");
+    expect(collector.selectedJournals).toEqual([]);
+    expect(collector.selectedArxivCategories).toEqual([]);
+    expect(collector.selectedBiorxivCategories).toEqual([]);
+    const savedJournalArgs = invocationsOf("save_collector_journals")
+      .map((invocation) => invocation.args?.journals as string[]);
+    const savedBiorxivArgs = invocationsOf("save_collector_biorxiv_categories")
+      .map((invocation) => invocation.args?.categories as string[]);
+    expect(savedJournalArgs.length).toBeGreaterThan(0);
+    expect(savedJournalArgs.every((journals) => journals.length > 0)).toBe(true);
+    expect(savedBiorxivArgs.length).toBeGreaterThan(0);
+    expect(savedBiorxivArgs.every((categories) => categories.length > 0)).toBe(true);
+  });
+
+  it("highlights a preset that matches the saved selection when settings opens", async () => {
+    setInvokeHandler("get_collector_journals", () => ({ ...JOURNALS, selected: JOURNALS.available }));
+    setInvokeHandler(
+      "get_collector_biorxiv_categories",
+      () => makeCollectorBiorxivCategories({ selected: ["Molecular Biology", "Cell Biology"] }),
+    );
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "collector" } },
+      settleRounds: 8,
+    });
+    const presetSection = wrapper.find("#collection-preset-settings");
+    expect(presetSection.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).attributes("aria-pressed")).toBe("true");
   });
 
   it("loads and persists selected bioRxiv categories", async () => {

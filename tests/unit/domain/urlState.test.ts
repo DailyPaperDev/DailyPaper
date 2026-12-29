@@ -307,11 +307,12 @@ describe("pdf route params", () => {
 });
 
 describe("onboarding and settings route parsing", () => {
-  it("parses onboarding step 1-4 and collect flag", () => {
+  it("parses onboarding step 1-5 and collect flag", () => {
     expect(parseOnboardingStep({ onboarding: "1" })).toBe(1);
     expect(parseOnboardingStep({ onboarding: "4" })).toBe(4);
+    expect(parseOnboardingStep({ onboarding: "5" })).toBe(5);
     expect(parseOnboardingStep({ onboarding: "0" })).toBeNull();
-    expect(parseOnboardingStep({ onboarding: "5" })).toBeNull();
+    expect(parseOnboardingStep({ onboarding: "6" })).toBeNull();
     expect(parseOnboardingStep({ onboarding: "2.5" })).toBeNull();
     expect(parseOnboardingStep({})).toBeNull();
     expect(parseOnboardingCollectionStarted({ collect: "1" })).toBe(true);

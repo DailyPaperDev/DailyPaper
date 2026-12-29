@@ -156,6 +156,7 @@ describe("CSS 样式回归约束", () => {
 
   it("arXiv 分区提示、计数与禁用项样式存在", () => {
     expect(declaration(".collector-category-hint", "color")).toBe("var(--muted)");
+    expect(declaration(".collector-category-hint.is-error", "color")).toBe("var(--red)");
     expect(declaration(".collector-category-count", "margin-left")).toBe("auto");
     expect(declaration(".collector-journal-item.is-disabled", "cursor")).toBe("not-allowed");
     expect(declaration(".collector-journal-item.is-disabled", "opacity")).toBe("0.48");

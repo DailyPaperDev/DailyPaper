@@ -105,6 +105,35 @@ describe("JournalPicker", () => {
     expect(wrapper.findAll(".journal-group-count").map((node) => node.text())).toEqual(["1/2", "1/2"]);
   });
 
+  it("shows selected journals initially and searches all journals to add more", async () => {
+    const wrapper = mountPicker({ selected: ["Cell"], initialSelectedOnly: true });
+    const selectedOnly = wrapper.get<HTMLInputElement>(".collector-picker-filter input");
+    expect(selectedOnly.element.checked).toBe(true);
+    expect(wrapper.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Cell"]);
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-search").setValue("science");
+    expect(wrapper.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Science"]);
+    await wrapper.get<HTMLInputElement>('.collector-journal-item input[value="Science"]').setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["Cell", "Science"]]]);
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-search").setValue("");
+    await wrapper.setProps({ selected: [] });
+    expect(selectedOnly.element.checked).toBe(false);
+  });
+
+  it("applies selected-only mode when selected journals load after mount", async () => {
+    const wrapper = mountPicker({ selected: [], initialSelectedOnly: true });
+    const selectedOnly = wrapper.get<HTMLInputElement>(".collector-picker-filter input");
+    expect(selectedOnly.element.checked).toBe(false);
+
+    await wrapper.setProps({ selected: ["Cell"] });
+    expect(selectedOnly.element.checked).toBe(true);
+    expect(wrapper.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Cell"]);
+  });
+
   it("collapses groups manually and auto-expands them while searching", async () => {
     const wrapper = mountPicker();
     const toggle = wrapper.get(".journal-group-toggle");
@@ -138,19 +167,17 @@ describe("JournalPicker", () => {
     expect(actions.exists()).toBe(true);
     expect(actions.findAll("button").map((b) => b.text())).toEqual([
       t("onboarding.selectAll"),
-      t("onboarding.selectCore"),
       t("onboarding.clear"),
     ]);
     expect(actions.find(".onboarding-count").text()).toBe("1 / 12");
 
     const titles = wrapper.findAll(".journal-group-title").map((el) => el.text());
-    expect(titles).toEqual([t("onboarding.coreJournals"), t("onboarding.extendedJournals")]);
+    expect(titles).toEqual([]);
 
     await actions.findAll("button")[0].trigger("click");
     await actions.findAll("button")[1].trigger("click");
-    await actions.findAll("button")[2].trigger("click");
     expect(wrapper.emitted("select-all")).toHaveLength(1);
-    expect(wrapper.emitted("select-core")).toHaveLength(1);
+    expect(wrapper.emitted("select-core")).toBeUndefined();
     expect(wrapper.emitted("clear")).toHaveLength(1);
 
     const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");

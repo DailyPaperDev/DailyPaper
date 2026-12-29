@@ -10,6 +10,7 @@ import {
   presetFieldName,
   presetName,
   resolvePresetSelection,
+  resolvePresetSelections,
   type CollectorPreset,
 } from "../../../src/domain/collectorPresets";
 
@@ -28,6 +29,12 @@ const availability = {
 };
 
 describe("collector presets", () => {
+  it("bundles 193 tracked journals for preset and settings totals", () => {
+    expect(config.journals.core).toHaveLength(12);
+    expect(config.journals.extended).toHaveLength(181);
+    expect(trackedJournals).toHaveLength(193);
+  });
+
   it("organizes 31 presets across seven research fields", () => {
     expect(COLLECTOR_PRESET_FIELDS).toHaveLength(7);
     expect(COLLECTOR_PRESETS).toHaveLength(31);
@@ -103,6 +110,19 @@ describe("collector presets", () => {
     expect(activePresetId({ journals: resolved.journals, arxiv: [], biorxiv: [] }, availability, "categories")).toBeNull();
     expect(fieldForPreset("bioinformatics")).toBe("life-sciences");
     expect(fieldForPreset("missing")).toBeNull();
+  });
+
+  it("merges multiple presets into one deduplicated selection", () => {
+    const presets = ["molecular-cell", "machine-learning"]
+      .map((id) => COLLECTOR_PRESETS.find((item) => item.id === id)!);
+    const merged = resolvePresetSelections(presets, availability);
+
+    expect(merged.journals).toContain("Nature");
+    expect(merged.arxiv).toEqual(expect.arrayContaining(["cs.LG", "stat.ML", "cs.CV"]));
+    expect(merged.biorxiv).toEqual(expect.arrayContaining(["Molecular Biology", "Cell Biology"]));
+    expect(new Set(merged.journals).size).toBe(merged.journals.length);
+    expect(new Set(merged.arxiv).size).toBe(merged.arxiv.length);
+    expect(new Set(merged.biorxiv).size).toBe(merged.biorxiv.length);
   });
 
   it("localizes field and preset labels with English fallback", () => {

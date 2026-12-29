@@ -142,7 +142,7 @@ describe("首次引导窗口根页面与面板", () => {
   });
 });
 
-describe("引导步骤一/二/四布局", () => {
+describe("引导步骤与采集范围布局", () => {
   it("数据目录步骤居中并限制提示宽度", () => {
     expectDecls(".onboarding-step-path", {
       display: "flex",
@@ -186,29 +186,17 @@ describe("引导步骤一/二/四布局", () => {
     });
   });
 
-  it("期刊步骤与内部列表的网格/滚动/勾选框规则", () => {
-    expectDecls(".onboarding-step-journals", {
-      display: "flex",
-      "flex-direction": "column",
-      "align-items": "center",
-      "justify-content": "center",
-      gap: "14px",
-      height: "100%",
-      "max-height": "100%",
-      overflow: "hidden",
-    });
+  it("期刊与分区选择器的网格/滚动/勾选框规则", () => {
     expectDecls(".onboarding-journals", {
       display: "flex",
-      flex: "0 1 auto",
+      flex: "none",
       "flex-direction": "column",
       gap: "16px",
       width: "100%",
-      "min-height": "0",
-      "max-height": "306px",
-      padding: "4px 8px 4px 2px",
-      "overflow-y": "auto",
-      "overscroll-behavior": "contain",
+      "min-width": "0",
     });
+    expect(decl(".onboarding-journals", "overflow-y")).toBeUndefined();
+    expect(decl(".onboarding-journals", "max-height")).toBeUndefined();
     expectDecls(".onboarding-journals .journal-group", {
       display: "flex",
       "flex-direction": "column",
@@ -281,6 +269,140 @@ describe("引导步骤一/二/四布局", () => {
   });
 
   it("采集来源步骤与范围块布局", () => {
+    expectDecls(".onboarding-step-sources", {
+      display: "flex",
+      "flex-direction": "column",
+      "align-items": "center",
+      "justify-content": "center",
+      gap: "16px",
+      width: "100%",
+      "max-width": "560px",
+      "max-height": "100%",
+      margin: "0 auto",
+      "overflow-y": "auto",
+    });
+    expectDecls(".onboarding-step-preset", {
+      display: "flex",
+      "flex-direction": "column",
+      "align-items": "stretch",
+      "justify-content": "flex-start",
+      gap: "16px",
+      width: "100%",
+      "max-width": "620px",
+      height: "100%",
+      "max-height": "100%",
+      margin: "0 auto",
+      overflow: "hidden",
+    });
+    expectDecls(".onboarding-step-preset .collector-preset-picker--onboarding", {
+      flex: "1 1 auto",
+      width: "100%",
+      "min-height": "0",
+    });
+    expectDecls(".collector-preset-picker", {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "8px",
+      "min-width": "0",
+    });
+    expectDecls(".collector-preset-fields", {
+      display: "flex",
+      flex: "none",
+      "flex-wrap": "wrap",
+      gap: "6px",
+      "min-width": "0",
+    });
+    expectDecls(".collector-preset-field", {
+      height: "28px",
+      padding: "0 12px",
+      border: "0",
+      background: "transparent",
+    });
+    expectDecls(".collector-preset-field:hover:not(.is-active)", {
+      background: "var(--surface-hover)",
+      color: "var(--ink)",
+    });
+    expectDecls(".collector-preset-field.is-active", {
+      background: "var(--accent)",
+      color: "var(--paper)",
+      "font-weight": "500",
+    });
+    expectDecls(".collector-preset-grid", {
+      "align-content": "start",
+      gap: "8px",
+      "min-height": "0",
+      "padding-right": "6px",
+      "overflow-y": "auto",
+      "overscroll-behavior": "contain",
+      "scrollbar-gutter": "stable",
+    });
+    expectDecls(".collector-preset-option", {
+      display: "flex",
+      "flex-direction": "column",
+      "align-items": "center",
+      "justify-content": "center",
+      gap: "4px",
+      "min-height": "64px",
+      padding: "10px 12px",
+      background: "transparent",
+      "text-align": "center",
+    });
+    expectDecls(".collector-preset-option:hover:not(:disabled):not(.is-active)", {
+      "border-color": "var(--muted)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(".collector-preset-option.is-active", {
+      "border-color": "var(--accent)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(".collector-preset-option.is-active:hover:not(:disabled)", {
+      "border-color": "var(--accent)",
+      background: "var(--surface-hover)",
+    });
+    expectDecls(".collector-preset-option strong", {
+      "font-size": "13px",
+    });
+    expectDecls(".collector-preset-option span", {
+      color: "var(--muted)",
+      "font-size": "11px",
+    });
+    expectDecls(".collector-preset-picker--onboarding", {
+      flex: "1 1 auto",
+      "min-height": "0",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-field", {
+      color: "var(--ob-tertiary)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-field:hover:not(.is-active)", {
+      background: "var(--ob-hover)",
+      color: "var(--ob-primary)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-field.is-active", {
+      background: "var(--ob-primary)",
+      color: "var(--ob-button-ink)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-grid", {
+      flex: "1 1 auto",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-option", {
+      "border-color": "var(--ob-border-soft)",
+      color: "var(--ob-primary)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-option:hover:not(:disabled):not(.is-active)", {
+      "border-color": "var(--ob-secondary)",
+      background: "var(--ob-hover)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-option.is-active", {
+      "border-color": "var(--ob-primary)",
+      background: "var(--ob-hover)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-option.is-active:hover:not(:disabled)", {
+      "border-color": "var(--ob-primary)",
+      background: "var(--ob-hover)",
+    });
+    expectDecls(".collector-preset-picker--onboarding .collector-preset-option span", {
+      color: "var(--ob-tertiary)",
+    });
     expectDecls(".onboarding-step-collect", {
       display: "flex",
       "flex-direction": "column",
@@ -300,6 +422,14 @@ describe("引导步骤一/二/四布局", () => {
       "align-items": "center",
       gap: "14px",
       width: "100%",
+    });
+    expectDecls(".onboarding-scope-block", {
+      display: "flex",
+      "flex-direction": "column",
+      "align-items": "center",
+      gap: "10px",
+      width: "100%",
+      "max-width": "100%",
     });
     expectDecls(".onboarding-source-list", {
       display: "flex",
@@ -343,29 +473,19 @@ describe("引导步骤一/二/四布局", () => {
       "flex-direction": "column",
       gap: "10px",
       width: "100%",
-      "max-width": "480px",
-    });
-    expectDecls(".onboarding-arxiv-block .onboarding-journals", {
-      "max-height": "220px",
-      padding: "4px 8px 4px 2px",
-    });
-    expectDecls(".onboarding-arxiv-block .collector-journal-list", {
-      "grid-template-columns": "repeat(2, minmax(0, 1fr))",
+      "max-width": "100%",
     });
     expectDecls(".onboarding-biorxiv-block", {
       display: "flex",
       "flex-direction": "column",
       gap: "10px",
       width: "100%",
-      "max-width": "480px",
+      "max-width": "100%",
     });
-    expectDecls(".onboarding-biorxiv-block .onboarding-journals", {
-      "max-height": "220px",
-      padding: "4px 8px 4px 2px",
-    });
-    expectDecls(".onboarding-biorxiv-block .collector-journal-list", {
-      "grid-template-columns": "repeat(2, minmax(0, 1fr))",
-    });
+    expect(decl(".onboarding-arxiv-block .onboarding-journals", "overflow-y")).toBeUndefined();
+    expect(decl(".onboarding-biorxiv-block .onboarding-journals", "overflow-y")).toBeUndefined();
+    expect(decl(".onboarding-arxiv-block .collector-journal-list", "grid-template-columns")).toBeUndefined();
+    expect(decl(".onboarding-biorxiv-block .collector-journal-list", "grid-template-columns")).toBeUndefined();
     expectDecls(".onboarding-range-block", {
       display: "flex",
       "flex-direction": "column",
@@ -396,6 +516,9 @@ describe("引导步骤一/二/四布局", () => {
     expectDecls(".onboarding-step-collect .progress-fill", {
       "border-radius": "999px",
       background: "var(--ob-button)",
+    });
+    expectDecls(".onboarding-page .collector-category-hint.is-error", {
+      color: "var(--ob-danger)",
     });
   });
 

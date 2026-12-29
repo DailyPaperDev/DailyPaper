@@ -60,13 +60,48 @@ describe("CollectorCategoryPicker", () => {
     expect(wrapper.find(".collector-category-count").text()).toBe("2 / 20");
   });
 
-  it("emits selection changes and prevents removing the last category", async () => {
+  it("supports multi-select and removes a selected category on a second click", async () => {
     const wrapper = mountPicker({ selected: ["cs.LG"] });
     const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
-    expect(boxes.map((box) => box.element.disabled)).toEqual([true, false, false, false]);
+    expect(boxes.map((box) => box.element.disabled)).toEqual([false, false, false, false]);
 
     await boxes[1].setValue(true);
     expect(wrapper.emitted("update:selected")).toEqual([[["cs.LG", "cs.CV"]]]);
+
+    await boxes[0].setValue(false);
+    expect(wrapper.emitted("update:selected")).toEqual([
+      [["cs.LG", "cs.CV"]],
+      [[]],
+    ]);
+  });
+
+  it("shows an error and allows removing every selected category", async () => {
+    const settings = mountPicker({ selected: [] });
+    const hint = settings.get(".collector-category-hint");
+    expect(hint.classes()).toContain("is-error");
+    expect(hint.text()).toBe(t("settingsPage.toasts.needArxivCategory"));
+
+    const onboarding = mountPicker({ selected: [], variant: "onboarding" });
+    expect(onboarding.get(".collector-category-hint").text()).toBe(
+      t("onboarding.errors.needArxivCategory"),
+    );
+  });
+
+  it("shows only selected categories initially and searches all categories for additions", async () => {
+    const wrapper = mountPicker({ selected: ["q-bio.GN"], initialSelectedOnly: true });
+    const selectedOnly = wrapper.get<HTMLInputElement>(".collector-picker-filter input");
+    expect(selectedOnly.element.checked).toBe(true);
+    expect(wrapper.findAll(".collector-journal-item input").map((box) => box.attributes("value")))
+      .toEqual(["q-bio.GN"]);
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-search").setValue("cs.");
+    expect(wrapper.findAll(".collector-journal-item input").map((box) => box.attributes("value")))
+      .toEqual(["cs.LG", "cs.CV"]);
+    await wrapper.get<HTMLInputElement>('.collector-journal-item input[value="cs.CV"]').setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["q-bio.GN", "cs.CV"]]]);
+
+    await wrapper.setProps({ selected: [] });
+    expect(selectedOnly.element.checked).toBe(false);
   });
 
   it("disables additional categories at the limit and restores defaults when changed", async () => {
