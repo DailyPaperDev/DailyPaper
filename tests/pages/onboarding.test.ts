@@ -151,8 +151,8 @@ describe("OnboardingPage step 1 data directory", () => {
       dataDir: "/picked/data",
     });
     expect(useOnboardingStore(pinia).step).toBe(2);
-    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.journals"));
-    expect(wrapper.find(".onboarding-step-journals .onboarding-journals").exists()).toBe(true);
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.ai"));
+    expect(wrapper.find("#onboarding-provider-form").exists()).toBe(true);
     // Journals/model lists refresh after changing the data directory.
     expect(invocationsOf("get_collector_journals").length).toBeGreaterThan(1);
     expect(invocationsOf("get_ai_providers").length).toBeGreaterThan(1);
@@ -232,72 +232,12 @@ describe("OnboardingPage step 1 data directory", () => {
   });
 });
 
-describe("OnboardingPage step 2 journals", () => {
-  it("renders journals, validates empty selection and saves journals before continuing", async () => {
+describe("OnboardingPage step 2 AI provider", () => {
+  it("validates the API key and allows continuing later to collection sources", async () => {
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
       beforeMount: () => prepareOnboardingStep(2),
-    });
-
-    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.journals"));
-    expect(wrapper.find(".onboarding-step-journals").exists()).toBe(true);
-    expect(wrapper.find(".onboarding-count").text()).toBe("1 / 3");
-    expect(wrapper.findAll(".onboarding-journals .collector-journal-item input").map((input) => (input.element as HTMLInputElement).checked))
-      .toEqual([true, false, false]);
-
-    const actionButtons = wrapper.findAll(".onboarding-journal-actions .text-btn");
-    expect(actionButtons.map((button) => button.text())).toEqual([
-      t("onboarding.selectAll"),
-      t("onboarding.selectCore"),
-      t("onboarding.clear"),
-    ]);
-
-    // Clearing all journals shows an inline error and keeps the step.
-    await actionButtons[2].trigger("click");
-    await settle();
-    expect(wrapper.find(".onboarding-count").text()).toBe("0 / 3");
-    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
-    await settle();
-    expect(useOnboardingStore(pinia).step).toBe(2);
-    expect(wrapper.find('.onboarding-error[role="alert"]').text()).toBe(
-      t("onboarding.errors.needJournal"),
-    );
-    expect(invocationsOf("save_collector_journals")).toHaveLength(0);
-
-    // Selecting core journals and continuing persists and advances to AI setup.
-    await actionButtons[1].trigger("click");
-    await settle();
-    expect(wrapper.find(".onboarding-count").text()).toBe("2 / 3");
-    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
-    await settle(6);
-
-    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
-      journals: ["Nature", "Science"],
-    });
-    expect(useOnboardingStore(pinia).step).toBe(3);
-    expect(wrapper.find("#onboarding-provider-form").exists()).toBe(true);
-  });
-
-  it("navigates back to the previous step", async () => {
-    const { wrapper, pinia } = await mountPage(OnboardingPage, {
-      route: { name: "recommend" },
-      settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(2),
-    });
-    const previous = wrapper.findAll(".onboarding-footer .text-btn")[0];
-    await previous.trigger("click");
-    await settle();
-    expect(useOnboardingStore(pinia).step).toBe(1);
-  });
-});
-
-describe("OnboardingPage step 3 AI provider", () => {
-  it("validates the API key and allows continuing later", async () => {
-    const { wrapper, pinia } = await mountPage(OnboardingPage, {
-      route: { name: "recommend" },
-      settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(3),
     });
 
     const form = wrapper.find("#onboarding-provider-form");
@@ -321,15 +261,16 @@ describe("OnboardingPage step 3 AI provider", () => {
 
     await footerButtons[1].trigger("click");
     await settle();
-    expect(useOnboardingStore(pinia).step).toBe(4);
-    expect(wrapper.find(".onboarding-step-collect").exists()).toBe(true);
+    expect(useOnboardingStore(pinia).step).toBe(3);
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.sources"));
+    expect(wrapper.find(".onboarding-step-sources").exists()).toBe(true);
   });
 
-  it("creates a configured provider and advances to collection", async () => {
+  it("creates a configured provider and advances to collection sources", async () => {
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(3),
+      beforeMount: () => prepareOnboardingStep(2),
     });
 
     const form = wrapper.find("#onboarding-provider-form");
@@ -347,30 +288,26 @@ describe("OnboardingPage step 3 AI provider", () => {
         isDefault: true,
       }),
     });
-    expect(useOnboardingStore(pinia).step).toBe(4);
-    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.collect"));
-    expect(wrapper.find(".onboarding-step-collect").exists()).toBe(true);
+    expect(useOnboardingStore(pinia).step).toBe(3);
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.sources"));
+    expect(wrapper.find(".onboarding-step-sources").exists()).toBe(true);
   });
 });
 
-describe("OnboardingPage step 4 collection and completion", () => {
-  it("renders sources, range picker and collection controls", async () => {
+describe("OnboardingPage step 3 collection sources", () => {
+  it("shows only the four sources and advances to preset selection", async () => {
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(4),
+      beforeMount: () => prepareOnboardingStep(3),
     });
 
-    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.collect"));
-    const collect = wrapper.find(".onboarding-step-collect");
-    expect(collect.exists()).toBe(true);
-    expect(collect.findAll(".onboarding-kicker").map((node) => node.text())).toEqual([
-      t("onboarding.collectSources"),
-      t("onboarding.arxivCategories"),
-      t("onboarding.biorxivCategories"),
-      t("collectRange.title"),
-    ]);
-    const sourceItems = collect.findAll(".onboarding-source-item");
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.sources"));
+    const sourcesStep = wrapper.find(".onboarding-step-sources");
+    expect(sourcesStep.exists()).toBe(true);
+    expect(sourcesStep.find(".onboarding-step-preset").exists()).toBe(false);
+    expect(sourcesStep.find(".onboarding-journals").exists()).toBe(false);
+    const sourceItems = sourcesStep.findAll(".onboarding-source-item");
     expect(sourceItems).toHaveLength(4);
     expect(sourceItems.map((item) => item.find("input").element.checked)).toEqual([true, true, true, true]);
     expect(sourceItems.map((item) => item.text())).toEqual([
@@ -379,84 +316,284 @@ describe("OnboardingPage step 4 collection and completion", () => {
       "bioRxiv",
       "arXiv",
     ]);
-    expect(collect.find(".onboarding-arxiv-block").exists()).toBe(true);
-    expect(collect.find(".onboarding-biorxiv-block").exists()).toBe(true);
-    expect(collect.find(".collect-range").exists()).toBe(true);
-    expect(collect.find(".collection-progress").exists()).toBe(false);
-
-    const footerButtons = wrapper.findAll(".onboarding-footer button");
-    expect(footerButtons.map((button) => button.text())).toEqual([
+    expect(wrapper.findAll(".onboarding-footer button").map((button) => button.text())).toEqual([
       t("onboarding.previous"),
-      t("onboarding.enterFirst"),
-      t("onboarding.startCollect"),
+      t("onboarding.continue"),
     ]);
-    expect(footerButtons[2].attributes("disabled")).toBeUndefined();
 
-    // Toggling a source persists through the config store.
-    await sourceItems[1].find("input").setValue(false);
-    await settle(6);
-    expect(useConfigStore(pinia).config.collector.sources.pubmed).toBe(false);
-    expect((invocationsOf("save_app_config").at(-1)?.args?.config as {
-      collector: { sources: Record<string, boolean> };
-    } | undefined)?.collector.sources).toMatchObject({ europepmc: true, pubmed: false, biorxiv: true, arxiv: true });
-    expect((collect.findAll(".onboarding-source-item")[1].find("input").element as HTMLInputElement).checked)
-      .toBe(false);
+    await wrapper.findAll(".onboarding-footer .text-btn")[0].trigger("click");
+    await settle();
+    expect(useOnboardingStore(pinia).step).toBe(2);
+    expect(wrapper.find("#onboarding-provider-form").exists()).toBe(true);
   });
 
-  it("starts collection with the chosen range and shows progress", async () => {
+  it("requires at least one enabled source before continuing", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(3),
+    });
+
+    for (let index = 0; index < 4; index += 1) {
+      await wrapper.findAll(".onboarding-source-item input")[index].setValue(false);
+      await settle(6);
+    }
+
+    expect(useConfigStore(pinia).config.collector.sources).toEqual({
+      europepmc: false,
+      pubmed: false,
+      biorxiv: false,
+      arxiv: false,
+    });
+    expect(wrapper.find('.onboarding-step-sources .onboarding-error[role="alert"]').text()).toBe(
+      t("onboarding.errors.needSource"),
+    );
+    const next = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
+    expect(next.attributes("disabled")).toBeDefined();
+
+    await wrapper.findAll(".onboarding-source-item input")[0].setValue(true);
+    await settle(6);
+    expect(wrapper.find(".onboarding-step-sources .onboarding-error").exists()).toBe(false);
+    expect(next.attributes("disabled")).toBeUndefined();
+
+    await next.trigger("click");
+    await settle();
+    expect(useOnboardingStore(pinia).step).toBe(4);
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.preset"));
+  });
+});
+
+describe("OnboardingPage step 4 collection presets", () => {
+  it("applies preset selections in memory and opens the selected scope", async () => {
+    setInvokeHandler(
+      "get_collector_biorxiv_categories",
+      () => makeCollectorBiorxivCategories({ selected: ["Genomics"] }),
+    );
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
       beforeMount: () => prepareOnboardingStep(4),
     });
+    const collector = useCollectorStore(pinia);
+
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.preset"));
+    expect(wrapper.find(".onboarding-step-preset").exists()).toBe(true);
+    expect(wrapper.find(".onboarding-step-collect").exists()).toBe(false);
+    expect(wrapper.findAll(".onboarding-footer button").map((button) => button.text())).toEqual([
+      t("onboarding.previous"),
+      t("onboarding.continue"),
+    ]);
+
+    await wrapper.findAll(".onboarding-footer .text-btn")[0].trigger("click");
+    await settle();
+    expect(useOnboardingStore(pinia).step).toBe(3);
+    await wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!.trigger("click");
+    await settle();
+    expect(useOnboardingStore(pinia).step).toBe(4);
+
+    const preset = wrapper.get(".collector-preset-picker--onboarding");
+    expect(preset.find(".collector-preset-head").exists()).toBe(false);
+    expect(preset.find(".collector-preset-option span").text()).toBe(
+      t("collectorPresets.coverageAll", { journals: 3, arxiv: 0, biorxiv: 2 }),
+    );
+    await preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).trigger("click");
+    await settle();
+
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(invocationsOf("save_collector_journals")).toHaveLength(0);
+    expect(invocationsOf("save_collector_arxiv_categories")).toHaveLength(0);
+    expect(invocationsOf("save_collector_biorxiv_categories")).toHaveLength(0);
+
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle();
+
+    expect(useOnboardingStore(pinia).step).toBe(5);
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.scope"));
+    expect(wrapper.find(".onboarding-step-collect").exists()).toBe(true);
+    const journals = wrapper.find(".onboarding-scope-block");
+    expect(journals.get(".onboarding-count").text()).toBe("3 / 3");
+    expect((journals.get(".collector-picker-filter input").element as HTMLInputElement).checked).toBe(true);
+    expect(invocationsOf("save_collector_journals")).toHaveLength(0);
+    expect(invocationsOf("save_collector_biorxiv_categories")).toHaveLength(0);
+  });
+
+  it("combines multiple presets and toggles each preset independently", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(4),
+    });
+    const collector = useCollectorStore(pinia);
+    const preset = wrapper.get(".collector-preset-picker--onboarding");
+
+    await preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).trigger("click");
+    await settle();
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+
+    await preset.findAll(".collector-preset-field")[3].trigger("click");
+    const machineLearning = preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "机器学习与人工智能" })}"]`,
+    );
+    await machineLearning.trigger("click");
+    await settle();
+
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG", "stat.ML", "cs.CV"]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(machineLearning.attributes("aria-pressed")).toBe("true");
+
+    await machineLearning.trigger("click");
+    await settle();
+    expect(collector.selectedJournals).toEqual(["Nature", "Science", "Cell"]);
+    expect(collector.selectedArxivCategories).toEqual([]);
+    expect(collector.selectedBiorxivCategories).toEqual(["Molecular Biology", "Cell Biology"]);
+    expect(machineLearning.attributes("aria-pressed")).toBe("false");
+
+    await preset.findAll(".collector-preset-field")[0].trigger("click");
+    await preset.get(
+      `[aria-label="${t("collectorPresets.applyAria", { name: "分子与细胞生物学" })}"]`,
+    ).trigger("click");
+    await settle();
+    expect(collector.selectedJournals).toEqual([]);
+    expect(collector.selectedArxivCategories).toEqual([]);
+    expect(collector.selectedBiorxivCategories).toEqual([]);
+  });
+});
+
+describe("OnboardingPage step 5 collection scope and completion", () => {
+  it("shows selected journals, allows manual additions and starts collection", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(5),
+    });
+    const collector = useCollectorStore(pinia);
+
+    expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.scope"));
+    const scope = wrapper.find(".onboarding-step-collect");
+    expect(scope.findAll(".onboarding-kicker").map((node) => node.text())).toEqual([
+      t("onboarding.journalsSection"),
+      t("onboarding.arxivCategories"),
+      t("onboarding.biorxivCategories"),
+      t("collectRange.title"),
+    ]);
+    expect(scope.find(".collection-progress").exists()).toBe(false);
+    expect(wrapper.findAll(".onboarding-footer button").map((button) => button.text())).toEqual([
+      t("onboarding.previous"),
+      t("onboarding.enterFirst"),
+      t("onboarding.startCollect"),
+    ]);
+
+    const journalBlock = scope.find(".onboarding-scope-block");
+    expect(journalBlock.get(".onboarding-count").text()).toBe("1 / 3");
+    expect((journalBlock.get(".collector-picker-filter input").element as HTMLInputElement).checked).toBe(true);
+    expect(journalBlock.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Nature"]);
+
+    await journalBlock.get<HTMLInputElement>(".collector-picker-search").setValue("Cell");
+    expect(journalBlock.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Cell"]);
+    await journalBlock.get<HTMLInputElement>('.collector-journal-item input[value="Cell"]').setValue(true);
+    await settle();
+    expect(collector.selectedJournals).toEqual(["Nature", "Cell"]);
+    await journalBlock.get<HTMLInputElement>(".collector-picker-search").setValue("");
+    await settle();
+    expect(journalBlock.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["Nature", "Cell"]);
+
+    const arxivBlock = scope.find(".onboarding-arxiv-block");
+    expect((arxivBlock.get(".collector-picker-filter input").element as HTMLInputElement).checked).toBe(true);
+    expect(arxivBlock.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["cs.LG", "q-bio.GN"]);
+    await arxivBlock.get<HTMLInputElement>(".collector-picker-search").setValue("stat");
+    await arxivBlock.get<HTMLInputElement>('.collector-journal-item input[value="stat.ML"]').setValue(true);
+    await settle();
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG", "q-bio.GN", "stat.ML"]);
+    await arxivBlock.get<HTMLInputElement>(".collector-picker-search").setValue("");
+    await settle();
+    await arxivBlock.get<HTMLInputElement>('.collector-journal-item input[value="q-bio.GN"]').setValue(false);
+    await settle();
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG", "stat.ML"]);
+    expect(arxivBlock.findAll(".collector-journal-item input").map((input) => input.attributes("value")))
+      .toEqual(["cs.LG", "stat.ML"]);
 
     const startButton = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
+    expect(startButton.attributes("disabled")).toBeUndefined();
     await startButton.trigger("click");
     await settle(8);
 
-    const trigger = invocationsOf("trigger_collect").at(-1);
-    expect(trigger?.args).toMatchObject({ apply: true, range: { days: 30 } });
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature", "Cell"],
+    });
     expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
-      categories: ARXIV_CATEGORIES.selected,
+      categories: ["cs.LG", "stat.ML"],
     });
     expect(invocationsOf("save_collector_biorxiv_categories").at(-1)?.args).toMatchObject({
       categories: BIORXIV_CATEGORIES.selected,
+    });
+    expect(invocationsOf("trigger_collect").at(-1)?.args).toMatchObject({
+      apply: true,
+      range: { days: 30 },
     });
     expect(useOnboardingStore(pinia).collectionStarted).toBe(true);
     const progress = wrapper.find(".onboarding-step-collect .collection-progress");
     expect(progress.exists()).toBe(true);
     expect(progress.attributes("role")).toBe("status");
     expect(progress.find('.progress-track[role="progressbar"]').attributes("aria-valuenow")).toBe("0");
-    expect(progress.find(".progress-meta strong").text()).toBe("0%");
   });
 
-  it("requires an arXiv category before starting collection", async () => {
-    setInvokeHandler("get_collector_arxiv_categories", () => makeCollectorArxivCategories({ selected: [] }));
-    setInvokeHandler("save_collector_arxiv_categories", (args: Record<string, unknown>) => ({
-      ...ARXIV_CATEGORIES,
-      selected: (args.categories as string[]) ?? [],
-      modified: true,
-    }));
+  it("requires journals and arXiv categories after the preset selection", async () => {
+    setInvokeHandler(
+      "get_collector_arxiv_categories",
+      () => makeCollectorArxivCategories({ selected: [] }),
+    );
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(4),
+      beforeMount: () => prepareOnboardingStep(5),
     });
+    const collector = useCollectorStore(pinia);
+    const scope = wrapper.find(".onboarding-step-collect");
+    const journalBlock = scope.find(".onboarding-scope-block");
+    const arxivBlock = scope.find(".onboarding-arxiv-block");
 
-    const collect = wrapper.find(".onboarding-step-collect");
-    expect(collect.find(".onboarding-error").text()).toBe(t("onboarding.errors.needArxivCategory"));
+    expect(arxivBlock.get(".collector-category-hint").text()).toBe(
+      t("onboarding.errors.needArxivCategory"),
+    );
+    expect(arxivBlock.get(".collector-category-hint").classes()).toContain("is-error");
     const startButton = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
     expect(startButton.attributes("disabled")).toBeDefined();
 
-    const firstCategory = collect.find<HTMLInputElement>(".onboarding-arxiv-block .collector-journal-item input");
-    await firstCategory.setValue(true);
+    await journalBlock.findAll(".onboarding-journal-actions .text-btn")[1].trigger("click");
     await settle();
-    expect(useCollectorStore(pinia).selectedArxivCategories).toEqual(["cs.LG"]);
-    expect(collect.find(".onboarding-error").exists()).toBe(false);
+    expect(collector.selectedJournals).toEqual([]);
+    expect(journalBlock.get('.onboarding-error[role="alert"]').text()).toBe(
+      t("onboarding.errors.needJournal"),
+    );
+    expect(startButton.attributes("disabled")).toBeDefined();
+
+    await arxivBlock.get<HTMLInputElement>('.collector-journal-item input[value="cs.LG"]').setValue(true);
+    await settle();
+    expect(collector.selectedArxivCategories).toEqual(["cs.LG"]);
+    expect(arxivBlock.find(".collector-category-hint").classes()).not.toContain("is-error");
+    expect(startButton.attributes("disabled")).toBeDefined();
+
+    await journalBlock.get<HTMLInputElement>('.collector-journal-item input[value="Nature"]').setValue(true);
+    await settle();
+    expect(collector.selectedJournals).toEqual(["Nature"]);
+    expect(journalBlock.find(".onboarding-error").exists()).toBe(false);
     expect(startButton.attributes("disabled")).toBeUndefined();
 
     await startButton.trigger("click");
     await settle(8);
+    expect(invocationsOf("save_collector_journals").at(-1)?.args).toMatchObject({
+      journals: ["Nature"],
+    });
     expect(invocationsOf("save_collector_arxiv_categories").at(-1)?.args).toMatchObject({
       categories: ["cs.LG"],
     });
@@ -476,15 +613,16 @@ describe("OnboardingPage step 4 collection and completion", () => {
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(4),
+      beforeMount: () => prepareOnboardingStep(5),
     });
 
-    const collect = wrapper.find(".onboarding-step-collect");
-    const biorxivBlock = collect.find(".onboarding-biorxiv-block");
+    const scope = wrapper.find(".onboarding-step-collect");
+    const biorxivBlock = scope.find(".onboarding-biorxiv-block");
     expect(biorxivBlock.exists()).toBe(true);
-    expect(biorxivBlock.find(".onboarding-error").text()).toBe(
+    expect(biorxivBlock.get(".collector-category-hint").text()).toBe(
       t("onboarding.errors.needBiorxivCategory"),
     );
+    expect(biorxivBlock.get(".collector-category-hint").classes()).toContain("is-error");
     const startButton = wrapper.findAll(".onboarding-footer .primary-btn").at(-1)!;
     expect(startButton.attributes("disabled")).toBeDefined();
 
@@ -492,7 +630,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
     await firstCategory.setValue(true);
     await settle();
     expect(useCollectorStore(pinia).selectedBiorxivCategories).toEqual(["Bioinformatics"]);
-    expect(biorxivBlock.find(".onboarding-error").exists()).toBe(false);
+    expect(biorxivBlock.find(".collector-category-hint").classes()).not.toContain("is-error");
     expect(startButton.attributes("disabled")).toBeUndefined();
 
     await startButton.trigger("click");
@@ -520,7 +658,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
       route: { name: "recommend" },
       settleRounds: 6,
       beforeMount: () => {
-        prepareOnboardingStep(4);
+        prepareOnboardingStep(5);
         useOnboardingStore().setCollectionStarted(true);
       },
     });
@@ -554,7 +692,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
       route: { name: "recommend" },
       settleRounds: 6,
       beforeMount: () => {
-        prepareOnboardingStep(4);
+        prepareOnboardingStep(5);
         useOnboardingStore().setCollectionStarted(true);
       },
     });
@@ -583,7 +721,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
       route: { name: "recommend" },
       settleRounds: 6,
       beforeMount: () => {
-        prepareOnboardingStep(4);
+        prepareOnboardingStep(5);
         useOnboardingStore().setCollectionStarted(true);
       },
     });
@@ -603,7 +741,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
     const { wrapper, pinia, router } = await mountPage(OnboardingPage, {
       route: { name: "favorites" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(4),
+      beforeMount: () => prepareOnboardingStep(5),
     });
 
     const enter = wrapper.findAll(".onboarding-footer .text-btn")
@@ -622,7 +760,7 @@ describe("OnboardingPage step 4 collection and completion", () => {
     const { wrapper, pinia, router } = await mountPage(OnboardingPage, {
       route: { name: "favorites" },
       settleRounds: 6,
-      beforeMount: () => prepareOnboardingStep(4),
+      beforeMount: () => prepareOnboardingStep(5),
     });
 
     await wrapper.find(".onboarding-close-btn").trigger("click");

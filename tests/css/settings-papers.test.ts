@@ -87,6 +87,19 @@ describe("设置页两栏与卡片布局", () => {
     expectDecls(main(".settings-view .settings-panel"), { gap: "16px" });
   });
 
+  it("采集预设区与引导页共用扁平预设样式，不套用卡片背景", () => {
+    expectDecls(".collection-preset-section", {
+      display: "flex",
+      "flex-direction": "column",
+      gap: "10px",
+      "min-width": "0",
+      "max-width": "100%",
+    });
+    expectDecls(".collection-preset-section .collector-preset-grid", {
+      "max-height": "240px",
+    });
+  });
+
   it("设置页分段控件与字段列布局", () => {
     expectDecls(".settings-segmented", { display: "inline-flex" });
     expectDecls(main(".settings-segmented"), {

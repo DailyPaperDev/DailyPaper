@@ -20,6 +20,22 @@ export const collectorMessages = {
         rangeTooLong: "时间范围最多 3650 天",
       },
     },
+    collectorPicker: {
+      searchJournals: "搜索期刊",
+      searchAndAddJournals: "搜索并添加期刊",
+      searchCategories: "搜索分区名称或 ID",
+      searchAndAddCategories: "搜索并添加分区",
+      selectedOnly: "仅看已选",
+      noMatches: "没有匹配的选项",
+      groupCount: "{selected}/{total}",
+    },
+    collectorPresets: {
+      title: "按专业快速选择",
+      aria: "专业预设",
+      fieldAria: "专业方向",
+      applyAria: "应用 {name} 预设",
+      coverageAll: "期刊 {journals} · arXiv {arxiv} · bioRxiv {biorxiv}",
+    },
   },
   "en-US": {
     collectRange: {
@@ -41,6 +57,22 @@ export const collectorMessages = {
         invalidOrder: "The start date cannot be later than the end date",
         rangeTooLong: "The range can cover at most 3650 days",
       },
+    },
+    collectorPicker: {
+      searchJournals: "Search journals",
+      searchAndAddJournals: "Search and add journals",
+      searchCategories: "Search categories or IDs",
+      searchAndAddCategories: "Search and add categories",
+      selectedOnly: "Selected only",
+      noMatches: "No matching options",
+      groupCount: "{selected}/{total}",
+    },
+    collectorPresets: {
+      title: "Quick pick by field",
+      aria: "Field presets",
+      fieldAria: "Research field",
+      applyAria: "Apply {name} preset",
+      coverageAll: "Journals {journals} · arXiv {arxiv} · bioRxiv {biorxiv}",
     },
   },
 } as const;

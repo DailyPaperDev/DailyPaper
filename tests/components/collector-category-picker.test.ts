@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CollectorCategoryPicker from "../../src/components/settings/CollectorCategoryPicker.vue";
+import { categoryGroupLabel, categoryLabel } from "../../src/domain/collectorCategories";
 import { translate as t } from "../../src/i18n";
 import { mountWithI18n } from "./helpers";
 
@@ -36,26 +37,71 @@ describe("CollectorCategoryPicker", () => {
       t("settingsPage.collector.arxivCategoryHint", { count: 20 }),
     );
     expect(wrapper.findAll(".journal-group-title").map((node) => node.text())).toEqual([
-      t("settingsPage.collector.arxivGroups.cs"),
-      t("settingsPage.collector.arxivGroups.stat"),
-      t("settingsPage.collector.arxivGroups.q-bio"),
+      categoryGroupLabel("arxiv", "cs", "zh-CN"),
+      categoryGroupLabel("arxiv", "stat", "zh-CN"),
+      categoryGroupLabel("arxiv", "q-bio", "zh-CN"),
     ]);
+    expect(wrapper.findAll(".journal-group-count").map((node) => node.text())).toEqual(["1/2", "0/1", "1/1"]);
 
     const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
     expect(boxes.map((box) => box.attributes("value"))).toEqual([
       "cs.LG", "cs.CV", "stat.ML", "q-bio.GN",
     ]);
     expect(boxes.map((box) => box.element.checked)).toEqual([true, false, false, true]);
+    expect(wrapper.findAll(".collector-journal-item span").map((node) => node.text())).toEqual([
+      categoryLabel("arxiv", "cs.LG", "zh-CN"),
+      categoryLabel("arxiv", "cs.CV", "zh-CN"),
+      categoryLabel("arxiv", "stat.ML", "zh-CN"),
+      categoryLabel("arxiv", "q-bio.GN", "zh-CN"),
+    ]);
+    expect(wrapper.findAll(".collector-journal-item span").map((node) => node.attributes("title"))).toEqual([
+      "cs.LG", "cs.CV", "stat.ML", "q-bio.GN",
+    ]);
     expect(wrapper.find(".collector-category-count").text()).toBe("2 / 20");
   });
 
-  it("emits selection changes and prevents removing the last category", async () => {
+  it("supports multi-select and removes a selected category on a second click", async () => {
     const wrapper = mountPicker({ selected: ["cs.LG"] });
     const boxes = wrapper.findAll<HTMLInputElement>(".collector-journal-item input");
-    expect(boxes.map((box) => box.element.disabled)).toEqual([true, false, false, false]);
+    expect(boxes.map((box) => box.element.disabled)).toEqual([false, false, false, false]);
 
     await boxes[1].setValue(true);
     expect(wrapper.emitted("update:selected")).toEqual([[["cs.LG", "cs.CV"]]]);
+
+    await boxes[0].setValue(false);
+    expect(wrapper.emitted("update:selected")).toEqual([
+      [["cs.LG", "cs.CV"]],
+      [[]],
+    ]);
+  });
+
+  it("shows an error and allows removing every selected category", async () => {
+    const settings = mountPicker({ selected: [] });
+    const hint = settings.get(".collector-category-hint");
+    expect(hint.classes()).toContain("is-error");
+    expect(hint.text()).toBe(t("settingsPage.toasts.needArxivCategory"));
+
+    const onboarding = mountPicker({ selected: [], variant: "onboarding" });
+    expect(onboarding.get(".collector-category-hint").text()).toBe(
+      t("onboarding.errors.needArxivCategory"),
+    );
+  });
+
+  it("shows only selected categories initially and searches all categories for additions", async () => {
+    const wrapper = mountPicker({ selected: ["q-bio.GN"], initialSelectedOnly: true });
+    const selectedOnly = wrapper.get<HTMLInputElement>(".collector-picker-filter input");
+    expect(selectedOnly.element.checked).toBe(true);
+    expect(wrapper.findAll(".collector-journal-item input").map((box) => box.attributes("value")))
+      .toEqual(["q-bio.GN"]);
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-search").setValue("cs.");
+    expect(wrapper.findAll(".collector-journal-item input").map((box) => box.attributes("value")))
+      .toEqual(["cs.LG", "cs.CV"]);
+    await wrapper.get<HTMLInputElement>('.collector-journal-item input[value="cs.CV"]').setValue(true);
+    expect(wrapper.emitted("update:selected")).toEqual([[["q-bio.GN", "cs.CV"]]]);
+
+    await wrapper.setProps({ selected: [] });
+    expect(selectedOnly.element.checked).toBe(false);
   });
 
   it("disables additional categories at the limit and restores defaults when changed", async () => {
@@ -85,9 +131,9 @@ describe("CollectorCategoryPicker", () => {
     expect(actions.find(".onboarding-count").text()).toBe("2 / 20");
     expect(actions.get("button").text()).toBe(t("onboarding.restoreDefaultArxiv"));
     expect(wrapper.findAll(".journal-group-title").map((node) => node.text())).toEqual([
-      t("onboarding.arxivGroups.cs"),
-      t("onboarding.arxivGroups.stat"),
-      t("onboarding.arxivGroups.q-bio"),
+      categoryGroupLabel("arxiv", "cs", "zh-CN"),
+      categoryGroupLabel("arxiv", "stat", "zh-CN"),
+      categoryGroupLabel("arxiv", "q-bio", "zh-CN"),
       "custom",
     ]);
 
@@ -112,8 +158,13 @@ describe("CollectorCategoryPicker", () => {
       t("settingsPage.collector.biorxivCategoryHint", { count: 27 }),
     );
     expect(wrapper.find(".journal-group-title").text()).toBe(
-      t("settingsPage.collector.biorxivGroups.all"),
+      categoryGroupLabel("biorxiv", "all", "zh-CN"),
     );
+    expect(wrapper.findAll(".collector-journal-item span").map((node) => node.text())).toEqual([
+      categoryLabel("biorxiv", "Bioinformatics", "zh-CN"),
+      categoryLabel("biorxiv", "Genomics", "zh-CN"),
+      categoryLabel("biorxiv", "Cell Biology", "zh-CN"),
+    ]);
     expect(wrapper.find(".collector-category-count").text()).toBe("3 / 27");
 
     const changed = mountPicker({
@@ -145,7 +196,36 @@ describe("CollectorCategoryPicker", () => {
     expect(actions.find(".onboarding-count").text()).toBe("1 / 27");
     expect(actions.get("button").text()).toBe(t("onboarding.restoreDefaultBiorxiv"));
     expect(wrapper.find(".journal-group-title").text()).toBe(
-      t("onboarding.biorxivGroups.all"),
+      categoryGroupLabel("biorxiv", "all", "zh-CN"),
     );
+  });
+
+  it("searches by readable label or raw ID, filters selected items and collapses groups", async () => {
+    const wrapper = mountPicker();
+    const search = wrapper.get<HTMLInputElement>(".collector-picker-search");
+
+    await search.setValue("基因组");
+    expect(wrapper.findAll(".collector-journal-item span").map((node) => node.text())).toEqual(["基因组学"]);
+    await search.setValue("cs.cv");
+    expect(wrapper.findAll(".collector-journal-item span").map((node) => node.text())).toEqual([
+      categoryLabel("arxiv", "cs.CV", "zh-CN"),
+    ]);
+    await search.setValue("no-such-category");
+    expect(wrapper.find(".collector-picker-empty").text()).toBe(t("collectorPicker.noMatches"));
+
+    await search.setValue("");
+    await wrapper.get<HTMLInputElement>(".collector-picker-filter input").setValue(true);
+    expect(wrapper.findAll(".collector-journal-item input").map((input) => input.attributes("value"))).toEqual([
+      "cs.LG", "q-bio.GN",
+    ]);
+    expect(wrapper.findAll(".journal-group")).toHaveLength(2);
+
+    await wrapper.get<HTMLInputElement>(".collector-picker-filter input").setValue(false);
+    const toggle = wrapper.get(".journal-group-toggle");
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.get(".collector-journal-list").attributes("style")).toContain("display: none");
+    await search.setValue("machine");
+    expect(wrapper.get(".journal-group-toggle").attributes("aria-expanded")).toBe("true");
   });
 });

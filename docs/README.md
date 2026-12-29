@@ -18,10 +18,10 @@
 4. **功能层 `docs/features/`**：按功能记录用户可见行为、前后端实现边界、IPC/数据影响、交互不变量与验证点：
    - [recommendations.md](features/recommendations.md)：推荐算法、每日快照、多维解释、自定义偏好、AI 辅助与评分归档。
    - [paper-reading.md](features/paper-reading.md)：统一论文卡片、收藏/笔记、按需翻译、AI 解读与 PDF 阅读器。
-   - [journal-metrics.md](features/journal-metrics.md)：97 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）数据与显示。
+   - [journal-metrics.md](features/journal-metrics.md)：193 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）数据与显示（96 本已核验，其余显示 N/A）。
    - [reading-agent.md](features/reading-agent.md)：PDF 预解析索引、本地阅读 Agent、JSONL 对话、SVG/HTML 产物与 Agent UI Kit。
    - [library.md](features/library.md)：Zotero 风格 Library：分组/标签、多 PDF 附件、导入/DOI 添加与阅读器适配。
-   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv 公开来源采集（含 bioRxiv/arXiv 学科分区）、并发重试、去重、进度与调度。
+   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv 公开来源采集、专业预设与可读学科分区、并发重试、去重、进度与调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、设置页、配置中心、AI provider 与数据目录迁移。
    - [desktop-shell.md](features/desktop-shell.md)：自绘标题栏、侧栏、更新/托盘、国际化、主题/UI Kit、全局滚动条与发布保护。
    - [analytics.md](features/analytics.md)：GA4 无侵入自动埋点（页面/交互/业务白名单）、Loopback 隔离、环境变量开关与隐私边界。

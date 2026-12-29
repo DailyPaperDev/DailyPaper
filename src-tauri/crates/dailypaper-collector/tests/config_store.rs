@@ -223,7 +223,7 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(4));
+    assert_eq!(raw["version"], json!(5));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(
@@ -286,7 +286,7 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(4));
+    assert_eq!(raw["version"], json!(5));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
@@ -300,7 +300,7 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
             .unwrap()
             .last()
             .unwrap(),
-        "The International Journal of Robotics Research"
+        "PLOS Biology"
     );
     assert_eq!(
         raw["sources"]["arxiv"]["baseUrl"],
@@ -343,7 +343,7 @@ async fn upgrades_v3_config_with_arxiv_and_biorxiv_sources_and_preserves_existin
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(4));
+    assert_eq!(raw["version"], json!(5));
     assert_eq!(raw["sources"]["arxiv"]["enabled"], json!(false));
     assert_eq!(
         raw["sources"]["arxiv"]["baseUrl"],
@@ -357,6 +357,77 @@ async fn upgrades_v3_config_with_arxiv_and_biorxiv_sources_and_preserves_existin
         raw["sources"]["biorxiv"]["categories"],
         json!(DEFAULT_BIORXIV_CATEGORIES)
     );
+}
+
+#[tokio::test]
+async fn upgrades_v4_config_with_professional_preset_journals_and_issns() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 4,
+                "keywords": ["custom"],
+                "journals": {
+                    "core": ["Nature"],
+                    "extended": ["Cell", "Legacy Custom Journal"]
+                },
+                "journalIssns": {"Nature": ["0028-0836"]},
+                "sources": {"pubmed": {"enabled": false, "baseUrl": "https://pubmed.example"}},
+                "schedule": {"enabled": true, "times": ["05:30"], "hour": 5},
+                "extraField": "keep-me"
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert_eq!(loaded.keywords, vec!["custom"]);
+    assert!(!loaded.source_enabled("pubmed"));
+    assert_eq!(loaded.pubmed_base_url(), "https://pubmed.example");
+    assert!(
+        loaded
+            .all_journals()
+            .contains(&"Legacy Custom Journal".to_owned())
+    );
+    assert!(
+        loaded
+            .all_journals()
+            .contains(&"Physical Review Letters".to_owned())
+    );
+    assert!(loaded.all_journals().contains(&"PLOS Biology".to_owned()));
+    assert_eq!(
+        loaded.journal_issns.get("Physical Review Letters"),
+        Some(&vec!["0031-9007".to_owned(), "1079-7114".to_owned()])
+    );
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(5));
+    assert_eq!(raw["extraField"], json!("keep-me"));
+    assert_eq!(
+        raw["journals"]["extended"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap(),
+        "PLOS Biology"
+    );
+    assert!(
+        raw["journals"]["extended"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Legacy Custom Journal"))
+    );
+    assert_eq!(
+        raw["journalIssns"]["Physical Review Letters"],
+        json!(["0031-9007", "1079-7114"])
+    );
+    assert_eq!(raw["journalIssns"]["Nature"], json!(["0028-0836"]));
 }
 
 #[tokio::test]

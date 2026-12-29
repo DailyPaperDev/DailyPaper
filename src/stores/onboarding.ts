@@ -19,7 +19,7 @@ export const useOnboardingStore = defineStore("onboarding", () => {
   const lastError = ref("");
   let loadingPromise: Promise<void> | null = null;
 
-  const totalSteps = 4;
+  const totalSteps = 5;
 
   async function refresh(): Promise<SetupStatusResponse | null> {
     try {

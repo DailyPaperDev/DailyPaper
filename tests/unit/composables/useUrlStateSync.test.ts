@@ -79,7 +79,7 @@ vi.mock("../../../src/stores/onboarding", async () => {
     open: (step = 1, started = false) => {
       hoisted.onboardingOpenCalls.push([step, started]);
       onboarding.active = true;
-      onboarding.step = Math.max(1, Math.min(4, step));
+      onboarding.step = Math.max(1, Math.min(5, step));
       onboarding.collectionStarted = started;
     },
     closeReplay: () => {
@@ -351,18 +351,18 @@ describe("useUrlStateSync PDF viewer", () => {
 
 describe("useUrlStateSync onboarding", () => {
   it("hydrates replay state from the route once onboarding has loaded", async () => {
-    setRoute({ query: { onboarding: "4", collect: "1" } });
+    setRoute({ query: { onboarding: "5", collect: "1" } });
     mountSync();
     await settle();
     expect(hoisted.onboardingOpenCalls).toEqual([]);
 
     hoisted.onboarding.loaded = true;
     await settle();
-    expect(hoisted.onboardingOpenCalls[0]).toEqual([4, true]);
+    expect(hoisted.onboardingOpenCalls[0]).toEqual([5, true]);
     expect(hoisted.onboarding.active).toBe(true);
-    expect(hoisted.onboarding.step).toBe(4);
+    expect(hoisted.onboarding.step).toBe(5);
     expect(hoisted.onboarding.collectionStarted).toBe(true);
-    expect(hoisted.route.query).toEqual({ onboarding: "4", collect: "1" });
+    expect(hoisted.route.query).toEqual({ onboarding: "5", collect: "1" });
   });
 
   it("writes active onboarding steps, collect flag and closure to the route", async () => {
@@ -380,7 +380,12 @@ describe("useUrlStateSync onboarding", () => {
     hoisted.onboarding.step = 4;
     hoisted.onboarding.collectionStarted = true;
     await settle();
-    expect(hoisted.route.query).toEqual({ onboarding: "4", collect: "1" });
+    expect(hoisted.route.query).toEqual({ onboarding: "4" });
+
+    hoisted.onboarding.step = 5;
+    hoisted.onboarding.collectionStarted = true;
+    await settle();
+    expect(hoisted.route.query).toEqual({ onboarding: "5", collect: "1" });
 
     hoisted.onboarding.active = false;
     hoisted.onboarding.step = 1;

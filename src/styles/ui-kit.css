@@ -1535,6 +1535,18 @@ html:not(.onboarding-window-mode) .collector-journals {
   margin-top: 0;
 }
 
+html:not(.onboarding-window-mode) .collector-picker-filter {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+html:not(.onboarding-window-mode) .collector-picker-search {
+  height: 34px;
+  border-color: var(--line-soft);
+  background: var(--paper);
+}
+
 html:not(.onboarding-window-mode) .collector-journal-list {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 2px 12px;
@@ -1556,6 +1568,10 @@ html:not(.onboarding-window-mode) .collector-journal-item {
 }
 
 html:not(.onboarding-window-mode) .collector-journal-item:hover {
+  color: var(--ink);
+}
+
+html:not(.onboarding-window-mode) .collector-journal-item.is-selected {
   color: var(--ink);
 }
 

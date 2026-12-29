@@ -337,7 +337,7 @@ export function parsePdfAnchorY(query: UrlQuery): number | null {
 
 export function parseOnboardingStep(query: UrlQuery): number | null {
   const raw = queryValue(query, "onboarding").trim();
-  if (!/^[1-4]$/.test(raw)) return null;
+  if (!/^[1-5]$/.test(raw)) return null;
   return Number(raw);
 }
 

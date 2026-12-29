@@ -119,7 +119,7 @@ describe("useOnboardingStore step navigation and replay", () => {
     expect(store.step).toBe(1);
     expect(store.collectionStarted).toBe(false);
     store.open(99, true);
-    expect(store.step).toBe(4);
+    expect(store.step).toBe(5);
     expect(store.collectionStarted).toBe(true);
   });
 
@@ -130,7 +130,7 @@ describe("useOnboardingStore step navigation and replay", () => {
     store.go(3);
     expect(store.step).toBe(3);
     store.go(10);
-    expect(store.step).toBe(4);
+    expect(store.step).toBe(5);
 
     store.setCollectionStarted();
     expect(store.collectionStarted).toBe(true);
