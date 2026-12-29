@@ -1,7 +1,7 @@
 ---
 id: DP-065
 title: 准备并发布 v0.5.4
-status: in_progress
+status: done
 priority: P1
 area: release
 created: 2026-12-29
@@ -43,8 +43,14 @@ claimed_at: 2026-12-29
 
 ## 实现记录
 
-待补充。
+- `changelog.json` 顶部新增 v0.5.4 中英文条目（共 11 条），覆盖 DP-055 动态代理、DP-056 UI 交互、DP-057 设置与论文池输入、DP-058 Agent 对话记录/分页、DP-059/064 GA4 自动埋点与防风暴限流、DP-060/061 arXiv/bioRxiv 分区采集、DP-062 论文文本清洗，以及 DP-063 专业预设、期刊库扩充与设置/引导重构。
+- 统一版本号至 `0.5.4`：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、workspace 根与 12 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 的 13 个 `dailypaper-*` 包，以及 `dailypaper-pdf` 的 PDF 解析 User-Agent；第三方依赖版本未改动，updater `latest.json` 端点保持不变。
+- 同步 `.github/workflows/release.yml` 与 `docs/workflows/verification.md` 的标签示例，更新任务索引并记录发布范围与验证结果；提交到 PR #58，未推送 `v0.5.4` 标签、未触发 Release 工作流或创建 GitHub Release。
 
 ## 验证
 
-待补充。
+- JSON/版本校验：`changelog.json` 可解析且首条为 v0.5.4、11 条均包含中英文；`package.json`、`package-lock.json` 根包两处、`src-tauri/tauri.conf.json`、13 个 `Cargo.toml`（根 + 12 crate）、`src-tauri/Cargo.lock` 的 13 个 `dailypaper-*` 包与 PDF User-Agent 一致为 `0.5.4`；`cargo metadata --offline --no-deps --locked` 通过。
+- 前端：`npm run typecheck`、`npm run build`、`npm run test:css -- --testTimeout=15000`（8 文件 / 140 项）、`npm test -- --testTimeout=15000`（83 文件 / 1199 项）通过；首次 CSS 管线用例 5 秒超时，按仓库既有做法提高超时后通过。
+- Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 代码检查：`git diff --check` 通过。
+- 发布：PR #58 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.4` 标签即可触发 Release 工作流。当前未推送标签、未触发发布。

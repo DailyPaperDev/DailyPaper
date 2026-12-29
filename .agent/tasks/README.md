@@ -79,4 +79,4 @@
 | [DP-062](DP-062-paper-text-unescape.md) | 清洗采集论文文本中的转义字符与实体 | P1 | done |
 | [DP-063](DP-063-collection-presets-settings-refactor.md) | 期刊与分区预设、arXiv 可读名称及设置页重构 | P1 | done |
 | [DP-064](DP-064-ga-rate-limit.md) | GA4 上报防风暴限流与重复抑制 | P1 | done |
-| [DP-065](DP-065-release-v0.5.4.md) | 准备并发布 v0.5.4 | P1 | in_progress |
+| [DP-065](DP-065-release-v0.5.4.md) | 准备并发布 v0.5.4 | P1 | done |

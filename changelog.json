@@ -1,6 +1,60 @@
 {
   "releases": [
     {
+      "version": "0.5.4",
+      "date": "2026-12-29",
+      "title": {
+        "zh-CN": "动态代理、arXiv/bioRxiv 分区采集、GA4 自动埋点与 Agent 对话增强",
+        "en-US": "Dynamic proxy, arXiv/bioRxiv category collection, GA4 analytics & Agent conversation enhancements"
+      },
+      "items": [
+        {
+          "zh-CN": "增强跨平台动态代理：自动检测系统代理与 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY，适配 Windows、macOS 与 Linux 的代理协议和例外规则差异，支持 HTTP(S)/SOCKS、HTTP/HTTPS 分协议代理及无需重启的动态切换；可靠绕过 localhost、NO_PROXY 与 Windows 内网例外，无效代理会安全回退且日志不泄露凭据",
+          "en-US": "Enhanced cross-platform dynamic proxy support: automatically detects system proxies plus HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY, adapts to Windows, macOS and Linux proxy protocols and exception semantics, supports HTTP(S)/SOCKS, per-protocol HTTP/HTTPS proxies and live switching without restart, reliably bypasses localhost/NO_PROXY and Windows intranet exceptions, and safely falls back on invalid proxy settings without leaking credentials"
+        },
+        {
+          "zh-CN": "修复多项界面交互：PDF 预览打开时首次点击侧栏导航不再回退到 Library；Agent 侧栏对话列宽随面板宽度自适应；论文卡片复制/翻译按钮默认隐藏，悬停或键盘聚焦时显示；设置页应用项目增加反馈邮箱复制入口；自绘标题栏在 macOS 显示左侧红黄绿交通灯并保留 Windows/Linux 右侧窗口控制",
+          "en-US": "Fixed several UI interactions: the first sidebar navigation click while a PDF preview is open no longer falls back to Library; Agent sidebar conversation columns now adapt to panel width; paper-card copy/translate buttons stay hidden until hover or keyboard focus; Settings now includes a copyable feedback email; and the custom title bar shows macOS traffic lights on the left while preserving Windows/Linux window controls on the right"
+        },
+        {
+          "zh-CN": "改进设置页与论文池输入体验：设置页文本、数字与时间输入改为离开字段时保存，保存期间不再禁用输入框，连续编辑按顺序保存；论文池自定义关键词改为悬停或聚焦时显示加号，点击后就地输入，回车添加 chip，Esc 取消",
+          "en-US": "Improved input behavior in Settings and the paper pool: text, numeric and time fields now save on blur/change without disabling the input while saving, and consecutive edits are saved in order; custom paper-pool keywords now reveal a plus button on hover or focus, edit inline, add a chip on Enter and cancel with Escape"
+        },
+        {
+          "zh-CN": "增强 Agent 对话记录与历史浏览：每轮回复记录并展示完成时间、耗时、模型与 token 用量；支持多句、多行和跨 span 引文的完整高亮；对话按 1 MiB 或轮次结束自动压缩为 zstd 分段，默认加载最近 40 条并支持“加载更早”、滚顶分页及搜索旧消息时自动翻页定位",
+          "en-US": "Enhanced Agent conversation history: each reply now records and displays completion time, duration, model and token usage; full multi-sentence, multi-line and cross-span citations can be highlighted; conversations are automatically compressed into zstd segments at 1 MiB or the end of a run, load the latest 40 messages by default, and support load-earlier, scroll-to-top paging and automatic paging when searching older messages"
+        },
+        {
+          "zh-CN": "新增 GA4 无侵入自动埋点：通过隔离的 Loopback WebView 与持久化 client_id 自动上报启动、页面切换、匿名交互和白名单业务结果，不采集论文、笔记、PDF 内容、搜索词、输入值或错误文本；可用 DAILYPAPER_GA_MEASUREMENT_ID 开关或覆盖，DAILYPAPER_GA_DEBUG 开启调试，上报失败静默且不影响应用使用",
+          "en-US": "Added non-invasive GA4 analytics instrumentation: an isolated loopback WebView and persistent client_id automatically report app opens, page views, anonymous interactions and whitelisted business outcomes without collecting papers, notes, PDF content, search terms, input values or error details; analytics can be disabled or overridden with DAILYPAPER_GA_MEASUREMENT_ID and debugged with DAILYPAPER_GA_DEBUG, while failures stay silent and never affect app usage"
+        },
+        {
+          "zh-CN": "为 GA4 上报增加前后端双层防风暴保护：令牌桶限流、1 秒重复事件抑制、批次最小间隔、队列与单批上限，以及后端创建隐藏 WebView 前的进程级配额检查；单个隐藏 WebView 串行处理、失败不重试，异常高频交互不会形成死循环或短时间大量上报，也不会阻塞应用",
+          "en-US": "Added frontend and backend protection against GA4 event storms: token-bucket rate limits, one-second duplicate suppression, minimum batch spacing, queue and per-batch caps, plus a process-wide quota check before creating the hidden WebView; one hidden WebView processes events serially without retrying failures, so abnormal high-frequency interactions cannot cause an infinite loop, a burst of network traffic or UI blocking"
+        },
+        {
+          "zh-CN": "新增 arXiv 公开来源与学科分区采集：内置 8 个大类共 155 个官方分区，按所选分区与时间范围通过 Atom API 分页采集，自动过滤关键词、归一化版本并生成 arXiv DOI；设置页与首次引导均可选择、搜索和恢复默认分区，旧配置会自动迁移",
+          "en-US": "Added the arXiv public source with subject-category collection: 155 official categories across 8 groups are queried through the Atom API using the selected categories and date range, with keyword filtering, version normalization and arXiv DOIs; Settings and onboarding support selecting, searching and restoring default categories, and existing configs migrate automatically"
+        },
+        {
+          "zh-CN": "bioRxiv 新增 27 个官方学科分区选择：可按所选分区逐区请求并在本地过滤，全选时获取全量结果；设置页与首次引导支持多选、搜索、恢复默认及空选择拦截，关闭来源后保留已保存分区，旧配置自动迁移",
+          "en-US": "Added 27 official bioRxiv subject categories: collection queries selected categories individually and filters locally, or fetches all results when every category is selected; Settings and onboarding support multi-select, search, restore-default and empty-selection blocking, saved categories are retained when the source is disabled, and existing configs migrate automatically"
+        },
+        {
+          "zh-CN": "统一清洗采集论文文本：标题、摘要、作者、期刊、关键词与来源元信息中的反斜杠/Unicode 转义、HTML/XML 实体及 HTML/JATS 标签会自动解码和剥离，同时保留 x < y、p < 0.05 等数学比较符与常见 LaTeX 命令",
+          "en-US": "Unified cleaning for collected paper text: backslash/Unicode escapes, HTML/XML entities and HTML/JATS tags in titles, abstracts, authors, journals, keywords and source metadata are decoded and stripped while preserving mathematical comparisons such as x < y and p < 0.05 plus common LaTeX commands"
+        },
+        {
+          "zh-CN": "新增期刊与分区专业预设：覆盖生命科学、物理学、数学、计算机与 AI、化学、工程、经济与金融 7 个方向共 31 组，支持跨方向多选和逐项调整；内置追踪期刊扩充至 193 本并自动迁移旧配置；arXiv 155 个分区与 bioRxiv 27 个分区提供中英文直白名称，选择器支持搜索、仅看已选、分组计数与折叠",
+          "en-US": "Added professional journal/category presets: 31 presets across life sciences, physics, mathematics, computer science & AI, chemistry, engineering, and economics & finance support multi-direction selection and per-item refinement; the built-in tracked journal library now contains 193 journals with automatic config migration; all 155 arXiv and 27 bioRxiv categories have readable Chinese and English names, and pickers support search, selected-only filtering, group counts and collapsing"
+        },
+        {
+          "zh-CN": "重构设置页与首次引导：设置页目录按“应用与外观 / 内容与智能 / 数据与存储”三组组织，采集面板拆分采集范围与采集执行；首次引导调整为 5 步，复用专业预设与统一的分区/期刊选择器，并保留旧设置 URL 参数兼容",
+          "en-US": "Refactored Settings and onboarding: the Settings navigation is grouped into Application & Appearance, Content & Intelligence, and Data & Storage, with collection split into scope and execution; onboarding is now a 5-step flow that reuses professional presets and unified journal/category pickers while preserving compatibility with existing Settings URL parameters"
+        }
+      ]
+    },
+    {
       "version": "0.5.3",
       "date": "2026-12-28",
       "title": {

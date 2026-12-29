@@ -1417,7 +1417,7 @@ checksum = "db756b5eb7d81d31f31f660f4132f8cf5698de52fca144c143d0ae0cbb5f2e06"
 
 [[package]]
 name = "dailypaper-agent"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "base64 0.22.1",
  "dailypaper-ai",
@@ -1438,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-ai"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-net",
  "rig",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-api"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-agent",
  "dailypaper-ai",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-collector"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-net",
  "dailypaper-storage",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-core"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-ga"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-storage",
  "rand 0.9.5",
@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-net"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "reqwest 0.13.5",
  "tokio",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-paths"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-pdf"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-net",
  "dailypaper-paths",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-recommend"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-storage",
  "serde",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-runtime"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-core",
  "dailypaper-paths",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-storage"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-paths",
  "serde",
@@ -1597,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "dailypaper-tauri"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "dailypaper-agent",
  "dailypaper-api",

@@ -72,7 +72,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.3`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.4`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -281,3 +281,12 @@ git diff --check
 - Rust 测试：清除代理后 `cargo test --workspace --offline -- --test-threads=1` 通过；`dailypaper-agent` 50 单元 + 6 conversation + 3 pdf_context + 13 service，`dailypaper-pdf` 覆盖多行引文几何，`dailypaper-api` 覆盖窗口与索引。
 - 前端：`npm run typecheck`、`npm test`（78 文件 / 1134 项）、`npm run test:css`（8 文件 / 138 项）、`npm run build`、`git diff --check` 通过。
 - 未完成项：未运行 `npm run tauri:dev` 做真实桌面人工验收；后端窗口查询当前仍完整加载解压分段后内存分页。
+
+## DP-065 v0.5.4 发布准备（2026-12-29）
+
+- 发布范围：汇总 `v0.5.3` 之后合并的 DP-055 至 DP-064，包括动态代理、UI 交互修复、设置与论文池输入、Agent 对话记录与分页、GA4 自动埋点及防风暴限流、arXiv/bioRxiv 分区采集与文本清洗、期刊/分区专业预设、设置页与引导重构；`changelog.json` 顶部新增 v0.5.4 中英文条目（11 条）。
+- 版本核对：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、workspace 根与 12 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 的 13 个 `dailypaper-*` 包及 PDF 解析 User-Agent 均为 `0.5.4`；`cargo metadata --offline --no-deps --locked` 与 JSON 解析校验通过，updater `latest.json` 端点不变。
+- 前端：`npm run typecheck`、`npm run build`、`npm run test:css -- --testTimeout=15000`（8 文件 / 140 项）、`npm test -- --testTimeout=15000`（83 文件 / 1199 项）通过；首次 CSS 管线用例 5 秒超时，按仓库既有做法提高超时后通过。
+- Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 代码检查：`git diff --check` 通过。
+- 发布：PR #58 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.4` 标签触发 Release 工作流。当前未推送标签、未触发发布。
