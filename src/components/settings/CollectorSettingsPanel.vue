@@ -13,6 +13,7 @@ import {
   defaultCollectRangeValue,
   type CollectRangeValue,
 } from "../../domain/collectRange";
+import { activePresetId } from "../../domain/collectorPresets";
 import { useCollectorStore } from "../../stores/collector";
 import { useConfigStore } from "../../stores/config";
 import { useUiStore } from "../../stores/ui";
@@ -45,9 +46,31 @@ const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
 const scheduleDraft = ref<string[]>([]);
 const scheduleEnabled = ref(true);
 const scheduleError = ref("");
+const selectedPresetIds = ref<string[]>(detectActivePresetIds());
+let presetStateInitialized = collector.availableJournals.length > 0;
+
+function detectActivePresetIds(): string[] {
+  const presetId = activePresetId(
+    {
+      journals: collector.selectedJournals,
+      arxiv: collector.selectedArxivCategories,
+      biorxiv: collector.selectedBiorxivCategories,
+    },
+    {
+      journals: collector.availableJournals,
+      arxiv: collector.availableArxivCategories,
+      biorxiv: collector.availableBiorxivCategories,
+    },
+    "all",
+  );
+  return presetId ? [presetId] : [];
+}
 
 const coreJournals = computed(() => collector.journalGroups.core);
 const extendedJournals = computed(() => collector.journalGroups.extended);
+const totalJournals = computed(() => (
+  collector.availableJournals.length || coreJournals.value.length + extendedJournals.value.length
+));
 
 watch(
   () => config.config.collector,
@@ -63,6 +86,19 @@ watch(() => props.showSchedule, (open) => {
   if (open) initScheduleDraft();
   else scheduleError.value = "";
 }, { immediate: true });
+
+watch(
+  () => [
+    collector.availableJournals.length,
+    collector.availableArxivCategories.length,
+    collector.availableBiorxivCategories.length,
+  ],
+  ([journals, arxiv, biorxiv]) => {
+    if (presetStateInitialized || !journals || !arxiv || !biorxiv) return;
+    presetStateInitialized = true;
+    selectedPresetIds.value = detectActivePresetIds();
+  },
+);
 
 function initScheduleDraft(): void {
   scheduleError.value = "";
@@ -107,24 +143,30 @@ function onCollectorSourceChange(sourceId: string, wanted: boolean): void {
 }
 
 async function saveJournalsAuto(): Promise<void> {
-  if (!collector.selectedJournals.length) return;
+  if (!collector.selectedJournals.length) {
+    ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
+    return;
+  }
   await collector.saveJournals(true);
 }
 
 function onJournalsChange(next: string[]): void {
+  selectedPresetIds.value = [];
   collector.selectedJournals = next;
   void saveJournalsAuto();
 }
 
 async function selectJournals(kind: "all" | "core"): Promise<void> {
+  selectedPresetIds.value = [];
   if (kind === "all") collector.selectAll();
   else collector.selectCore();
   await saveJournalsAuto();
 }
 
 function clearJournalsAuto(): void {
+  selectedPresetIds.value = [];
   collector.clearJournals();
-  ui.showToast(t("settingsPage.toasts.keepOneJournal"), true);
+  void saveJournalsAuto();
 }
 
 async function saveArxivCategoriesAuto(): Promise<boolean> {
@@ -133,6 +175,7 @@ async function saveArxivCategoriesAuto(): Promise<boolean> {
 }
 
 function onArxivCategoriesChange(next: string[]): void {
+  selectedPresetIds.value = [];
   collector.selectedArxivCategories = next;
   void saveArxivCategoriesAuto();
 }
@@ -143,27 +186,33 @@ async function saveBiorxivCategoriesAuto(): Promise<boolean> {
 }
 
 function onBiorxivCategoriesChange(next: string[]): void {
+  selectedPresetIds.value = [];
   collector.selectedBiorxivCategories = next;
   void saveBiorxivCategoriesAuto();
 }
 
 async function onPresetApply(payload: {
   presetId: string;
+  presetIds: string[];
   journals: string[];
   arxiv: string[];
   biorxiv: string[];
 }): Promise<void> {
   const saves: Promise<boolean>[] = [];
+  const arxiv = payload.arxiv.slice(0, collector.maxSelectedArxivCategories);
+  const biorxiv = payload.biorxiv.slice(0, collector.maxSelectedBiorxivCategories);
+  presetStateInitialized = true;
+  selectedPresetIds.value = [...payload.presetIds];
+  collector.selectedJournals = [...payload.journals];
+  collector.selectedArxivCategories = [...arxiv];
+  collector.selectedBiorxivCategories = [...biorxiv];
   if (payload.journals.length) {
-    collector.selectedJournals = [...payload.journals];
     saves.push(collector.saveJournals(true));
   }
-  if (payload.arxiv.length) {
-    collector.selectedArxivCategories = [...payload.arxiv];
+  if (arxiv.length) {
     saves.push(collector.saveArxivCategories(true));
   }
-  if (payload.biorxiv.length) {
-    collector.selectedBiorxivCategories = [...payload.biorxiv];
+  if (biorxiv.length) {
     saves.push(collector.saveBiorxivCategories(true));
   }
   await Promise.all(saves);
@@ -226,6 +275,11 @@ async function saveSchedule(silent = false): Promise<void> {
 
 async function collectNow(): Promise<void> {
   if (collector.running || props.migrating) return;
+  if (!collector.selectedJournals.length) {
+    ui.showToast(t("settingsPage.toasts.needJournal"), true);
+    return;
+  }
+  if (!(await collector.saveJournals(true))) return;
   if (collectorSources.value.arxiv) {
     if (!collector.selectedArxivCategories.length) {
       ui.showToast(t("settingsPage.toasts.needArxivCategory"), true);
@@ -274,30 +328,31 @@ async function collectNow(): Promise<void> {
         </div>
       </div>
 
-      <div class="settings-card" id="collection-preset-settings">
+      <section class="collection-preset-section" id="collection-preset-settings">
+        <h3 class="settings-card-title">{{ t("collectorPresets.title") }}</h3>
         <CollectorPresetPicker
           :available-journals="collector.availableJournals"
           :available-arxiv="collector.availableArxivCategories"
           :available-biorxiv="collector.availableBiorxivCategories"
-          :selected-journals="collector.selectedJournals"
-          :selected-arxiv="collector.selectedArxivCategories"
-          :selected-biorxiv="collector.selectedBiorxivCategories"
-          scope="all"
+          :selected-preset-ids="selectedPresetIds"
           @apply="onPresetApply"
         />
-      </div>
+      </section>
 
       <div class="settings-card" id="journal-scope-settings">
         <div class="settings-card-head">
           <h3 class="settings-card-title">{{ t("settingsPage.collector.journalsTitle") }}</h3>
-          <button type="button" class="text-btn" id="toggle-journals-btn" @click="emit('update:showJournals', !showJournals)">
-            {{ showJournals
-              ? t("settingsPage.collector.scheduleCollapse")
-              : t("settingsPage.collector.journalsCount", {
+          <div class="settings-card-actions">
+            <span class="settings-status" id="journal-scope-count">
+              {{ t("settingsPage.collector.journalsCount", {
                 selected: collector.selectedJournals.length,
-                total: collector.availableJournals.length,
+                total: totalJournals,
               }) }}
-          </button>
+            </span>
+            <button type="button" class="text-btn" id="toggle-journals-btn" @click="emit('update:showJournals', !showJournals)">
+              {{ showJournals ? t("settingsPage.collector.scheduleCollapse") : t("settingsPage.collector.expand") }}
+            </button>
+          </div>
         </div>
         <JournalPicker
           v-if="showJournals"

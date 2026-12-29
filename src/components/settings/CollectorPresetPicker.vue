@@ -4,37 +4,31 @@ import { useI18n } from "vue-i18n";
 import {
   COLLECTOR_PRESETS,
   COLLECTOR_PRESET_FIELDS,
-  activePresetId,
-  fieldForPreset,
   presetFieldName,
   presetName,
   resolvePresetSelection,
+  resolvePresetSelections,
   type CollectorPreset,
   type CollectorPresetFieldId,
-  type CollectorPresetScope,
 } from "../../domain/collectorPresets";
 
 const props = withDefaults(defineProps<{
   availableJournals: string[];
   availableArxiv?: string[];
   availableBiorxiv?: string[];
-  selectedJournals: string[];
-  selectedArxiv?: string[];
-  selectedBiorxiv?: string[];
-  scope?: CollectorPresetScope;
   variant?: "settings" | "onboarding";
+  selectedPresetIds?: string[];
 }>(), {
   availableArxiv: () => [],
   availableBiorxiv: () => [],
-  selectedArxiv: () => [],
-  selectedBiorxiv: () => [],
-  scope: "all",
   variant: "settings",
+  selectedPresetIds: () => [],
 });
 
 const emit = defineEmits<{
   (event: "apply", payload: {
     presetId: string;
+    presetIds: string[];
     journals: string[];
     arxiv: string[];
     biorxiv: string[];
@@ -43,64 +37,24 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const activeFieldId = ref<CollectorPresetFieldId>(COLLECTOR_PRESET_FIELDS[0].id);
+const localSelectedPresetIds = ref<string[]>([...props.selectedPresetIds]);
 
 const availability = computed(() => ({
   journals: props.availableJournals,
   arxiv: props.availableArxiv,
   biorxiv: props.availableBiorxiv,
 }));
-const selection = computed(() => ({
-  journals: props.selectedJournals,
-  arxiv: props.selectedArxiv,
-  biorxiv: props.selectedBiorxiv,
-}));
-const currentPresetId = computed(() => activePresetId(selection.value, availability.value, props.scope));
-const currentPreset = computed<CollectorPreset | null>(() => {
-  if (!currentPresetId.value) return null;
-  return COLLECTOR_PRESETS.find((preset) => preset.id === currentPresetId.value) ?? null;
-});
 const currentField = computed(() => (
   COLLECTOR_PRESET_FIELDS.find((field) => field.id === activeFieldId.value) ?? COLLECTOR_PRESET_FIELDS[0]
 ));
 const isOnboarding = computed(() => props.variant === "onboarding");
-const activeLabel = computed(() => (
-  currentPreset.value
-    ? t("collectorPresets.active", { name: presetName(currentPreset.value, locale.value) })
-    : t("collectorPresets.custom")
-));
-const summary = computed(() => {
-  if (props.scope === "journals") {
-    return t("collectorPresets.summaryJournals", { journals: props.selectedJournals.length });
-  }
-  if (props.scope === "categories") {
-    return t("collectorPresets.summaryCategories", {
-      arxiv: props.selectedArxiv.length,
-      biorxiv: props.selectedBiorxiv.length,
-    });
-  }
-  return t("collectorPresets.summaryAll", {
-    journals: props.selectedJournals.length,
-    arxiv: props.selectedArxiv.length,
-    biorxiv: props.selectedBiorxiv.length,
-  });
-});
 
-watch(currentPresetId, (presetId) => {
-  const field = fieldForPreset(presetId);
-  if (field) activeFieldId.value = field;
-}, { immediate: true });
+watch(() => props.selectedPresetIds, (ids) => {
+  localSelectedPresetIds.value = [...ids];
+}, { deep: true });
 
 function coverage(preset: CollectorPreset): string {
   const resolved = resolvePresetSelection(preset, availability.value);
-  if (props.scope === "journals") {
-    return t("collectorPresets.coverageJournals", { journals: resolved.journals.length });
-  }
-  if (props.scope === "categories") {
-    return t("collectorPresets.coverageCategories", {
-      arxiv: resolved.arxiv.length,
-      biorxiv: resolved.biorxiv.length,
-    });
-  }
   return t("collectorPresets.coverageAll", {
     journals: resolved.journals.length,
     arxiv: resolved.arxiv.length,
@@ -110,19 +64,28 @@ function coverage(preset: CollectorPreset): string {
 
 function canApply(preset: CollectorPreset): boolean {
   const resolved = resolvePresetSelection(preset, availability.value);
-  if (props.scope === "journals") return resolved.journals.length > 0;
-  if (props.scope === "categories") return resolved.arxiv.length > 0 || resolved.biorxiv.length > 0;
   return resolved.journals.length > 0 || resolved.arxiv.length > 0 || resolved.biorxiv.length > 0;
 }
 
+function isPresetSelected(presetId: string): boolean {
+  return localSelectedPresetIds.value.includes(presetId);
+}
+
 function applyPreset(preset: CollectorPreset): void {
-  if (!canApply(preset)) return;
-  const resolved = resolvePresetSelection(preset, availability.value);
+  const nextIds = localSelectedPresetIds.value.includes(preset.id)
+    ? localSelectedPresetIds.value.filter((id) => id !== preset.id)
+    : [...localSelectedPresetIds.value, preset.id];
+  const selectedPresets = nextIds
+    .map((id) => COLLECTOR_PRESETS.find((item) => item.id === id))
+    .filter((item): item is CollectorPreset => Boolean(item));
+  const combined = resolvePresetSelections(selectedPresets, availability.value);
+  localSelectedPresetIds.value = nextIds;
   emit("apply", {
     presetId: preset.id,
-    journals: [...resolved.journals],
-    arxiv: [...resolved.arxiv],
-    biorxiv: [...resolved.biorxiv],
+    presetIds: nextIds,
+    journals: [...combined.journals],
+    arxiv: [...combined.arxiv],
+    biorxiv: [...combined.biorxiv],
   });
 }
 </script>
@@ -133,13 +96,6 @@ function applyPreset(preset: CollectorPreset): void {
     :class="{ 'collector-preset-picker--onboarding': isOnboarding }"
     :aria-label="t('collectorPresets.aria')"
   >
-    <div class="collector-preset-head">
-      <div class="collector-preset-heading">
-        <p class="collector-preset-title">{{ t("collectorPresets.title") }}</p>
-        <p class="collector-preset-summary">{{ summary }}</p>
-      </div>
-      <span class="collector-preset-active" :class="{ 'is-custom': !currentPreset }">{{ activeLabel }}</span>
-    </div>
     <div class="collector-preset-fields" role="tablist" :aria-label="t('collectorPresets.fieldAria')">
       <button
         v-for="field in COLLECTOR_PRESET_FIELDS"
@@ -158,10 +114,10 @@ function applyPreset(preset: CollectorPreset): void {
         :key="preset.id"
         type="button"
         class="collector-preset-option"
-        :class="{ 'is-active': currentPresetId === preset.id }"
-        :disabled="!canApply(preset)"
+        :class="{ 'is-active': isPresetSelected(preset.id) }"
+        :disabled="!canApply(preset) && !isPresetSelected(preset.id)"
         :aria-label="t('collectorPresets.applyAria', { name: presetName(preset, locale) })"
-        :aria-pressed="currentPresetId === preset.id"
+        :aria-pressed="isPresetSelected(preset.id)"
         @click="applyPreset(preset)"
       >
         <strong>{{ presetName(preset, locale) }}</strong>

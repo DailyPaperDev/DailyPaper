@@ -22,7 +22,9 @@ export const collectorMessages = {
     },
     collectorPicker: {
       searchJournals: "搜索期刊",
+      searchAndAddJournals: "搜索并添加期刊",
       searchCategories: "搜索分区名称或 ID",
+      searchAndAddCategories: "搜索并添加分区",
       selectedOnly: "仅看已选",
       noMatches: "没有匹配的选项",
       groupCount: "{selected}/{total}",
@@ -30,16 +32,9 @@ export const collectorMessages = {
     collectorPresets: {
       title: "按专业快速选择",
       aria: "专业预设",
-      custom: "已自定义",
-      active: "当前预设：{name}",
       fieldAria: "专业方向",
       applyAria: "应用 {name} 预设",
-      summaryAll: "已选 {journals} 本期刊 · {arxiv} 个 arXiv 分区 · {biorxiv} 个 bioRxiv 分区",
-      summaryJournals: "已选 {journals} 本期刊",
-      summaryCategories: "已选 {arxiv} 个 arXiv 分区 · {biorxiv} 个 bioRxiv 分区",
       coverageAll: "期刊 {journals} · arXiv {arxiv} · bioRxiv {biorxiv}",
-      coverageJournals: "期刊 {journals}",
-      coverageCategories: "arXiv {arxiv} · bioRxiv {biorxiv}",
     },
   },
   "en-US": {
@@ -65,7 +60,9 @@ export const collectorMessages = {
     },
     collectorPicker: {
       searchJournals: "Search journals",
+      searchAndAddJournals: "Search and add journals",
       searchCategories: "Search categories or IDs",
+      searchAndAddCategories: "Search and add categories",
       selectedOnly: "Selected only",
       noMatches: "No matching options",
       groupCount: "{selected}/{total}",
@@ -73,16 +70,9 @@ export const collectorMessages = {
     collectorPresets: {
       title: "Quick pick by field",
       aria: "Field presets",
-      custom: "Customized",
-      active: "Current preset: {name}",
       fieldAria: "Research field",
       applyAria: "Apply {name} preset",
-      summaryAll: "{journals} journals · {arxiv} arXiv categories · {biorxiv} bioRxiv categories",
-      summaryJournals: "{journals} journals selected",
-      summaryCategories: "{arxiv} arXiv categories · {biorxiv} bioRxiv categories",
       coverageAll: "Journals {journals} · arXiv {arxiv} · bioRxiv {biorxiv}",
-      coverageJournals: "Journals {journals}",
-      coverageCategories: "arXiv {arxiv} · bioRxiv {biorxiv}",
     },
   },
 } as const;

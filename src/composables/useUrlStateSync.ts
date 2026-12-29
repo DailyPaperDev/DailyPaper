@@ -216,7 +216,7 @@ export function useUrlStateSync(): void {
       const query = { ...current.query };
       if (onboarding.active) {
         query.onboarding = String(onboarding.step);
-        if (onboarding.step === 4 && onboarding.collectionStarted) query.collect = "1";
+        if (onboarding.step === 5 && onboarding.collectionStarted) query.collect = "1";
         else delete query.collect;
       } else {
         delete query.onboarding;

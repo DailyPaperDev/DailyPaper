@@ -492,6 +492,27 @@ export function resolvePresetSelection(
   };
 }
 
+export function resolvePresetSelections(
+  presets: readonly CollectorPreset[],
+  availability: CollectorPresetAvailability,
+): CollectorPresetSelection {
+  const journals: string[] = [];
+  const arxiv: string[] = [];
+  const biorxiv: string[] = [];
+  const appendUnique = (target: string[], values: readonly string[]) => {
+    for (const value of values) {
+      if (!target.includes(value)) target.push(value);
+    }
+  };
+  for (const preset of presets) {
+    const resolved = resolvePresetSelection(preset, availability);
+    appendUnique(journals, resolved.journals);
+    appendUnique(arxiv, resolved.arxiv);
+    appendUnique(biorxiv, resolved.biorxiv);
+  }
+  return { journals, arxiv, biorxiv };
+}
+
 function sameSelection(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const values = new Set(left);

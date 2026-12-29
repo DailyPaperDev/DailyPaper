@@ -152,6 +152,18 @@
   flex-wrap: wrap;
 }
 
+.collection-preset-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.collection-preset-section .collector-preset-grid {
+  max-height: 240px;
+}
+
 .settings-card-heading {
   gap: 3px;
   min-width: 0;
@@ -325,6 +337,10 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.collector-category-hint.is-error {
+  color: var(--red);
 }
 
 .collector-category-count {

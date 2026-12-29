@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { formatJournalImpactFactor, journalImpactFactorFor } from "../../domain/journalImpactFactors";
 
@@ -9,9 +9,11 @@ const props = withDefaults(defineProps<{
   selected: string[];
   variant?: "settings" | "onboarding";
   availableCount?: number;
+  initialSelectedOnly?: boolean;
 }>(), {
   variant: "settings",
   availableCount: 0,
+  initialSelectedOnly: false,
 });
 
 const emit = defineEmits<{
@@ -23,11 +25,24 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const query = ref("");
-const selectedOnly = ref(false);
+const initialSelectedOnlyApplied = ref(props.initialSelectedOnly && props.selected.length > 0);
+const selectedOnly = ref(initialSelectedOnlyApplied.value);
 const collapsedGroups = ref<Record<string, boolean>>({});
 const isOnboarding = computed(() => props.variant === "onboarding");
 const labelPrefix = computed(() => (isOnboarding.value ? "onboarding" : "settingsPage.collector"));
 const selectedSet = computed(() => new Set(props.selected));
+const totalCount = computed(() => props.availableCount || props.core.length + props.extended.length);
+
+watch(() => props.selected.length, (length) => {
+  if (length === 0) {
+    selectedOnly.value = false;
+    return;
+  }
+  if (props.initialSelectedOnly && !initialSelectedOnlyApplied.value) {
+    initialSelectedOnlyApplied.value = true;
+    selectedOnly.value = true;
+  }
+});
 
 const labels = computed(() => ({
   core: t(`${labelPrefix.value}.coreJournals`),
@@ -35,31 +50,50 @@ const labels = computed(() => ({
   selectAll: t(`${labelPrefix.value}.selectAll`),
   selectCore: t(`${labelPrefix.value}.selectCore`),
   clear: t(`${labelPrefix.value}.clear`),
-  search: t("collectorPicker.searchJournals"),
+  search: t(isOnboarding.value ? "collectorPicker.searchAndAddJournals" : "collectorPicker.searchJournals"),
   selectedOnly: t("collectorPicker.selectedOnly"),
   noMatches: t("collectorPicker.noMatches"),
 }));
 
+const onboardingJournals = computed(() => Array.from(new Set([...props.core, ...props.extended])));
+
 const groups = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase();
-  const filtering = Boolean(needle) || selectedOnly.value;
+  const queryActive = Boolean(needle);
+  const filterItems = (items: string[]) => items.filter((name) => {
+    if (selectedOnly.value && !queryActive && !selectedSet.value.has(name)) return false;
+    return !needle || name.toLocaleLowerCase().includes(needle);
+  });
+  if (isOnboarding.value) {
+    const allItems = onboardingJournals.value;
+    const items = filterItems(allItems);
+    return items.length
+      ? [{
+          key: "all",
+          title: "",
+          hideHead: true,
+          items,
+          selected: allItems.filter((name) => selectedSet.value.has(name)).length,
+          total: allItems.length,
+          collapsed: false,
+        }]
+      : [];
+  }
   return [
     { key: "core", title: labels.value.core, items: props.core },
     { key: "extended", title: labels.value.extended, items: props.extended },
   ]
     .map((group) => {
       const allItems = group.items;
-      const items = allItems.filter((name) => {
-        if (selectedOnly.value && !selectedSet.value.has(name)) return false;
-        return !needle || name.toLocaleLowerCase().includes(needle);
-      });
+      const items = filterItems(allItems);
       return {
         ...group,
+        hideHead: false,
         items,
         selected: allItems.filter((name) => selectedSet.value.has(name)).length,
         total: allItems.length,
-        collapsed: !filtering && (collapsedGroups.value[group.key]
-          ?? (group.key === "extended" && props.extended.length > 24)),
+        collapsed: !queryActive && (collapsedGroups.value[group.key]
+          ?? (group.key === "extended" && items.length > 24)),
       };
     })
     .filter((group) => group.items.length);
@@ -92,9 +126,8 @@ function onToggle(name: string, event: Event): void {
 <template>
   <div v-if="isOnboarding" class="onboarding-journal-actions">
     <button type="button" class="text-btn" @click="emit('select-all')">{{ labels.selectAll }}</button>
-    <button type="button" class="text-btn" @click="emit('select-core')">{{ labels.selectCore }}</button>
     <button type="button" class="text-btn" @click="emit('clear')">{{ labels.clear }}</button>
-    <span class="onboarding-count">{{ selected.length }} / {{ availableCount }}</span>
+    <span class="onboarding-count">{{ selected.length }} / {{ totalCount }}</span>
   </div>
   <div
     :class="isOnboarding ? 'onboarding-journals' : 'collector-journals'"
@@ -115,7 +148,7 @@ function onToggle(name: string, event: Event): void {
     </div>
     <p v-if="!groups.length" class="collector-picker-empty">{{ labels.noMatches }}</p>
     <div v-for="group in groups" :key="group.key" class="journal-group">
-      <div class="journal-group-head">
+      <div v-if="!group.hideHead" class="journal-group-head">
         <button
           type="button"
           class="journal-group-toggle"

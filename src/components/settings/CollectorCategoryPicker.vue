@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { CollectorCategoryGroup } from "../../types/api";
 import {
@@ -15,11 +15,13 @@ const props = withDefaults(defineProps<{
   defaults?: string[];
   maxSelected?: number;
   variant?: "settings" | "onboarding";
+  initialSelectedOnly?: boolean;
 }>(), {
   source: "arxiv",
   defaults: () => [],
   maxSelected: 20,
   variant: "settings",
+  initialSelectedOnly: false,
 });
 
 const emit = defineEmits<{
@@ -28,21 +30,37 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const query = ref("");
-const selectedOnly = ref(false);
+const initialSelectedOnlyApplied = ref(props.initialSelectedOnly && props.selected.length > 0);
+const selectedOnly = ref(initialSelectedOnlyApplied.value);
 const collapsedGroups = ref<Record<string, boolean>>({});
 const isOnboarding = computed(() => props.variant === "onboarding");
 const sourceId = computed(() => (props.source === "biorxiv" ? "biorxiv" : "arxiv"));
 const sourceTitle = computed(() => (sourceId.value === "biorxiv" ? "Biorxiv" : "Arxiv"));
 const labelPrefix = computed(() => (isOnboarding.value ? "onboarding" : "settingsPage.collector"));
 const selectedSet = computed(() => new Set(props.selected));
+const searchPlaceholder = computed(() => t(
+  isOnboarding.value ? "collectorPicker.searchAndAddCategories" : "collectorPicker.searchCategories",
+));
+
+watch(() => props.selected.length, (length) => {
+  if (length === 0) {
+    selectedOnly.value = false;
+    return;
+  }
+  if (props.initialSelectedOnly && !initialSelectedOnlyApplied.value) {
+    initialSelectedOnlyApplied.value = true;
+    selectedOnly.value = true;
+  }
+});
+
 const visibleGroups = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase();
-  const filtering = Boolean(needle) || selectedOnly.value;
+  const queryActive = Boolean(needle);
   return props.groups
     .map((group) => {
       const allCategories = group.categories;
       const categories = allCategories.filter((category) => {
-        if (selectedOnly.value && !selectedSet.value.has(category)) return false;
+        if (selectedOnly.value && !queryActive && !selectedSet.value.has(category)) return false;
         return !needle || categorySearchText(sourceId.value, category).includes(needle);
       });
       return {
@@ -51,7 +69,7 @@ const visibleGroups = computed(() => {
         categories,
         selected: allCategories.filter((category) => selectedSet.value.has(category)).length,
         total: allCategories.length,
-        collapsed: !filtering && Boolean(collapsedGroups.value[group.id]),
+        collapsed: !queryActive && Boolean(collapsedGroups.value[group.id]),
       };
     })
     .filter((group) => group.categories.length);
@@ -68,8 +86,16 @@ const defaultsActive = computed(() => {
   return props.defaults.every((category) => selected.has(category));
 });
 const selectedLimitReached = computed(() => props.selected.length >= props.maxSelected);
-const onlyOneSelected = computed(() => props.selected.length <= 1);
-const hint = computed(() => t(`${labelPrefix.value}.${sourceId.value}CategoryHint`, { count: props.maxSelected }));
+const requiredMessage = computed(() => t(
+  isOnboarding.value
+    ? `onboarding.errors.need${sourceTitle.value}Category`
+    : `settingsPage.toasts.need${sourceTitle.value}Category`,
+));
+const hint = computed(() => (
+  props.selected.length
+    ? t(`${labelPrefix.value}.${sourceId.value}CategoryHint`, { count: props.maxSelected })
+    : requiredMessage.value
+));
 const restoreLabel = computed(() => t(`${labelPrefix.value}.restoreDefault${sourceTitle.value}`));
 const ariaLabel = computed(() => t(`settingsPage.collector.${sourceId.value}CategoryAria`));
 const categoryListClass = computed(() => [
@@ -86,8 +112,7 @@ const settingsActionsClass = computed(() => [
 ]);
 
 function isDisabled(category: string): boolean {
-  const selected = props.selected.includes(category);
-  return selected ? onlyOneSelected.value : selectedLimitReached.value;
+  return !props.selected.includes(category) && selectedLimitReached.value;
 }
 
 function restoreDefaults(): void {
@@ -108,10 +133,6 @@ function onToggle(category: string, event: Event): void {
     return;
   }
   if (!event.target.checked && selected) {
-    if (onlyOneSelected.value) {
-      event.target.checked = true;
-      return;
-    }
     emit("update:selected", props.selected.filter((item) => item !== category));
   }
 }
@@ -131,14 +152,14 @@ function onToggle(category: string, event: Event): void {
     :class="categoryListClass"
     :aria-label="isOnboarding ? undefined : ariaLabel"
   >
-    <p class="collector-category-hint">{{ hint }}</p>
+    <p class="collector-category-hint" :class="{ 'is-error': !selected.length }">{{ hint }}</p>
     <div class="collector-picker-toolbar">
       <input
         v-model="query"
         type="search"
         class="collector-picker-search"
-        :placeholder="t('collectorPicker.searchCategories')"
-        :aria-label="t('collectorPicker.searchCategories')"
+        :placeholder="searchPlaceholder"
+        :aria-label="searchPlaceholder"
       >
       <label class="collector-picker-filter">
         <input v-model="selectedOnly" type="checkbox">

@@ -243,59 +243,13 @@
 .collector-preset-picker {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
-}
-
-.collector-preset-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.collector-preset-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.collector-preset-title {
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.collector-preset-summary {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.collector-preset-active {
-  flex: none;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-dark);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.collector-preset-active.is-custom {
-  background: var(--surface-subtle);
-  color: var(--muted);
 }
 
 .collector-preset-fields {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
@@ -303,8 +257,8 @@
 
 .collector-preset-field {
   height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line-soft);
+  padding: 0 12px;
+  border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
@@ -315,49 +269,61 @@
   cursor: pointer;
 }
 
-.collector-preset-field:hover {
-  border-color: var(--line);
+.collector-preset-field:hover:not(.is-active) {
+  background: var(--surface-hover);
   color: var(--ink);
 }
 
 .collector-preset-field.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-dark);
+  background: var(--accent);
+  color: var(--paper);
   font-weight: 500;
 }
 
 .collector-preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  align-content: start;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
+  padding-right: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .collector-preset-option {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-width: 0;
+  min-height: 64px;
   padding: 10px 12px;
   border: 1px solid var(--line-soft);
   border-radius: 8px;
-  background: var(--surface-subtle);
+  background: transparent;
   color: var(--ink);
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
 }
 
-.collector-preset-option:hover:not(:disabled) {
-  border-color: var(--line);
-  background: var(--paper);
+.collector-preset-option:hover:not(:disabled):not(.is-active) {
+  border-color: var(--muted);
+  background: var(--surface-hover);
 }
 
 .collector-preset-option.is-active {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+}
+
+.collector-preset-option.is-active:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
 }
 
 .collector-preset-option:disabled {
@@ -367,7 +333,7 @@
 
 .collector-preset-option strong {
   color: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
 }
@@ -700,10 +666,12 @@ html[data-theme="dark"] .onboarding-page {
 
 /* 步骤一：数据目录 */
 .onboarding-step-path,
-.onboarding-step-journals,
+.onboarding-step-sources,
+.onboarding-step-preset,
 .onboarding-step-collect,
 .onboarding-path-block,
 .onboarding-source-block,
+.onboarding-scope-block,
 .onboarding-arxiv-block,
 .onboarding-biorxiv-block,
 .onboarding-range-block,
@@ -719,8 +687,37 @@ html[data-theme="dark"] .onboarding-page {
   text-align: center;
 }
 
+.onboarding-step-sources {
+  justify-content: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 560px;
+  max-height: 100%;
+  margin: 0 auto;
+  overflow-y: auto;
+}
+
+.onboarding-step-preset {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 16px;
+  width: 100%;
+  max-width: 620px;
+  height: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+}
+
+.onboarding-step-preset .collector-preset-picker--onboarding {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
 .onboarding-path-block,
 .onboarding-source-block,
+.onboarding-scope-block,
 .onboarding-arxiv-block,
 .onboarding-biorxiv-block,
 .onboarding-range-block {
@@ -790,15 +787,6 @@ html[data-theme="dark"] .onboarding-page {
   opacity: 0.4;
 }
 
-/* 步骤二：期刊选择 */
-.onboarding-step-journals {
-  justify-content: center;
-  gap: 14px;
-  height: 100%;
-  max-height: 100%;
-  overflow: hidden;
-}
-
 .onboarding-journal-actions {
   display: flex;
   flex: none;
@@ -838,7 +826,6 @@ html[data-theme="dark"] .onboarding-page {
   font-variant-numeric: tabular-nums;
 }
 
-.onboarding-journals,
 .onboarding-provider,
 .onboarding-step-collect {
   width: 100%;
@@ -848,12 +835,11 @@ html[data-theme="dark"] .onboarding-page {
 
 .onboarding-journals {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   flex-direction: column;
   gap: 16px;
-  min-height: 0;
-  max-height: 306px;
-  padding: 4px 8px 4px 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .onboarding-journals .journal-group {
@@ -983,64 +969,35 @@ html[data-theme="dark"] .onboarding-page {
 }
 
 .collector-preset-picker--onboarding {
-  flex: none;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--ob-border-soft);
-  border-radius: 10px;
-  background: var(--ob-elevated);
-}
-
-.collector-preset-picker--onboarding .collector-preset-title {
-  color: var(--ob-primary);
-  font-size: 12.5px;
-}
-
-.collector-preset-picker--onboarding .collector-preset-summary {
-  color: var(--ob-tertiary);
-  font-size: 11.5px;
-}
-
-.collector-preset-picker--onboarding .collector-preset-active {
-  background: var(--ob-hover);
-  color: var(--ob-secondary);
-}
-
-.collector-preset-picker--onboarding .collector-preset-active.is-custom {
-  color: var(--ob-tertiary);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .collector-preset-picker--onboarding .collector-preset-field {
-  height: 26px;
-  border-color: var(--ob-border-soft);
   color: var(--ob-tertiary);
 }
 
-.collector-preset-picker--onboarding .collector-preset-field:hover {
-  border-color: var(--ob-border);
+.collector-preset-picker--onboarding .collector-preset-field:hover:not(.is-active) {
   background: var(--ob-hover);
   color: var(--ob-primary);
 }
 
 .collector-preset-picker--onboarding .collector-preset-field.is-active {
-  border-color: var(--ob-primary);
   background: var(--ob-primary);
   color: var(--ob-button-ink);
 }
 
 .collector-preset-picker--onboarding .collector-preset-grid {
-  gap: 6px;
+  flex: 1 1 auto;
 }
 
 .collector-preset-picker--onboarding .collector-preset-option {
-  padding: 7px 9px;
   border-color: var(--ob-border-soft);
-  background: transparent;
   color: var(--ob-primary);
 }
 
-.collector-preset-picker--onboarding .collector-preset-option:hover:not(:disabled) {
-  border-color: var(--ob-border);
+.collector-preset-picker--onboarding .collector-preset-option:hover:not(:disabled):not(.is-active) {
+  border-color: var(--ob-secondary);
   background: var(--ob-hover);
 }
 
@@ -1049,39 +1006,13 @@ html[data-theme="dark"] .onboarding-page {
   background: var(--ob-hover);
 }
 
-.collector-preset-picker--onboarding .collector-preset-option strong {
-  font-size: 12px;
+.collector-preset-picker--onboarding .collector-preset-option.is-active:hover:not(:disabled) {
+  border-color: var(--ob-primary);
+  background: var(--ob-hover);
 }
 
 .collector-preset-picker--onboarding .collector-preset-option span {
   color: var(--ob-tertiary);
-  font-size: 10.5px;
-}
-
-.onboarding-step-journals .collector-preset-picker--onboarding {
-  width: 100%;
-  max-height: 178px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.onboarding-step-journals .collector-preset-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.onboarding-step-journals .onboarding-journals {
-  max-height: 190px;
-}
-
-.onboarding-preset-block {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 480px;
-}
-
-.onboarding-preset-block .collector-preset-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* 步骤三：AI 配置 */
@@ -1204,7 +1135,7 @@ html[data-theme="dark"] .onboarding-page {
   color: var(--ob-primary);
 }
 
-/* 步骤四：采集来源与进度 */
+/* 采集范围确认、来源与进度 */
 .onboarding-step-collect {
   justify-content: flex-start;
   gap: 24px;
@@ -1218,21 +1149,15 @@ html[data-theme="dark"] .onboarding-page {
   gap: 14px;
 }
 
+.onboarding-scope-block {
+  gap: 10px;
+  max-width: 100%;
+}
+
 .onboarding-arxiv-block,
 .onboarding-biorxiv-block {
   gap: 10px;
-  max-width: 480px;
-}
-
-.onboarding-arxiv-block .onboarding-journals,
-.onboarding-biorxiv-block .onboarding-journals {
-  max-height: 220px;
-  padding: 4px 8px 4px 2px;
-}
-
-.onboarding-arxiv-block .collector-journal-list,
-.onboarding-biorxiv-block .collector-journal-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 100%;
 }
 
 .onboarding-range-block {
@@ -1363,6 +1288,22 @@ html[data-theme="dark"] .onboarding-page {
   position: static;
   font-size: 12.5px;
   pointer-events: auto;
+}
+
+.onboarding-step-sources .onboarding-error,
+.onboarding-step-preset .onboarding-error {
+  position: static;
+  margin: 0;
+  font-size: 12.5px;
+  pointer-events: auto;
+}
+
+.onboarding-page .collector-category-hint {
+  color: var(--ob-tertiary);
+}
+
+.onboarding-page .collector-category-hint.is-error {
+  color: var(--ob-danger);
 }
 
 /* 底栏操作统一靠右：[上一步] [继续] */

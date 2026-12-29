@@ -39,6 +39,7 @@ const dataDirInput = ref("");
 const currentDataDir = computed(() => formatDataDir(onboarding.status?.dataDir ?? ""));
 const selectedDataDir = computed(() => formatDataDir(dataDirInput.value));
 const collectRange = ref<CollectRangeValue>(defaultCollectRangeValue());
+const selectedPresetIds = ref<string[]>([]);
 
 const {
   form: providerForm,
@@ -52,9 +53,10 @@ const {
 
 const steps = computed(() => [
   t("onboarding.steps.dataDir"),
-  t("onboarding.steps.journals"),
   t("onboarding.steps.ai"),
-  t("onboarding.steps.collect"),
+  t("onboarding.steps.sources"),
+  t("onboarding.steps.preset"),
+  t("onboarding.steps.scope"),
 ]);
 const currentWindow = getCurrentWindow();
 const standaloneOnboardingWindow = currentWindow.label === "onboarding";
@@ -68,15 +70,17 @@ const arxivEnabled = computed(() => Boolean(config.config.collector.sources.arxi
 const hasArxivCategories = computed(() => collector.selectedArxivCategories.length > 0);
 const biorxivEnabled = computed(() => Boolean(config.config.collector.sources.biorxiv));
 const hasBiorxivCategories = computed(() => collector.selectedBiorxivCategories.length > 0);
+const hasEnabledSource = computed(() => COLLECT_SOURCE_OPTIONS.some((source) => (
+  Boolean(config.config.collector.sources[source.id])
+)));
 const sourceSelectionError = computed<"source" | "arxiv" | "biorxiv" | null>(() => {
-  if (!COLLECT_SOURCE_OPTIONS.some((source) => Boolean(config.config.collector.sources[source.id]))) {
-    return "source";
-  }
+  if (!hasEnabledSource.value) return "source";
   if (arxivEnabled.value && !hasArxivCategories.value) return "arxiv";
   if (biorxivEnabled.value && !hasBiorxivCategories.value) return "biorxiv";
   return null;
 });
 const hasSelectedSources = computed(() => sourceSelectionError.value === null);
+const canStartCollection = computed(() => hasSelectedSources.value && selectedCount.value > 0);
 const collectionFailed = computed(() => (
   collectionStarted.value && !collector.running
   && (Boolean(collector.status?.lastError) || collector.failedSources.length > 0)
@@ -105,7 +109,7 @@ async function chooseLanguage(language: "zh-CN" | "en-US"): Promise<void> {
 }
 
 watch(() => onboarding.step, (next) => {
-  if (next === 4 && !collector.running) onboarding.setCollectionStarted(false);
+  if (next === 5 && !collector.running) onboarding.setCollectionStarted(false);
 });
 
 onMounted(async () => {
@@ -154,28 +158,45 @@ async function submitDataDir(skip: boolean): Promise<void> {
   onboarding.go(2);
 }
 
-async function submitJournals(): Promise<void> {
+function continueFromSources(): void {
   onboarding.lastError = "";
-  if (selectedCount.value === 0) {
-    onboarding.lastError = t("onboarding.errors.needJournal");
+  if (!hasEnabledSource.value) {
+    onboarding.lastError = t("onboarding.errors.needSource");
     return;
   }
-  const ok = await collector.saveJournals(true);
-  if (!ok) return;
-  onboarding.go(3);
+  onboarding.go(4);
 }
 
-function applyJournalsPreset(payload: { journals: string[] }): void {
-  if (payload.journals.length) collector.selectedJournals = [...payload.journals];
+function continueFromPreset(): void {
+  onboarding.lastError = "";
+  onboarding.go(5);
 }
 
-function applyCategoryPreset(payload: { arxiv: string[]; biorxiv: string[] }): void {
-  if (payload.arxiv.length) {
-    collector.selectedArxivCategories = payload.arxiv.slice(0, collector.maxSelectedArxivCategories);
-  }
-  if (payload.biorxiv.length) {
-    collector.selectedBiorxivCategories = payload.biorxiv.slice(0, collector.maxSelectedBiorxivCategories);
-  }
+function applyPreset(payload: {
+  presetIds: string[];
+  journals: string[];
+  arxiv: string[];
+  biorxiv: string[];
+}): void {
+  selectedPresetIds.value = [...payload.presetIds];
+  collector.selectedJournals = [...payload.journals];
+  collector.selectedArxivCategories = payload.arxiv.slice(0, collector.maxSelectedArxivCategories);
+  collector.selectedBiorxivCategories = payload.biorxiv.slice(0, collector.maxSelectedBiorxivCategories);
+}
+
+function onJournalsSelected(next: string[]): void {
+  selectedPresetIds.value = [];
+  collector.selectedJournals = next;
+}
+
+function onArxivSelected(next: string[]): void {
+  selectedPresetIds.value = [];
+  collector.selectedArxivCategories = next;
+}
+
+function onBiorxivSelected(next: string[]): void {
+  selectedPresetIds.value = [];
+  collector.selectedBiorxivCategories = next;
 }
 
 async function submitProvider(): Promise<void> {
@@ -196,7 +217,7 @@ async function submitProvider(): Promise<void> {
   if (!ok) return;
   clearProviderApiKey();
   resetProviderForm(settings.activeProvider);
-  onboarding.go(4);
+  onboarding.go(3);
 }
 
 async function toggleSource(id: string): Promise<void> {
@@ -228,9 +249,21 @@ async function completeFlow(skipped: boolean): Promise<void> {
   if (!onboarding.lastError) await finishOnboardingFlow();
 }
 
+async function persistScopeSelections(): Promise<void> {
+  const saves: Promise<boolean>[] = [];
+  if (selectedCount.value > 0) saves.push(collector.saveJournals(true));
+  if (arxivEnabled.value && hasArxivCategories.value) saves.push(collector.saveArxivCategories(true));
+  if (biorxivEnabled.value && hasBiorxivCategories.value) saves.push(collector.saveBiorxivCategories(true));
+  await Promise.all(saves);
+}
+
 async function startCollection(): Promise<void> {
   if (collector.running) return;
   onboarding.lastError = "";
+  if (selectedCount.value === 0) {
+    onboarding.lastError = t("onboarding.errors.needJournal");
+    return;
+  }
   const selectionError = sourceSelectionError.value;
   if (selectionError) {
     onboarding.lastError = selectionError === "arxiv"
@@ -248,6 +281,10 @@ async function startCollection(): Promise<void> {
   });
   if (!saved) {
     onboarding.lastError = t("onboarding.errors.saveSourceFailed", { error: config.lastError || t("common.unknownError") });
+    return;
+  }
+  if (!(await collector.saveJournals(true))) {
+    onboarding.lastError = t("onboarding.errors.saveJournalsFailed");
     return;
   }
   if (arxivEnabled.value && !(await collector.saveArxivCategories(true))) {
@@ -271,6 +308,7 @@ async function startCollection(): Promise<void> {
 }
 
 async function enterApp(): Promise<void> {
+  await persistScopeSelections();
   await completeFlow(false);
 }
 
@@ -358,28 +396,7 @@ function onPagePointerDown(event: PointerEvent): void {
           <button type="button" class="text-btn onboarding-pick-dir" id="onboarding-pick-data-dir-btn" :disabled="onboarding.saving" @click="pickDataDir">{{ t("onboarding.selectFolder") }}</button>
         </div>
 
-        <div v-else-if="step === 2" key="2" class="onboarding-step onboarding-step-journals">
-          <CollectorPresetPicker
-            variant="onboarding"
-            scope="journals"
-            :available-journals="collector.availableJournals"
-            :selected-journals="collector.selectedJournals"
-            @apply="applyJournalsPreset"
-          />
-          <JournalPicker
-            variant="onboarding"
-            :core="coreJournals"
-            :extended="extendedJournals"
-            :selected="collector.selectedJournals"
-            :available-count="collector.availableJournals.length"
-            @update:selected="collector.selectedJournals = $event"
-            @select-all="collector.selectAll()"
-            @select-core="collector.selectCore()"
-            @clear="collector.clearJournals()"
-          />
-        </div>
-
-        <form v-else-if="step === 3" key="3" id="onboarding-provider-form" class="onboarding-step onboarding-provider" @submit.prevent="submitProvider">
+        <form v-else-if="step === 2" key="2" id="onboarding-provider-form" class="onboarding-step onboarding-provider" @submit.prevent="submitProvider">
           <div class="onboarding-provider-inner">
             <ProviderForm
               variant="onboarding"
@@ -391,12 +408,8 @@ function onPagePointerDown(event: PointerEvent): void {
           </div>
         </form>
 
-        <div v-else key="4" class="onboarding-step onboarding-step-collect">
+        <div v-else-if="step === 3" key="3" class="onboarding-step onboarding-step-sources">
           <div class="onboarding-source-block">
-            <span class="onboarding-kicker">
-              <AppIcon name="library" />
-              {{ t("onboarding.collectSources") }}
-            </span>
             <div class="onboarding-source-list" role="group" :aria-label="t('onboarding.collectSourcesAria')">
               <label
                 v-for="source in COLLECT_SOURCE_OPTIONS"
@@ -413,19 +426,43 @@ function onPagePointerDown(event: PointerEvent): void {
                 <span>{{ source.label }}</span>
               </label>
             </div>
+            <p v-if="!hasEnabledSource" class="onboarding-error" role="alert">
+              {{ t("onboarding.errors.needSource") }}
+            </p>
           </div>
-          <div v-if="arxivEnabled || biorxivEnabled" class="onboarding-preset-block">
-            <CollectorPresetPicker
+        </div>
+
+        <div v-else-if="step === 4" key="4" class="onboarding-step onboarding-step-preset">
+          <CollectorPresetPicker
+            variant="onboarding"
+            :selected-preset-ids="selectedPresetIds"
+            :available-journals="collector.availableJournals"
+            :available-arxiv="collector.availableArxivCategories"
+            :available-biorxiv="collector.availableBiorxivCategories"
+            @apply="applyPreset"
+          />
+        </div>
+
+        <div v-else key="5" class="onboarding-step onboarding-step-collect">
+          <div class="onboarding-scope-block">
+            <span class="onboarding-kicker">
+              <AppIcon name="library" />
+              {{ t("onboarding.journalsSection") }}
+            </span>
+            <JournalPicker
               variant="onboarding"
-              scope="categories"
-              :available-journals="collector.availableJournals"
-              :available-arxiv="collector.availableArxivCategories"
-              :available-biorxiv="collector.availableBiorxivCategories"
-              :selected-journals="collector.selectedJournals"
-              :selected-arxiv="collector.selectedArxivCategories"
-              :selected-biorxiv="collector.selectedBiorxivCategories"
-              @apply="applyCategoryPreset"
+              initial-selected-only
+              :core="coreJournals"
+              :extended="extendedJournals"
+              :selected="collector.selectedJournals"
+              :available-count="collector.availableJournals.length"
+              @update:selected="onJournalsSelected"
+              @select-all="collector.selectAll()"
+              @clear="collector.clearJournals()"
             />
+            <p v-if="!selectedCount" class="onboarding-error" role="alert">
+              {{ t("onboarding.errors.needJournal") }}
+            </p>
           </div>
           <div v-if="arxivEnabled" class="onboarding-arxiv-block">
             <span class="onboarding-kicker">
@@ -435,15 +472,13 @@ function onPagePointerDown(event: PointerEvent): void {
             <CollectorCategoryPicker
               source="arxiv"
               variant="onboarding"
+              initial-selected-only
               :groups="collector.arxivCategoryGroups"
               :selected="collector.selectedArxivCategories"
               :defaults="collector.arxivCategoryDefaults"
               :max-selected="collector.maxSelectedArxivCategories"
-              @update:selected="collector.selectedArxivCategories = $event"
+              @update:selected="onArxivSelected"
             />
-            <p v-if="!hasArxivCategories" class="onboarding-error" role="alert">
-              {{ t("onboarding.errors.needArxivCategory") }}
-            </p>
           </div>
           <div v-if="biorxivEnabled" class="onboarding-biorxiv-block">
             <span class="onboarding-kicker">
@@ -453,15 +488,13 @@ function onPagePointerDown(event: PointerEvent): void {
             <CollectorCategoryPicker
               source="biorxiv"
               variant="onboarding"
+              initial-selected-only
               :groups="collector.biorxivCategoryGroups"
               :selected="collector.selectedBiorxivCategories"
               :defaults="collector.biorxivCategoryDefaults"
               :max-selected="collector.maxSelectedBiorxivCategories"
-              @update:selected="collector.selectedBiorxivCategories = $event"
+              @update:selected="onBiorxivSelected"
             />
-            <p v-if="!hasBiorxivCategories" class="onboarding-error" role="alert">
-              {{ t("onboarding.errors.needBiorxivCategory") }}
-            </p>
           </div>
           <div class="onboarding-range-block">
             <span class="onboarding-kicker">
@@ -497,18 +530,22 @@ function onPagePointerDown(event: PointerEvent): void {
           </template>
           <template v-else-if="step === 2">
             <button type="button" class="text-btn" @click="onboarding.go(1)">{{ t("onboarding.previous") }}</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitJournals">{{ t("onboarding.continue") }}</button>
+            <button type="button" class="text-btn" @click="onboarding.lastError = ''; onboarding.go(3)">{{ t("onboarding.later") }}</button>
+            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitProvider">{{ onboarding.saving ? t("onboarding.saving") : t("onboarding.continue") }}</button>
           </template>
           <template v-else-if="step === 3">
             <button type="button" class="text-btn" @click="onboarding.go(2)">{{ t("onboarding.previous") }}</button>
-            <button type="button" class="text-btn" @click="onboarding.lastError = ''; onboarding.go(4)">{{ t("onboarding.later") }}</button>
-            <button type="button" class="primary-btn" :disabled="onboarding.saving" @click="submitProvider">{{ onboarding.saving ? t("onboarding.saving") : t("onboarding.continue") }}</button>
+            <button type="button" class="primary-btn" :disabled="!hasEnabledSource" @click="continueFromSources">{{ t("onboarding.continue") }}</button>
+          </template>
+          <template v-else-if="step === 4">
+            <button type="button" class="text-btn" @click="onboarding.go(3)">{{ t("onboarding.previous") }}</button>
+            <button type="button" class="primary-btn" @click="continueFromPreset">{{ t("onboarding.continue") }}</button>
           </template>
           <template v-else>
-            <button type="button" class="text-btn" @click="onboarding.go(3)">{{ t("onboarding.previous") }}</button>
+            <button type="button" class="text-btn" @click="onboarding.go(4)">{{ t("onboarding.previous") }}</button>
             <template v-if="!collectionStarted || collectionFailed">
               <button type="button" class="text-btn" @click="enterApp">{{ t("onboarding.enterFirst") }}</button>
-              <button type="button" class="primary-btn" :disabled="collector.running || !hasSelectedSources" @click="startCollection">{{ collector.running ? t("onboarding.collecting") : collectionFailed ? t("onboarding.retrying") : t("onboarding.startCollect") }}</button>
+              <button type="button" class="primary-btn" :disabled="collector.running || !canStartCollection" @click="startCollection">{{ collector.running ? t("onboarding.collecting") : collectionFailed ? t("onboarding.retrying") : t("onboarding.startCollect") }}</button>
             </template>
             <button v-else-if="collectionDone" type="button" class="primary-btn" @click="enterApp">{{ t("onboarding.enterApp") }}</button>
             <button v-else type="button" class="text-btn" @click="enterApp">{{ t("onboarding.continueBackground") }}</button>
