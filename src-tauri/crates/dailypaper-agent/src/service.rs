@@ -853,6 +853,7 @@ impl AgentService {
             prompt,
             tools,
             reasoning,
+            &conversation_id,
             &run_id,
             Arc::clone(&sink),
             cancel_receiver,

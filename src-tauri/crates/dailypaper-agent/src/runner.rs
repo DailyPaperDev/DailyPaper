@@ -11,7 +11,9 @@ use futures::StreamExt;
 use rig::{
     Agent, AgentBuilder,
     agent::{CompletionCall, MultiTurnStreamItem},
-    completion::{Effort, GenerationOptions, Message, OnUnsupported, PromptError, Reasoning},
+    completion::{
+        CacheRetention, Effort, GenerationOptions, Message, OnUnsupported, PromptError, Reasoning,
+    },
     message::{AssistantContent, MimeType, ToolCall, ToolResultContent},
     operation::Completion,
     streaming::{Item, PartKind, StreamEvent},
@@ -27,7 +29,7 @@ use crate::{
     util::{unique_id, utc_now_rfc3339},
 };
 
-const MAX_AGENT_TURNS: usize = 12;
+const UNLIMITED_AGENT_TURNS: usize = usize::MAX;
 const AGENT_RUN_TIMEOUT_SECONDS: u64 = 300;
 
 pub struct RunOutput {
@@ -44,16 +46,21 @@ struct RunResult {
 }
 
 impl AgentReasoningLevel {
-    fn to_generation_options(self) -> GenerationOptions {
+    fn to_generation_options(self, cache_key: Option<&str>) -> GenerationOptions {
         let reasoning = match self {
             Self::Off => Reasoning::Off,
             Self::Low => Reasoning::Effort(Effort::Low),
             Self::Medium => Reasoning::Effort(Effort::Medium),
             Self::High => Reasoning::Effort(Effort::High),
         };
-        GenerationOptions::default()
+        let mut options = GenerationOptions::default()
             .reasoning(reasoning)
-            .on_unsupported(OnUnsupported::Ignore)
+            .cache(CacheRetention::Short)
+            .on_unsupported(OnUnsupported::Ignore);
+        if let Some(key) = cache_key.filter(|key| !key.trim().is_empty()) {
+            options = options.cache_key(key.to_owned());
+        }
+        options
     }
 }
 
@@ -501,11 +508,12 @@ fn build_agent(
     preamble: &str,
     tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
+    cache_key: Option<&str>,
 ) -> Agent {
     AgentBuilder::new(model)
         .preamble(preamble.to_owned())
         .dynamic_tools(tools)
-        .options(reasoning.to_generation_options())
+        .options(reasoning.to_generation_options(cache_key))
         .temperature(0.2)
         .build()
 }
@@ -580,6 +588,7 @@ pub async fn execute_agent_run(
     prompt: Message,
     tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
+    conversation_id: &str,
     run_id: &str,
     sink: Arc<RunEventSink>,
     cancel: watch::Receiver<bool>,
@@ -591,7 +600,7 @@ pub async fn execute_agent_run(
         prompt,
         tools,
         reasoning,
-        MAX_AGENT_TURNS,
+        conversation_id,
         Some(Duration::from_secs(AGENT_RUN_TIMEOUT_SECONDS)),
         cancel,
         Arc::clone(&sink),
@@ -617,7 +626,7 @@ async fn run_agent_stream(
     prompt: Message,
     tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
-    max_turns: usize,
+    conversation_id: &str,
     timeout: Option<Duration>,
     mut cancel: watch::Receiver<bool>,
     sink: Arc<RunEventSink>,
@@ -629,7 +638,7 @@ async fn run_agent_stream(
         prompt,
         tools,
         reasoning,
-        max_turns,
+        conversation_id,
         &mut cancel,
         sink,
     );
@@ -649,7 +658,7 @@ async fn run_agent_stream_inner(
     prompt: Message,
     tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
-    max_turns: usize,
+    conversation_id: &str,
     cancel: &mut watch::Receiver<bool>,
     sink: Arc<RunEventSink>,
 ) -> Result<RunResult, AiError> {
@@ -657,11 +666,11 @@ async fn run_agent_stream_inner(
     if *cancel.borrow() {
         return Err(cancelled_error());
     }
-    let agent = build_agent(model, preamble, tools, reasoning);
+    let agent = build_agent(model, preamble, tools, reasoning, Some(conversation_id));
     let mut stream = agent
         .prompt(prompt)
         .history(history)
-        .max_turns(max_turns.max(1))
+        .max_turns(UNLIMITED_AGENT_TURNS)
         .stream();
 
     let mut turn = 0usize;
@@ -822,10 +831,23 @@ mod tests {
             (AgentReasoningLevel::High, Reasoning::Effort(Effort::High)),
         ];
         for (level, expected) in cases {
-            let options = level.to_generation_options();
+            let options = level.to_generation_options(Some("conv-cache"));
             assert_eq!(options.reasoning, Some(expected));
+            assert_eq!(options.cache, Some(CacheRetention::Short));
+            assert_eq!(options.cache_key.as_deref(), Some("conv-cache"));
             assert_eq!(options.on_unsupported, Some(OnUnsupported::Ignore));
         }
+        assert!(
+            AgentReasoningLevel::Low
+                .to_generation_options(Some("  "))
+                .cache_key
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn agent_turn_budget_has_no_artificial_limit() {
+        assert_eq!(UNLIMITED_AGENT_TURNS, usize::MAX);
     }
 
     #[test]
@@ -1096,6 +1118,7 @@ mod tests {
             Message::user("hello"),
             Vec::new(),
             AgentReasoningLevel::Low,
+            "conv-test",
             "run-1",
             empty_sink(),
             cancel,
@@ -1121,6 +1144,7 @@ mod tests {
             Message::user("hello"),
             Vec::new(),
             AgentReasoningLevel::Low,
+            "conv-test",
             "run-1",
             empty_sink(),
             cancel,
