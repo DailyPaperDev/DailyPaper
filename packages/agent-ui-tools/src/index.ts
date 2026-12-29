@@ -28,6 +28,12 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function asScalarString(value: unknown): string | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : asString(value);
+}
+
 function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -59,14 +65,6 @@ function pageFromInput(input: unknown): string | undefined {
   return page === undefined ? undefined : `Page ${page}`;
 }
 
-function rectSummary(value: unknown): string | undefined {
-  if (!isRecord(value)) return undefined;
-  const width = asFiniteNumber(value.width);
-  const height = asFiniteNumber(value.height);
-  if (width === undefined || height === undefined) return undefined;
-  return `${Math.round(width)}×${Math.round(height)}`;
-}
-
 function countOf(value: unknown, keys: readonly string[]): number | undefined {
   if (Array.isArray(value)) return value.length;
   if (!isRecord(value)) return undefined;
@@ -83,6 +81,15 @@ function outputText(value: unknown): string | undefined {
   if (typeof value === "string") return value;
   if (!isRecord(value)) return undefined;
   return asString(value.text) ?? asString(value.markdown) ?? asString(value.summary) ?? asString(value.caption);
+}
+
+function figureSelectorSummary(input: UnknownRecord): string | undefined {
+  const label = asString(input.figureLabel);
+  if (label) return truncate(label, 40);
+  const number = asScalarString(input.figureNumber) ?? asScalarString(input.figure);
+  if (number) return `Figure ${number}`;
+  const quote = asString(input.quote) ?? asString(input.caption);
+  return quote ? quoted(quote, 40) : undefined;
 }
 
 function genericSummary(value: unknown): string | undefined {
@@ -158,13 +165,17 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
     summarizeInput: (input) => {
       const page = pageFromInput(input);
       if (!isRecord(input)) return page;
-      const label = asString(input.caption) ?? asString(input.imageId) ?? asString(input.figureId);
-      return [page, label ? truncate(label, 40) : undefined].filter(Boolean).join(" · ") || undefined;
+      const selector = figureSelectorSummary(input) ?? asString(input.caption);
+      return [page, selector ? truncate(selector, 40) : undefined].filter(Boolean).join(" · ") || undefined;
     },
     summarizeOutput: (output) => {
       const caption = outputText(output);
       if (caption) return quoted(caption, 56);
-      if (isRecord(output)) return asString(output.artifactId) ?? asString(output.imageId);
+      if (isRecord(output)) {
+        return asString(output.figureLabel)
+          ?? (asScalarString(output.figureNumber) ? `Figure ${asScalarString(output.figureNumber)}` : undefined)
+          ?? asString(output.artifactId);
+      }
       return undefined;
     },
   },
@@ -177,8 +188,8 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
     requiresApproval: false,
     summarizeInput: (input) => {
       const page = pageFromInput(input);
-      const rect = isRecord(input) ? rectSummary(input.rect ?? input) : undefined;
-      return [page, rect ? `region ${rect}` : undefined].filter(Boolean).join(" · ") || undefined;
+      const selector = isRecord(input) ? figureSelectorSummary(input) : undefined;
+      return [page, selector].filter(Boolean).join(" · ") || undefined;
     },
     summarizeOutput: (output) => {
       const count = countOf(output, ["elements", "matches", "items", "blocks"]);
@@ -251,11 +262,11 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
       if (!isRecord(input)) return pageFromInput(input);
       const page = pageFromInput(input);
       const zoom = asFiniteNumber(input.zoom);
-      const rect = rectSummary(input.rect);
+      const selector = figureSelectorSummary(input);
       return [
         page,
         zoom !== undefined ? `${Math.round(zoom * 100)}%` : undefined,
-        rect ? `region ${rect}` : undefined,
+        selector,
       ].filter(Boolean).join(" · ") || undefined;
     },
     summarizeOutput: (output) => {
@@ -285,8 +296,8 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
     requiresApproval: false,
     summarizeInput: (input) => {
       const page = pageFromInput(input);
-      const rect = isRecord(input) ? rectSummary(input.rect) : undefined;
-      return [page, rect ? `region ${rect}` : undefined].filter(Boolean).join(" · ") || undefined;
+      const selector = isRecord(input) ? figureSelectorSummary(input) : undefined;
+      return [page, selector].filter(Boolean).join(" · ") || undefined;
     },
     summarizeOutput: (output) => {
       if (!isRecord(output)) return genericSummary(output);

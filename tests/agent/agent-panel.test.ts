@@ -730,6 +730,75 @@ describe("AgentPanel", () => {
     expect(highlights[1].find(".agent-tool__actions").exists()).toBe(false);
   });
 
+  it("forwards focus_pdf quote and figure selectors without geometry", async () => {
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-focus", conversationId: "conv-focus" });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-focus-quote",
+        toolName: "focus_pdf",
+        output: {
+          status: "focused",
+          pageIndex: 2,
+          pageNumber: 3,
+          quote: "Key claim",
+          figureNumber: null,
+          figureLabel: null,
+          zoom: 1.25,
+        },
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-focus-figure",
+        toolName: "focus_pdf",
+        output: {
+          status: "focused",
+          pageIndex: 3,
+          pageNumber: 4,
+          quote: null,
+          figureNumber: "2",
+          figureLabel: "Figure 2",
+        },
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-focus-label",
+        toolName: "focus_pdf",
+        output: {
+          pageIndex: 4,
+          figureLabel: "Figure 3A",
+        },
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Focus the result");
+    await settle();
+
+    const focusEvents = wrapper.emitted("focus-pdf") ?? [];
+    expect(focusEvents).toHaveLength(3);
+    expect(focusEvents[0]?.[0]).toEqual({
+      pageIndex: 2,
+      quote: "Key claim",
+      kind: "passage",
+      zoom: 1.25,
+    });
+    expect(focusEvents[1]?.[0]).toEqual({
+      pageIndex: 3,
+      figure: "2",
+      kind: "figure",
+    });
+    expect(focusEvents[2]?.[0]).toEqual({
+      pageIndex: 4,
+      figure: "3A",
+      kind: "figure",
+    });
+  });
+
   it("captures snapshot requests and submits the captured image", async () => {
     const captureSnapshot = vi.fn(async () => ({
       data: "YWJj",

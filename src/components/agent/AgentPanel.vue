@@ -780,6 +780,26 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function scalarSelector(value: unknown): string | number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return nonEmptyString(value);
+}
+
+function parseFocusFigure(record: Record<string, unknown>): string | number | undefined {
+  const figureNumber = scalarSelector(record.figureNumber);
+  if (figureNumber !== undefined) return figureNumber;
+  const figure = scalarSelector(record.figure);
+  if (figure !== undefined) return figure;
+  const figureLabel = nonEmptyString(record.figureLabel);
+  if (!figureLabel) return undefined;
+  const match = /(?:figure|fig\.?|图)\s*([0-9]+[a-z]?(?:[.-][0-9a-z]+)*)/i.exec(figureLabel);
+  return match?.[1] ?? figureLabel;
+}
+
 function parseSnapshotRect(value: unknown): AgentSnapshotRect | undefined {
   const record = parseJsonRecord(value);
   if (!record) return undefined;
@@ -818,6 +838,13 @@ function parseFocusPdfOutput(output: unknown): FocusPdfPayload | null {
   const payload: FocusPdfPayload = { pageIndex };
   const rect = parseSnapshotRect(record.rect);
   if (rect) payload.rect = rect;
+  const quote = nonEmptyString(record.quote);
+  if (quote) payload.quote = quote;
+  const figure = parseFocusFigure(record);
+  if (figure !== undefined) payload.figure = figure;
+  const kind = nonEmptyString(record.kind)
+    ?? (figure !== undefined ? "figure" : quote ? "passage" : undefined);
+  if (kind) payload.kind = kind;
   const zoom = finiteNumber(record.zoom);
   if (zoom !== undefined && zoom > 0) payload.zoom = zoom;
   return payload;
