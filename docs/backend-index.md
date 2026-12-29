@@ -58,7 +58,7 @@
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
 | `crates/dailypaper-ai/` | AI provider、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
 | `crates/dailypaper-pdf/` | PDF 来源发现、下载、解析、元信息与预解析索引 | [pdf](architecture/backend/pdf.md) |
-| `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
+| `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、事件速率限制、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
 | `crates/dailypaper-api/` | 前端 IPC 薄适配层 | [workspace-ipc](architecture/backend/workspace-ipc.md) |
 | `crates/*/tests/` | crate 级集成测试（按模块拆分，共享 `tests/support/mod.rs`） | [testing](workflows/testing.md) |
 

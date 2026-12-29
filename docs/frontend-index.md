@@ -112,7 +112,7 @@
 | `stores/ui.ts` | toast、页面大小、隐藏、PDF 标签/附件与阅读视图暂存 | [frontend](architecture/frontend.md)、[paper-reading](architecture/frontend/paper-reading.md) |
 | `stores/agent.ts` | Agent 会话、搜索与标注状态 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `services/desktop.ts` | Tauri IPC invoke/listen 唯一封装 | [frontend](architecture/frontend.md) |
-| `services/analytics.ts` | GA4 事件批量队列（600ms/25 条）、IPC 转发与失败隔离 | [analytics](features/analytics.md)、[frontend analytics](architecture/frontend/analytics.md) |
+| `services/analytics.ts` | GA4 事件批量队列（600ms/25 条）、限流去重、IPC 转发与失败隔离 | [analytics](features/analytics.md)、[frontend analytics](architecture/frontend/analytics.md) |
 | `services/analytics-instrumentation.ts` | 无侵入路由/DOM/Pinia 白名单插桩与匿名页上下文 | [frontend analytics](architecture/frontend/analytics.md) |
 | `services/system.ts` | 系统对话框与开机自启封装 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `services/agent.ts` | Agent IPC 与产物保存对话框 | [reading-agent](architecture/frontend/reading-agent.md) |
