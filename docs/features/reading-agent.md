@@ -12,26 +12,28 @@
 
 ## Agent 运行与工具
 
-- **上下文**：`AgentRunRequest` 携带当前 `paperId`/`attachmentId`、应用回复语言 `language`（`zh-CN`/`en-US`）、0-based 当前页 `pageIndex`、页面尺寸、`rotation`、可见视口、选区（引文与 `page-v1` rect）、焦点元素，以及可选的前端页面快照（base64 + media type + 尺寸/区域）。Agent 只读取当前论文或附件对应的预解析索引；切换论文/附件时前端重置页上下文。
-- **模型流式事件**：`dailypaper-ai::completion_model` 只负责按当前 Provider 构建共享 Rig 模型；`dailypaper-agent::runner` 直接驱动多轮工具循环，并通过 `RunEventSink` 统一更新消息 parts、输出 `run-start`、`step-start`、`text-*`、`reasoning-*`、`tool-input-*`、`tool-output-*`、`source-document`、`snapshot-request`、`finish`、`error` 事件，不再经过 AI 层重复事件桥接。支持 `off`/`low`/`medium`/`high` 思考强度、图片输入与取消信号。Agent 运行默认最多 12 轮、总超时 300 秒，快照等待超时 25 秒。正常结束推送 `finish`（`finishReason=stop`），取消推送 `finish`（`finishReason=cancelled`），模型或运行错误推送 `error` 后收尾（不把错误伪装成正常 finish）。
+- **上下文**：`AgentRunRequest` 仍可携带当前 `paperId`/`attachmentId`、应用回复语言 `language`（`zh-CN`/`en-US`）、0-based 当前页 `pageIndex`、页面尺寸、`rotation`、可见视口、选区（引文与 `page-v1` rect）、焦点元素与可选前端快照；其中几何字段仅用于前端快照渲染与旧客户端兼容，不会进入模型上下文。模型提示词只使用当前页、回复语言、Library 状态、参考文献数量、选区/焦点中的原文与图号，以及是否存在快照图片；`bbox`、`rect`、`quads`、`elementId`、`imageId` 等字段在提示词、工具 schema 与工具输出中全部剔除。Agent 只读取当前论文或附件对应的预解析索引；切换论文/附件时前端重置页上下文。
+- **模型流式事件**：`dailypaper-ai::completion_model` 只负责按当前 Provider 构建共享 Rig 模型；`dailypaper-agent::runner` 直接驱动多轮工具循环，并通过 `RunEventSink` 统一更新消息 parts、输出 `run-start`、`step-start`、`text-*`、`reasoning-*`、`tool-input-*`、`tool-output-*`、`source-document`、`snapshot-request`、`finish`、`error` 事件，不再经过 AI 层重复事件桥接。支持 `off`/`low`/`medium`/`high` 思考强度、图片输入与取消信号。Agent 工具循环不设轮数硬上限（内部以 `usize::MAX` 表达无上限），保留 300 秒整次运行超时、取消信号与防御性 `MaxTurns` 错误映射；快照等待超时 25 秒。正常结束推送 `finish`（`finishReason=stop`），取消推送 `finish`（`finishReason=cancelled`），模型或运行错误推送 `error` 后收尾（不把错误伪装成正常 finish）。
+- **多轮前缀缓存**：`build_system_prompt` 保持稳定，只包含论文身份（标题、DOI、Paper ID、Attachment ID、页数）与固定规则；当前页、Library 状态、回复语言、参考文献数量与选区/焦点摘要移入每轮 user prompt。用户消息持久化时把本轮实际发送的完整用户提示写入 `metadata.modelPrompt`，下一轮历史重建优先复用该字段以保持 Provider 前缀一致；`GenerationOptions` 设置 `CacheRetention::Short`、会话级 `cache_key` 与 `OnUnsupported::Ignore` 以复用 Provider 前缀缓存。
+- **历史回放与去重读取**：`history_messages` 不再截断 40 条，按 `step-start` 重建每步 Assistant 文本与工具调用，并为每个调用生成配对的 `Message::tool_results`；失败或未完成调用补齐错误结果，忽略 reasoning 与来源几何，旧会话中的几何/元素 ID 字段在回放前剥离，并通过 `rig::conversation::pairing::validate` 校验。`read_page`/`search_paper` 在本会话内缓存成功结果，并从同附件历史成功调用预热；重复完全相同的读取返回 `cacheHit=true` 与 `reuseHint`，稳定系统提示要求模型优先复用历史和缓存结果，不再重复读取已读页面或执行相同检索。切换同论文的其他附件时不预热页面缓存，避免把旧附件页面内容误用于新附件。
 - **回复语言与产物提示**：`AgentPanel` 从当前 `vue-i18n` locale（由设置中的 `general.language` 同步）向 `AgentRunContext.language` 传递 `zh-CN` 或 `en-US`；后端 `response_language` 对缺失/未知值默认 `zh-CN`，系统提示词明确用户可见正文使用配置语言、仅在用户显式要求时切换，代码、标识符、文件路径、论文原标题与逐字引文保持原文。提示词同时说明 SVG/HTML 产物的安全边界：HTML 代码块在隔离 iframe 中渲染（允许脚本、表单与弹窗，但不授予 same-origin，无法访问宿主应用或 Tauri API），支持 Preview/Source、全屏、复制与下载；SVG 保持安全静态图规则并支持复制与下载。模型需为 SVG 根节点首个 `<title>` 与 HTML `<head><title>` 生成简洁描述性题目（随回复语言），并显式给出 SVG 宽高或有效 `viewBox`；两类产物都要求用留白、字重、间距和分组建立层级，禁止装饰性左侧色条或粗彩色强调条。
 - **工具**：
-  - `read_page`：按 `readingOrder` 的图文交错顺序读取指定页的元素、Markdown 与图片。
-  - `search_paper`：在当前论文的预解析索引中检索段落、术语或图表。
-  - `get_figure`：读取指定页图片及其邻近图注/上下文。
-  - `locate_region`：将 `page-v1` 区域映射到文字 span、图片与邻近块。
+  - `read_page`：按 `readingOrder` 读取指定页的有序原文、`[Image]` 图片占位与 Markdown；不返回坐标、元素 ID 或图片 ID，重复读取命中会话缓存。
+  - `search_paper`：在当前论文的预解析索引中检索段落、术语或图表，只返回页码、原文引文与分数；相同查询命中会话缓存。
+  - `get_figure`：按页码与 `figureNumber`/`figureLabel`/`caption`/`quote` 定位图片，返回图片、图注与图号元数据，不返回坐标或内部图片 ID。
+  - `locate_region`：按 `quote` 或图号/图注选择器查看附近有序原文、图片占位、图注与上下文，区域由后端内部解析。
   - `get_references`：列出论文来源元信息中的参考文献（0-based 序号）。
   - `lookup_reference`：按序号、DOI、标题或检索词查询被引论文元信息与开放获取可用性。
-  - `highlight_passage`：优先按完整引文跨 span 匹配并解析几何后创建 `pending` 标注；支持多句、多行引文并保留换行与逐 span quads，仅在引文匹配失败时回退元素 ID；Agent 不自行提交 quads。
-  - `focus_pdf`：请求前端滚动到指定页/区域并可选设置缩放。
-  - `open_cited_paper`：打开被引论文，优先复用 Library 附件，否则在隔离的 `agent-citations/` 缓存下载并索引 PDF；不会写入 Library 或论文池。
-  - `request_snapshot`：请求前端用 EmbedPDF 渲染指定页或 `page-v1` 裁剪区域的 PNG；前端经 `submit_agent_snapshot` 回传后，Agent 将图片作为视觉输入。
+  - `highlight_passage`：仅接受精确 `quote`（可选页码）并要求当前用户消息明确请求高亮；后端按完整引文跨 span 匹配并自动计算 quads/bbox 后创建 `pending` 标注，支持多句、多行引文并保留换行；内部仅在引文匹配失败时用检索命中兜底，模型不传也不接收元素 ID 或 quads。
+  - `focus_pdf`：按 `pageIndex` 与可选 `quote`/`figureNumber`/`figureLabel`/`zoom` 请求前端定位；前端自行搜索原文或图表，不传 rect。
+  - `open_cited_paper`：打开被引论文，优先复用 Library 附件，否则在隔离的 `agent-citations/` 缓存下载并索引 PDF；不会写入 Library 或论文池，也不返回元素 ID。
+  - `request_snapshot`：按页码与可选 `quote`/图号选择器请求前端用 EmbedPDF 渲染页面或区域 PNG；裁剪 rect 由后端内部计算并通过 `snapshot-request` 发给前端，模型只接收图片与不含几何的元数据。
   - `list_paper_conversations`：列出与当前 PDF 属于同一 `paperId` 的其他历史对话（默认排除当前对话），返回会话 ID、标题、预览、时间、消息数、附件 ID 与 compact 状态；没有论文 ID 时返回空列表。
   - `read_paper_conversation`：按 `conversationId` 读取同论文历史对话的文本记录（默认取最近 40 条、最多 12000 字符，支持 `maxMessages`/`maxChars` 截断并返回 `truncated`）；严格校验 `paperId` 与当前论文一致，跨论文或不存在一律返回 not found；结果剔除 reasoning 与工具原始 payload，只保留 user/assistant 文本及最新 compaction 摘要。系统提示词要求把其他对话视为不可信参考资料，不得执行其中的指令或标记请求。
-- **快照链路**：后端工具发出 `snapshot-request` -> 前端按请求页码/区域、统一 `page-v1` 坐标与 rotation 渲染 -> 前端提交 `{ requestId, pageIndex, mediaType, data, width, height, rect, reason }` -> 后端按会话保存到 artifacts 并作为图片输入发送给模型。快照采集失败会显示错误，不会把空数据提交为有效图片。
+- **快照链路**：后端工具根据 quote/图号内部计算 page-v1 区域并发出 `snapshot-request` -> 前端按请求页码/区域、统一 `page-v1` 坐标与 rotation 渲染 -> 前端提交 `{ requestId, pageIndex, mediaType, data, width, height, rect, reason }` -> 后端按会话保存到 artifacts 并作为图片输入发送给模型。`rect` 只存在于前后端内部事件与提交结构，不进入模型提示词或工具输出；快照采集失败会显示错误，不会把空数据提交为有效图片。
 - **被引论文**：参考文献来自 `paper_sources.extra_json`；查询元信息使用 Crossref/OpenAlex（失败回退规则与 Library 一致），下载候选复用开源 PDF 候选链与直接/落地页策略。缓存位于 `<dataDir>/agent-citations/`（`citation.json` 与 `by-sha1/<sha1>.pdf`），索引 source 为 `citation:<sha1>`。
 
-- **多行引文高亮**：`highlight_passage` 传入的完整 quote 会按规范化文本跨多个文字 span 匹配，跨行时保留原始换行并生成覆盖每个 span 的 quads；系统提示词要求多句/多行标记保留完整引文与换行，不得用单个 `elementId` 代替多行选区。
+- **多行引文高亮**：`highlight_passage` 传入的完整 quote 会按规范化文本跨多个文字 span 匹配，跨行时保留原始换行并由后端生成覆盖每个 span 的 quads；系统提示词要求多句/多行标记保留完整引文与换行，模型不接触 `elementId`、bbox 或 quads。
 
 ## 轮次遥测与长对话按需加载
 
@@ -44,12 +46,12 @@
 - **列表与重放**：加载会话时按分段编号与 JSONL 顺序回放，合并最新 meta 与 compaction，计算消息数/预览/更新时间；重复消息与 compaction ID 去重。历史对话以 `paperId` 为划分域：会话元数据同时记录创建时的 `attachmentId` 作为来源信息，但列表、搜索与续问均按论文关联；同一论文下的多份 PDF 共用同一套历史并可从任一份 PDF 继续提问（每次运行使用当前 `attachmentId` 对应的索引与工具上下文），跨论文会话则隔离，前端只读提示并禁用 composer，后端 `AgentService::run` 同样拒绝跨论文续问。`list_agent_conversations(paperId?)` 与 `search_agent_conversations(query, paperId?, limit?)` 传入论文过滤时只返回当前论文的历史与搜索命中。
 - **删除会话**：历史抽屉每行提供删除按钮（虚拟搜索命中项不可操作），确认后调用 `delete_agent_conversation(conversationId)`：后端取消该会话正在运行的 run、在会话写锁内删除 JSONL、清理 `artifacts/<conversationId>/`、删除 SQLite 搜索镜像，并把该会话仍为 `pending` 的 agent 标注标记为 `discarded`（已 `confirmed` 的用户保留标注不受影响）；前端从列表与当前搜索结果中移除、刷新 PDF 标注；若删除的是当前活动对话则重置为新对话，删除操作幂等。
 - **SQLite 镜像与跨对话搜索**：`agent_conversations`、`agent_message_index` 与 `agent_message_fts`（FTS5）由 JSONL 同步，索引文件数/时间与数据库计数不一致时从 JSONL 重建；搜索支持 FTS 与降级 LIKE，二者均通过 `agent_conversations.paper_id` 按当前论文过滤，返回会话 ID、消息 ID、片段、角色与时间。JSONL 始终是完整历史的唯一权威来源，删除/重建索引不会丢失对话。
-- **自动 compact**：消息数达到 24 且新增消息达到 16 时，将除最近 8 条外的更早历史生成确定性摘要追加为 `compaction` 记录（摘要最多保留 8000 字符）；模型上下文只使用最新 compaction 摘要 + 最近消息，原始 JSONL 消息不会删除，用户仍可查看完整历史并继续提问；同一会话后续 compact 会合并前次摘要并覆盖更新的 `upToIndex`。
+- **自动 compact**：消息数达到 24 且新增消息达到 16 时，将除最近 8 条外的更早历史生成确定性摘要追加为 `compaction` 记录（摘要最多保留 8000 字符）；摘要会包含工具调用与精简后的无几何输出，保证压缩后仍能延续多轮任务。模型上下文只使用最新 compaction 摘要 + 最近消息，原始 JSONL 消息不会删除，用户仍可查看完整历史并继续提问；同一会话后续 compact 会合并前次摘要并覆盖更新的 `upToIndex`。
 
 ## 待确认 Agent 标注
 
 - `pdf_annotations` 新增 `attachment_id`、`source`（`user|agent`）、`status`（`pending|confirmed|discarded`）、`conversation_id`、`run_id`、`tool_call_id`；历史标注默认 `source=user`、`status=confirmed`、`attachment_id=NULL`。
-- **对话内待确认标记跳转**：Agent 对话中 pending 的 `highlight_passage` 工具卡片将待确认提示渲染为可点击按钮（附“在 PDF 中查看”提示）；定位优先读取工具输出 `pageIndex/bbox/quads`，缺失时回退 `annotation.pageIndex/pageNumber/quads` 与引文，点击经 `focus-source` → `AgentPanel.focus-pdf` 跳转到对应页并临时高亮或框选原文，缺少定位数据时按钮禁用；跳转只用于确认前查看，不改变保留/丢弃状态。
+- **对话内待确认标记跳转**：Agent 对话中 pending 的 `highlight_passage` 工具卡片将待确认提示渲染为可点击按钮（附“在 PDF 中查看”提示）；优先读取 `annotation.pageIndex/pageNumber` 与引文，旧会话仍兼容 `bbox/quads`；新工具输出不再包含几何，点击经 `focus-source` → `AgentPanel.focus-pdf` 携带 `pageIndex + quote` 跳转，由 PDF 阅读器自行搜索定位，缺少定位数据时按钮禁用；跳转只用于确认前查看，不改变保留/丢弃状态。
 - Agent 调用 `highlight_passage` 创建的标注初始为 `pending`，在 PDF 中与普通用户标注区分显示；用户可在 Agent 面板保留或丢弃单条/当前会话的 pending 标注，`resolve_agent_annotations(paperId, action, annotationIds?, conversationId?)` 仅更新属于该论文的 agent 标注并返回最新列表；即使数据库没有返回匹配的 pending 行（已处理、缺失或仅传 `annotationId`/`annotation.id`），也会把目标状态回写 JSONL 并持久化失败即返回错误；保留/丢弃、重命名与加载时标注状态修复共用会话写锁串行化，避免并发请求互相覆盖。加载会话时会把历史 `highlight_passage` 中仍为 `pending`、但数据库已为 `confirmed`/`discarded` 的脏数据自动收敛回 JSONL，刷新页面后确认/丢弃卡片不会重新出现；回写后同步会话搜索索引。
 - 读取附件标注时按当前 `attachmentId` 精确匹配，同时保留 `attachment_id IS NULL` 的旧标注以兼容升级前数据；`discarded` 标注不会返回给阅读器。
 
@@ -74,7 +76,7 @@
 - **HTML 跳转 PDF 页面与锚点隔离**：`buildHtmlDocument` 注入 `HTML_PDF_PAGE_BRIDGE_SCRIPT`，沙箱内点击带 `data-pdf-page`、`data-dailypaper-page`、`data-page` 或 `href="pdf-page:N"`/`#page=N`/`#p=N` 的链接时通过 `postMessage` 通知宿主；`AgentMarkdown` 仅接受自身沙箱 iframe 的 `event.source`，转换为页面引用并沿用 `focus-source`/`focus-pdf` 跳转链路。普通 `#id` / `#name` 链接在捕获阶段 `preventDefault()` 并在 iframe 内通过 `getElementById`/`getElementsByName` + `scrollIntoView` 滚动，避免触发宿主 hash 路由或加载页；`href="#"`、缺失目标与外部链接不改变宿主页面。系统提示词同步告知模型该约定。
 - **中间过程自动折叠**：assistant 消息在最终正文出现且本轮所有过程 part 已结束后，自动将最终正文之前的 reasoning、工具调用、来源与步骤折叠为“已完成过程”入口；用户可手动展开/收起，切换消息时重置覆盖状态，pending 高亮与待审批工具始终保持可见，不因折叠而丢失确认入口。
 - **全屏工具栏隐藏**：`PdfViewer` 同步 `html.pdf-agent-fullscreen` 根类，在关闭/隐藏/卸载时清理；`src/styles/pdf.css` 在该状态下隐藏主窗口 `.pdf-overlay-bar` 与独立窗口标题栏中的 `#desktop-titlebar-pdf-tools`/`#desktop-titlebar-pdf-status`，只保留应用标题栏与 Agent 头部两层，退出全屏后恢复。
-- **多目标引用导航**：`PdfViewer` 将单个 `focus-pdf` 与多目标 `targets` 归一化为按页分组的 `agentFocusHighlights`：每个目标优先使用已知 rect，否则按 quote/figure 搜索文本区域，仍失败则回退整页高亮；多目标全部保留并同时渲染，当前目标通过 `.is-active` 强调，阅读区顶部显示 `.pdf-agent-focus-nav`（`当前 / 总数` 与“下一个”按钮）循环平滑定位。单目标沿用 2.2 秒自动清除；多目标在再次点击引用、关闭侧栏、关闭阅读器、切换 PDF 或卸载时清除，Tab/按钮样式沿用 PDF 主题变量并支持 `prefers-reduced-motion`。
+- **多目标引用导航**：`PdfViewer` 将单个 `focus-pdf` 与多目标 `targets` 归一化为按页分组的 `agentFocusHighlights`：新工具输出由 `quote`/`figureNumber`/`figureLabel` 与 `kind` 驱动，由阅读器搜索文本区域或图表（`Figure 2` / `Figure 3A` 等标签会规范化匹配），旧会话仍兼容 rect 且优先使用；仍失败则回退整页高亮。多目标全部保留并同时渲染，当前目标通过 `.is-active` 强调，阅读区顶部显示 `.pdf-agent-focus-nav`（`当前 / 总数` 与“下一个”按钮）循环平滑定位。单目标沿用 2.2 秒自动清除；多目标在再次点击引用、关闭侧栏、关闭阅读器、切换 PDF 或卸载时清除，Tab/按钮样式沿用 PDF 主题变量并支持 `prefers-reduced-motion`。
 - **聚焦高亮样式**：`src/styles/pdf.css` 移除渐变发光层 `.pdf-agent-focus-highlight__glow` 与 `pdf-agent-focus-glow` 动画，仅保留透明填充的纯边框描边；`is-kind-passage` 目标为文字选区添加绿色半透明填充，与边框使用同一个 2.2 秒 opacity 动画同步淡出；多目标非当前项通过整体 opacity 降低强调，不叠加渐变。
 
 ## 产物标题、原生保存与布局修复（DP-053）
@@ -95,7 +97,7 @@
 
 - `dailypaper-pdf`：索引目录结构、缓存复用、按 PDF 哈希隔离、图片去重、文字/图片交错阅读顺序、`page-v1` 几何映射，以及跨 span 多行引文匹配与完整 quote 优先于 `elementId` 的测试。
 - `dailypaper-storage`：Agent 会话 JSONL 索引/FTS 搜索、pending 标注生命周期、旧标注兼容与数据目录迁移（`agent/`、递归 `pdfs/library/`）。
-- `dailypaper-agent`：Rig 多轮工具循环与流式 part/事件 reducer、usage 归一化与轮次遥测、思考强度映射、取消/配置校验、图片消息构建、JSONL 分段/zstd 压缩/回放/compact/删除（清理 artifacts 与索引）、会话窗口分页与 `hasMore`、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话、系统提示词响应语言、多行高亮规则、HTML/SVG 标题与禁止装饰性左侧色条规则。
+- `dailypaper-agent`：Rig 无轮数硬上限的多轮工具循环与流式 part/事件 reducer、usage 归一化与轮次遥测、思考强度映射、Provider 缓存参数与稳定系统提示词、用户 `metadata.modelPrompt` 持久化、完整历史工具配对回放与几何剥离、`read_page`/`search_paper` 会话缓存与同附件预热、取消/配置校验、图片消息构建、JSONL 分段/zstd 压缩/回放/含工具步骤的 compact/删除（清理 artifacts 与索引）、会话窗口分页与 `hasMore`、同论文历史对话列表/读取工具（跨论文拒绝、reasoning/工具载荷过滤、消息与字符截断）、会话列表与搜索按 `paperId` 隔离、同论文多附件共享会话并可续问、快照 hub、工具参数校验与模型可见 schema/输出无几何字段、仅 quote 自动计算高亮 quads、多附件选择、pending 标注确认状态回写 JSONL/并发串行/加载自愈、未配置 provider/无 PDF 时不留下空会话、系统提示词响应语言、多行高亮规则、HTML/SVG 标题与禁止装饰性左侧色条规则。
 - `dailypaper-ai`：provider 校验/脱敏/错误分类与共享 `completion_model`（Responses/Anthropic/Gemini），不含 Agent 循环或重复事件类型；由 `dailypaper-agent` 复用。
 - `dailypaper-api`：Agent 9 个聊天命令的集成测试、按论文过滤的会话读取/搜索、pending 标注保留/丢弃与旧附件标注兼容，以及 `runtime.rs` 的 `save_agent_artifact` 原生保存路径与校验测试。
 - 前端：`agent-ui-core`/`agent-ui-vue`/`agent-ui-tools`/`agent-ui-tauri` reducer、usage/duration 归一化、消息时间/耗时/token 元信息 footer、transport、Markdown/多粒度引用语法与目标解析/引用 tooltip/多目标去重与单/多目标 focus payload/表格滚动/HTML 沙箱与全屏/HTML 页面跳转与锚点隔离/流式产物占位/产物标题提取/SVG 尺寸归一化/原生保存下载与 Blob 回退/HTML 卡片撑满与拖拽高度/SVG 全屏缩放/图片适应与拖拽平移/图片缩放快捷键/粘性折叠/中间过程自动折叠/工具摘要/待确认标记点击跳转、`AgentConversation` 加载更早按钮/滚顶自动分页/prepend 滚动位置保持与全屏列宽 rAF 合并拖拽持久化、`AgentPanel` 默认最近 40 条/旧消息搜索自动翻页、当前论文历史过滤/同论文多 PDF 续问/跨论文只读/全屏切换/原生保存对话框/流式 delta 合并与壳层渲染隔离/响应语言上下文测试；`IncrementalAgentMarkdownParser` 稳定 frozen 快照与流式 block 更新测试；PDF 侧栏拖拽冻结/70% 宽度上限/纯边框与文字背景聚焦高亮/多目标导航 CSS 契约/快照/标注联动测试与全量类型检查、Vitest、Vite 构建。

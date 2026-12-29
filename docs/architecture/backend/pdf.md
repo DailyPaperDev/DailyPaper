@@ -29,9 +29,9 @@
 
 ## 逐页预解析索引
 
-- `index.rs` 提供 `PdfIndexStore`/`PdfIndexManifest`/`PdfPageIndex`/`PdfPageDocument`/`PdfSearchHit`/`PdfRegionContext`/`PdfPassageMatch`；索引根目录为 `<dataDir>/pdf-index/<source>/<pdfSha1>/`，schema version 为 1，解析器为 `pdf_oxide`。`find_passage` 优先用完整 quote 规范化后跨多个文字 span 匹配，再回退 `elementId`；跨 span 的 quote 按几何关系重建，同一行以空格分隔、换行以 `\n` 保留，并输出覆盖所有匹配 span 的 quads，支持多句/多行 Agent 标注。
+- `index.rs` 提供 `PdfIndexStore`/`PdfIndexManifest`/`PdfPageIndex`/`PdfPageDocument`/`PdfSearchHit`/`PdfRegionContext`/`PdfPassageMatch`；索引根目录为 `<dataDir>/pdf-index/<source>/<pdfSha1>/`，schema version 为 1，解析器为 `pdf_oxide`。`find_passage` 优先用完整 quote 规范化后跨多个文字 span 匹配，再回退内部检索命中的 `elementId`；跨 span 的 quote 按几何关系重建，同一行以空格分隔、换行以 `\n` 保留，并输出覆盖所有匹配 span 的 quads，支持多句/多行 Agent 标注。Agent 模型只传 quote，不接触 `elementId` 与几何字段。
 - 目录保存 `manifest.json`（解析器/配置哈希、sourceId、pdfSha1、页数、页面尺寸与创建时间）、`pages/page-NNNN.json`（文字 span、bbox、字体/字号/旋转、图片引用、`readingOrder`、`visibleBox`/`mediaBox`/rotation）、`markdown/page-NNNN.md` 与内容哈希去重图片；先写同父级 staging 再原子替换目标缓存。
-- 坐标契约为 `page-v1`：原点位于可见页面左上角，x 向右/y 向下，单位 PDF point；后端负责把可见页坐标映射到 PDF user space 并为 Agent 标注计算 quads。
+- 坐标契约为 `page-v1`：原点位于可见页面左上角，x 向右/y 向下，单位 PDF point；后端负责把可见页坐标映射到 PDF user space，并根据 Agent 提交的精确 quote、图号或页面范围自动计算高亮 quads、定位区域与快照裁剪 rect；`bbox`/`rect`/`quads`/`elementId`/`imageId` 不进入模型提示词、工具 schema 或工具输出。
 - 导入/下载/读取/打开路径经 `spawn_pdf_index_for_paper`/`spawn_pdf_index_for_attachment` 异步触发；进程内 in-flight 表按 `(indexDir, kind:id)` 去重，已有完整索引时直接复用，PDF 写入与解析在阻塞线程池执行。
 
 ## 测试入口

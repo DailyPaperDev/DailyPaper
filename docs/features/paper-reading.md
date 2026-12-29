@@ -96,10 +96,16 @@
 ## DP-048：PDF 阅读 Agent 侧栏
 
 - **入口与布局**：工具栏 `PdfToolbarControls.vue` 在 `agentEnabled` 时显示 Agent（sparkles）按钮 `#pdf-agent-toggle`，点击展开/折叠 `PdfViewer.vue` 右侧 `.pdf-agent-panel` 侧栏；宽度持久化到 `localStorage` 的 `dailypaper.pdfAgentWidth`（默认 380px，最小 300px，最大为 `.pdf-reader-shell` 宽度的 70%，阅读区尺寸变化时重新夹取），拖拽 `.pdf-agent-resizer` 调整、双击恢复默认，窄屏（≤900px）为覆盖式面板；`AgentPanel` 头部可切换全屏/退出全屏（覆盖阅读区并隐藏拖拽条，Escape 优先退出全屏），主窗口与独立 PDF 窗口均可用，`AgentPanel` 仅按当前论文 `agentPaperId` 作为 key，切换论文时重置上下文，同一论文切换 PDF 时保留侧栏与历史并按当前附件更新页/选区上下文。
-- **上下文与快照**：侧栏向 Agent 传递当前 0-based 页码、页面尺寸、页面/视图 `rotation`、可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`AgentPanel` 内以可移除 chip 展示当前页/选区上下文。Agent 发出 `snapshot-request` 时，前端经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048px）PNG 并通过 `submit_agent_snapshot` 回传；切换论文/附件或关闭时取消，采集失败显示错误且不提交空数据。
+- **上下文与快照**：侧栏向 Agent 传递当前 0-based 页码、页面尺寸、页面/视图 `rotation`、可见 viewport、选区引文与 `page-v1` rect、选中标注 focus（DP-066 起这些几何字段仅用于快照渲染与旧客户端兼容，不进入模型提示词或工具输出）；`AgentPanel` 内以可移除 chip 展示当前页/选区上下文。Agent 发出 `snapshot-request` 时，前端经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或后端内部计算的裁剪区域（scale 2，最长边 2048px）PNG 并通过 `submit_agent_snapshot` 回传；切换论文/附件或关闭时取消，采集失败显示错误且不提交空数据。
 - **对话与标注**：侧栏支持新对话、续问、只显示当前论文的历史对话/跨对话搜索与消息定位、思考强度、流式文本/reasoning/工具卡片、停止/取消；同一论文多份 PDF 共享历史并可继续提问，跨论文历史仅只读、显示对应提示并禁用 composer；每次回复在消息底部显示完成时间、耗时与 token 摘要，hover 查看输入/输出/推理/缓存 token 与模型；长对话默认只加载最近 40 条，支持“加载更早”或滚到顶部分页并保持阅读位置，搜索旧消息时自动翻页定位。回答中的引用显示为柔和下划线超链接（页/段落/图表与多个目标），hover 查看原文与目的地，点击以纯边框定位并高亮所有目标（文字段落叠加绿色半透明背景并随边框同步淡出，不使用渐变发光），多目标可在 PDF 顶部用“下一个”循环查看；对话内图片与 SVG 支持点击放大，SVG 代码块右上角可切换 `Image`/`Source`；长对话流式更新按 32ms 合并 delta，历史消息与已冻结 Markdown 块使用 memo 与 `content-visibility`，避免内容过长时页面卡死。工具 `focus-pdf` 驱动阅读器定位页面/区域，`annotations-changed` 触发标注重载。Agent 通过 `highlight_passage` 创建的标注以 `pending` 状态显示（琥珀色虚线、`!` 徽标与备注卡片 pending 标记），支持完整多句/多行引文与跨 span 标注，可在 Agent 面板逐条或按当前会话保留（`confirmed`）或丢弃（`discarded`），丢弃后从 PDF 隐藏，确认/丢弃状态会回写历史会话工具输出。完整实现、数据契约与验证点见 [reading-agent.md](reading-agent.md)。
 
 ## DP-053：Agent 侧栏宽度上限与聚焦高亮
 
 - **侧栏最大 70%**：`PdfViewer.vue` 以 `.pdf-reader-shell` 宽度为基准计算 `AGENT_MAX_WIDTH_RATIO = 0.7`，`clampAgentWidth` 同时约束默认/拖拽/重置/本地存储恢复与 `ResizeObserver` 触发的阅读区尺寸变化；`src/styles/pdf.css` 的 `.pdf-agent-panel` 使用 `min-width: min(300px, 70%)` 与 `max-width: 70%`，≤900px 覆盖式面板同样受限，全屏模式仍为 100%。
 - **聚焦高亮**：`PdfViewer.vue` 不再渲染 `.pdf-agent-focus-highlight__glow`；`src/styles/pdf.css` 仅保留透明填充的纯边框描边，`is-kind-passage` 为文字选区追加绿色半透明填充，并与边框共用同一个 2.2 秒 opacity 动画同步淡出；多目标非当前项整体降低透明度，不叠加渐变或发光。
+
+## DP-066：Agent 多轮缓存与原文驱动定位
+
+- **无轮数硬上限与多轮缓存**：Agent 工具循环移除 12 轮硬上限（以 `UNLIMITED_AGENT_TURNS = usize::MAX` 表达），保留 300 秒整次运行超时、取消信号与快照 25 秒超时；系统提示词只保留论文身份与稳定规则，当前页/语言/Library 状态/参考文献/选区焦点移入用户上下文，用户消息持久化 `metadata.modelPrompt` 以保持前缀一致，`GenerationOptions` 启用 `CacheRetention::Short`、会话 `cache_key` 与 `OnUnsupported::Ignore` 以复用 Provider 缓存。
+- **历史完整回放与去重读取**：历史消息不再截断 40 条，按 `step-start` 重建 Assistant 文本与工具调用并生成配对 tool results，失败/中断调用补齐错误结果，旧会话中的坐标与元素 ID 在回放前剥离并通过 Rig 配对校验；`read_page`/`search_paper` 在会话内缓存成功结果并从同附件历史预热，命中返回 `cacheHit` 与 `reuseHint`，提示词要求模型复用历史读取与缓存结果；自动 compact 摘要包含工具步骤与精简后的无几何输出。
+- **模型只读原文，坐标后端计算**：提示词、工具 schema 与工具输出移除 `bbox`/`rect`/`quads`/`elementId`/`imageId`；`read_page` 返回有序原文与 `[Image]` 占位，`search_paper` 只返回页码/quote/score，`get_figure`/`locate_region` 按图号/图注/quote 定位，`highlight_passage` 只收精确 quote 并由后端跨 span 匹配后写入 quads/bbox，`focus_pdf` 以 quote/图号/zoom 驱动前端搜索定位，`request_snapshot` 由后端内部计算裁剪区域；前端保留旧 rect 兼容，并在无几何 pending 标记卡片上用 `pageIndex + quote` 跳转。

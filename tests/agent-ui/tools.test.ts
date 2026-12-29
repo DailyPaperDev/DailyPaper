@@ -70,17 +70,25 @@ describe("agent-ui-tools summaries", () => {
 
   it("summarizes vision and region calls", () => {
     expect(summarizeAgentToolCall("get_figure", { pageIndex: 1, imageId: "fig-2" }))
-      .toBe("Page 2 · fig-2");
+      .toBe("Page 2");
+    expect(summarizeAgentToolCall("get_figure", { pageIndex: 1, figureNumber: "2" }))
+      .toBe("Page 2 · Figure 2");
+    expect(summarizeAgentToolCall("get_figure", { pageIndex: 1, figureLabel: "Figure 3A" }))
+      .toBe("Page 2 · Figure 3A");
     expect(summarizeAgentToolCall("get_figure", { pageIndex: 1 }, { caption: "Architecture overview" }))
       .toBe("Page 2 → “Architecture overview”");
     expect(summarizeAgentToolCall("locate_region", {
       pageIndex: 0,
-      rect: { x: 10, y: 20, width: 100.4, height: 50.6 },
-    }, { elements: 2 })).toBe("Page 1 · region 100×51 → 2 elements");
+      quote: "Key result",
+    }, { elements: 2 })).toBe("Page 1 · “Key result” → 2 elements");
+    expect(summarizeAgentToolCall("locate_region", {
+      pageIndex: 0,
+      figureNumber: 2,
+    })).toBe("Page 1 · Figure 2");
     expect(summarizeAgentToolCall("request_snapshot", {
       pageIndex: 5,
-      rect: { width: 300, height: 200 },
-    }, { artifactId: "art-9" })).toBe("Page 6 · region 300×200 → artifact art-9");
+      quote: "Region quote",
+    }, { artifactId: "art-9" })).toBe("Page 6 · “Region quote” → artifact art-9");
   });
 
   it("summarizes citation, annotation and navigation calls", () => {
@@ -97,8 +105,12 @@ describe("agent-ui-tools summaries", () => {
     expect(summarizeAgentToolCall("focus_pdf", {
       pageIndex: 2,
       zoom: 1.25,
-      rect: { width: 200, height: 100 },
-    }, { pageIndex: 2 })).toBe("Page 3 · 125% · region 200×100 → Page 3");
+      quote: "Key claim",
+    }, { pageIndex: 2 })).toBe("Page 3 · 125% · “Key claim” → Page 3");
+    expect(summarizeAgentToolCall("focus_pdf", {
+      pageIndex: 2,
+      figureNumber: "2",
+    }, { pageIndex: 2 })).toBe("Page 3 · Figure 2 → Page 3");
     expect(summarizeAgentToolCall("open_cited_paper", { doi: "10.1/a", title: "Cited Method" }, {
       title: "Cited Method",
       status: "opened",

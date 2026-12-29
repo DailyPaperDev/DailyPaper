@@ -172,7 +172,7 @@ export const agentMessages = {
       tools: {
         readPage: {
           label: "读取页面",
-          description: "读取指定页的文本、图表与阅读顺序",
+          description: "读取指定页原文、图片占位与图文顺序",
         },
         searchPaper: {
           label: "搜索论文",
@@ -180,11 +180,11 @@ export const agentMessages = {
         },
         getFigure: {
           label: "获取图表",
-          description: "读取指定页图片及其图注",
+          description: "按页码和图号、图注定位并读取图表",
         },
         locateRegion: {
           label: "定位区域",
-          description: "将页面坐标映射到文本块或图片",
+          description: "按原文引文或图号查看附近上下文与图表",
         },
         getReferences: {
           label: "获取参考文献",
@@ -196,11 +196,11 @@ export const agentMessages = {
         },
         highlightPassage: {
           label: "标记段落",
-          description: "为可信文本或图片创建待确认标记",
+          description: "按精确原文创建待确认标记，坐标由后端自动计算",
         },
         focusPdf: {
           label: "定位 PDF",
-          description: "将 PDF 阅读器滚动到指定页面或区域",
+          description: "将 PDF 阅读器定位到指定页面、引文或图表",
         },
         openCitedPaper: {
           label: "打开被引论文",
@@ -208,7 +208,7 @@ export const agentMessages = {
         },
         requestSnapshot: {
           label: "请求页面快照",
-          description: "请求前端渲染当前页或局部区域快照",
+          description: "按页面与引文或图号请求前端渲染快照",
         },
         listPaperConversations: {
           label: "列出同论文对话",
@@ -394,7 +394,7 @@ export const agentMessages = {
       tools: {
         readPage: {
           label: "Read page",
-          description: "Read text, figures, and reading order for a page",
+          description: "Read original text, image placeholders, and reading order for a page",
         },
         searchPaper: {
           label: "Search paper",
@@ -402,11 +402,11 @@ export const agentMessages = {
         },
         getFigure: {
           label: "Get figure",
-          description: "Read an image and its caption from a page",
+          description: "Locate and read a figure by page and figure number or caption",
         },
         locateRegion: {
           label: "Locate region",
-          description: "Map page coordinates to text blocks or images",
+          description: "Inspect nearby context around an exact quote or figure selector",
         },
         getReferences: {
           label: "Get references",
@@ -418,11 +418,11 @@ export const agentMessages = {
         },
         highlightPassage: {
           label: "Highlight passage",
-          description: "Create a pending highlight for a grounded passage or figure",
+          description: "Create a pending highlight from an exact quote; geometry is computed by the backend",
         },
         focusPdf: {
           label: "Focus PDF",
-          description: "Scroll the PDF viewer to a page or region",
+          description: "Navigate the PDF viewer to a page, quoted passage, or figure",
         },
         openCitedPaper: {
           label: "Open cited paper",
@@ -430,7 +430,7 @@ export const agentMessages = {
         },
         requestSnapshot: {
           label: "Request snapshot",
-          description: "Ask the frontend to render the current page or a region",
+          description: "Request a frontend snapshot of a page, quoted passage, or figure",
         },
         listPaperConversations: {
           label: "List paper conversations",

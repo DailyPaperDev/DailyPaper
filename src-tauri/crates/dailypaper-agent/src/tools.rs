@@ -6,8 +6,9 @@ use std::{
 };
 
 use dailypaper_pdf::{
-    OpenAccessEndpoints, PdfImageRef, PdfService, extract_doi, lookup_metadata_by_doi,
-    lookup_metadata_by_query, lookup_open_access_with_endpoints,
+    OpenAccessEndpoints, PdfImageRef, PdfPageDocument, PdfPassageMatch, PdfRegionContext,
+    PdfService, extract_doi, lookup_metadata_by_doi, lookup_metadata_by_query,
+    lookup_open_access_with_endpoints,
 };
 use dailypaper_storage::{
     AgentAnnotationInput, AnnotationPage, LibraryPaperMetadata, LibraryReference, Storage,
@@ -122,6 +123,7 @@ pub struct ToolRuntime {
     pub emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
     pub snapshots: Arc<SnapshotHub>,
     pub cancel: watch::Receiver<bool>,
+    pub read_cache: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 fn tool_error(error: AgentError) -> ToolExecutionError {
@@ -170,6 +172,17 @@ fn bool_arg(args: &Value, keys: &[&str]) -> Option<bool> {
         .find_map(|key| args.get(*key).and_then(Value::as_bool))
 }
 
+fn scalar_string_arg(args: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| match args.get(*key) {
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Number(value)) => Some(value.to_string()),
+        _ => None,
+    })
+}
+
 fn page_index_from_args(
     args: &Value,
     default_page: usize,
@@ -191,93 +204,113 @@ fn page_index_from_args(
     Ok(index as usize)
 }
 
-fn rect_from_value(value: &Value) -> Option<AgentRect> {
-    if let Some(items) = value.as_array()
-        && items.len() >= 4
-    {
-        let numbers = items
-            .iter()
-            .take(4)
-            .map(Value::as_f64)
-            .collect::<Option<Vec<_>>>()?;
-        let x0 = numbers[0].min(numbers[2]);
-        let x1 = numbers[0].max(numbers[2]);
-        let y0 = numbers[1].min(numbers[3]);
-        let y1 = numbers[1].max(numbers[3]);
-        return Some(AgentRect {
-            x: x0,
-            y: y0,
-            width: x1 - x0,
-            height: y1 - y0,
-        });
-    }
-    let object = value.as_object()?;
-    if let (Some(x), Some(y), Some(width), Some(height)) = (
-        object.get("x").and_then(Value::as_f64),
-        object.get("y").and_then(Value::as_f64),
-        object.get("width").and_then(Value::as_f64),
-        object.get("height").and_then(Value::as_f64),
-    ) {
-        return Some(AgentRect {
-            x,
-            y,
-            width,
-            height,
-        });
-    }
-    if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
-        object.get("x0").and_then(Value::as_f64),
-        object.get("y0").and_then(Value::as_f64),
-        object.get("x1").and_then(Value::as_f64),
-        object.get("y1").and_then(Value::as_f64),
-    ) {
-        return Some(AgentRect {
-            x: x0.min(x1),
-            y: y0.min(y1),
-            width: (x1 - x0).abs(),
-            height: (y1 - y0).abs(),
-        });
-    }
-    if let (Some(left), Some(top), Some(right), Some(bottom)) = (
-        object.get("left").and_then(Value::as_f64),
-        object.get("top").and_then(Value::as_f64),
-        object.get("right").and_then(Value::as_f64),
-        object.get("bottom").and_then(Value::as_f64),
-    ) {
-        return Some(AgentRect {
-            x: left.min(right),
-            y: top.min(bottom),
-            width: (right - left).abs(),
-            height: (bottom - top).abs(),
-        });
-    }
-    None
+fn has_explicit_page_arg(args: &Value) -> bool {
+    integer_arg(args, &["pageIndex"]).is_some()
+        || integer_arg(args, &["pageNumber", "page"]).is_some()
 }
 
-fn requested_rect(args: &Value) -> Option<AgentRect> {
-    args.get("rect").and_then(rect_from_value).or_else(|| {
-        if args.get("width").is_some() && args.get("height").is_some() {
-            rect_from_value(args)
-        } else {
-            None
-        }
-    })
+fn read_page_cache_key(
+    args: &Value,
+    output: &Value,
+    default_page: usize,
+    page_count: usize,
+) -> Option<String> {
+    let page_index = if has_explicit_page_arg(args) {
+        page_index_from_args(args, default_page, page_count).ok()?
+    } else {
+        output
+            .get("pageIndex")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .filter(|value| *value < page_count)
+            .or_else(|| page_index_from_args(args, default_page, page_count).ok())?
+    };
+    let max_elements = integer_arg(args, &["maxElements"])
+        .unwrap_or(200)
+        .clamp(1, 600);
+    let max_chars = integer_arg(args, &["maxChars"])
+        .unwrap_or(16_000)
+        .clamp(500, 40_000);
+    Some(format!("read_page:{page_index}:{max_elements}:{max_chars}"))
 }
 
-fn context_rect(runtime: &ToolRuntime) -> Option<AgentRect> {
-    if let Some(rect) = runtime
-        .context
-        .selection
-        .as_ref()
-        .and_then(|selection| selection.get("rect"))
-        .and_then(rect_from_value)
-    {
-        return Some(rect);
-    }
+fn search_paper_cache_key(args: &Value) -> Option<String> {
+    let query = string_arg(args, &["query", "text"])?;
+    let limit = integer_arg(args, &["limit"]).unwrap_or(8).clamp(1, 30);
+    Some(format!(
+        "search_paper:{limit}:{}",
+        serde_json::to_string(&query).ok()?
+    ))
+}
+
+fn cached_read_output(runtime: &ToolRuntime, key: &str) -> Option<Value> {
     runtime
-        .context
-        .viewport
-        .or_else(|| runtime.context.focus.as_ref().and_then(rect_from_value))
+        .read_cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(key)
+        .cloned()
+        .map(cache_hit_value)
+}
+
+fn cache_hit_value(mut value: Value) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert("cacheHit".to_owned(), Value::Bool(true));
+        object.insert(
+            "reuseHint".to_owned(),
+            Value::String(
+                "This exact read already happened in this conversation. Reuse the cached result instead of reading it again."
+                    .to_owned(),
+            ),
+        );
+    }
+    value
+}
+
+fn remember_read_output(runtime: &ToolRuntime, key: String, value: &Value) {
+    runtime
+        .read_cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key, value.clone());
+}
+
+pub(crate) fn prewarm_read_cache(
+    messages: &[AgentStoredMessage],
+    default_page: usize,
+    page_count: usize,
+) -> Arc<Mutex<HashMap<String, Value>>> {
+    let cache = Arc::new(Mutex::new(HashMap::new()));
+    let mut entries = cache.lock().unwrap_or_else(|error| error.into_inner());
+    for message in messages {
+        for part in &message.parts {
+            if part.get("type").and_then(Value::as_str) != Some("dynamic-tool")
+                || part.get("state").and_then(Value::as_str) != Some("output-available")
+            {
+                continue;
+            }
+            let Some(tool_name) = part.get("toolName").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(input) = part.get("input") else {
+                continue;
+            };
+            let Some(output) = part.get("output") else {
+                continue;
+            };
+            let key = match tool_name {
+                "read_page" => read_page_cache_key(input, output, default_page, page_count),
+                "search_paper" => search_paper_cache_key(input),
+                _ => None,
+            };
+            let Some(key) = key else {
+                continue;
+            };
+            entries.insert(key, crate::prompt::sanitize_tool_output(tool_name, output));
+        }
+    }
+    drop(entries);
+    cache
 }
 
 fn normalize_highlight_color(value: Option<String>) -> String {
@@ -440,10 +473,6 @@ fn image_media_type(path: &str) -> &'static str {
     }
 }
 
-fn image_contains_id(image: &PdfImageRef, id: &str) -> bool {
-    image.id == id || image.image_id == id
-}
-
 fn nearest_image(images: &[PdfImageRef], rect: [f64; 4]) -> Option<&PdfImageRef> {
     let target_x = (rect[0] + rect[2]) / 2.0;
     let target_y = (rect[1] + rect[3]) / 2.0;
@@ -461,10 +490,283 @@ fn nearest_image(images: &[PdfImageRef], rect: [f64; 4]) -> Option<&PdfImageRef>
         })
 }
 
+fn normalized_match_text(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn text_matches(candidate: &str, needle: &str) -> bool {
+    let candidate = normalized_match_text(candidate);
+    let needle = normalized_match_text(needle);
+    !candidate.is_empty()
+        && !needle.is_empty()
+        && (candidate.contains(&needle) || (candidate.len() >= 8 && needle.contains(&candidate)))
+}
+
+fn normalized_figure_number(value: &str) -> String {
+    extract_figure_number(value)
+        .unwrap_or_else(|| value.trim().to_owned())
+        .to_ascii_lowercase()
+}
+
+#[derive(Default)]
+struct FigureQuery {
+    number: Option<String>,
+    label: Option<String>,
+    caption: Option<String>,
+    quote: Option<String>,
+}
+
+impl FigureQuery {
+    fn from_args(args: &Value) -> Self {
+        Self {
+            number: scalar_string_arg(args, &["figureNumber", "figure"]),
+            label: scalar_string_arg(args, &["figureLabel"]),
+            caption: string_arg(args, &["caption"]),
+            quote: string_arg(args, &["quote", "text"]),
+        }
+    }
+
+    fn has_selector(&self) -> bool {
+        self.number.is_some()
+            || self.label.is_some()
+            || self.caption.is_some()
+            || self.quote.is_some()
+    }
+
+    fn matches_caption(&self, caption: &str) -> bool {
+        if let Some(number) = self.number.as_deref() {
+            let Some(found) = extract_figure_number(caption) else {
+                return false;
+            };
+            if normalized_figure_number(&found) != normalized_figure_number(number) {
+                return false;
+            }
+        }
+        if let Some(label) = self.label.as_deref() {
+            if let Some(number) = extract_figure_number(label) {
+                let Some(found) = extract_figure_number(caption) else {
+                    return false;
+                };
+                if normalized_figure_number(&found) != normalized_figure_number(&number) {
+                    return false;
+                }
+            } else if !text_matches(caption, label) {
+                return false;
+            }
+        }
+        if let Some(caption_query) = self.caption.as_deref()
+            && !text_matches(caption, caption_query)
+        {
+            return false;
+        }
+        if let Some(quote) = self.quote.as_deref()
+            && !text_matches(caption, quote)
+        {
+            return false;
+        }
+        true
+    }
+}
+
+fn image_caption(runtime: &ToolRuntime, page_index: usize, image: &PdfImageRef) -> String {
+    image
+        .bbox
+        .and_then(|bbox| {
+            runtime
+                .active_pdf
+                .index_store
+                .locate_region(
+                    &runtime.active_pdf.source_id,
+                    &runtime.active_pdf.pdf_sha1,
+                    page_index,
+                    bbox,
+                    4,
+                )
+                .ok()
+        })
+        .and_then(|context| context.captions.first().map(|span| span.text.clone()))
+        .unwrap_or_else(|| format!("Figure on page {}", page_index + 1))
+}
+
+fn find_figure_on_page(
+    runtime: &ToolRuntime,
+    page_index: usize,
+    document: &PdfPageDocument,
+    query: &FigureQuery,
+) -> Result<Option<(PdfImageRef, String)>, ToolExecutionError> {
+    if document.page.images.is_empty() {
+        return Ok(None);
+    }
+    if !query.has_selector() {
+        let image = document
+            .page
+            .images
+            .iter()
+            .find(|image| image.bbox.is_some())
+            .or_else(|| document.page.images.first())
+            .cloned()
+            .expect("images are not empty");
+        let caption = image_caption(runtime, page_index, &image);
+        return Ok(Some((image, caption)));
+    }
+    for image in &document.page.images {
+        let caption = image_caption(runtime, page_index, image);
+        if query.matches_caption(&caption) {
+            return Ok(Some((image.clone(), caption)));
+        }
+    }
+    for span in &document.page.spans {
+        if !query.matches_caption(&span.text) {
+            continue;
+        }
+        if let Some(image) = nearest_image(&document.page.images, span.bbox).cloned() {
+            return Ok(Some((image, span.text.clone())));
+        }
+    }
+    Ok(None)
+}
+
+fn find_figure_target(
+    runtime: &ToolRuntime,
+    default_page: usize,
+    explicit_page: bool,
+    query: &FigureQuery,
+) -> Result<Option<(usize, PdfImageRef, String)>, ToolExecutionError> {
+    let page_count = runtime.active_pdf.page_count();
+    let document = runtime
+        .active_pdf
+        .page_document(default_page)
+        .map_err(tool_error)?;
+    if let Some((image, caption)) = find_figure_on_page(runtime, default_page, &document, query)? {
+        return Ok(Some((default_page, image, caption)));
+    }
+    if explicit_page {
+        return Ok(None);
+    }
+    for page_index in 0..page_count {
+        if page_index == default_page {
+            continue;
+        }
+        let document = runtime
+            .active_pdf
+            .page_document(page_index)
+            .map_err(tool_error)?;
+        if let Some((image, caption)) = find_figure_on_page(runtime, page_index, &document, query)?
+        {
+            return Ok(Some((page_index, image, caption)));
+        }
+    }
+    Ok(None)
+}
+
+fn find_quote_passage(
+    runtime: &ToolRuntime,
+    page_index: usize,
+    explicit_page: bool,
+    quote: &str,
+) -> Result<Option<PdfPassageMatch>, ToolExecutionError> {
+    let store = &runtime.active_pdf.index_store;
+    let source_id = &runtime.active_pdf.source_id;
+    let pdf_sha1 = &runtime.active_pdf.pdf_sha1;
+    let mut matched = store
+        .find_passage(source_id, pdf_sha1, Some(page_index), quote, None)
+        .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+    if matched.is_none() && !explicit_page {
+        matched = store
+            .find_passage(source_id, pdf_sha1, None, quote, None)
+            .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+    }
+    if matched.is_none() {
+        let probe = search_probe(quote, 120);
+        if !probe.is_empty() {
+            let hits = store
+                .search_pages(source_id, pdf_sha1, &probe, 5)
+                .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+            for hit in hits {
+                matched = store
+                    .find_passage(source_id, pdf_sha1, Some(hit.page_index), quote, None)
+                    .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+                if matched.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(matched)
+}
+
+fn find_highlight_passage(
+    runtime: &ToolRuntime,
+    page_index: usize,
+    explicit_page: bool,
+    quote: &str,
+) -> Result<Option<PdfPassageMatch>, ToolExecutionError> {
+    let mut matched = find_quote_passage(runtime, page_index, explicit_page, quote)?;
+    if matched.is_some() {
+        return Ok(matched);
+    }
+    let probe = search_probe(quote, 120);
+    if probe.is_empty() {
+        return Ok(None);
+    }
+    let store = &runtime.active_pdf.index_store;
+    let hits = store
+        .search_pages(
+            &runtime.active_pdf.source_id,
+            &runtime.active_pdf.pdf_sha1,
+            &probe,
+            5,
+        )
+        .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+    for hit in hits {
+        matched = store
+            .find_passage(
+                &runtime.active_pdf.source_id,
+                &runtime.active_pdf.pdf_sha1,
+                Some(hit.page_index),
+                &hit.quote,
+                Some(&hit.element_id),
+            )
+            .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
+        if matched.is_some() {
+            break;
+        }
+    }
+    Ok(matched)
+}
+
+fn ordered_region_elements(context: &PdfRegionContext) -> Vec<Value> {
+    let mut entries = context
+        .spans
+        .iter()
+        .map(|span| {
+            (
+                span.reading_order,
+                json!({"kind": "text", "text": span.text}),
+            )
+        })
+        .chain(context.images.iter().map(|image| {
+            (
+                image.reading_order,
+                json!({"kind": "image", "placeholder": "[Image]"}),
+            )
+        }))
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|(reading_order, _)| *reading_order);
+    entries.into_iter().map(|(_, element)| element).collect()
+}
+
 async fn tool_read_page(
     runtime: Arc<ToolRuntime>,
     args: Value,
 ) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
     let page_count = runtime.active_pdf.page_count();
     let page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
     let max_elements = integer_arg(&args, &["maxElements"])
@@ -473,6 +775,20 @@ async fn tool_read_page(
     let max_chars = integer_arg(&args, &["maxChars"])
         .unwrap_or(16_000)
         .clamp(500, 40_000) as usize;
+    let cache_key = format!("read_page:{page_index}:{max_elements}:{max_chars}");
+    emit_page_source(
+        &runtime,
+        page_source_id(&runtime, page_index),
+        runtime.active_pdf.display_title(),
+        page_index,
+        PageSourceDetails {
+            kind: Some("page"),
+            ..PageSourceDetails::default()
+        },
+    );
+    if let Some(cached) = cached_read_output(&runtime, &cache_key) {
+        return Ok(ToolOutput::json(cached));
+    }
     let document = runtime
         .active_pdf
         .page_document(page_index)
@@ -498,21 +814,13 @@ async fn tool_read_page(
         if let Some(span) = spans_by_id.get(id.as_str()) {
             elements.push(json!({
                 "kind": "text",
-                "id": span.id,
                 "text": truncate_chars(&span.text, 1500),
-                "bbox": span.bbox,
-                "readingOrder": span.reading_order,
             }));
             emitted.insert(id.as_str());
-        } else if let Some(image) = images_by_id.get(id.as_str()) {
+        } else if images_by_id.contains_key(id.as_str()) {
             elements.push(json!({
                 "kind": "image",
-                "id": image.id,
-                "imageId": image.image_id,
-                "width": image.width,
-                "height": image.height,
-                "bbox": image.bbox,
-                "readingOrder": image.reading_order,
+                "placeholder": "[Image]",
             }));
             emitted.insert(id.as_str());
         }
@@ -526,10 +834,7 @@ async fn tool_read_page(
         }
         elements.push(json!({
             "kind": "text",
-            "id": span.id,
             "text": truncate_chars(&span.text, 1500),
-            "bbox": span.bbox,
-            "readingOrder": span.reading_order,
         }));
     }
     for image in &document.page.images {
@@ -541,37 +846,21 @@ async fn tool_read_page(
         }
         elements.push(json!({
             "kind": "image",
-            "id": image.id,
-            "imageId": image.image_id,
-            "width": image.width,
-            "height": image.height,
-            "bbox": image.bbox,
-            "readingOrder": image.reading_order,
+            "placeholder": "[Image]",
         }));
     }
     let markdown_truncated = document.markdown.chars().count() > max_chars;
-    emit_page_source(
-        &runtime,
-        page_source_id(&runtime, page_index),
-        runtime.active_pdf.display_title(),
-        page_index,
-        PageSourceDetails {
-            kind: Some("page"),
-            ..PageSourceDetails::default()
-        },
-    );
-    Ok(ToolOutput::json(json!({
+    let output = json!({
         "pageIndex": page_index,
         "pageNumber": page_index + 1,
         "pageCount": page_count,
-        "width": document.page.width,
-        "height": document.page.height,
-        "rotation": document.page.rotation,
         "markdown": truncate_chars(&document.markdown, max_chars),
         "markdownTruncated": markdown_truncated,
         "elementCount": document.page.spans.len() + document.page.images.len(),
         "elements": elements,
-    })))
+    });
+    remember_read_output(&runtime, cache_key, &output);
+    Ok(ToolOutput::json(output))
 }
 
 async fn tool_search_paper(
@@ -583,6 +872,14 @@ async fn tool_search_paper(
     }
     let query = required_string(&args, &["query", "text"], "query")?;
     let limit = integer_arg(&args, &["limit"]).unwrap_or(8).clamp(1, 30) as usize;
+    let cache_key = format!(
+        "search_paper:{limit}:{}",
+        serde_json::to_string(&query)
+            .map_err(|error| ToolExecutionError::invalid_args(error.to_string()))?
+    );
+    if let Some(cached) = cached_read_output(&runtime, &cache_key) {
+        return Ok(ToolOutput::json(cached));
+    }
     let hits = runtime
         .active_pdf
         .index_store
@@ -611,9 +908,7 @@ async fn tool_search_paper(
         matches.push(json!({
             "pageIndex": hit.page_index,
             "pageNumber": hit.page_index + 1,
-            "elementId": hit.element_id,
             "quote": truncate_chars(&hit.quote, 800),
-            "bbox": hit.bbox,
             "score": hit.score,
         }));
     }
@@ -631,12 +926,14 @@ async fn tool_search_paper(
             },
         );
     }
-    Ok(ToolOutput::json(json!({
+    let output = json!({
         "query": query,
         "matches": matches,
         "count": matches.len(),
         "pageCount": runtime.active_pdf.page_count(),
-    })))
+    });
+    remember_read_output(&runtime, cache_key, &output);
+    Ok(ToolOutput::json(output))
 }
 
 async fn wait_for_snapshot(
@@ -728,11 +1025,8 @@ async fn request_snapshot_inner(
         "artifactId": artifact.artifact_id,
         "fileName": artifact.file_name,
         "mediaType": artifact.media_type,
-        "width": artifact.width,
-        "height": artifact.height,
         "pageIndex": page_index,
         "pageNumber": page_index + 1,
-        "rect": rect,
         "reason": reason,
         "text": format!("Page {} snapshot", page_index + 1),
     });
@@ -754,8 +1048,36 @@ async fn tool_request_snapshot(
     args: Value,
 ) -> Result<ToolOutput, ToolExecutionError> {
     let page_count = runtime.active_pdf.page_count();
-    let page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
-    let rect = requested_rect(&args);
+    let mut page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
+    let explicit_page = has_explicit_page_arg(&args);
+    let query = FigureQuery::from_args(&args);
+    let figure_query = FigureQuery {
+        number: query.number.clone(),
+        label: query.label.clone(),
+        caption: query.caption.clone(),
+        quote: None,
+    };
+    let rect = if figure_query.has_selector() {
+        let Some((target_page, image, _)) =
+            find_figure_target(&runtime, page_index, explicit_page, &figure_query)?
+        else {
+            return Err(ToolExecutionError::not_found(
+                "未找到匹配的图表；请先用 read_page 或 search_paper 获取精确图注",
+            ));
+        };
+        page_index = target_page;
+        image.bbox.map(rect_from_bbox)
+    } else if let Some(quote) = query.quote.as_deref() {
+        let Some(matched) = find_quote_passage(&runtime, page_index, explicit_page, quote)? else {
+            return Err(ToolExecutionError::not_found(
+                "未找到匹配的引文；请先用 read_page 或 search_paper 获取精确原文",
+            ));
+        };
+        page_index = matched.page_index;
+        Some(rect_from_bbox(matched.bbox))
+    } else {
+        None
+    };
     let reason = string_arg(&args, &["reason", "label"]);
     emit_page_source(
         &runtime,
@@ -777,58 +1099,20 @@ async fn tool_get_figure(
 ) -> Result<ToolOutput, ToolExecutionError> {
     let page_count = runtime.active_pdf.page_count();
     let page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
-    let document = runtime
-        .active_pdf
-        .page_document(page_index)
-        .map_err(tool_error)?;
-    let images = &document.page.images;
-    let requested_id = string_arg(&args, &["imageId", "figureId", "elementId"]);
-    let rect = requested_rect(&args).map(AgentRect::to_bounds);
-    let image = if let Some(id) = requested_id.as_deref() {
-        images
-            .iter()
-            .find(|image| image_contains_id(image, id))
-            .cloned()
-    } else if let Some(rect) = rect {
-        nearest_image(images, rect).cloned()
-    } else {
-        images
-            .iter()
-            .find(|image| image.bbox.is_some())
-            .or_else(|| images.first())
-            .cloned()
-    };
-
-    let Some(image) = image else {
-        let rect = requested_rect(&args).unwrap_or_else(|| {
-            runtime
-                .active_pdf
-                .index_store
-                .locate_region(
-                    &runtime.active_pdf.source_id,
-                    &runtime.active_pdf.pdf_sha1,
-                    page_index,
-                    [0.0, 0.0, document.page.width, document.page.height],
-                    1,
-                )
-                .ok()
-                .map(|context| AgentRect {
-                    x: context.rect[0],
-                    y: context.rect[1],
-                    width: context.rect[2] - context.rect[0],
-                    height: context.rect[3] - context.rect[1],
-                })
-                .unwrap_or(AgentRect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: document.page.width,
-                    height: document.page.height,
-                })
-        });
+    let explicit_page = has_explicit_page_arg(&args);
+    let query = FigureQuery::from_args(&args);
+    let Some((matched_page, image, caption)) =
+        find_figure_target(&runtime, page_index, explicit_page, &query)?
+    else {
+        if query.has_selector() {
+            return Err(ToolExecutionError::not_found(
+                "未找到匹配的图表；请先用 read_page 或 search_paper 获取精确图注，或请求页面快照",
+            ));
+        }
         return request_snapshot_inner(
             &runtime,
             page_index,
-            Some(rect),
+            None,
             Some(format!("Page {} figure snapshot", page_index + 1)),
         )
         .await;
@@ -851,37 +1135,20 @@ async fn tool_get_figure(
         )
         .await
         .map_err(tool_error)?;
-    let caption = image
-        .bbox
-        .and_then(|bbox| {
-            runtime
-                .active_pdf
-                .index_store
-                .locate_region(
-                    &runtime.active_pdf.source_id,
-                    &runtime.active_pdf.pdf_sha1,
-                    page_index,
-                    bbox,
-                    1,
-                )
-                .ok()
-        })
-        .and_then(|context| context.captions.first().map(|span| span.text.clone()))
-        .unwrap_or_else(|| format!("Figure on page {}", page_index + 1));
     let figure_number = extract_figure_number(&caption);
     let figure_label = figure_number
         .as_deref()
         .map(|number| format!("Figure {number}"))
-        .unwrap_or_else(|| format!("Figure on page {}", page_index + 1));
+        .unwrap_or_else(|| format!("Figure on page {}", matched_page + 1));
     emit_page_source(
         &runtime,
         figure_source_id(
             &runtime,
-            page_index,
+            matched_page,
             figure_number.as_deref().unwrap_or(&image.id),
         ),
         figure_label.clone(),
-        page_index,
+        matched_page,
         PageSourceDetails {
             rect: image.bbox.map(rect_from_bbox),
             quote: Some(truncate_chars(&caption, 500)),
@@ -891,13 +1158,8 @@ async fn tool_get_figure(
     );
     let metadata = json!({
         "status": "found",
-        "pageIndex": page_index,
-        "pageNumber": page_index + 1,
-        "imageId": image.id,
-        "sourceImageId": image.image_id,
-        "width": image.width,
-        "height": image.height,
-        "bbox": image.bbox,
+        "pageIndex": matched_page,
+        "pageNumber": matched_page + 1,
         "caption": caption,
         "text": truncate_chars(&caption, 500),
         "figureLabel": figure_label,
@@ -926,9 +1188,40 @@ async fn tool_locate_region(
 ) -> Result<ToolOutput, ToolExecutionError> {
     let page_count = runtime.active_pdf.page_count();
     let page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
-    let rect = requested_rect(&args)
-        .or_else(|| context_rect(&runtime))
-        .ok_or_else(|| ToolExecutionError::invalid_args("缺少页面区域 rect"))?;
+    let explicit_page = has_explicit_page_arg(&args);
+    let query = FigureQuery::from_args(&args);
+    let figure_query = FigureQuery {
+        number: query.number.clone(),
+        label: query.label.clone(),
+        caption: query.caption.clone(),
+        quote: None,
+    };
+    let (target_page, target_bounds) = if figure_query.has_selector() {
+        let Some((matched_page, image, _)) =
+            find_figure_target(&runtime, page_index, explicit_page, &figure_query)?
+        else {
+            return Err(ToolExecutionError::not_found(
+                "未找到匹配的图表；请先用 read_page 或 search_paper 获取精确图注",
+            ));
+        };
+        let Some(bbox) = image.bbox else {
+            return Err(ToolExecutionError::not_found(
+                "该图表没有可定位的内部区域；请请求页面快照",
+            ));
+        };
+        (matched_page, bbox)
+    } else if let Some(quote) = query.quote.as_deref() {
+        let Some(matched) = find_quote_passage(&runtime, page_index, explicit_page, quote)? else {
+            return Err(ToolExecutionError::not_found(
+                "未找到匹配的引文；请先用 read_page 或 search_paper 获取精确原文",
+            ));
+        };
+        (matched.page_index, matched.bbox)
+    } else {
+        return Err(ToolExecutionError::invalid_args(
+            "需要 quote、figureNumber、figureLabel 或 caption 之一",
+        ));
+    };
     let max_spans = integer_arg(&args, &["maxSpans"]).unwrap_or(8).clamp(1, 40) as usize;
     let context = runtime
         .active_pdf
@@ -936,36 +1229,15 @@ async fn tool_locate_region(
         .locate_region(
             &runtime.active_pdf.source_id,
             &runtime.active_pdf.pdf_sha1,
-            page_index,
-            rect.to_bounds(),
+            target_page,
+            target_bounds,
             max_spans,
         )
         .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-    let mut elements = Vec::new();
-    for span in &context.spans {
-        elements.push(json!({
-            "kind": "text",
-            "id": span.id,
-            "text": span.text,
-            "bbox": span.bbox,
-            "readingOrder": span.reading_order,
-        }));
-    }
-    for image in &context.images {
-        elements.push(json!({
-            "kind": "image",
-            "id": image.id,
-            "imageId": image.image_id,
-            "width": image.width,
-            "height": image.height,
-            "bbox": image.bbox,
-            "readingOrder": image.reading_order,
-        }));
-    }
+    let elements = ordered_region_elements(&context);
     Ok(ToolOutput::json(json!({
-        "pageIndex": page_index,
-        "pageNumber": page_index + 1,
-        "rect": context.rect,
+        "pageIndex": target_page,
+        "pageNumber": target_page + 1,
         "elements": elements,
         "count": elements.len(),
         "captions": context.captions.iter().map(|span| span.text.clone()).collect::<Vec<_>>(),
@@ -1408,91 +1680,20 @@ async fn tool_highlight_passage(
         .and_then(Value::as_u64)
         .map(|value| value as usize)
         .unwrap_or(runtime.default_page_index);
-    let explicit_page = args.get("pageIndex").is_some()
-        || args.get("pageNumber").is_some()
-        || args.get("page").is_some();
+    let explicit_page = has_explicit_page_arg(&args);
     let page_index = if explicit_page {
         page_index_from_args(&args, default_page, page_count)?
     } else {
         default_page.min(page_count.saturating_sub(1))
     };
     let quote = string_arg(&args, &["quote", "text"]).unwrap_or_default();
-    let element_id = string_arg(&args, &["elementId", "element_id"]);
-    if quote.is_empty() && element_id.is_none() {
-        return Err(ToolExecutionError::invalid_args("需要 quote 或 elementId"));
+    if quote.is_empty() {
+        return Err(ToolExecutionError::invalid_args("需要精确 quote"));
     }
-    let mut matched = runtime
-        .active_pdf
-        .index_store
-        .find_passage(
-            &runtime.active_pdf.source_id,
-            &runtime.active_pdf.pdf_sha1,
-            Some(page_index),
-            &quote,
-            element_id.as_deref(),
-        )
-        .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-    if matched.is_none() && !explicit_page {
-        matched = runtime
-            .active_pdf
-            .index_store
-            .find_passage(
-                &runtime.active_pdf.source_id,
-                &runtime.active_pdf.pdf_sha1,
-                None,
-                &quote,
-                element_id.as_deref(),
-            )
-            .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-    }
-    if matched.is_none() && !quote.is_empty() {
-        let probe = search_probe(&quote, 120);
-        if !probe.is_empty() {
-            let hits = runtime
-                .active_pdf
-                .index_store
-                .search_pages(
-                    &runtime.active_pdf.source_id,
-                    &runtime.active_pdf.pdf_sha1,
-                    &probe,
-                    5,
-                )
-                .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-            for hit in hits {
-                matched = runtime
-                    .active_pdf
-                    .index_store
-                    .find_passage(
-                        &runtime.active_pdf.source_id,
-                        &runtime.active_pdf.pdf_sha1,
-                        Some(hit.page_index),
-                        &quote,
-                        None,
-                    )
-                    .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-                if matched.is_some() {
-                    break;
-                }
-                matched = runtime
-                    .active_pdf
-                    .index_store
-                    .find_passage(
-                        &runtime.active_pdf.source_id,
-                        &runtime.active_pdf.pdf_sha1,
-                        Some(hit.page_index),
-                        &hit.quote,
-                        Some(&hit.element_id),
-                    )
-                    .map_err(|error| tool_error(AgentError::PdfIndex(error)))?;
-                if matched.is_some() {
-                    break;
-                }
-            }
-        }
-    }
+    let matched = find_highlight_passage(&runtime, page_index, explicit_page, &quote)?;
     let Some(matched) = matched else {
         return Err(ToolExecutionError::not_found(
-            "在当前页中未找到该引文；请先用 read_page 或 search_paper 获取精确原文",
+            "未找到该精确引文；请先用 read_page 或 search_paper 获取原文",
         ));
     };
     let paper_id = runtime
@@ -1554,8 +1755,6 @@ async fn tool_highlight_passage(
         },
         "pageIndex": matched_page,
         "pageNumber": matched_page + 1,
-        "bbox": matched.bbox,
-        "quads": matched.quads,
     })))
 }
 
@@ -1565,7 +1764,29 @@ async fn tool_focus_pdf(
 ) -> Result<ToolOutput, ToolExecutionError> {
     let page_count = runtime.active_pdf.page_count();
     let page_index = page_index_from_args(&args, runtime.default_page_index, page_count)?;
-    let rect = requested_rect(&args);
+    let query = FigureQuery::from_args(&args);
+    let quote = query
+        .quote
+        .clone()
+        .or_else(|| query.caption.clone())
+        .map(|value| truncate_chars(&value, 4000));
+    let figure_number = query
+        .number
+        .clone()
+        .or_else(|| query.label.as_deref().and_then(extract_figure_number))
+        .or_else(|| query.caption.as_deref().and_then(extract_figure_number));
+    let figure_label = query.label.clone().or_else(|| {
+        figure_number
+            .as_ref()
+            .map(|number| format!("Figure {number}"))
+    });
+    let kind = if figure_number.is_some() || figure_label.is_some() {
+        "figure"
+    } else if quote.as_deref().is_some() {
+        "passage"
+    } else {
+        "page"
+    };
     let zoom = number_arg(&args, &["zoom"])
         .or_else(|| number_arg(&args, &["zoomPercent"]).map(|value| value / 100.0))
         .map(|value| value.clamp(0.25, 4.0));
@@ -1573,8 +1794,11 @@ async fn tool_focus_pdf(
         "status": "focused",
         "pageIndex": page_index,
         "pageNumber": page_index + 1,
-        "rect": rect,
         "zoom": zoom,
+        "quote": quote,
+        "figureNumber": figure_number,
+        "figureLabel": figure_label,
+        "kind": kind,
     })))
 }
 
@@ -1652,7 +1876,6 @@ async fn tool_open_cited_paper(
             matches.push(json!({
                 "pageIndex": hit.page_index,
                 "pageNumber": hit.page_index + 1,
-                "elementId": hit.element_id,
                 "quote": truncate_chars(&hit.quote, 800),
                 "score": hit.score,
             }));
@@ -1664,7 +1887,6 @@ async fn tool_open_cited_paper(
         matches.push(json!({
             "pageIndex": excerpt_page,
             "pageNumber": excerpt_page + 1,
-            "elementId": format!("p{excerpt_page}-markdown"),
             "quote": truncate_chars(&page.markdown, 3000),
             "kind": "page_excerpt",
         }));
@@ -1713,20 +1935,6 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
     })
 }
 
-fn rect_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "x": { "type": "number" },
-            "y": { "type": "number" },
-            "width": { "type": "number" },
-            "height": { "type": "number" },
-        },
-        "required": ["x", "y", "width", "height"],
-        "additionalProperties": false,
-    })
-}
-
 fn make_tool<F, Fut>(
     runtime: &Arc<ToolRuntime>,
     name: &'static str,
@@ -1751,11 +1959,11 @@ where
 }
 
 pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
-    let mut tools = vec![
+    vec![
         make_tool(
             &runtime,
             "read_page",
-            "Read the pre-parsed Markdown, ordered text/image elements, dimensions and reading order for one PDF page. Use this before answering page-specific questions. pageIndex is 0-based; pageNumber is 1-based.",
+            "Read the pre-parsed original text, ordered text/image placeholders, and Markdown for one PDF page. No coordinates, element IDs, or image IDs are exposed; the backend computes geometry automatically. Use this before answering page-specific questions. pageIndex is 0-based; pageNumber is 1-based.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index; defaults to the current page." },
@@ -1770,7 +1978,7 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "search_paper",
-            "Search all indexed pages of the current paper for text and return ranked passages with page numbers, element IDs and bounding boxes.",
+            "Search all indexed pages of the current paper for text and return ranked original passages with page numbers and exact quotes. No coordinates or element IDs are exposed.",
             object_schema(
                 json!({
                     "query": { "type": "string", "description": "Text or keywords to find in the paper." },
@@ -1783,14 +1991,15 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "get_figure",
-            "Return a figure or image from the indexed PDF as visual input for the model, including caption, bbox and page number. If no indexed image exists, requests a frontend page snapshot.",
+            "Return an indexed figure or table image as visual input, located by page and optional figureNumber, figureLabel, caption, or quote. No coordinates or image IDs are exposed. If the page has no indexed image, requests a frontend page snapshot.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index." },
                     "pageNumber": { "type": "integer", "description": "1-based page number." },
-                    "imageId": { "type": "string", "description": "Element image ID from read_page or locate_region." },
-                    "figureId": { "type": "string", "description": "Alias for imageId." },
-                    "rect": rect_schema(),
+                    "figureNumber": { "type": "string", "description": "Figure/table number such as 2 or 3A." },
+                    "figureLabel": { "type": "string", "description": "Figure label such as Figure 2 or Fig. 2." },
+                    "caption": { "type": "string", "description": "Exact caption text or a distinctive caption phrase." },
+                    "quote": { "type": "string", "description": "Exact nearby text or caption quote." },
                 }),
                 &[],
             ),
@@ -1799,14 +2008,18 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "locate_region",
-            "Map a page-v1 visual rectangle (top-left origin, points) to overlapping text spans, images, captions and nearby context.",
+            "Return ordered original text, image placeholders, captions, and nearby context around a quote or figure selector. The backend resolves the region internally; no coordinates are exposed.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index." },
-                    "rect": rect_schema(),
+                    "pageNumber": { "type": "integer", "description": "1-based page number." },
+                    "quote": { "type": "string", "description": "Exact quote used to locate the context." },
+                    "figureNumber": { "type": "string", "description": "Figure/table number such as 2 or 3A." },
+                    "figureLabel": { "type": "string", "description": "Figure label such as Figure 2 or Fig. 2." },
+                    "caption": { "type": "string", "description": "Exact caption text or a distinctive phrase." },
                     "maxSpans": { "type": "integer", "description": "Maximum overlapping spans and context spans." },
                 }),
-                &["rect"],
+                &[],
             ),
             tool_locate_region,
         ),
@@ -1841,12 +2054,14 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "focus_pdf",
-            "Ask the PDF viewer to jump to a 0-based pageIndex, optionally focus a page-v1 rect and set zoom (1.0 = 100%).",
+            "Ask the PDF viewer to jump to a 0-based pageIndex and optionally focus a quote or figure selector and set zoom (1.0 = 100%). The frontend resolves the visual location itself; no coordinates are passed.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index." },
                     "pageNumber": { "type": "integer", "description": "1-based page number." },
-                    "rect": rect_schema(),
+                    "quote": { "type": "string", "description": "Exact quote to highlight in the PDF viewer." },
+                    "figureNumber": { "type": "string", "description": "Figure/table number to focus." },
+                    "figureLabel": { "type": "string", "description": "Figure label to focus." },
                     "zoom": { "type": "number", "description": "Zoom factor, e.g. 1.25." },
                 }),
                 &[],
@@ -1873,12 +2088,14 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "request_snapshot",
-            "Request an exact frontend-rendered PNG snapshot of the current PDF page or a page-v1 crop. Use this for visual inspection of figures, tables, diagrams or layout details.",
+            "Request an exact frontend-rendered PNG snapshot of a page, optionally cropped to a quote or figure selector. The backend resolves any crop internally; no coordinates are exposed. Use this for visual inspection of figures, tables, diagrams or layout details.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index." },
                     "pageNumber": { "type": "integer", "description": "1-based page number." },
-                    "rect": rect_schema(),
+                    "quote": { "type": "string", "description": "Exact quote to crop around." },
+                    "figureNumber": { "type": "string", "description": "Figure/table number to crop around." },
+                    "figureLabel": { "type": "string", "description": "Figure label to crop around." },
                     "reason": { "type": "string", "description": "Why the visual snapshot is needed." },
                 }),
                 &[],
@@ -1912,32 +2129,31 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
             ),
             tool_read_paper_conversation,
         ),
-    ];
-    if runtime.allow_highlight {
-        tools.push(make_tool(
+        make_tool(
             &runtime,
             "highlight_passage",
-            "Create a pending highlight annotation only when the CURRENT user message explicitly requests highlighting or marking. Never call this tool to continue a highlight request from an earlier turn. The backend resolves the geometry from the PDF index. The user will confirm or discard pending highlights.",
+            "Create a pending highlight annotation only when the CURRENT user message explicitly requests highlighting or marking. Never call this tool to continue a highlight request from an earlier turn. Pass only the exact original quote; the backend locates it and computes all geometry automatically. The user will confirm or discard pending highlights.",
             object_schema(
                 json!({
                     "pageIndex": { "type": "integer", "description": "0-based page index; defaults to current page." },
                     "pageNumber": { "type": "integer", "description": "1-based page number." },
                     "quote": { "type": "string", "description": "Exact text to highlight. May contain multiple sentences and line breaks; preserve the complete wording and newline boundaries." },
-                    "elementId": { "type": "string", "description": "Optional element ID from read_page/search_paper. Do not use it to replace a multi-line quote." },
                     "color": { "type": "string", "description": "yellow, green, blue, pink or #RRGGBB." },
                     "note": { "type": "string", "description": "Short explanation for the highlight." },
                 }),
-                &[],
+                &["quote"],
             ),
             tool_highlight_passage,
-        ));
-    }
-    tools
+        ),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::Path};
+
+    use dailypaper_pdf::PdfIndexStore;
     use rig::tool::ToolErrorKind;
 
     type Emitter = Arc<dyn Fn(AgentStreamChunk) + Send + Sync>;
@@ -1964,11 +2180,439 @@ mod tests {
         }
     }
 
-    #[test]
-    fn positive_rect_parses_from_object() {
-        let rect =
-            rect_from_value(&json!({"x": 10, "y": 20, "width": 30, "height": 40})).expect("rect");
-        assert_eq!(rect.to_bounds(), [10.0, 20.0, 40.0, 60.0]);
+    const TEST_PDF_SHA1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const TEST_INDEX_CONFIG_HASH: &str = "52f59cd296f9b0238ba9b294a3246c52524a066d";
+
+    fn write_test_pdf_index(index_dir: &Path) -> PdfIndexStore {
+        let cache_dir = index_dir.join("paper-1").join(TEST_PDF_SHA1);
+        fs::create_dir_all(cache_dir.join("pages")).expect("pages dir");
+        fs::create_dir_all(cache_dir.join("markdown")).expect("markdown dir");
+        fs::create_dir_all(cache_dir.join("images")).expect("images dir");
+        fs::write(
+            cache_dir.join("manifest.json"),
+            json!({
+                "schemaVersion": 1,
+                "parser": "pdf_oxide",
+                "parserVersion": "0.3.80",
+                "configHash": TEST_INDEX_CONFIG_HASH,
+                "sourceId": "paper-1",
+                "pdfSha1": TEST_PDF_SHA1,
+                "pageCount": 2,
+                "width": 612.0,
+                "height": 792.0,
+                "createdAt": "2026-01-01T00:00:00Z",
+            })
+            .to_string(),
+        )
+        .expect("manifest");
+        fs::write(
+            cache_dir.join("pages/page-0001.json"),
+            json!({
+                "pageIndex": 0,
+                "width": 612.0,
+                "height": 792.0,
+                "rotation": 0,
+                "visibleBox": [0.0, 0.0, 612.0, 792.0],
+                "mediaBox": [0.0, 0.0, 612.0, 792.0],
+                "spans": [
+                    {
+                        "id": "p0-s1",
+                        "text": "Exact definition of alpha beta.",
+                        "bbox": [72.0, 100.0, 300.0, 112.0],
+                        "fontName": "Helvetica",
+                        "fontSize": 12.0,
+                        "rotationDegrees": 0.0,
+                        "readingOrder": 0,
+                    },
+                    {
+                        "id": "p0-s2",
+                        "text": "Second sentence on page one.",
+                        "bbox": [72.0, 120.0, 300.0, 132.0],
+                        "fontName": "Helvetica",
+                        "fontSize": 12.0,
+                        "rotationDegrees": 0.0,
+                        "readingOrder": 1,
+                    },
+                    {
+                        "id": "p0-cap",
+                        "text": "Figure 2: Architecture overview",
+                        "bbox": [72.0, 318.0, 300.0, 330.0],
+                        "fontName": "Helvetica",
+                        "fontSize": 12.0,
+                        "rotationDegrees": 0.0,
+                        "readingOrder": 3,
+                    },
+                ],
+                "images": [
+                    {
+                        "id": "img-2",
+                        "imageId": "sha-img-2",
+                        "path": "images/fig-2.png",
+                        "bbox": [72.0, 180.0, 300.0, 300.0],
+                        "width": 10,
+                        "height": 10,
+                        "readingOrder": 2,
+                    },
+                ],
+                "readingOrder": ["p0-s1", "p0-s2", "img-2", "p0-cap"],
+                "markdownFile": "markdown/page-0001.md",
+            })
+            .to_string(),
+        )
+        .expect("page 1");
+        fs::write(
+            cache_dir.join("pages/page-0002.json"),
+            json!({
+                "pageIndex": 1,
+                "width": 612.0,
+                "height": 792.0,
+                "rotation": 0,
+                "visibleBox": [0.0, 0.0, 612.0, 792.0],
+                "mediaBox": [0.0, 0.0, 612.0, 792.0],
+                "spans": [
+                    {
+                        "id": "p1-s1",
+                        "text": "Another page contains gamma delta.",
+                        "bbox": [72.0, 100.0, 300.0, 112.0],
+                        "fontName": "Helvetica",
+                        "fontSize": 12.0,
+                        "rotationDegrees": 0.0,
+                        "readingOrder": 0,
+                    },
+                ],
+                "images": [],
+                "readingOrder": ["p1-s1"],
+                "markdownFile": "markdown/page-0002.md",
+            })
+            .to_string(),
+        )
+        .expect("page 2");
+        fs::write(
+            cache_dir.join("markdown/page-0001.md"),
+            "Exact definition of alpha beta.\n\nSecond sentence on page one.\n\nFigure 2: Architecture overview",
+        )
+        .expect("markdown 1");
+        fs::write(
+            cache_dir.join("markdown/page-0002.md"),
+            "Another page contains gamma delta.",
+        )
+        .expect("markdown 2");
+        fs::write(
+            cache_dir.join("images/fig-2.png"),
+            [137, 80, 78, 71, 13, 10, 26, 10],
+        )
+        .expect("image");
+        PdfIndexStore::new(index_dir.to_path_buf())
+    }
+
+    fn empty_read_cache() -> Arc<Mutex<HashMap<String, Value>>> {
+        Arc::new(Mutex::new(HashMap::new()))
+    }
+
+    async fn test_runtime(
+        temp: &tempfile::TempDir,
+        allow_highlight: bool,
+        read_cache: Arc<Mutex<HashMap<String, Value>>>,
+    ) -> (Arc<ToolRuntime>, watch::Sender<bool>) {
+        let storage = Arc::new(
+            Storage::open(temp.path().join("radar.db"))
+                .await
+                .expect("storage"),
+        );
+        let paper_id = storage
+            .upsert_library_paper(dailypaper_storage::LibraryPaperInput {
+                metadata: LibraryPaperMetadata {
+                    doi: "10.1000/tool-test".to_owned(),
+                    title: "Test Paper".to_owned(),
+                    ..Default::default()
+                },
+                source: "test".to_owned(),
+                source_id: "paper-1".to_owned(),
+                source_url: String::new(),
+            })
+            .await
+            .expect("paper")
+            .paper
+            .id;
+        let pdf = Arc::new(PdfService::new(
+            Arc::clone(&storage),
+            temp.path().join("pdfs"),
+        ));
+        let index_store = write_test_pdf_index(&temp.path().join("index"));
+        let manifest = index_store
+            .load_manifest("paper-1", TEST_PDF_SHA1)
+            .expect("manifest");
+        let (cancel_sender, cancel) = watch::channel(false);
+        let (_, emit) = recording_emitter();
+        let runtime = Arc::new(ToolRuntime {
+            storage,
+            pdf,
+            artifacts: ArtifactStore::new(temp.path().join("artifacts")),
+            conversation_store: ConversationStore::new(temp.path().join("conversations")),
+            active_pdf: IndexedPdf {
+                source_id: "paper-1".to_owned(),
+                pdf_sha1: TEST_PDF_SHA1.to_owned(),
+                manifest,
+                index_store,
+                paper_id: Some(paper_id),
+                attachment_id: None,
+                title: Some("Test Paper".to_owned()),
+                doi: None,
+                in_library: true,
+                cached: true,
+            },
+            references: Vec::new(),
+            conversation_id: "conv-1".to_owned(),
+            run_id: "run-1".to_owned(),
+            default_page_index: 0,
+            allow_highlight,
+            context: AgentRunContext::default(),
+            emit,
+            snapshots: Arc::new(SnapshotHub::new()),
+            cancel,
+            read_cache,
+        });
+        (runtime, cancel_sender)
+    }
+
+    fn tool<'a>(tools: &'a [DynamicTool], name: &str) -> &'a DynamicTool {
+        tools
+            .iter()
+            .find(|tool| tool.name().as_str() == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))
+    }
+
+    fn assert_no_geometry_keys(value: &Value) {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    assert_no_geometry_keys(item);
+                }
+            }
+            Value::Object(map) => {
+                for (key, item) in map {
+                    assert!(
+                        !matches!(
+                            key.as_str(),
+                            "bbox"
+                                | "rect"
+                                | "quads"
+                                | "elementId"
+                                | "element_id"
+                                | "imageId"
+                                | "image_id"
+                                | "readingOrder"
+                                | "width"
+                                | "height"
+                        ),
+                        "model-visible payload leaked geometry key {key}: {value}"
+                    );
+                    assert_no_geometry_keys(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn json_content(output: &ToolOutput) -> Value {
+        output
+            .as_content()
+            .iter()
+            .find_map(|content| match content {
+                ToolResultContent::Json { value } => Some(value.clone()),
+                _ => None,
+            })
+            .expect("json content")
+    }
+
+    #[tokio::test]
+    async fn read_page_cache_hits_and_prewarms_from_history() {
+        let history = vec![AgentStoredMessage {
+            id: "assistant-1".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![json!({
+                "type": "dynamic-tool",
+                "toolName": "read_page",
+                "toolCallId": "call-1",
+                "state": "output-available",
+                "input": {},
+                "output": {
+                    "pageIndex": 1,
+                    "pageNumber": 2,
+                    "pageCount": 2,
+                    "markdown": "Cached page two",
+                    "elements": [{"kind": "text", "text": "Cached page two", "bbox": [1, 2, 3, 4]}],
+                    "bbox": [1, 2, 3, 4],
+                },
+            })],
+            metadata: None,
+            created_at: None,
+        }];
+        let prewarmed = prewarm_read_cache(&history, 0, 2);
+        {
+            let cache = prewarmed.lock().unwrap();
+            let entry = cache
+                .get("read_page:1:200:16000")
+                .expect("history output page should determine cache key");
+            assert_no_geometry_keys(entry);
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, prewarmed).await;
+        let tools = build_tools(runtime);
+
+        let default_page = tool(&tools, "read_page")
+            .run(json!({}))
+            .await
+            .expect("default page")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(default_page["pageIndex"], 0);
+        assert!(default_page.get("cacheHit").is_none());
+        assert_no_geometry_keys(&default_page);
+
+        let cached = tool(&tools, "read_page")
+            .run(json!({"pageIndex": 1}))
+            .await
+            .expect("cached page")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(cached["pageIndex"], 1);
+        assert_eq!(cached["cacheHit"], true);
+        assert_eq!(cached["markdown"], "Cached page two");
+        assert_no_geometry_keys(&cached);
+
+        let repeated = tool(&tools, "read_page")
+            .run(json!({"pageIndex": 0}))
+            .await
+            .expect("repeated read")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(repeated["cacheHit"], true);
+        assert_no_geometry_keys(&repeated);
+    }
+
+    #[tokio::test]
+    async fn search_cache_hits_and_geometry_stays_internal() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let tools = build_tools(runtime);
+
+        let first = tool(&tools, "search_paper")
+            .run(json!({"query": "alpha beta"}))
+            .await
+            .expect("first search")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(first["count"], 1);
+        assert!(first.get("cacheHit").is_none());
+        assert_no_geometry_keys(&first);
+
+        let second = tool(&tools, "search_paper")
+            .run(json!({"query": "alpha beta"}))
+            .await
+            .expect("second search")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(second["cacheHit"], true);
+        assert_eq!(second["matches"], first["matches"]);
+        assert_no_geometry_keys(&second);
+    }
+
+    #[tokio::test]
+    async fn tools_expose_original_text_and_compute_geometry_internally() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, true, empty_read_cache()).await;
+        let tools = build_tools(Arc::clone(&runtime));
+
+        for tool in &tools {
+            assert_no_geometry_keys(&tool.definition().parameters);
+        }
+
+        let located = tool(&tools, "locate_region")
+            .run(json!({"pageIndex": 0, "quote": "Exact definition of alpha beta."}))
+            .await
+            .expect("locate")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(located["pageIndex"], 0);
+        assert_no_geometry_keys(&located);
+
+        let passage_focus = tool(&tools, "focus_pdf")
+            .run(json!({"pageIndex": 1, "quote": "Another page contains gamma delta."}))
+            .await
+            .expect("focus passage")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(passage_focus["kind"], "passage");
+        assert_no_geometry_keys(&passage_focus);
+
+        let figure_focus = tool(&tools, "focus_pdf")
+            .run(json!({"pageIndex": 0, "figureNumber": "2"}))
+            .await
+            .expect("focus figure")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(figure_focus["kind"], "figure");
+        assert_eq!(figure_focus["figureNumber"], "2");
+        assert_no_geometry_keys(&figure_focus);
+
+        let figure = tool(&tools, "get_figure")
+            .run(json!({"pageIndex": 0, "figureNumber": "2"}))
+            .await
+            .expect("figure");
+        let figure_json = json_content(&figure);
+        assert_eq!(figure_json["pageIndex"], 0);
+        assert_eq!(figure_json["figureNumber"], "2");
+        assert_no_geometry_keys(&figure_json);
+        assert!(
+            figure
+                .as_content()
+                .iter()
+                .any(|content| matches!(content, ToolResultContent::Image(_)))
+        );
+
+        let error = tool(&tools, "highlight_passage")
+            .run(json!({"pageIndex": 0}))
+            .await
+            .expect_err("missing quote");
+        assert_eq!(error.kind(), ToolErrorKind::InvalidArgs);
+
+        let highlight = tool(&tools, "highlight_passage")
+            .run(json!({
+                "pageIndex": 0,
+                "quote": "Exact definition of alpha beta.",
+            }))
+            .await
+            .expect("highlight")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(highlight["status"], "pending");
+        assert_no_geometry_keys(&highlight);
+
+        let annotations = runtime
+            .storage
+            .list_agent_pending_annotations(
+                runtime.active_pdf.paper_id.as_deref().expect("paper id"),
+                Some("conv-1"),
+            )
+            .await
+            .expect("annotations");
+        assert_eq!(annotations.len(), 1);
+        assert_eq!(annotations[0].page_index, 0);
+        assert_eq!(
+            annotations[0].quads.first().map(Vec::as_slice),
+            Some([72.0, 100.0, 300.0, 100.0, 300.0, 112.0, 72.0, 112.0].as_slice())
+        );
     }
 
     #[test]

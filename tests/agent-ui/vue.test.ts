@@ -1020,6 +1020,32 @@ describe("AgentToolPart", () => {
     expect(wrapper.find(".agent-tool__action-note").attributes("disabled")).toBeDefined();
     expect(wrapper.emitted("focus-source")).toHaveLength(1);
   });
+
+  it("jumps to a pending highlight using only pageIndex and quote", async () => {
+    const part = toolPart({
+      toolName: "highlight_passage",
+      output: {
+        annotationId: "ann-quote-only",
+        status: "pending",
+        pageIndex: 2,
+        annotation: {
+          id: "ann-quote-only",
+          status: "pending",
+          pageIndex: 2,
+          quote: "Quote only passage",
+        },
+      },
+    });
+    const wrapper = mountTracked(AgentToolPart, { props: { part } });
+    const note = wrapper.find(".agent-tool__action-note");
+    expect(note.attributes("disabled")).toBeUndefined();
+    await note.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toEqual({
+      pageIndex: 2,
+      quote: "Quote only passage",
+      kind: "passage",
+    });
+  });
 });
 
 describe("AgentConversation", () => {

@@ -16,17 +16,17 @@ use crate::{
     conversation::{
         AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
         AgentConversationWindow, AgentStoredMessage, ConversationStore, ensure_search_index_ready,
-        message_text, paginate_conversation, sanitize_parts, sync_conversation_index,
+        paginate_conversation, sanitize_parts, sync_conversation_index,
     },
     error::AgentError,
-    pdf_context::{paper_references, resolve_active_pdf},
+    pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
         AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
-        history_messages, user_requests_highlight,
+        history_messages, summary_text, user_requests_highlight,
     },
     protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
     runner::{RunEventSink, execute_agent_run},
-    tools::{SnapshotHub, ToolRuntime, build_tools},
+    tools::{SnapshotHub, ToolRuntime, build_tools, prewarm_read_cache},
     util::{
         decode_base64_image, encode_base64, is_svg_media_type, truncate_chars, unique_id,
         utc_now_rfc3339,
@@ -751,6 +751,22 @@ impl AgentService {
                 return Ok(());
             }
         };
+        let preamble = build_system_prompt(&active_pdf);
+        let user_prompt = build_user_prompt(
+            &question,
+            &request.context,
+            &active_pdf,
+            &prompt_images,
+            references.len(),
+        );
+        let default_page_index = request
+            .context
+            .page_index
+            .unwrap_or(0)
+            .min(active_pdf.page_count().saturating_sub(1));
+        let read_cache =
+            prewarm_cache_for_attachment(existing_detail.as_ref(), &active_pdf, default_page_index);
+        set_user_model_prompt(&mut user_message, &user_prompt);
 
         let now = utc_now_rfc3339();
         let is_new_conversation = existing_detail.is_none();
@@ -816,18 +832,10 @@ impl AgentService {
         detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
         detail.meta.updated_at = utc_now_rfc3339();
 
-        let preamble = build_system_prompt(&active_pdf, &request.context, references.len());
-        let user_prompt =
-            build_user_prompt(&question, &request.context, &active_pdf, &prompt_images);
         let prompt = build_prompt_message(&user_prompt, &prompt_images);
         let history = history_messages(&detail, Some(&user_message.id));
         let reasoning = request.reasoning;
         let sink = Arc::new(RunEventSink::new(Arc::clone(&emit)));
-        let default_page_index = request
-            .context
-            .page_index
-            .unwrap_or(0)
-            .min(active_pdf.page_count().saturating_sub(1));
         let runtime = Arc::new(ToolRuntime {
             storage: Arc::clone(&self.storage),
             pdf: Arc::clone(&self.pdf),
@@ -843,6 +851,7 @@ impl AgentService {
             emit: sink.emitter(),
             snapshots: Arc::clone(&self.snapshots),
             cancel: cancel_receiver.clone(),
+            read_cache,
         });
         let tools = build_tools(runtime);
         let run_started = Instant::now();
@@ -853,6 +862,7 @@ impl AgentService {
             prompt,
             tools,
             reasoning,
+            &conversation_id,
             &run_id,
             Arc::clone(&sink),
             cancel_receiver,
@@ -971,6 +981,32 @@ fn apply_run_telemetry(
     metadata.insert("model".to_owned(), json!(model));
 }
 
+fn set_user_model_prompt(message: &mut AgentStoredMessage, prompt: &str) {
+    let metadata = message.metadata.get_or_insert_with(|| json!({}));
+    let Some(metadata) = metadata.as_object_mut() else {
+        message.metadata = Some(json!({ "modelPrompt": prompt }));
+        return;
+    };
+    metadata.insert("modelPrompt".to_owned(), json!(prompt));
+}
+
+fn prewarm_cache_for_attachment(
+    existing: Option<&AgentConversationDetail>,
+    active_pdf: &IndexedPdf,
+    default_page_index: usize,
+) -> Arc<Mutex<HashMap<String, Value>>> {
+    let same_attachment = existing.is_none_or(|detail| {
+        detail.meta.attachment_id.as_deref() == active_pdf.attachment_id.as_deref()
+    });
+    if !same_attachment {
+        return Arc::new(Mutex::new(HashMap::new()));
+    }
+    let messages = existing
+        .map(|detail| detail.messages.as_slice())
+        .unwrap_or(&[]);
+    prewarm_read_cache(messages, default_page_index, active_pdf.page_count())
+}
+
 fn message_has_pending_highlight(message: &AgentStoredMessage) -> bool {
     message.parts.iter().any(|part| {
         part.get("type").and_then(Value::as_str) == Some("dynamic-tool")
@@ -1074,7 +1110,7 @@ fn user_question_text(message: &AgentStoredMessage) -> String {
 fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
     let mut lines = Vec::new();
     for message in messages {
-        let text = message_text(message, false, false);
+        let text = summary_text(message);
         let text = text.trim();
         if text.is_empty() {
             continue;
@@ -1084,7 +1120,7 @@ fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
         } else {
             "Assistant"
         };
-        lines.push(format!("{role}: {}", truncate_chars(text, 600)));
+        lines.push(format!("{role}: {}", truncate_chars(text, 1200)));
         if lines.len() >= 24 {
             break;
         }
@@ -1120,6 +1156,101 @@ mod tests {
             metadata: None,
             created_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
         }
+    }
+
+    fn indexed_pdf_with_attachment(attachment_id: Option<&str>) -> IndexedPdf {
+        IndexedPdf {
+            source_id: "paper-1".to_owned(),
+            pdf_sha1: "a".repeat(40),
+            manifest: dailypaper_pdf::PdfIndexManifest {
+                schema_version: 1,
+                parser: "pdf_oxide".to_owned(),
+                parser_version: "test".to_owned(),
+                config_hash: "test".to_owned(),
+                source_id: "paper-1".to_owned(),
+                pdf_sha1: "a".repeat(40),
+                page_count: 2,
+                width: 612.0,
+                height: 792.0,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+            },
+            index_store: dailypaper_pdf::PdfIndexStore::new(std::path::PathBuf::from("/tmp/index")),
+            paper_id: Some("paper-1".to_owned()),
+            attachment_id: attachment_id.map(str::to_owned),
+            title: Some("Example".to_owned()),
+            doi: None,
+            in_library: true,
+            cached: true,
+        }
+    }
+
+    fn conversation_detail(
+        attachment_id: Option<&str>,
+        messages: Vec<AgentStoredMessage>,
+    ) -> AgentConversationDetail {
+        AgentConversationDetail {
+            meta: AgentConversationMeta {
+                conversation_id: "conv-cache".to_owned(),
+                paper_id: Some("paper-1".to_owned()),
+                attachment_id: attachment_id.map(str::to_owned),
+                title: "Cache".to_owned(),
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00Z".to_owned(),
+                message_count: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+                compacted_at: None,
+            },
+            messages,
+            compactions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn read_cache_prewarms_only_within_the_same_attachment() {
+        let active = indexed_pdf_with_attachment(Some("att-1"));
+        let history = vec![AgentStoredMessage {
+            id: "assistant-1".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![json!({
+                "type": "dynamic-tool",
+                "toolName": "read_page",
+                "toolCallId": "call-1",
+                "state": "output-available",
+                "input": {"pageIndex": 0},
+                "output": {"pageIndex": 0, "markdown": "Cached text"},
+            })],
+            metadata: None,
+            created_at: None,
+        }];
+        let same = conversation_detail(Some("att-1"), history.clone());
+        let same_cache = prewarm_cache_for_attachment(Some(&same), &active, 0);
+        assert!(
+            same_cache
+                .lock()
+                .unwrap()
+                .contains_key("read_page:0:200:16000")
+        );
+
+        let different = conversation_detail(Some("att-2"), history);
+        let different_cache = prewarm_cache_for_attachment(Some(&different), &active, 0);
+        assert!(different_cache.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn model_prompt_metadata_preserves_existing_fields() {
+        let mut message = AgentStoredMessage {
+            id: "user-1".to_owned(),
+            role: "user".to_owned(),
+            parts: vec![json!({"type": "text", "text": "Question"})],
+            metadata: Some(json!({"existing": true})),
+            created_at: None,
+        };
+        set_user_model_prompt(&mut message, "[User question]\nQuestion");
+        let metadata = message.metadata.expect("metadata");
+        assert_eq!(metadata["existing"], true);
+        assert_eq!(
+            metadata["modelPrompt"],
+            Value::String("[User question]\nQuestion".to_owned())
+        );
     }
 
     #[test]
@@ -1428,29 +1559,38 @@ mod tests {
             emit: Arc::new(|_| {}),
             snapshots: Arc::new(SnapshotHub::new()),
             cancel,
+            read_cache: prewarm_read_cache(&[], 0, 1),
         })
     }
 
     #[tokio::test]
-    async fn highlight_tool_is_only_registered_for_explicit_current_turn_requests() {
+    async fn highlight_tool_is_registered_but_gated_for_current_turn_requests() {
         let (temp, service) = test_service().await;
         let ordinary = test_tool_runtime(
             &service,
             &temp,
             user_requests_highlight("这张图讲的是什么？"),
         );
-        let names = build_tools(ordinary)
+        let ordinary_tools = build_tools(ordinary);
+        let names = ordinary_tools
             .iter()
             .map(|tool| tool.name().to_string())
             .collect::<Vec<_>>();
-        assert!(!names.iter().any(|name| name == "highlight_passage"));
+        assert!(names.iter().any(|name| name == "highlight_passage"));
         assert!(names.iter().any(|name| name == "read_page"));
         assert!(names.iter().any(|name| name == "list_paper_conversations"));
         assert!(names.iter().any(|name| name == "read_paper_conversation"));
 
+        let error = dynamic_tool(&ordinary_tools, "highlight_passage")
+            .run(json!({"quote": "Example passage"}))
+            .await
+            .expect_err("ordinary turn highlight");
+        assert_eq!(error.kind(), rig::tool::ToolErrorKind::InvalidArgs);
+
         let explicit =
             test_tool_runtime(&service, &temp, user_requests_highlight("请帮我标记关键点"));
-        let names = build_tools(explicit)
+        let explicit_tools = build_tools(explicit);
+        let names = explicit_tools
             .iter()
             .map(|tool| tool.name().to_string())
             .collect::<Vec<_>>();

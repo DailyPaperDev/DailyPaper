@@ -4,7 +4,7 @@
 
 ## UI Kit 与面板
 
-- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 12 个工具的描述、分类/图标/摘要/审批元数据；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
+- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 12 个工具的描述、分类/图标/摘要/审批元数据，工具摘要展示页码、quote、图号/图注与数量而不展示坐标；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
 - `AgentPanel.vue` 组合 UI Kit：当前会话/新对话/续问、仅当前论文的历史抽屉、220ms 防抖跨对话搜索（limit 30，透传 `paperId`）、消息定位高亮、历史重命名/删除、模型与思考强度菜单、当前页/选区 chip、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed`、产物保存对话框。
 - 同一论文多 PDF 共用历史并携带当前 `attachmentId` 续问；跨论文历史只读提示并禁用 composer，后端同样拒绝跨论文续问；`stores/agent.ts` 按 `conversationsPaperId` 清空与忽略过期响应。
 - 流式更新将连续 `text-delta`/`reasoning-delta`/`tool-input-delta` 按 32ms 合并，非 delta 与停止/收尾前强制 flush；消息列表使用 `shallowRef` 并交由 `AgentMessageFeed.vue` 渲染，隔离高频更新与面板壳层。缺省 `AgentPanel` 传当前 locale 到 `AgentRunContext.language`。
@@ -26,10 +26,10 @@
 - `PdfToolbarControls` 在 `agentEnabled` 时显示 `#pdf-agent-toggle`；`PdfViewer` 右侧 `.pdf-agent-panel` 宽度持久化 `dailypaper.pdfAgentWidth`，默认 380px、最小 300px、最大 `.pdf-reader-shell` 70%，拖拽/重置/恢复/ResizeObserver 均夹取；≤900px 覆盖式。`AgentPanel` 仅按当前论文 `agentPaperId` 为 key，同论文切换附件不卸载。
 - 拖动 `.pdf-agent-resizer` 缓存边界/宽度，pointermove 只写 CSS 变量并合并 rAF，释放才提交；拖拽期间冻结 `.pdf-reader-stage` 并将面板绝对定位 `.is-resizing`。
 - `AgentPanel` 头部全屏切换：`.pdf-agent-panel.is-fullscreen` 覆盖阅读区、隐藏 resizer，`html.pdf-agent-fullscreen` 隐藏主窗口 PDF 覆盖层工具栏与独立窗口标题栏 PDF 控件；Escape 优先退出全屏，关闭侧栏重置。全屏对话列宽由 `AgentConversation` 的 `columnWidth`/`resizable` 与 rAF 拖拽实现，持久化 `dailypaper.agentFullscreenColumnWidth`（默认 748px），不改写侧栏宽度。非全屏侧栏模式不设置固定列宽，`.agent-conversation__column` 以 `width: 100%; max-width: none` 铺满面板，用户气泡使用 `--agent-column-width`（无值时回退 `100%`）按列宽比例计算。
-- 上下文向 Agent 传 0-based 当前页/页面尺寸/旋转/可见 viewport、选区引文与 `page-v1` rect、选中标注 focus；`captureSnapshot` 经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或裁剪区域（scale 2，最长边 2048）PNG，切换/关闭 abort，失败不提交。
-- `PdfViewer` 响应 `focus-pdf`（单/多目标 `targets` 去重；优先 rect，其次 quote/figure 搜索，再回退整页）；多目标同时显示，非当前项降 opacity，顶部 `.pdf-agent-focus-nav` 显示当前/总数并可循环“下一个”。单目标 2.2 秒自动清除；多目标在重跳、关闭侧栏/阅读器、切 PDF、卸载时清除。高亮只保留纯边框与文字段绿色半透明背景，共用 2.2 秒淡出，无渐变/发光。
-- `source=agent`、`status=pending` 标注使用琥珀色虚线与 `!` 徽标/备注卡 pending 样式，保留后 `confirmed`，丢弃后 `discarded` 并隐藏；点击 pending 工具卡片经 `focus-source` 跳转定位。
+- 上下文协议仍可向 Agent 传 0-based 当前页/页面尺寸/旋转/可见 viewport、选区引文与 `page-v1` rect、选中标注 focus，用于快照渲染与旧后端兼容；后端模型提示词只消费当前页、语言、Library 状态、参考文献数量、选区/焦点原文或图号，不消费页面尺寸、rotation、viewport、rect 等几何字段。`captureSnapshot` 经 EmbedPDF `renderPage`/`renderThumbnail` 渲染整页（scale 1.5）或后端内部给出的裁剪区域（scale 2，最长边 2048）PNG，切换/关闭 abort，失败不提交。
+- `PdfViewer` 响应 `focus-pdf`（单/多目标 `targets` 去重）：新 payload 由 `quote`/`figureNumber`/`figureLabel`/`figure` 与 `kind` 驱动，前端自行搜索原文或规范化图号（兼容 `Figure 2`、`Figure 3A`、`Fig. 2` 等）；旧 payload 的 `rect` 仍被解析并优先使用，搜索失败回退整页。多目标同时显示，非当前项降 opacity，顶部 `.pdf-agent-focus-nav` 显示当前/总数并可循环“下一个”。单目标 2.2 秒自动清除；多目标在重跳、关闭侧栏/阅读器、切 PDF、卸载时清除。高亮只保留纯边框与文字段绿色半透明背景，共用 2.2 秒淡出，无渐变/发光。
+- `source=agent`、`status=pending` 标注使用琥珀色虚线与 `!` 徽标/备注卡 pending 样式，保留后 `confirmed`，丢弃后 `discarded` 并隐藏；`AgentToolPart` 的待确认跳转只要求 `pageIndex` + `quote`（旧数据兼容 `bbox/quads`），经 `focus-source` 交给 `AgentPanel` 与 `PdfViewer` 搜索定位。
 
 ## 测试入口
 
-- `tests/agent-ui/` 覆盖 reducer、usage/duration 归一化、消息遥测 footer、Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo；`tests/agent/` 覆盖 AgentPanel 默认分页/加载更早/旧消息搜索翻页、服务/store 分页参数、全屏列宽、侧栏 70% 上限、快照与 pending 标注、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。
+- `tests/agent-ui/` 覆盖 reducer、usage/duration 归一化、消息遥测 footer、Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo/无几何工具摘要；`tests/agent/` 覆盖 AgentPanel 默认分页/加载更早/旧消息搜索翻页、`quote`/图号 `focus-pdf` 解析与旧 rect 兼容、pending 标记 quote 跳转、服务/store 分页参数、全屏列宽、侧栏 70% 上限、快照与 pending 标注、图号查询规范化、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。

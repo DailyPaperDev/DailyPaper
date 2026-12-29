@@ -1021,7 +1021,9 @@ function rectFromSearchBounds(bounds: {
 }
 
 function figureSearchQueries(figure: string | number): string[] {
-  const value = String(figure).trim();
+  const raw = String(figure).trim();
+  const match = /(?:figure|fig\.?|图)\s*([0-9]+[a-z]?(?:[.-][0-9a-z]+)*)/i.exec(raw);
+  const value = match?.[1] ?? raw;
   if (!value) return [];
   return [
     `Figure ${value}`,
