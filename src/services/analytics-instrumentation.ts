@@ -19,6 +19,10 @@ export interface AnalyticsInstrumentationOptions {
   send?: AnalyticsSender;
   batchDelayMs?: number;
   maxBatchSize?: number;
+  maxBurstEvents?: number;
+  refillIntervalMs?: number;
+  minBatchIntervalMs?: number;
+  dedupeWindowMs?: number;
 }
 
 export interface AnalyticsInstrumentation {
@@ -336,6 +340,10 @@ export function createAnalyticsInstrumentation(
     send: options.send,
     maxBatchSize: options.maxBatchSize,
     delayMs: options.batchDelayMs ?? ANALYTICS_BATCH_DELAY_MS,
+    maxBurstEvents: options.maxBurstEvents,
+    refillIntervalMs: options.refillIntervalMs,
+    minBatchIntervalMs: options.minBatchIntervalMs,
+    dedupeWindowMs: options.dedupeWindowMs,
   });
   const cleanups: Array<() => void> = [];
   let started = false;
