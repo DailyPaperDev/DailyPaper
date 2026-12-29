@@ -17,7 +17,7 @@ use url::Url;
 
 use crate::{PdfError, PdfErrorCategory, is_safe_url};
 
-const USER_AGENT: &str = "DailyPaper/0.5.3 (open-access PDF resolver)";
+const USER_AGENT: &str = "DailyPaper/0.5.4 (open-access PDF resolver)";
 const LANDING_TIMEOUT_SECONDS: u64 = 12;
 const MAX_PAGE_REDIRECTS: usize = 10;
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
