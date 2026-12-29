@@ -7,7 +7,7 @@
 | 文档 | 范围 |
 | --- | --- |
 | [desktop-shell.md](frontend/desktop-shell.md) | 启动/路由壳层、公共 UI Kit、标题栏、侧栏、更新、主题/国际化、全局滚动条与发布保护 |
-| [analytics.md](frontend/analytics.md) | 无侵入 Analytics 插桩：路由 `page_view`、DOM 委托、Pinia 白名单、批量队列与隐私边界 |
+| [analytics.md](frontend/analytics.md) | 无侵入 Analytics 插桩：路由 `page_view`、DOM 委托、Pinia 白名单、批量队列、限流去重与隐私边界 |
 | [onboarding-settings.md](frontend/onboarding-settings.md) | 首次引导窗口、设置页、配置中心、系统集成与数据目录选择 |
 | [collection.md](frontend/collection.md) | 采集范围选择、实时进度、调度状态与设置/引导接入 |
 | [recommendations.md](frontend/recommendations.md) | 推荐页、论文池、聚合筛选、评分、偏好与归档 |
@@ -24,7 +24,7 @@
 - **页面** `src/pages/`：推荐（内嵌推荐/论文池视图切换）、收藏夹、Library、设置、独立 PDF 窗口与首次引导。除引导外均经 `<router-view>` + `<keep-alive>` 缓存；页面 watcher 必须校验 `route.name`，避免缓存页面在后台路由变化时请求或写回 URL。页面负责组装布局与调用 stores，不直接 `invoke`。
 - **组件** `src/components/`：`layout/`、`paper/`、`pool/`、`library/`、`agent/`、`settings/`、`collector/`、`preferences/`、`ui/`；组件通过 props/stores 交互，不直接调用 Tauri API（`PdfViewer` 也经 `services/pdf` 获取字节）。复杂状态/生命周期委托给 composables 与 domain（如资源分组浮层、PDF 标注几何、列布局、导入流程）。
 - **Stores** `src/stores/`：`app`、`config`、`theme`、`ui`、`confirm` 管理应用壳层；`content` 统一缓存论文/评分/收藏/本地 PDF/推荐/偏好并保留 `libraryMember`（`applyPage` 兼容 Library 分页响应，`markLibraryMember` 即时更新），并记忆独立 PDF 窗口路由携带的论文标题；`recommendation`、`pool`、`preferences`、`favorites`、`collector`、`library`、`pdf`、`reading`、`settings`、`onboarding`、`agent` 管理各功能状态。页面分页统一经 `usePagedRequest` 防竞态并收敛页码，输入防抖等待期间调用 `cancelPending()` 使旧响应失效；本地持久化统一经 `domain/storage.ts` 捕获异常。
-- **Services** `src/services/`：`desktop.ts` 是所有 Tauri `invoke`/`listen` 调用的唯一位置并导出 typed 函数与事件常量；`analytics.ts` 负责事件批量队列与 IPC 转发，`analytics-instrumentation.ts` 负责路由/DOM/Pinia 自动采集（见 [analytics.md](frontend/analytics.md)）；`library.ts`、`agent.ts`、`pdf.ts`、`system.ts` 及各功能 service 封装对应 IPC/事件/系统插件，不包含 HTTP 或浏览器兼容分支。
+- **Services** `src/services/`：`desktop.ts` 是所有 Tauri `invoke`/`listen` 调用的唯一位置并导出 typed 函数与事件常量；`analytics.ts` 负责事件批量队列、限流去重与 IPC 转发，`analytics-instrumentation.ts` 负责路由/DOM/Pinia 自动采集（见 [analytics.md](frontend/analytics.md)）；`library.ts`、`agent.ts`、`pdf.ts`、`system.ts` 及各功能 service 封装对应 IPC/事件/系统插件，不包含 HTTP 或浏览器兼容分支。
 - **Domain** `src/domain/`：纯逻辑与 DOM 辅助（URL 状态解析/校验、格式化、来源名、颜色/图标、provider 预设、推荐解释、PDF 几何、Library 规范化/去重、collectRange、changelog、tooltip、storage/errors 等）；`src/types/api.ts` 维护 IPC 类型，不存放组件状态。
 - **Composables** `src/composables/`：跨页面复用逻辑，包括 `useDocumentTitle`、`usePagedRequest`、`useUrlQuery`/`useUrlStateSync`、`useResourceGroupPopover`、`usePdfMarkColor`/`usePdfNotes`、`useProviderForm`、`useLibraryColumns`/`useLibraryImport`。
 

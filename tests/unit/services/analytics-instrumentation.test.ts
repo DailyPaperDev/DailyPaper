@@ -35,6 +35,9 @@ async function setupInstrumentation(options: {
   windowLabel?: AnalyticsWindow;
   enabled?: boolean;
   start?: boolean;
+  maxBurstEvents?: number;
+  minBatchIntervalMs?: number;
+  dedupeWindowMs?: number;
 } = {}) {
   const pinia = createPinia();
   const app = createApp({ render: () => null });
@@ -50,6 +53,9 @@ async function setupInstrumentation(options: {
     enabled: options.enabled ?? true,
     send,
     batchDelayMs: 600,
+    maxBurstEvents: options.maxBurstEvents,
+    minBatchIntervalMs: options.minBatchIntervalMs ?? 0,
+    dedupeWindowMs: options.dedupeWindowMs ?? 0,
   });
   controllers.push(analytics);
   if (options.start !== false) analytics.start();
@@ -313,6 +319,35 @@ describe("analytics instrumentation", () => {
         },
       },
     ]);
+  });
+
+  it("keeps start idempotent and does not duplicate DOM listeners", async () => {
+    const { send, analytics } = await setupInstrumentation({ start: false });
+
+    analytics.start();
+    analytics.start();
+    await analytics.flush();
+    expect(pageViews(send)).toHaveLength(1);
+    send.mockClear();
+
+    document.body.innerHTML = '<button data-action="repeat_action">Repeat</button>';
+    (document.querySelector("button") as HTMLButtonElement).click();
+    await analytics.flush();
+
+    expect(sentEvents(send).filter((event) => event.name === "ui_action")).toHaveLength(1);
+  });
+
+  it("collapses repeated identical DOM actions within the dedupe window", async () => {
+    const { send, analytics } = await setupInstrumentation({ dedupeWindowMs: 1000 });
+    await analytics.flush();
+    send.mockClear();
+
+    document.body.innerHTML = '<button data-action="repeat_action">Repeat</button>';
+    const button = document.querySelector("button") as HTMLButtonElement;
+    for (let index = 0; index < 25; index += 1) button.click();
+    await analytics.flush();
+
+    expect(sentEvents(send).filter((event) => event.name === "ui_action")).toHaveLength(1);
   });
 
   it("does nothing when disabled", async () => {

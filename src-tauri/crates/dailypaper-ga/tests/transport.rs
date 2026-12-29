@@ -1,6 +1,8 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use dailypaper_ga::{GaError, ServerEvent, wait_for_ack_with_timeout, wait_for_ready_with_timeout};
+use dailypaper_ga::{
+    GaError, GaRateLimiter, ServerEvent, wait_for_ack_with_timeout, wait_for_ready_with_timeout,
+};
 use tokio::sync::mpsc;
 
 #[tokio::test]
@@ -78,4 +80,33 @@ async fn ack_wait_reports_load_failure_timeout_and_closed_channel() {
         wait_for_ack_with_timeout(&mut receiver, "expected", Duration::from_millis(10)).await,
         Err(GaError::ServerStopped)
     ));
+}
+
+#[test]
+fn rate_limiter_caps_burst_and_refills_over_time() {
+    let started_at = Instant::now();
+    let mut limiter = GaRateLimiter::new_at(3, Duration::from_secs(1), started_at);
+
+    assert_eq!(limiter.try_acquire_at(started_at, 5), 3);
+    assert_eq!(limiter.try_acquire_at(started_at, 1), 0);
+    assert_eq!(
+        limiter.try_acquire_at(started_at + Duration::from_millis(999), 1),
+        0
+    );
+    assert_eq!(
+        limiter.try_acquire_at(started_at + Duration::from_secs(1), 2),
+        1
+    );
+    assert_eq!(
+        limiter.try_acquire_at(started_at + Duration::from_secs(2), 5),
+        1
+    );
+    assert_eq!(
+        limiter.try_acquire_at(started_at + Duration::from_secs(10), 5),
+        3
+    );
+    assert_eq!(
+        limiter.try_acquire_at(started_at + Duration::from_secs(10), 1),
+        0
+    );
 }

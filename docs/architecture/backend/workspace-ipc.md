@@ -32,7 +32,7 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 | `ai.rs` | AI 功能开关、provider 设置/连接测试、摘要/标题翻译、全文解读与推荐偏好辅助 |
 | `setup.rs` / `paths.rs` | 首次引导完成/空库目录切换、当前数据目录读取与显式数据目录迁移状态 |
 | `agent.rs` | 9 个阅读 Agent 命令：启动/取消运行、快照提交、会话列表/读取/重命名/删除/搜索、待确认标注保留/丢弃 |
-| `ga.rs` | GA4 `gtag.js` 隐藏 WebView 适配与 `ga_track_events` 命令：回环服务、客户端 ID、导航/下载限制与超时清理；Measurement ID 被设为空/`off`/`disabled` 时返回 `disabled` |
+| `ga.rs` | GA4 `gtag.js` 隐藏 WebView 适配与 `ga_track_events` 命令：进程级事件限流、回环服务、客户端 ID、导航/下载限制与超时清理；Measurement ID 被设为空/`off`/`disabled` 时返回 `disabled` |
 | `validation.rs` | `paper_id`/`annotation_id` 等共享输入 ID 清理与校验 |
 
 ## IPC 约定与事件

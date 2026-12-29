@@ -4,7 +4,7 @@
 
 ## 职责与边界
 
-- `analytics.ts`：事件批量队列与 IPC 传输。`createAnalyticsBatcher` 在 600ms 窗口合并事件，每批最多 25 条；待发送队列上限 100 条，超限丢弃最旧事件。同一时刻只允许一个 drain，批次串行发送；单批 IPC/网络失败静默吞掉并继续处理后续批次。`trackAnalyticsEvents` 经 `desktop.ts::trackDesktopAnalytics` 调用 `ga_track_events`，空批次跳过。
+- `analytics.ts`：事件批量队列与 IPC 传输。`createAnalyticsBatcher` 默认在 600ms 窗口合并事件、每批最多 25 条、待发送队列上限 100 条（队列溢出丢弃最旧事件），并以令牌桶限制突发 20 条、每 1000ms 补充 1 条；`eventFingerprint` 对事件名与参数（顶层参数键排序后）生成指纹，1000ms 内的完全相同事件只入队一次；相邻批次启动至少间隔 1000ms。`recentEvents` 在入队时清理过期指纹，序列化失败时退化为不去重，入队操作不向页面抛错。同一时刻只允许一个 drain，批次串行发送，单批 IPC/网络失败静默吞掉且不重试；`trackAnalyticsEvents` 经 `desktop.ts::trackDesktopAnalytics` 调用 `ga_track_events`，空批次跳过。
 - `analytics-instrumentation.ts`：自动采集器，组合路由 `afterEach`、全局 DOM 事件委托与 Pinia `$onAction` 白名单。业务页面、组件与 store 不写任何上报调用，所有事件统一补齐匿名页上下文。
 - `main.ts`：在创建业务 store 前安装 Pinia 插件并创建 instrumentation，等待启动初始化与 `router.isReady()` 后调用 `start()`，挂载后仅发送一次 `app_open`；独立 PDF 窗口传入 `enabled: false` 得到 no-op 实现。
 
@@ -17,6 +17,13 @@
 5. `analytics.start()` 注册路由/全局监听并发送初始 `page_view`，然后挂载应用并发送 `app_open`。
 
 `start()` 与 `stop()` 均为幂等操作；`stop()` 移除路由钩子、DOM 监听、Pinia 订阅与 onboarding watcher，并销毁队列。`flush()` 供测试或显式收尾等待队列排空。页面隐藏（`visibilitychange`）与 `pagehide` 会触发 flush。
+
+## 限流与防重入
+
+- `enqueue()` 只执行去重、令牌桶扣减、队列写入与单次定时器调度，不读写 Pinia、不派发 DOM 事件、不调用业务代码，因此不会形成“上报再触发上报”的递归链。
+- 每个 batcher 最多存在一个 flush timer、一个串行 drain 和一个 pacing timer；drain 在队列为空或 `dispose()` 后终止，失败批次直接丢弃而不重试。`dispose()` 清理两个定时器、待发送队列与去重 Map。
+- 令牌桶按 `Date.now()` 补齐；突发用尽后每 1000ms 才补充 1 条，超额事件在入队阶段静默丢弃；仍进入队列的事件受 100 条上限和批次间隔约束，慢响应或快速失败都不会造成连续多批突发。
+- `createAnalyticsInstrumentation` 将限流选项透传给 batcher；`start()`/`stop()` 通过 `started`/`stopped` 标志保持幂等，重复调用不会重复注册路由钩子、DOM 监听或 Pinia 订阅。
 
 ## 自动采集层
 
@@ -57,5 +64,5 @@
 
 ## 测试入口
 
-- `tests/unit/services/analytics.test.ts`：批处理延迟、25 条拆分、串行发送、失败后继续、IPC 转发与失败隔离。
-- `tests/unit/services/analytics-instrumentation.test.ts`：路由 `page_view` 与 pool/onboarding 上下文、DOM 委托、Pinia 白名单、显式事件校验、禁用模式与敏感数据不外传。
+- `tests/unit/services/analytics.test.ts`：批处理延迟、25 条拆分、串行发送、失败后继续、突发令牌桶与补充、重复事件抑制、批次最小间隔、队列上限、不可序列化事件隔离、IPC 转发与失败隔离。
+- `tests/unit/services/analytics-instrumentation.test.ts`：路由 `page_view` 与 pool/onboarding 上下文、DOM 委托、Pinia 白名单、显式事件校验、禁用模式、`start()` 幂等、重复 DOM 动作抑制与敏感数据不外传。

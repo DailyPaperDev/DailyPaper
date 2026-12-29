@@ -24,7 +24,7 @@
    - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv 公开来源采集、专业预设与可读学科分区、并发重试、去重、进度与调度。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、设置页、配置中心、AI provider 与数据目录迁移。
    - [desktop-shell.md](features/desktop-shell.md)：自绘标题栏、侧栏、更新/托盘、国际化、主题/UI Kit、全局滚动条与发布保护。
-   - [analytics.md](features/analytics.md)：GA4 无侵入自动埋点（页面/交互/业务白名单）、Loopback 隔离、环境变量开关与隐私边界。
+   - [analytics.md](features/analytics.md)：GA4 无侵入自动埋点（页面/交互/业务白名单）、Loopback 隔离、限流与防循环保护、环境变量开关与隐私边界。
    - [data-management.md](features/data-management.md)：本地数据模型、显式迁移、私有文件与环境变量。
 5. **任务层 `.agent/tasks/`**：任务文件与索引，记录范围、状态与验证结果；不代替长期文档。
 6. `docs/architecture.md` 保留为旧链接的兼容跳转页。
