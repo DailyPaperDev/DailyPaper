@@ -1,7 +1,7 @@
 ---
 id: DP-066
 title: Agent 多轮上下文缓存、去重读取与原文坐标自动计算
-status: in_progress
+status: done
 priority: P1
 area: agent
 created: 2026-12-29
@@ -40,17 +40,28 @@ claimed_at: 2026-12-29
 ## 计划修改的共享文件
 
 - `src-tauri/crates/dailypaper-agent/src/{runner,prompt,tools,service}.rs`
-- `packages/agent-ui-vue/src/components/AgentToolPart.vue`、`src/components/agent/AgentPanel.vue`、`packages/agent-ui-tools/src/index.ts`、`src/i18n/modules/agent.ts`
+- `packages/agent-ui-tools/src/index.ts`、`src/components/agent/AgentPanel.vue`、`src/components/paper/PdfViewer.vue`、`src/i18n/modules/agent.ts`
 - `tests/agent-ui/`、`tests/agent/`、`src-tauri/crates/dailypaper-agent/tests/`
 - `README.md`、`docs/features/{reading-agent,paper-reading}.md`、`docs/architecture/{backend/agent,frontend/reading-agent}.md`、`.agent/tasks/README.md`
 
 ## 实现记录
 
-待实现。
+- `runner.rs`：取消 12 轮硬上限，改为 `UNLIMITED_AGENT_TURNS = usize::MAX`；保留 300 秒整次运行超时、取消信号与 `PromptError::MaxTurns` 防御性映射；`GenerationOptions` 设置 `CacheRetention::Short`、会话级 `cache_key` 与 `OnUnsupported::Ignore`。
+- `prompt.rs`：系统提示只保留论文身份与稳定规则，动态上下文移入 user prompt；移除模型输入中的页面尺寸/rotation/viewport/rect/elementId 等几何；用户历史优先复用 `metadata.modelPrompt`；历史不再截断 40 条，按 `step-start` 重建 Assistant 文本/工具调用并配对 tool results，补齐失败调用，剥离旧几何字段并通过 Rig 配对校验；`summary_text` 将工具步骤与精简输出纳入 compact；系统提示明确要求复用历史与 `cacheHit` 结果。
+- `tools.rs`：`ToolRuntime` 增加会话 `read_cache`，`read_page`/`search_paper` 成功结果缓存并在命中时返回 `cacheHit=true`、`reuseHint`；`prewarm_read_cache` 从历史成功调用预热并按输出推断默认页；模型可见工具 schema 与输出全部移除 `bbox`/`rect`/`quads`/`elementId`/`imageId`；`highlight_passage` 始终注册并按当前消息门控，只接受精确 `quote`，由后端跨 span 匹配并计算 quads/bbox；`get_figure`/`locate_region`/`focus_pdf`/`request_snapshot` 改用 quote 或图号/图注选择器，内部计算坐标但不回传模型。
+- `service.rs`：接入稳定系统提示与动态用户上下文；用户消息持久化 `metadata.modelPrompt`；仅在同附件续问时预热读取缓存；compact 使用含工具步骤的摘要；高亮工具保持注册并通过 `allow_highlight` 门控。
+- 前端：`agent-ui-tools` 摘要改为 quote/图号/图注且移除坐标摘要；`AgentPanel` 解析 `focus_pdf` 的 quote/figure/kind 并兼容旧 rect；`PdfViewer` 规范化 `Figure 2`/`Figure 3A` 等图号查询；i18n 工具描述改为原文与图号语义；pending 标记卡片在无几何时使用 `pageIndex + quote` 跳转。
+- 文档：同步 `README.md`、`docs/features/{reading-agent,paper-reading}.md`、`docs/architecture/{backend/agent,backend/pdf,frontend/reading-agent}.md` 与任务索引。
 
 ## 验证结果
 
-待验证。
+- `http_proxy= ... cargo test -p dailypaper-agent --offline --locked -- --test-threads=1`：57 个单元测试 + 6 个 conversation 集成测试 + 3 个 pdf_context 集成测试 + 13 个 service 集成测试全部通过。
+- `cargo fmt --all -- --check`、`cargo metadata --offline --no-deps --locked`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 全部通过。
+- `http_proxy= ... cargo test --workspace --offline --locked -- --test-threads=1`：workspace 全部测试通过。
+- `npm run typecheck`、`npm run build` 通过。
+- `npm run test:css -- --testTimeout=15000`：8 个文件、140 个测试通过。
+- `npm test -- --testTimeout=15000`：83 个文件、1201 个测试通过。
+- `git diff --check` 通过。
 
 ## 待确认项
 
