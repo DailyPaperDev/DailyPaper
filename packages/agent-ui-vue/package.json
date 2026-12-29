@@ -9,6 +9,6 @@
   "types": "./src/index.ts",
   "dependencies": {
     "@dailypaper/agent-ui-core": "0.1.0",
-    "vue": "^3.5.47"
+    "vue": "^3.5.48"
   }
 }

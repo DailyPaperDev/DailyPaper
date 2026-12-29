@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::Rng;
 use serde::Serialize;
 
 use crate::GaError;

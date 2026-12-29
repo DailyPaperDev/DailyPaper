@@ -21,7 +21,7 @@ use crate::{PdfError, PdfErrorCategory};
 pub const PDF_INDEX_DIRNAME: &str = "pdf-index";
 pub const PDF_INDEX_SCHEMA_VERSION: u32 = 1;
 const PDF_INDEX_PARSER: &str = "pdf_oxide";
-const PDF_INDEX_PARSER_VERSION: &str = "0.3.80";
+const PDF_INDEX_PARSER_VERSION: &str = "0.3.82";
 const PDF_INDEX_CONFIG: &str = "page-v1|reading=column-aware|images=png-sha1|interleave=v2";
 const DEFAULT_PAGE_WIDTH: f64 = 612.0;
 const DEFAULT_PAGE_HEIGHT: f64 = 792.0;

@@ -140,7 +140,7 @@ fn builds_cache_with_page_v1_layout_and_reuses_manifest() {
     let manifest = store.ensure_index("paper-1", &pdf_path).unwrap();
     assert_eq!(manifest.schema_version, 1);
     assert_eq!(manifest.parser, "pdf_oxide");
-    assert_eq!(manifest.parser_version, "0.3.80");
+    assert_eq!(manifest.parser_version, "0.3.82");
     assert_eq!(manifest.config_hash.len(), 40);
     assert_eq!(manifest.source_id, "paper-1");
     assert_eq!(manifest.pdf_sha1.len(), 40);
@@ -430,7 +430,7 @@ fn rebuilds_invalid_or_stale_cache_and_rejects_bad_inputs() {
     .unwrap();
     assert!(store.load_manifest("paper-1", &first.pdf_sha1).is_err());
     let rebuilt = store.ensure_index("paper-1", &pdf_path).unwrap();
-    assert_eq!(rebuilt.parser_version, "0.3.80");
+    assert_eq!(rebuilt.parser_version, "0.3.82");
     assert_eq!(rebuilt.pdf_sha1, first.pdf_sha1);
 
     fs::remove_file(cache_dir.join("pages/page-0001.json")).unwrap();
