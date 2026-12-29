@@ -18,7 +18,7 @@
 - API Key 例外：失焦不保存，仅在点击“保存 API Key”或回车时显式提交；新建 provider 需完整填写后经该按钮创建，后续非 Key 字段自动保存。
 - 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠。
 - 采集面板已抽离为 `CollectorSettingsPanel.vue`，用“采集范围 / 采集执行”两个 `.settings-group` 组织来源、`CollectorPresetPicker`、期刊与分区选择、并发/篇数、调度、`CollectRangePicker` 与立即采集；预设区为无外层卡片的 `.collection-preset-section`（标题 + 与引导页共用的扁平多选选择器，网格限高滚动），打开时高亮与当前选择完全匹配的单一预设，应用预设后立即保存非空选择并在再次点击取消时按并集重算，手动编辑期刊/分区清空预设选中态；arXiv/bioRxiv 来源开启时分别显示分区卡片，立即采集前校验至少一个期刊、启用来源至少一个分区并强制保存；保留旧 DOM ID。推荐分区复用 `RecommendationSettings.vue`。
-- 期刊与分区选择使用 `JournalPicker`/`CollectorCategoryPicker` 的搜索、已选筛选、分组计数与折叠，两个选择器均支持 `initialSelectedOnly`（加载后也自动应用，清空选择时退出）；arXiv/bioRxiv 主标签来自 `collectorCategories.ts` 的中英文名称，原始 ID 仅作查询值与 `title`。期刊卡片显示当前可用期刊总数（v5 为 193）。
+- 期刊与分区选择使用 `JournalPicker`/`CollectorCategoryPicker` 的搜索、已选筛选、分组计数与折叠，两个选择器均支持 `initialSelectedOnly`（加载后也自动应用，清空选择时退出）；arXiv/bioRxiv 主标签来自 `collectorCategories.ts` 的中英文名称，原始 ID 仅作查询值与 `title`。期刊卡片显示当前可用期刊总数（v6 为 193）。
 - 数据分区只读展示当前数据目录，不提供手动路径输入；点击选择文件夹进入系统目录选择器，迁移前连续两次确认，成功后刷新当前路径。
 - `domain/format.ts` 的 `formatDataDir` 仅用于界面显示 Windows 盘符与 UNC 共享路径；IPC 与持久化保留原始路径格式。每次进入数据分区重新读取 `get_local_paths`，离开后忽略未完成的旧响应。
 - `styles/settings.css` 使用 `min-width: 0`、`max-width: 100%`、`overflow-wrap: anywhere`、长路径换行与窄屏单列，防止控件横向溢出。
@@ -27,7 +27,7 @@
 
 - 首次运行创建独立 `onboarding` 窗口（816×540 固定、居中、无原生边框/阴影、不可最大化）；`App.vue` 按窗口 label 渲染 `OnboardingPage` 并添加 `html.onboarding-window-mode`。
 - 引导页为 Apple 风格扁平单层界面：无卡片/阴影，非交互区支持 `startDragging`，禁用文字选择与右键，提供主题/语言切换与关闭按钮。
-- 步骤与 URL（`onboarding=1..5`、`collect=1`，仅第 5 步采集开始后写 `collect=1`）同步；第 1 步数据目录只读展示 + 文件夹选择，第 2 步 AI provider `AppSelect`/API Key（可稍后配置），第 3 步仅显示四个来源复选框并校验至少启用一个，第 4 步仅显示无背景卡片的 `CollectorPresetPicker`（与设置页共用多选选择器），每项显示名称与期刊/arXiv/bioRxiv 数量，页签无边框且步骤高度固定，页签固定在上方，仅下方预设网格在内容超出时滚动；多选并集只改本地选择不提前保存，第 5 步显示展平核心/扩展且不分组、不区分“仅核心”的 `JournalPicker`（`initial-selected-only`，可搜索全部期刊手动添加）、启用来源的 `CollectorCategoryPicker`（`initial-selected-only`，可搜索添加并再次点击取消）、`CollectRangePicker`（默认最近 30 天）与开始采集/跳过；三类选择列表统一三列宽度，由 `.onboarding-step-collect` 提供唯一滚动条。
+- 步骤与 URL（`onboarding=1..5`、`collect=1`，仅第 5 步采集开始后写 `collect=1`）同步；第 1 步数据目录只读展示 + 文件夹选择，第 2 步 AI provider `AppSelect`/API Key（可稍后配置），第 3 步仅显示五个来源复选框（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex）并校验至少启用一个，第 4 步仅显示无背景卡片的 `CollectorPresetPicker`（与设置页共用多选选择器），每项显示名称与期刊/arXiv/bioRxiv 数量，页签无边框且步骤高度固定，页签固定在上方，仅下方预设网格在内容超出时滚动；多选并集只改本地选择不提前保存，第 5 步显示展平核心/扩展且不分组、不区分“仅核心”的 `JournalPicker`（`initial-selected-only`，可搜索全部期刊手动添加）、启用来源的 `CollectorCategoryPicker`（`initial-selected-only`，可搜索添加并再次点击取消）、`CollectRangePicker`（默认最近 30 天）与开始采集/跳过；三类选择列表统一三列宽度，由 `.onboarding-step-collect` 提供唯一滚动条。
 - 完成/跳过调用 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开并隐藏主窗口；关闭引导窗口恢复主窗口。
 
 ## 测试入口

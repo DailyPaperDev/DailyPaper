@@ -1,6 +1,6 @@
 # 前端分层：论文采集与调度
 
-覆盖 `components/collector/CollectRangePicker.vue`、`components/settings/{CollectorPresetPicker,JournalPicker,CollectorCategoryPicker}.vue`、`components/ui/CollectionProgress.vue`、`stores/collector.ts`、`domain/{collectRange,collectorCategories,collectorPresets}.ts`、`i18n/modules/collector.ts` 及其在设置页/引导页的接入。行为约束见 [collection.md](../../features/collection.md)。
+覆盖 `components/collector/CollectRangePicker.vue`、`components/settings/{sources,CollectorPresetPicker,JournalPicker,CollectorCategoryPicker}.vue`、`components/ui/CollectionProgress.vue`、`stores/collector.ts`、`domain/{collectRange,collectorCategories,collectorPresets,format}.ts`、`i18n/modules/collector.ts` 及其在设置页/引导页的接入。行为约束见 [collection.md](../../features/collection.md)。
 
 ## 专业预设与可读分区名
 
@@ -15,6 +15,12 @@
 - `CollectRangePicker.vue` 提供模式切换、快捷天数、可编辑天数、自定义起止日期、实时范围摘要与去重提示；支持 disabled、`aria-pressed`/`aria-live`、中英文文案，以及设置页 light/dark 与引导窗口 `--ob-*` 主题。
 - `SettingsPage` 采集分区的“采集范围”卡片与 `OnboardingPage` 第 5 步复用同一组件；点击“立即采集”前校验范围，经 `collector.trigger(true, range)` 透传 `range`；非法范围阻止触发并显示错误。
 - 来源开关与期刊勾选在设置页立即保存；并发/篇数与调度时间仅在 `change`（失焦或回车）时保存，不做输入期间的定时保存；引导页仅显式点击“开始采集”才触发，不自动采集。
+
+## 来源开关与显示
+
+- `components/settings/sources.ts` 的 `COLLECT_SOURCE_OPTIONS` 统一列出 Europe PMC、PubMed、bioRxiv、arXiv 与 OpenAlex 五个来源，设置页 `CollectorSettingsPanel.vue` 与引导页第 3 步均按该清单渲染开关并校验至少启用一个。
+- `stores/config.ts` 的默认 `collector.sources` 包含 `openalex: true`；`save_app_config` 将开关写回后端采集偏好，后端在缺失 `sources.openalex` 时补入默认补充期刊清单。`domain/format.ts` 的 `sourceLabel()` 将 `openalex` 显示为 `OpenAlex`。
+- OpenAlex 补充期刊清单由后端配置维护，前端不提供逐刊编辑卡片；关闭 `openalex` 来源时保留配置中的期刊清单，重新开启即可继续补充采集。
 
 ## arXiv / bioRxiv 分区选择
 
@@ -31,5 +37,5 @@
 
 ## 测试入口
 
-- `tests/unit/domain/{collectRange,collectorCategories,collectorPresets}.test.ts`、`tests/components/{collect-range-picker,journal-picker,collector-category-picker}.test.ts`、`tests/unit/stores/collector.test.ts`、`tests/pages/{settings,onboarding}.test.ts` 覆盖范围校验、155/27 分区可读名称与搜索、7 方向 31 预设可用性/当前预设识别、期刊与分区搜索/仅看已选/折叠、预设与分区多选及再次点击取消、上下限/恢复默认、空期刊与空分区阻止采集、设置页预设即时保存/匹配高亮/手动编辑清除、引导页显式保存；CSS 测试覆盖设置页扁平预设区与引导窗口主题。
+- `tests/unit/domain/{collectRange,collectorCategories,collectorPresets,format}.test.ts`、`tests/components/{collect-range-picker,journal-picker,collector-category-picker}.test.ts`、`tests/unit/stores/{collector,config}.test.ts`、`tests/pages/{settings,onboarding}.test.ts` 覆盖范围校验、五来源选项与 OpenAlex 显示名称、155/27 分区可读名称与搜索、7 方向 31 预设可用性/当前预设识别、期刊与分区搜索/仅看已选/折叠、预设与分区多选及再次点击取消、上下限/恢复默认、空期刊与空分区阻止采集、设置页预设即时保存/匹配高亮/手动编辑清除、引导页显式保存；CSS 测试覆盖设置页扁平预设区与引导窗口主题。
 

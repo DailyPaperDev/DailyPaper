@@ -1,7 +1,7 @@
 ---
 id: DP-068
 title: 补充未收录期刊采集与 ISSN 修复
-status: in_progress
+status: done
 priority: P0
 area: collection
 created: 2026-12-29
@@ -42,8 +42,19 @@ claimed_at: 2026-12-29
 
 ## 实现记录
 
-- 待实现。
+- 复核 193 本追踪期刊在 2025-12-29 至 2026-12-29 的 PubMed、Europe PMC、OpenAlex、Crossref 与 NLM Catalog 收录情况：修正 11 本期刊的错误或缺失 ISSN；修正后仍有 32 本在 PubMed/Europe PMC 无收录，纳入 `sources.openalex.journals`；`Biosystems Engineering` 与 `Precision Agriculture` 已由 Europe PMC 覆盖，不纳入补充名单。
+- `config/collector.json` 升级为 v6；`config_store.rs` 增加 v5→v6 迁移，修复 11 本 ISSN、补齐 OpenAlex 来源与补充期刊清单，同时保留用户关键词、已有来源、调度、期刊设置与未知字段。
+- 新增 `providers/openalex.rs`：按补充期刊 ISSN 批次查询日期窗口、`type:article` 与关键词；合并页被 `meta.count` 截断时，对首页未覆盖的期刊按其 ISSN 单独补查，避免高产期刊挤满 200 条导致低产期刊漏采；还原 `abstract_inverted_index`，允许缺失/短摘要，去重并跳过已入库论文，按期刊轮询取样后应用 `limit`。
+- OpenAlex 已接入来源枚举、服务编排、调度与 Tauri 初始化、API 来源校验、论文池过滤、应用配置默认值、设置页/引导页来源开关与来源显示名称，并新增 provider、迁移、服务落库和论文池测试。
+- 同步更新 README、采集/期刊指标/论文池/推荐/引导设置文档、前后端架构文档、后端索引与验证清单。
 
 ## 验证结果
 
-- 待验证。
+- 真实数据校验：193 本期刊逐刊核对 PubMed/Europe PMC/OpenAlex/Crossref/NLM Catalog；以真实 OpenAlex 请求验证 ISSN/日期/类型/关键词过滤，并针对合并查询截断场景补充“按缺失期刊补查”回归测试。
+- Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 前端：`npm run typecheck`、`npm run build`、`npm run test:css`（140 项）、`npm test`（83 文件 / 1201 项）全部通过。
+- 差异检查：`git diff --check` 通过。
+
+## 待确认项
+
+无。
