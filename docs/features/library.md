@@ -126,7 +126,7 @@ Library 位于 `/library`（侧栏 `Library` 图标），提供 Zotero 风格的
 ## DP-045：PDF 元信息解析切换 pdf_oxide 与入库自动 CrossRef 刷新
 
 - 后端 PDF 元信息与全文解析由 `pdf4rag`/`pdfium-render` 切换为纯 Rust `pdf_oxide`：`metadata.rs` 使用 `effective_metadata()` 合并 Info 与 XMP 字段，并从 Info 自定义项与 XMP 的自定义属性（`prism:doi`/`pdfx:doi`/`crossmark:DOI`/`dc:identifier` 等）提取 DOI，返回 `PdfFileMetadata.doi`；`resolve_pdf_metadata` 优先使用该 DOI 查询 Crossref，修复 Nature PDF（如 `s41586-026-11434-2.pdf`）无法解析元信息的问题。
-- `fulltext.rs` 使用 `pdf_oxide` 将整份 PDF 转换为 Markdown 并把图片写入 `extracted_assets/`；`fulltext_service.rs` 的缓存解析器标识更新为 `pdf_oxide`/`0.3.80`，旧缓存因解析器版本变化自动重建。
+- `fulltext.rs` 使用 `pdf_oxide` 将整份 PDF 转换为 Markdown 并把图片写入 `extracted_assets/`；`fulltext_service.rs` 的缓存解析器标识为 `pdf_oxide`/`0.3.82`（随依赖升级同步更新），旧缓存因解析器版本变化自动重建。
 - 所有 Library 入库路径统一自动 CrossRef 刷新：`library_import_pdf`（含新增、追加附件、替换附件）、`library_add_by_doi` 与 `library_send_paper` 经注入式测试包装在入库成功后按论文 DOI/标题查询并调用 `refresh_library_paper_metadata` 更新全部数据库字段；查询失败仅忽略刷新、不阻断导入，且 `library_add_by_doi` 即使命中非 Library 采集论文也会用 CrossRef 覆盖其字段。
 - 新增离线测试覆盖 XMP/Info 自定义 DOI 提取、PDF 提取 DOI 优先查询、PDF 导入/DOI 添加/发送到 Library 自动刷新全部字段与查询失败降级。
 

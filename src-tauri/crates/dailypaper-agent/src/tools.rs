@@ -2193,7 +2193,7 @@ mod tests {
             json!({
                 "schemaVersion": 1,
                 "parser": "pdf_oxide",
-                "parserVersion": "0.3.80",
+                "parserVersion": "0.3.82",
                 "configHash": TEST_INDEX_CONFIG_HASH,
                 "sourceId": "paper-1",
                 "pdfSha1": TEST_PDF_SHA1,

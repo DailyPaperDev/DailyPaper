@@ -1,7 +1,7 @@
 ---
 id: DP-067
 title: 升级前后端依赖到最新正式版
-status: in_progress
+status: done
 priority: P1
 area: dependency
 created: 2026-12-29
@@ -39,11 +39,17 @@ claimed_at: 2026-12-29
 
 ## 实现记录
 
-待实现。
+- 前端：升级 `@embedpdf/engine`/`@embedpdf/vue` 至 `3.10.0`，`vue` 至 `3.5.48`（根与 `packages/agent-ui-vue` 同步），`vue-i18n` 至 `11.7.2`，`vue-router` 至 `5.7.7`，`vite` 至 `8.4.6`，`vue-tsc` 至 `3.4.5`，并刷新 `package-lock.json`。`typescript` 保持最新兼容正式版 `6.0.3`，因为 `vue-tsc 3.4.5` 与 TypeScript `7.1.2` 不兼容（`ERR_PACKAGE_PATH_NOT_EXPORTED`）；直接依赖未使用预发布标签。`vue-tsc@3.4.5` 上游自身将 `@volar/*` 精确声明为 `2.5.0-alpha.3`，属于其正式版包的传递依赖。
+- 后端：升级 `base64` 至 `0.23.1`、`rand` 至 `0.10.5`、`pdf_oxide` 至 `0.3.82`、`thiserror` 至 `2.0.27`、`tokio` 至 `1.55.1`、`futures` 至 `0.3.34`、`zstd` 至 `0.14.6`，并通过 `cargo update` 刷新稳定版传递依赖。`rig`/`rig-reqwest` 保持最新正式版 `0.47.2`（跳过 `0.48.0-rc.3`），Tauri 2.x 插件保持最新 2.x 正式版（不升级到 3.x alpha）。
+- 兼容修复：适配 `rand 0.10` trait 变化（`client_id.rs` 使用 `RngExt`，`util.rs` 使用 `Rng`）；同步 `fulltext-cache` 与 `pdf-index` 的 `pdf_oxide` 解析器版本为 `0.3.82`，使依赖升级后的旧缓存自动重建，并更新对应测试与 `docs/features/library.md`。
+- 未修改 GA、应用版本号、发布配置或任务范围外功能。
 
 ## 验证结果
 
-待验证。
+- 前端：`npm install`、`npm run typecheck`、`npm run build` 通过；`npm run test:css -- --testTimeout=15000` 通过（8 文件 / 140 项）；`npm test -- --testTimeout=15000` 通过（83 文件 / 1201 项）。
+- Rust 静态检查：`cargo fmt --all -- --check`、清除代理后 `cargo metadata --offline --no-deps --locked`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 全部通过。
+- Rust 测试：清除代理后 `cargo test --workspace --offline --locked -- --test-threads=1` 通过；同步解析器缓存版本后复跑 `cargo test -p dailypaper-pdf -p dailypaper-agent --offline --locked -- --test-threads=1` 与全 workspace clippy 通过。
+- 代码检查：`git diff --check` 通过。
 
 ## 待确认项
 
