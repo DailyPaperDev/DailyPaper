@@ -15,7 +15,7 @@ pub const MIN_CONCURRENCY: usize = 1;
 pub const MAX_CONCURRENCY: usize = 32;
 pub const MIN_MAX_PER_SOURCE: usize = 1;
 pub const MAX_MAX_PER_SOURCE: usize = 200;
-pub const COLLECTOR_SOURCE_IDS: [&str; 4] = ["europepmc", "pubmed", "biorxiv", "arxiv"];
+pub const COLLECTOR_SOURCE_IDS: [&str; 5] = ["europepmc", "pubmed", "biorxiv", "arxiv", "openalex"];
 
 fn default_language() -> String {
     "zh-CN".to_owned()
@@ -206,7 +206,7 @@ mod tests {
         let config = AppConfig::default().normalized().expect("default valid");
         assert_eq!(config.appearance.font_size, 15);
         assert_eq!(config.collector.concurrency, 16);
-        assert_eq!(config.collector.sources.len(), 4);
+        assert_eq!(config.collector.sources.len(), 5);
     }
 
     #[test]
@@ -214,7 +214,7 @@ mod tests {
         let mut config = AppConfig::default();
         config.collector.sources.insert("unknown".to_owned(), false);
         let normalized = config.normalized().expect("valid source map");
-        assert_eq!(normalized.collector.sources.len(), 4);
+        assert_eq!(normalized.collector.sources.len(), 5);
         assert!(!normalized.collector.sources.contains_key("unknown"));
 
         let mut invalid = AppConfig::default();

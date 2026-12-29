@@ -39,6 +39,7 @@ fn config_with_categories(base_url: &str, categories: &[String]) -> CollectorCon
                 enabled: true,
                 base_url: base_url.to_owned(),
                 categories: categories.to_vec(),
+                journals: Vec::new(),
             },
         )]),
         schedule: Default::default(),

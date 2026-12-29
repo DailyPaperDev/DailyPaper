@@ -193,6 +193,7 @@ describe("settings/sources", () => {
       { id: "pubmed", label: "PubMed" },
       { id: "biorxiv", label: "bioRxiv" },
       { id: "arxiv", label: "arXiv" },
+      { id: "openalex", label: "OpenAlex" },
     ]);
   });
 });
