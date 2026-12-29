@@ -26,7 +26,7 @@ pub use protocol::{
 };
 pub use server::{ANALYTICS_CONTENT_SECURITY_POLICY, LoopbackServer, ServerEvent};
 pub use transport::{
-    EVENT_ACK_TIMEOUT, REQUEST_DRAIN_DELAY, TAG_READY_TIMEOUT, wait_for_ack,
+    EVENT_ACK_TIMEOUT, GaRateLimiter, REQUEST_DRAIN_DELAY, TAG_READY_TIMEOUT, wait_for_ack,
     wait_for_ack_with_timeout, wait_for_ready, wait_for_ready_with_timeout,
 };
 pub use util::{new_request_id, to_js_json};
