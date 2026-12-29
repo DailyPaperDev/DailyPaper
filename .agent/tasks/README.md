@@ -81,3 +81,4 @@
 | [DP-064](DP-064-ga-rate-limit.md) | GA4 上报防风暴限流与重复抑制 | P1 | done |
 | [DP-065](DP-065-release-v0.5.4.md) | 准备并发布 v0.5.4 | P1 | done |
 | [DP-066](DP-066-agent-multiturn-cache.md) | Agent 多轮上下文缓存、去重读取与原文坐标自动计算 | P1 | done |
+| [DP-067](DP-067-dependency-upgrade.md) | 升级前后端依赖到最新正式版 | P1 | in_progress |
