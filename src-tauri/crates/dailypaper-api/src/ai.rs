@@ -174,12 +174,20 @@ pub struct TranslationResponse {
 pub(crate) fn provider_config(secret: &AiProviderSecret) -> Result<AiProviderConfig, String> {
     let provider_type =
         AiProviderType::parse(&secret.provider_type).map_err(|error| error.message)?;
+    let selected_model = secret.model.trim();
+    let limits = secret
+        .model_specs
+        .iter()
+        .find(|spec| spec.id.trim() == selected_model)
+        .map(|spec| (spec.context_window, spec.max_output_tokens))
+        .unwrap_or((None, None));
     Ok(AiProviderConfig::new(
         provider_type,
         secret.base_url.clone(),
         secret.model.clone(),
         secret.api_key.clone(),
-    ))
+    )
+    .with_limits(limits.0, limits.1))
 }
 
 fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
@@ -739,5 +747,58 @@ mod tests {
         assert!(first.contains("authorization: bearer saved-secret"));
         let second = requests[1].to_ascii_lowercase();
         assert!(second.contains("authorization: bearer override-secret"));
+    }
+
+    #[tokio::test]
+    async fn provider_config_applies_selected_model_limits() {
+        use dailypaper_storage::AiProviderModelSpec;
+
+        let temp = tempdir().unwrap();
+        let storage = Storage::open(&temp.path().join("radar.db")).await.unwrap();
+        let created = storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Limited".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://api.example.com/v1".to_owned()),
+                model: Some("model-x".to_owned()),
+                models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+                model_specs: Some(vec![
+                    AiProviderModelSpec {
+                        id: "model-x".to_owned(),
+                        context_window: Some(128_000),
+                        max_output_tokens: Some(8_192),
+                    },
+                    AiProviderModelSpec {
+                        id: "model-a".to_owned(),
+                        context_window: Some(64_000),
+                        max_output_tokens: None,
+                    },
+                ]),
+                api_key: Some("sk-limits-1234".to_owned()),
+                is_default: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let secret = storage.get_private_ai_provider(&created.id).await.unwrap();
+        let configured = provider_config(&secret).unwrap();
+        assert_eq!(configured.model, "model-x");
+        assert_eq!(configured.context_window, Some(128_000));
+        assert_eq!(configured.max_output_tokens, Some(8_192));
+
+        let mut switched = secret.clone();
+        switched.model = "model-a".to_owned();
+        let configured = provider_config(&switched).unwrap();
+        assert_eq!(configured.model, "model-a");
+        assert_eq!(configured.context_window, Some(64_000));
+        assert_eq!(configured.max_output_tokens, None);
+
+        let mut unlimited = secret;
+        unlimited.model = "model-b".to_owned();
+        let configured = provider_config(&unlimited).unwrap();
+        assert_eq!(configured.model, "model-b");
+        assert_eq!(configured.context_window, None);
+        assert_eq!(configured.max_output_tokens, None);
     }
 }
