@@ -260,7 +260,7 @@ fn finish_anchor(anchors: &mut Vec<AnchorEntry>, anchor: Option<(String, String)
     });
 }
 
-fn find_tag_end(html: &str, start: usize) -> Option<usize> {
+pub(crate) fn find_tag_end(html: &str, start: usize) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut quote = None;
     let mut index = start;
@@ -280,7 +280,7 @@ fn find_tag_end(html: &str, start: usize) -> Option<usize> {
     None
 }
 
-fn parse_attributes(raw: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_attributes(raw: &str) -> BTreeMap<String, String> {
     let mut attributes = BTreeMap::new();
     let bytes = raw.as_bytes();
     let mut index = 0;

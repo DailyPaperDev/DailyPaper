@@ -1,6 +1,7 @@
 use dailypaper_browser::{
     AutomatedAccess, BrowserAccessConfig, BrowserError, PublisherId, RobotsMode,
-    all_publisher_policies, publisher_policy, validate_publisher_url,
+    all_publisher_policies, publisher_for_url, publisher_policy, validate_public_http_url,
+    validate_publisher_url,
 };
 use url::Url;
 
@@ -42,6 +43,54 @@ fn publisher_ids_parse_aliases() {
     assert!(matches!(
         PublisherId::parse("unknown"),
         Err(BrowserError::UnknownPublisher(_))
+    ));
+}
+
+#[test]
+fn publisher_lookup_matches_known_hosts_only() {
+    let lookup = |url: &str| publisher_for_url(&Url::parse(url).unwrap());
+    assert_eq!(lookup("https://www.mdpi.com/"), Some(PublisherId::Mdpi));
+    assert_eq!(lookup("https://WWW.MDPI.COM./"), Some(PublisherId::Mdpi));
+    assert_eq!(
+        lookup("https://www.nature.com/articles/example"),
+        Some(PublisherId::SpringerNature)
+    );
+    assert_eq!(
+        lookup("https://link.springer.com/article/example"),
+        Some(PublisherId::SpringerNature)
+    );
+    assert_eq!(
+        lookup("https://www.sciencedirect.com/science/article/pii/example"),
+        Some(PublisherId::Elsevier)
+    );
+    assert_eq!(
+        lookup("https://onlinelibrary.wiley.com/doi/example"),
+        Some(PublisherId::Wiley)
+    );
+    assert_eq!(
+        lookup("https://www.frontiersin.org/journals"),
+        Some(PublisherId::Frontiers)
+    );
+    assert_eq!(lookup("https://example.org/article"), None);
+    assert_eq!(lookup("https://www.mdpi.com.evil.example/"), None);
+}
+
+#[test]
+fn public_url_validation_rejects_non_http_credentials_and_custom_ports() {
+    assert!(validate_public_http_url(&Url::parse("https://example.org/").unwrap()).is_ok());
+    assert!(validate_public_http_url(&Url::parse("http://example.org:80/").unwrap()).is_ok());
+    assert!(validate_public_http_url(&Url::parse("https://example.org:443/").unwrap()).is_ok());
+    assert!(matches!(
+        validate_public_http_url(&Url::parse("ftp://example.org/").unwrap()),
+        Err(BrowserError::UnsupportedScheme(_))
+    ));
+    assert!(matches!(
+        validate_public_http_url(&Url::parse("https://user:pass@example.org/").unwrap()),
+        Err(BrowserError::InvalidUrl(_))
+    ));
+    assert!(matches!(
+        validate_public_http_url(&Url::parse("https://example.org:8443/").unwrap()),
+        Err(BrowserError::InvalidUrl(_))
     ));
 }
 

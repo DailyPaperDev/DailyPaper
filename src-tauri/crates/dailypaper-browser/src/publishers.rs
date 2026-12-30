@@ -180,6 +180,19 @@ pub fn all_publisher_policies() -> &'static [PublisherPolicy] {
     &PUBLISHER_POLICIES
 }
 
+pub fn publisher_for_url(url: &Url) -> Option<PublisherId> {
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    PUBLISHER_POLICIES
+        .iter()
+        .find(|policy| {
+            policy
+                .allowed_hosts
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(&host))
+        })
+        .map(|policy| policy.id)
+}
+
 impl PublisherPolicy {
     pub fn ensure_automated_access(&self) -> Result<(), BrowserError> {
         match &self.access {
@@ -201,6 +214,30 @@ impl PublisherPolicy {
 }
 
 pub fn validate_publisher_url(policy: &PublisherPolicy, url: &Url) -> Result<(), BrowserError> {
+    validate_allowed_url(policy.display_name, policy.allowed_hosts, url)
+}
+
+pub(crate) fn validate_allowed_url(
+    display_name: &'static str,
+    allowed_hosts: &[&'static str],
+    url: &Url,
+) -> Result<(), BrowserError> {
+    validate_public_http_url(url)?;
+    let host = normalized_host(url)?;
+    if allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&host))
+    {
+        Ok(())
+    } else {
+        Err(BrowserError::HostNotAllowed {
+            publisher: display_name,
+            host,
+        })
+    }
+}
+
+pub fn validate_public_http_url(url: &Url) -> Result<(), BrowserError> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(BrowserError::UnsupportedScheme(url.scheme().to_owned()));
     }
@@ -221,19 +258,8 @@ pub fn validate_publisher_url(policy: &PublisherPolicy, url: &Url) -> Result<(),
             )));
         }
     }
-    let host = normalized_host(url)?;
-    if policy
-        .allowed_hosts
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(&host))
-    {
-        Ok(())
-    } else {
-        Err(BrowserError::HostNotAllowed {
-            publisher: policy.display_name,
-            host,
-        })
-    }
+    normalized_host(url)?;
+    Ok(())
 }
 
 fn normalized_host(url: &Url) -> Result<String, BrowserError> {

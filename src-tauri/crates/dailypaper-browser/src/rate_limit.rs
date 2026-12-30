@@ -9,6 +9,41 @@ use crate::PublisherPolicy;
 
 const MAX_BACKOFF_SHIFT: u32 = 16;
 
+pub trait RateLimitPolicy {
+    fn min_interval(&self) -> Duration;
+    fn jitter(&self) -> Duration;
+    fn base_backoff(&self) -> Duration;
+    fn max_backoff(&self) -> Duration;
+    fn challenge_backoff(&self) -> Duration;
+    fn max_challenge_backoff(&self) -> Duration;
+}
+
+impl RateLimitPolicy for PublisherPolicy {
+    fn min_interval(&self) -> Duration {
+        self.min_interval
+    }
+
+    fn jitter(&self) -> Duration {
+        self.jitter
+    }
+
+    fn base_backoff(&self) -> Duration {
+        self.base_backoff
+    }
+
+    fn max_backoff(&self) -> Duration {
+        self.max_backoff
+    }
+
+    fn challenge_backoff(&self) -> Duration {
+        self.challenge_backoff
+    }
+
+    fn max_challenge_backoff(&self) -> Duration {
+        self.max_challenge_backoff
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FailureKind {
     Transient,
@@ -32,10 +67,10 @@ impl DomainThrottle {
         Self::default()
     }
 
-    pub fn reserve(
+    pub fn reserve<P: RateLimitPolicy + ?Sized>(
         &mut self,
         domain: &str,
-        policy: &PublisherPolicy,
+        policy: &P,
         now: Instant,
         jitter: Duration,
     ) -> Duration {
@@ -48,8 +83,8 @@ impl DomainThrottle {
             .max(now);
         let delay = earliest.saturating_duration_since(now);
         let spacing = policy
-            .min_interval
-            .saturating_add(jitter.min(policy.jitter));
+            .min_interval()
+            .saturating_add(jitter.min(policy.jitter()));
         state.next_allowed_at = Some(earliest.checked_add(spacing).unwrap_or(earliest));
         delay
     }
@@ -62,10 +97,10 @@ impl DomainThrottle {
         }
     }
 
-    pub fn record_failure(
+    pub fn record_failure<P: RateLimitPolicy + ?Sized>(
         &mut self,
         domain: &str,
-        policy: &PublisherPolicy,
+        policy: &P,
         now: Instant,
         kind: FailureKind,
     ) -> Duration {
@@ -73,8 +108,8 @@ impl DomainThrottle {
         let state = self.domains.entry(domain).or_default();
         state.consecutive_failures = state.consecutive_failures.saturating_add(1);
         let (base, maximum) = match kind {
-            FailureKind::Transient => (policy.base_backoff, policy.max_backoff),
-            FailureKind::Challenge => (policy.challenge_backoff, policy.max_challenge_backoff),
+            FailureKind::Transient => (policy.base_backoff(), policy.max_backoff()),
+            FailureKind::Challenge => (policy.challenge_backoff(), policy.max_challenge_backoff()),
         };
         let shift = state
             .consecutive_failures

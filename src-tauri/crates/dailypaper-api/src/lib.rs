@@ -36,8 +36,8 @@ pub use ai::{
     translate_paper, update_ai_provider,
 };
 pub use browser::{
-    BrowserPageBridge, BrowserPageResponse, BrowserPageSource, BrowserPublisherInfo,
-    BrowserRuntimeState, browser_extract_page, get_browser_publishers,
+    BrowserLiteratureSearch, BrowserPageBridge, BrowserPageResponse, BrowserPageSource,
+    BrowserPublisherInfo, BrowserRuntimeState, browser_extract_page, get_browser_publishers,
 };
 pub use collector::{
     get_collector_arxiv_categories, get_collector_biorxiv_categories, get_collector_journals,
