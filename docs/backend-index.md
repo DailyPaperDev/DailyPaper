@@ -50,14 +50,14 @@
 | `icons/` | 应用图标集（由 `public/favicon.svg` 生成） | — |
 | `src/main.rs`, `src/lib.rs` | 应用入口、插件注册、托盘/窗口生命周期与命令注册 | [workspace-ipc](architecture/backend/workspace-ipc.md)、[runtime-config](architecture/backend/runtime-config.md) |
 | `crates/dailypaper-core/` | 共享错误、核心类型与配置中心 | [runtime-config](architecture/backend/runtime-config.md) |
-| `crates/dailypaper-agent/` | 本地 PDF 阅读 Agent 领域服务 | [agent](architecture/backend/agent.md) |
+| `crates/dailypaper-agent/` | 本地 PDF 阅读 Agent 与外部文献检索领域服务 | [agent](architecture/backend/agent.md) |
 | `crates/dailypaper-net/` | 动态代理检测与共享 HTTP 客户端 | [net](architecture/backend/net.md) |
 | `crates/dailypaper-runtime/` | 运行时初始化、目录、日志与外链 | [runtime-config](architecture/backend/runtime-config.md) |
 | `crates/dailypaper-paths/` | 数据目录解析与路径覆盖 | [directories](architecture/data/directories.md) |
 | `crates/dailypaper-storage/` | SQLx SQLite、读模型、迁移与私有文件 | [storage](architecture/backend/storage.md)、[sqlite](architecture/data/sqlite.md) |
 | `crates/dailypaper-recommend/` | 推荐引擎、论文池与偏好读模型 | [recommendations](architecture/backend/recommendations.md) |
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
-| `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测与页面提取 | [browser](architecture/backend/browser.md) |
+| `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测、文献检索与页面提取 | [browser](architecture/backend/browser.md) |
 | `crates/dailypaper-ai/` | AI provider、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
 | `crates/dailypaper-pdf/` | PDF 来源发现、下载、解析、元信息与预解析索引 | [pdf](architecture/backend/pdf.md) |
 | `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、事件速率限制、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
@@ -86,7 +86,7 @@
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
 | `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
-| `dailypaper-browser` | `cache.rs`, `challenge.rs`, `extract.rs`, `publishers.rs`, `rate_limit.rs` |
+| `dailypaper-browser` | `cache.rs`, `challenge.rs`, `extract.rs`, `publishers.rs`, `rate_limit.rs`, `search.rs` |
 | `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `browser_provider.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
 | `dailypaper-ga` | `client_id.rs`, `protocol.rs`, `server.rs`, `transport.rs` |
 | `dailypaper-net` | `proxy.rs` |

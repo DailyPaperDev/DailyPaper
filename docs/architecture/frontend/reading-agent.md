@@ -4,8 +4,8 @@
 
 ## UI Kit 与面板
 
-- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 12 个工具的描述、分类/图标/摘要/审批元数据，工具摘要展示页码、quote、图号/图注与数量而不展示坐标；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
-- `AgentPanel.vue` 组合 UI Kit：当前会话/新对话/续问、仅当前论文的历史抽屉、220ms 防抖跨对话搜索（limit 30，透传 `paperId`）、消息定位高亮、历史重命名/删除、模型与思考强度菜单、当前页/选区 chip、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed`、产物保存对话框。
+- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 17 个工具的描述、分类/图标/摘要/审批元数据（含 `search` 检索与 URL 保存摘要、`readHtml` 按 `fileId` 分段读取行数/字符数摘要、`list_annotations`/`update_annotation`/`delete_annotation` 标注摘要），工具摘要展示页码、quote、图号/图注、检索计数与标注状态而不展示坐标；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
+- `AgentPanel.vue` 组合 UI Kit：当前会话/新对话/续问、仅当前论文的历史抽屉、220ms 防抖跨对话搜索（limit 30，透传 `paperId`）、消息定位高亮、历史重命名/删除、模型与思考强度菜单、当前页/选区 chip、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed`、产物保存对话框；`highlight_passage`、`update_annotation` 与 `delete_annotation` 的工具输出会去重后触发 `annotations-changed`，`list_annotations` 不触发刷新。
 - 同一论文多 PDF 共用历史并携带当前 `attachmentId` 续问；跨论文历史只读提示并禁用 composer，后端同样拒绝跨论文续问；`stores/agent.ts` 按 `conversationsPaperId` 清空与忽略过期响应。
 - 流式更新将连续 `text-delta`/`reasoning-delta`/`tool-input-delta` 按 32ms 合并，非 delta 与停止/收尾前强制 flush；消息列表使用 `shallowRef` 并交由 `AgentMessageFeed.vue` 渲染，隔离高频更新与面板壳层。缺省 `AgentPanel` 传当前 locale 到 `AgentRunContext.language`。
 - `services/agent.ts` 封装 9 个 typed IPC 与 `saveAgentArtifactWithDialog`：调用系统 `save()` 选择路径，取消不写 IPC，确认后调用 `save_agent_artifact`，缺少扩展名时补 `.svg`/`.html`；成功/失败 toast。
@@ -32,4 +32,4 @@
 
 ## 测试入口
 
-- `tests/agent-ui/` 覆盖 reducer、usage/duration 归一化、消息遥测 footer、Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo/无几何工具摘要；`tests/agent/` 覆盖 AgentPanel 默认分页/加载更早/旧消息搜索翻页、`quote`/图号 `focus-pdf` 解析与旧 rect 兼容、pending 标记 quote 跳转、服务/store 分页参数、全屏列宽、侧栏 70% 上限、快照与 pending 标注、图号查询规范化、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。
+- `tests/agent-ui/` 覆盖 reducer、usage/duration 归一化、消息遥测 footer、Markdown/引用/HTML 沙箱与锚点隔离/标题与 SVG 归一化/原生保存/HTML 卡片撑满与拖拽/全屏缩放/lightbox/长对话 memo/17 个无几何工具摘要（含 `search` 检索/URL 保存、`readHtml` 临时文件行数/字符数与标注 CRUD）；`tests/agent/` 覆盖 AgentPanel 默认分页/加载更早/旧消息搜索翻页、`quote`/图号 `focus-pdf` 解析与旧 rect 兼容、pending 标记 quote 跳转、标注更新/删除后 `annotations-changed` 去重刷新、服务/store 分页参数、全屏列宽、侧栏 70% 上限、快照与 pending 标注、图号查询规范化、PDF 聚焦高亮 CSS；`tests/css/pdf.test.ts` 校验样式契约。

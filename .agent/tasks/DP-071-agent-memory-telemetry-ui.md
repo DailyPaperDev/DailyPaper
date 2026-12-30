@@ -44,8 +44,19 @@ claimed_at: 2026-12-30
 
 ## 实现记录
 
-- 待补充。
+- Rig Agent 复用与长对话：按 provider/model/preamble/reasoning 复用 Agent，单次运行的 `ToolRuntime`/emit/cancel/run_id/snapshot 通过运行上下文注入；历史回放使用 token budget 窗口并保持工具调用/结果配对，自动 compact 纳入工具摘要与无几何输出。
+- 轮次遥测与前端总结：归一化并持久化 usage/duration/model/steps/toolCalls，新增消息结束后的总结卡片，同时保留兼容 footer；长对话采用消息/块级 memo、合并流式 delta 与分页加载。
+- 文献搜索与临时 HTML：`search` 工具仅查询 PubMed/Crossref/Nature 或通过内置隐藏 WebView 渲染指定 URL；渲染 HTML 保存在 `<dataDir>/agent/artifacts/<conversationId>/browser-search/<fileId>.html`，只向模型返回 `fileId`/`characterCount`/`lineCount`，不返回文件路径。新增 `readHtml` 工具只接受 `fileId`（明确拒绝 `filePath`/`path`），按 `startLine`/`startColumn`/`maxLines`/`maxChars` 自主分段读取，长单行通过列继续并缓存相同范围。浏览器层共享串行锁、限速/退避/冷却、挑战检测与 15 分钟搜索缓存；未知公网主机仅在 `DAILYPAPER_BROWSER_ROBOTS=off` 且精确白名单命中时允许。
+- 标注工具：新增 `list_annotations`、`update_annotation`、`delete_annotation`，输出不含几何；修改/删除受当前用户消息意图门控并校验论文/附件隔离。
+- 前端与文档：`agent-ui-tools` 扩充到 17 个工具描述与摘要，补齐中英文文案；`AgentPanel` 在标注更新/删除后触发 `annotations-changed`；同步更新 README、功能/架构文档、前后端索引与测试。
 
 ## 验证结果
 
-- 待补充。
+- `cargo fmt --all`：通过。
+- `cargo check --workspace --all-targets --offline --locked`：通过。
+- `cargo test -p dailypaper-agent --offline --locked -- --test-threads=1`：71 个单元测试、6 个 conversation、3 个 pdf_context、13 个 service 测试全部通过。
+- `cargo test -p dailypaper-browser -p dailypaper-api --offline --locked -- --test-threads=1`：browser 全部测试（含新增 `search.rs`、发布商查找/URL 校验）与 API 测试（含检索 URL 策略、`SearchCache` TTL/淘汰）全部通过。
+- `npm run typecheck`：通过。
+- `npx vitest run tests/agent-ui tests/agent --testTimeout=15000`：15 个测试文件、213 个测试全部通过。
+- `git diff --check`：通过。
+- 待桌面环境手工验证：真实隐藏 WebView 访问 PubMed/Crossref/Nature 与出版社页面时的渲染抓取、限流与挑战处理。
