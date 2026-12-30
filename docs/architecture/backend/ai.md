@@ -4,7 +4,8 @@
 
 ## Provider 与传输
 
-- 支持的 provider 类型为 `openai-compatible`（OpenAI Responses 兼容，保留旧行为）、`openai-completions`（OpenAI Chat Completions 兼容）、`anthropic` 与 `gemini`，各自提供默认 Base URL；存储层 `ai_providers.provider_type` 同步允许这四种值，既有 `openai-compatible` 记录继续走 Responses。配置校验检查非空 Key/Base URL/模型、HTTP(S) URL 合法性、字段长度上限（`MAX_FIELD = 300`、`MAX_URL = 2000`）。
+- 支持的 provider 类型为 `openai-compatible`（OpenAI Responses 兼容，保留旧行为）、`openai-completions`（OpenAI Chat Completions 兼容）、`anthropic` 与 `gemini`，各自提供默认 Base URL；存储层 `ai_providers.provider_type` 同步允许这四种值，既有 `openai-compatible` 记录继续走 Responses。配置校验检查非空 Key/Base URL/模型、HTTP(S) URL 合法性、字段长度上限（`MAX_FIELD = 300`、`MAX_URL = 2000`），以及可选 `context_window`/`max_output_tokens`（须为 u32 正整数 `1..=4_294_967_295`，同时提供时输出必须小于上下文）。
+- `AiProviderConfig` 支持可选 `context_window`、`max_output_tokens` 与 `with_limits(...)`；`dailypaper-api::provider_config` 和 Agent 运行时按当前选中模型从存储的 `model_specs` 解析长度并注入配置。配置了 `max_output_tokens` 时，`complete_with_http_client` 通过 `CompletionRequest::max_tokens` 将单次输出上限传给单轮任务；`dailypaper-ai` 只透传显式长度配置，不推导 compact 策略——`context_window` 决定 compact 阈值（缺失时沿用旧版 48K/32K/12K 回退，不受 `max_output_tokens` 影响），`max_output_tokens` 约束有效输出与摘要输出上限、配置上下文窗口时还影响输入/历史预算与尾部保留的语义均由 `dailypaper-agent::CompactPolicy` 负责；Agent 侧在仅配置上下文时推导默认输出上限（`context_window = 1` 不下发 `max_tokens: 0`），并在 LLM compact 摘要请求中按上下文裁剪输入预算、收敛输出上限；`Debug` 输出包含长度字段但继续脱敏 Key。
 - API Key 仅保存在本地数据库；`mask_key` 只返回尾部掩码或“已配置”，`AiProviderConfig` 的 `Debug` 实现将 Key 替换为 `REDACTED`；公开响应/日志/错误不得包含明文 Key。
 - `completion_model` 返回 `DynModel<Completion>`：`openai-compatible` 使用 Rig Responses API（`/responses`），`openai-completions` 使用 Chat 路由的 `completion`（`/chat/completions`），`anthropic` 使用 Messages，`gemini` 使用 Gemini completion；供单轮任务和 `dailypaper-agent` 复用。`complete` 执行单轮系统提示 + 用户提示完成。
 - 自定义 `DynamicReqwestClient` 每次请求从 `dailypaper-net::SharedClient` 获取当前代理客户端，代理切换后立即生效；`opencode.ai`（含子域）的 base URL 通过中间件注入 `x-opencode-session: dailypaper` 请求头，旧 `openai-compatible` 配置走 Responses 端点。
@@ -26,4 +27,4 @@
 
 ## 测试入口
 
-- `dailypaper-ai/tests/` 覆盖 provider 类型解析、校验/脱敏/错误分类、共享 `completion_model` 的动态模型构建、OpenAI Responses 与 Chat Completions 路径差异、mock HTTP 的翻译/解读/偏好扩展、模型发现（OpenAI 两种类型、Anthropic 分页、Gemini 列表、去重、500 条截断与 `total`/`truncated`、错误脱敏）、OpenCode 域名 `x-opencode-session: dailypaper` 与 `/responses` 路径断言、动态代理客户端以及错误映射。
+- `dailypaper-ai/tests/` 覆盖 provider 类型解析、校验/脱敏/错误分类、上下文与输出长度校验（正整数与输出小于上下文）、共享 `completion_model` 的动态模型构建、OpenAI Responses 与 Chat Completions 路径差异及请求体 `max_output_tokens`/`max_tokens` 限制断言、mock HTTP 的翻译/解读/偏好扩展、模型发现（OpenAI 两种类型、Anthropic 分页、Gemini 列表、去重、500 条截断与 `total`/`truncated`、错误脱敏）、OpenCode 域名 `x-opencode-session: dailypaper` 与 `/responses` 路径断言、动态代理客户端以及错误映射。

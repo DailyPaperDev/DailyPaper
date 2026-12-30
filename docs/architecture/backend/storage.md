@@ -13,7 +13,7 @@
 - `pdf_records.rs`：PDF 自动下载开关、开放获取链接缓存、本地 PDF 记录、收藏 PDF 自动尝试状态；`FAVORITE_PDF_MAX_AUTO_ATTEMPTS = 3`，`record_favorite_pdf_attempt_failure(paper_id, count_as_auto_attempt, error)` 支持仅更新错误不增加自动次数。
 - `feedback.rs`：评分保存与评分档案归档/恢复（启用前自动归档）/删除。
 - `recommendation_profile.rs`：推荐偏好关键词/描述校验、AI 扩展关键词/摘要/模型/时间/错误读写与旧/损坏 JSON 容错。
-- `ai/providers.rs`、`ai/records.rs`：AI provider CRUD/默认切换/legacy Key 迁移与同步/掩码/脱敏、AI 功能开关部分更新、摘要/标题翻译与解读缓存；`models_json` 最多 32 个模型，默认模型必须包含且不重复，空 Key 保留原值，`clear_api_key` 显式清除。
+- `ai/providers.rs`、`ai/records.rs`：AI provider CRUD/默认切换/legacy Key 迁移与同步/掩码/脱敏、AI 功能开关部分更新、摘要/标题翻译与解读缓存；`models_json` 最多 32 个模型，默认模型必须包含且不重复；`model_specs_json` 保存逐模型可选 `contextWindow`/`maxOutputTokens`。写入路径严格校验并拒绝未知模型、空 ID、`0`、超出 `1..=4_294_967_295` 的值、同时填写时最大输出不小于上下文以及超过 32 条，重复模型 ID 去重；读取路径容错，过滤非法/未知/重复条目，损坏 JSON 回退空数组，超过 32 条截断。更新 Provider 省略 `modelSpecs` 且主模型变化时，存储会将旧主模型规格迁移到新主模型（即使同时提供 `models` 也执行）；旧主模型仍在最终列表时不迁移，新主模型已有规格时保留既有规格不覆盖；之后规格过滤为最终模型集合。空 Key 保留原值，`clear_api_key` 显式清除。
 - `annotations.rs`：PDF 标注 page-space quads CRUD，兼容旧单页与跨页 version 2；保存 `attachment_id`/`source`/`status`/`conversation_id`/`run_id`/`tool_call_id` 并兼容 legacy `NULL` 附件。
 - `agent.rs`：JSONL 会话索引镜像 `agent_conversations`/`agent_message_index`/`agent_message_fts`，按 `paper_id` 过滤的列表/搜索（FTS 与 LIKE 均 join 会话）、索引重建与 pending Agent 标注确认/丢弃。
 - `library.rs`：Library 成员表、分组/标签/多 PDF 附件 CRUD、标签重命名、回收站软删除/恢复/彻底删除、DOI/标题规范化与别名、预印本/期刊合并（期刊优先）、重复候选查询、`upsert_library_paper`、`update_library_paper_metadata`、`refresh_library_paper_metadata`/`library_refresh_target` 与仅查询库成员的多字段排序/筛选/分页读模型 `library_page`。
@@ -32,11 +32,11 @@
 
 ## 迁移、私有文件与共享实现
 
-- SQLite schema 只做向后兼容的增量 migrations，不重建或删除既有用户数据；`0001`–`0014` 的逐版本职责见 [data/sqlite.md](../data/sqlite.md)。
+- SQLite schema 只做向后兼容的增量 migrations，不重建或删除既有用户数据；`0001`–`0015` 的逐版本职责见 [data/sqlite.md](../data/sqlite.md)。
 - 迁移入口统一由 `validate_data_dir_migration` 校验源/目标关系与环境变量覆盖；迁移失败保持原库/原目标并清理暂存。
 - 私有 JSON/文本仅经 storage 校验后的相对路径原子读写；数据库不保存 PDF 绝对路径或用户原始文件名。敏感内容不进入日志/错误。
 - 共享规范化/别名/权限辅助集中在 storage 与 paths，避免各 crate 重复实现去重键、时间或权限逻辑。
 
 ## 测试入口
 
-- `src-tauri/crates/dailypaper-storage/tests/` 覆盖 migrations、bootstrap/签名、论文池来源过滤、采集事务与预印本→期刊升级、收藏/分页/PDF 尝试状态、推荐偏好、评分归档、PDF 标注（含待确认与 legacy 附件）、Library 分组/标签/附件/去重/回收站/元信息刷新、Agent 搜索索引与数据目录迁移。
+- `src-tauri/crates/dailypaper-storage/tests/` 覆盖 migrations、bootstrap/签名、论文池来源过滤、采集事务与预印本→期刊升级、收藏/分页/PDF 尝试状态、推荐偏好、评分归档、PDF 标注（含待确认与 legacy 附件）、Library 分组/标签/附件/去重/回收站/元信息刷新、Agent 搜索索引与数据目录迁移、AI provider 模型规格写入校验/读取容错/主模型规格迁移（`ai_providers.rs`）。

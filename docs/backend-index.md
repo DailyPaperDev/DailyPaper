@@ -55,6 +55,7 @@
 | `crates/dailypaper-runtime/` | 运行时初始化、目录、日志与外链 | [runtime-config](architecture/backend/runtime-config.md) |
 | `crates/dailypaper-paths/` | 数据目录解析与路径覆盖 | [directories](architecture/data/directories.md) |
 | `crates/dailypaper-storage/` | SQLx SQLite、读模型、迁移与私有文件 | [storage](architecture/backend/storage.md)、[sqlite](architecture/data/sqlite.md) |
+| `crates/dailypaper-storage/migrations/` | SQLite 增量迁移（`0001`–`0015`；`0015_ai_provider_model_specs.sql` 为 `ai_providers` 增加 `model_specs_json`） | [sqlite](architecture/data/sqlite.md) |
 | `crates/dailypaper-recommend/` | 推荐引擎、论文池与偏好读模型 | [recommendations](architecture/backend/recommendations.md) |
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
 | `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测、文献检索与页面提取 | [browser](architecture/backend/browser.md) |
@@ -69,6 +70,12 @@ AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
 | `discovery.rs` | 模型列表发现、15 秒超时、去重与最多 500 条截断、结果规范化 | [ai](architecture/backend/ai.md) |
+
+阅读 Agent compact 策略源码（`src-tauri/crates/dailypaper-agent/src/`）：
+
+| 路径 | 职责 | 详情 |
+| --- | --- | --- |
+| `compact.rs` | 动态 token compact 策略：`context_window` 决定阈值（缺失回退 48K/32K/12K，不受 `max_output_tokens` 影响）；`max_output_tokens` 约束有效输出与摘要输出上限，配置上下文窗口时还影响输入/历史预算与尾部保留；自动 compact 仅由 token 压力触发、不再按固定消息数触发，含摘要裁剪/取消与确定性回退 | [agent](architecture/backend/agent.md) |
 
 采集器分区选择与预印本来源源码（`src-tauri/crates/dailypaper-collector/src/`）：
 
