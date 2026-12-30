@@ -84,3 +84,4 @@
 | [DP-067](DP-067-dependency-upgrade.md) | 升级前后端依赖到最新正式版 | P1 | done |
 | [DP-068](DP-068-supplemental-journal-collection.md) | 补充未收录期刊采集与 ISSN 修复 | P0 | done |
 | [DP-069](DP-069-browser-publisher-crawler.md) | Tauri WebView 多出版社浏览器采集引擎 | P0 | done |
+| [DP-070](DP-070-embedded-doc-search.md) | SQLite FTS5 + sqlite-vec 嵌入式文档检索引擎与 Rig 接入 | P0 | in_progress |
