@@ -355,7 +355,7 @@ describe("SettingsPage collector section", () => {
     expect(panel.find("#collection-preset-settings").exists()).toBe(true);
     expect((panel.find("#collector-concurrency").element as HTMLInputElement).value).toBe("16");
     expect((panel.find("#collector-max-per-source").element as HTMLInputElement).value).toBe("25");
-    expect(panel.findAll(".settings-source-row")).toHaveLength(4);
+    expect(panel.findAll(".settings-source-row")).toHaveLength(6);
     expect(panel.find(".collect-range").exists()).toBe(true);
     expect(panel.find("#collect-apply-btn").text()).toBe(t("settingsPage.collector.collectNow"));
     expect(panel.find("#schedule-summary").text()).toBe(
@@ -421,7 +421,14 @@ describe("SettingsPage collector section", () => {
     expect(config.config.collector.sources.europepmc).toBe(false);
     expect((invocationsOf("save_app_config").at(-1)?.args?.config as {
       collector: { sources: Record<string, boolean> };
-    } | undefined)?.collector.sources).toMatchObject({ europepmc: false, pubmed: true, biorxiv: true, arxiv: true });
+    } | undefined)?.collector.sources).toMatchObject({
+      europepmc: false,
+      pubmed: true,
+      biorxiv: true,
+      arxiv: true,
+      frontiers: true,
+      mdpi: true,
+    });
 
     // Schedule editor toggles from URL parameter and persists added times.
     expect(panel.find("#schedule-summary").exists()).toBe(true);

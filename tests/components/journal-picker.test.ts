@@ -193,6 +193,8 @@ describe("settings/sources", () => {
       { id: "pubmed", label: "PubMed" },
       { id: "biorxiv", label: "bioRxiv" },
       { id: "arxiv", label: "arXiv" },
+      { id: "frontiers", label: "Frontiers" },
+      { id: "mdpi", label: "MDPI" },
     ]);
   });
 });
