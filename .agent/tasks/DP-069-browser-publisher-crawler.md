@@ -94,10 +94,10 @@ claimed_at: 2026-12-29
 
 ## 接入 dailypaper-collector（2026-12-30）
 
-- `dailypaper-collector` 新增 `BrowserPageFetcher`、`BrowserPageRequest`、`BrowserPageResult` 与 `BrowserProvider`，支持 `frontiers` 和 `mdpi` 两个浏览器来源；`collect_with_progress_and_browser` 与 `CollectorManager::set_browser_fetcher` 将浏览器抓取接入手动 `trigger` 和定时 `tick`，`KNOWN_SOURCES` 扩展为六来源。
+- `dailypaper-collector` 新增 `BrowserPageFetcher`、`BrowserPageRequest`、`BrowserPageResult` 与 `BrowserProvider`，支持 `frontiers` 和 `mdpi` 两个浏览器来源；`collect_with_progress_and_browser` 与 `CollectorManager::set_browser_fetcher` 将浏览器抓取接入手动 `trigger` 和定时 `tick`，与 OpenAlex 合并后 `KNOWN_SOURCES` 为七来源。
 - Tauri 侧新增 `BrowserPageBridge`，复用共享 `BrowserRuntimeState`，与探测命令共享串行互斥锁、限速、抖动、缓存与冷却；浏览器来源在同一个隐藏 WebView 中串行抓取，翻页受 `maxPages`、`totalItems`、循环 URL 检测和授权域名校验约束。
-- `config/collector.json` 升级到 `version = 6`，`SourceConfig` 新增 `journalUrls` 与 `maxPages`（1–20）；v5→v6 迁移补齐 Frontiers/MDPI 默认来源并保留用户覆盖，保存缺失来源时从内置默认配置补齐。
-- `dailypaper-storage` 论文池来源白名单新增 `frontiers`、`mdpi`，浏览器来源论文可进入论文池与每日推荐；核心来源常量、设置页与首次启动引导同步扩展为六来源。
+- `config/collector.json` 升级到 `version = 7`，`SourceConfig` 新增 `journalUrls` 与 `maxPages`（1–20）；`version < 7` 迁移合并补齐 OpenAlex/Frontiers/MDPI 默认来源、保留用户覆盖，并覆盖两个并行 v6 配置的升级路径；保存缺失来源时从内置默认配置补齐。
+- `dailypaper-storage` 论文池来源白名单新增 `frontiers`、`mdpi`，浏览器来源论文可进入论文池与每日推荐；核心来源常量、设置页与首次启动引导同步为七来源。
 - 新增 `browser_provider.rs` 6 项测试，覆盖 provider 抓取、翻页/错误传播以及 `CollectorManager` 定时触发使用已注册浏览器 fetcher 的端到端路径；配置、配置迁移与存储论文池回归测试同步更新。
 - 验证：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过；`npm run typecheck`、`npm test -- --testTimeout=15000`（83 文件 / 1201 项）、`npm run build` 通过；`git diff --check` 通过。
 - 未完成项：尚未在真实桌面运行 `npm run tauri:dev` 手工联网验收隐藏 WebView 的连续导航与出版社定时采集。

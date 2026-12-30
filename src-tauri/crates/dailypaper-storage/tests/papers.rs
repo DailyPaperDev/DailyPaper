@@ -208,6 +208,7 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
         ("paper-4", "biorxiv"),
         ("paper-5", "arxiv"),
         ("paper-6", "frontiers"),
+        ("paper-6", "openalex"),
         ("paper-7", "mdpi"),
     ] {
         sqlx::query(

@@ -198,7 +198,7 @@ impl Storage {
              SELECT 1 FROM paper_sources ps \
              WHERE ps.paper_id = p.id \
              AND lower(ps.source) IN ( \
-               'europepmc', 'pubmed', 'biorxiv', 'arxiv', 'frontiers', 'mdpi' \
+               'europepmc', 'pubmed', 'biorxiv', 'arxiv', 'openalex', 'frontiers', 'mdpi' \
              ) \
              )"
         ))

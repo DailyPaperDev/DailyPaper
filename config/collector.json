@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
@@ -275,7 +275,7 @@
     ],
     "Nature Structural & Molecular Biology": [
       "1545-9993",
-      "1545-9942"
+      "1545-9985"
     ],
     "Nature Cell Biology": [
       "1465-7392",
@@ -303,14 +303,15 @@
     ],
     "Nature Neuroscience": [
       "1097-6256",
-      "1546-1728"
+      "1546-1726"
     ],
     "Nature Immunology": [
       "1529-2908",
-      "1546-170X"
+      "1529-2916"
     ],
     "Nature Plants": [
-      "2055-026X"
+      "2055-026X",
+      "2055-0278"
     ],
     "Nature Computational Science": [
       "2662-8457"
@@ -319,7 +320,7 @@
       "2522-5839"
     ],
     "Nature Protocols": [
-      "1754-2189",
+      "1750-2799",
       "1754-2189"
     ],
     "Nature Reviews Genetics": [
@@ -375,11 +376,11 @@
     ],
     "Immunity": [
       "1074-7613",
-      "1097-4181"
+      "1097-4180"
     ],
     "Neuron": [
       "0896-6273",
-      "1097-4197"
+      "1097-4199"
     ],
     "Developmental Cell": [
       "1534-5807",
@@ -411,7 +412,8 @@
       "2470-9468"
     ],
     "Science Signaling": [
-      "1937-9145"
+      "1937-9145",
+      "1945-0877"
     ],
     "Genome Research": [
       "1088-9051",
@@ -483,7 +485,7 @@
     ],
     "Plant Cell": [
       "1040-4651",
-      "1532-0987"
+      "1532-298X"
     ],
     "Molecular Plant": [
       "1674-2052",
@@ -502,12 +504,12 @@
       "1545-4509"
     ],
     "Annual Review of Genetics": [
-      "0066-4162",
-      "1545-4495"
+      "0066-4197",
+      "1545-2948"
     ],
     "Annual Review of Genomics and Human Genetics": [
       "1527-8204",
-      "1545-4496"
+      "1545-293X"
     ],
     "Plant Phenomics": [
       "2643-6515",
@@ -1202,6 +1204,44 @@
         "q-bio.BM",
         "cs.LG",
         "stat.ML"
+      ]
+    },
+    "openalex": {
+      "enabled": true,
+      "baseUrl": "https://api.openalex.org/works",
+      "journals": [
+        "Artificial Intelligence in Agriculture",
+        "Information Processing in Agriculture",
+        "The Plant Phenome Journal",
+        "Journal of Field Robotics",
+        "Robotics and Autonomous Systems",
+        "Robotics",
+        "ISPRS Journal of Photogrammetry and Remote Sensing",
+        "Physical Review D",
+        "Reviews of Modern Physics",
+        "New Journal of Physics",
+        "Classical and Quantum Gravity",
+        "The Astrophysical Journal",
+        "Physics Reports",
+        "Plasma Physics and Controlled Fusion",
+        "Physics of Plasmas",
+        "Annals of Mathematics",
+        "Journal of the American Mathematical Society",
+        "Inventiones Mathematicae",
+        "Duke Mathematical Journal",
+        "Journal of Differential Geometry",
+        "Journal of Algebra",
+        "Journal of Number Theory",
+        "SIAM Journal on Numerical Analysis",
+        "Annals of Probability",
+        "Journal of Artificial Intelligence Research",
+        "ACM Transactions on Graphics",
+        "ACM Computing Surveys",
+        "IEEE Transactions on Software Engineering",
+        "The Journal of Finance",
+        "Review of Financial Studies",
+        "Journal of Financial Economics",
+        "Management Science"
       ]
     },
     "frontiers": {

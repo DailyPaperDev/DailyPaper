@@ -21,23 +21,25 @@ use crate::{
     progress::CollectionProgress,
     providers::{
         ArxivProvider, BioRxivProvider, BrowserProvider, CollectRequest, EuropePmcProvider,
-        PubMedProvider,
+        OpenAlexProvider, PubMedProvider,
     },
     state, time,
 };
 
-pub const KNOWN_SOURCES: [&str; 6] = [
+pub const KNOWN_SOURCE_IDS: [&str; 7] = [
     "europepmc",
     "pubmed",
     "biorxiv",
     "arxiv",
+    "openalex",
     "frontiers",
     "mdpi",
 ];
+pub const KNOWN_SOURCES: [&str; 7] = KNOWN_SOURCE_IDS;
 pub const MAX_COLLECT_RANGE_DAYS: u32 = 3650;
 
 pub fn is_known_source(source: &str) -> bool {
-    KNOWN_SOURCES.contains(&source)
+    KNOWN_SOURCE_IDS.contains(&source)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -138,7 +140,9 @@ pub struct CollectionWindow {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError {
-    #[error("未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv、arxiv、frontiers、mdpi）")]
+    #[error(
+        "未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv、arxiv、openalex、frontiers、mdpi）"
+    )]
     UnknownSource(String),
     #[error("采集窗口 start 晚于 end")]
     InvalidWindow,
@@ -352,7 +356,7 @@ pub async fn collect_with_progress_and_browser(
         .limit
         .filter(|value| *value > 0)
         .unwrap_or_else(|| selected_config.max_per_source.max(1));
-    let enabled: Vec<&str> = KNOWN_SOURCES
+    let enabled: Vec<&str> = KNOWN_SOURCE_IDS
         .into_iter()
         .filter(|name| selected_config.source_enabled(name))
         .collect();
@@ -452,6 +456,14 @@ pub async fn collect_with_progress_and_browser(
                 "arxiv" => {
                     let mut provider =
                         ArxivProvider::new(config, fetcher).with_known_keys(known_keys);
+                    if let Some(progress) = progress {
+                        provider = provider.with_progress(progress);
+                    }
+                    provider.collect(&request).await
+                }
+                "openalex" => {
+                    let mut provider =
+                        OpenAlexProvider::new(config, fetcher).with_known_keys(known_keys);
                     if let Some(progress) = progress {
                         provider = provider.with_progress(progress);
                     }

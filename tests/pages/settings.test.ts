@@ -355,7 +355,7 @@ describe("SettingsPage collector section", () => {
     expect(panel.find("#collection-preset-settings").exists()).toBe(true);
     expect((panel.find("#collector-concurrency").element as HTMLInputElement).value).toBe("16");
     expect((panel.find("#collector-max-per-source").element as HTMLInputElement).value).toBe("25");
-    expect(panel.findAll(".settings-source-row")).toHaveLength(6);
+    expect(panel.findAll(".settings-source-row")).toHaveLength(7);
     expect(panel.find(".collect-range").exists()).toBe(true);
     expect(panel.find("#collect-apply-btn").text()).toBe(t("settingsPage.collector.collectNow"));
     expect(panel.find("#schedule-summary").text()).toBe(
@@ -426,6 +426,7 @@ describe("SettingsPage collector section", () => {
       pubmed: true,
       biorxiv: true,
       arxiv: true,
+      openalex: true,
       frontiers: true,
       mdpi: true,
     });

@@ -613,6 +613,69 @@ async fn collects_arxiv_with_selected_categories_and_persists_source() {
     assert!(journals.extended.contains(&"arXiv".to_owned()));
 }
 
+#[tokio::test]
+async fn collects_openalex_supplemental_papers_and_keeps_them_in_pool() {
+    let payload = json!({
+        "results": [{
+            "id": "https://openalex.org/W123",
+            "doi": "https://doi.org/10.1000/openalex",
+            "title": "Genome paper from OpenAlex",
+            "publication_date": "2026-12-19",
+            "authorships": [{"author": {"display_name": "Ada Lovelace"}}],
+            "primary_location": {
+                "landing_page_url": "https://example.org/openalex",
+                "source": {"display_name": "Nature", "issn": ["0028-0836"]}
+            },
+            "type": "article",
+            "abstract_inverted_index": {
+                "Genome": [0],
+                "paper": [1],
+                "without": [2],
+                "abstract": [3]
+            }
+        }]
+    })
+    .to_string();
+    let server = MockServer::start(vec![MockResponse::json(200, payload)]).await;
+    let (_temp, storage) = new_storage().await;
+    let mut cfg = config("", "");
+    cfg.sources.insert(
+        "openalex".to_owned(),
+        SourceConfig {
+            enabled: true,
+            base_url: format!("{}/works", server.base_url),
+            categories: Vec::new(),
+            journals: vec!["Nature".to_owned()],
+            ..Default::default()
+        },
+    );
+    let mut options = options_for("2026-12-21");
+    options.apply = true;
+    options.source = Some("openalex".to_owned());
+
+    let report = collect(&cfg, &storage, &options).await.unwrap();
+    assert!(report.sources[0].ok(), "{:?}", report.sources[0].error);
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(report.sources[0].source, "openalex");
+    assert_eq!(report.new_candidates.len(), 1);
+    assert_eq!(report.applied, 1);
+    let candidate = &report.new_candidates[0];
+    assert_eq!(candidate.source, "openalex");
+    assert_eq!(candidate.source_id, "W123");
+    assert_eq!(candidate.abstract_text, "Genome paper without abstract");
+
+    let papers = storage.list_pool_papers().await.unwrap();
+    assert_eq!(papers.len(), 1);
+    assert_eq!(papers[0].doi, "10.1000/openalex");
+    let sources = storage.paper_sources(&candidate.id).await.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source, "openalex");
+    assert_eq!(sources[0].source_id, "W123");
+    let request = server.requests().remove(0);
+    assert!(request.target.contains("primary_location.source.issn"));
+    assert!(request.target.contains("0028-0836"));
+}
+
 #[test]
 fn resolves_and_validates_explicit_collect_ranges() {
     use dailypaper_collector::{CollectRange, MAX_COLLECT_RANGE_DAYS, ResolvedCollectRange};

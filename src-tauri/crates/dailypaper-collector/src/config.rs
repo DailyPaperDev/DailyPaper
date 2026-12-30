@@ -13,8 +13,43 @@ const DEFAULT_EUROPEPMC_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices
 const DEFAULT_PUBMED_URL: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
 const DEFAULT_BIORXIV_URL: &str = "https://api.biorxiv.org/details/biorxiv";
 const DEFAULT_ARXIV_URL: &str = "https://export.arxiv.org/api/query";
+const DEFAULT_OPENALEX_URL: &str = "https://api.openalex.org/works";
 const DEFAULT_USER_AGENT: &str = "DailyPaper-collector";
 pub const MAX_SCHEDULE_TIMES: usize = 12;
+pub const DEFAULT_OPENALEX_JOURNALS: [&str; 32] = [
+    "Artificial Intelligence in Agriculture",
+    "Information Processing in Agriculture",
+    "The Plant Phenome Journal",
+    "Journal of Field Robotics",
+    "Robotics and Autonomous Systems",
+    "Robotics",
+    "ISPRS Journal of Photogrammetry and Remote Sensing",
+    "Physical Review D",
+    "Reviews of Modern Physics",
+    "New Journal of Physics",
+    "Classical and Quantum Gravity",
+    "The Astrophysical Journal",
+    "Physics Reports",
+    "Plasma Physics and Controlled Fusion",
+    "Physics of Plasmas",
+    "Annals of Mathematics",
+    "Journal of the American Mathematical Society",
+    "Inventiones Mathematicae",
+    "Duke Mathematical Journal",
+    "Journal of Differential Geometry",
+    "Journal of Algebra",
+    "Journal of Number Theory",
+    "SIAM Journal on Numerical Analysis",
+    "Annals of Probability",
+    "Journal of Artificial Intelligence Research",
+    "ACM Transactions on Graphics",
+    "ACM Computing Surveys",
+    "IEEE Transactions on Software Engineering",
+    "The Journal of Finance",
+    "Review of Financial Studies",
+    "Journal of Financial Economics",
+    "Management Science",
+];
 
 fn default_timeout_seconds() -> u64 {
     15
@@ -203,6 +238,8 @@ pub struct SourceConfig {
     #[serde(default)]
     pub categories: Vec<String>,
     #[serde(default)]
+    pub journals: Vec<String>,
+    #[serde(default)]
     pub journal_urls: BTreeMap<String, String>,
     #[serde(default = "default_browser_max_pages")]
     pub max_pages: u32,
@@ -294,6 +331,9 @@ impl CollectorConfig {
             rule.keywords = normalize_list(std::mem::take(&mut rule.keywords));
         }
         self.tag_rules.retain(|rule| !rule.tag.is_empty());
+        for source in self.sources.values_mut() {
+            source.journals = normalize_unique_list(std::mem::take(&mut source.journals));
+        }
         self.contact_email = self.contact_email.trim().to_owned();
         self.user_agent = self.user_agent.trim().to_owned();
         if self.user_agent.is_empty() {
@@ -427,6 +467,14 @@ impl CollectorConfig {
             .unwrap_or(DEFAULT_ARXIV_URL)
     }
 
+    pub fn openalex_base_url(&self) -> &str {
+        self.sources
+            .get("openalex")
+            .map(|source| source.base_url.trim())
+            .filter(|url| !url.is_empty())
+            .unwrap_or(DEFAULT_OPENALEX_URL)
+    }
+
     pub fn arxiv_categories(&self) -> &[String] {
         self.sources
             .get("arxiv")
@@ -447,6 +495,21 @@ impl CollectorConfig {
             .get("biorxiv")
             .map(|source| source.categories.as_slice())
             .unwrap_or(&[])
+    }
+
+    pub fn openalex_journals(&self) -> Vec<String> {
+        let tracked = self.tracked_journals();
+        self.sources
+            .get("openalex")
+            .map(|source| {
+                source
+                    .journals
+                    .iter()
+                    .filter(|name| tracked.contains_key(name.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn with_biorxiv_categories(&self, categories: Vec<String>) -> Self {
@@ -475,5 +538,21 @@ fn normalize_list(values: Vec<String>) -> Vec<String> {
         .into_iter()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+        .collect()
+}
+
+fn normalize_unique_list(values: Vec<String>) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    values
+        .into_iter()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+        .collect()
+}
+
+pub fn default_openalex_journals() -> Vec<String> {
+    DEFAULT_OPENALEX_JOURNALS
+        .iter()
+        .map(|name| (*name).to_owned())
         .collect()
 }

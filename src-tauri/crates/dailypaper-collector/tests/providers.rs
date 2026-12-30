@@ -2,7 +2,7 @@ use serde_json::json;
 
 use dailypaper_collector::{
     CandidateInput, CollectorConfig, JournalGroups, SourceConfig, TagRule, build_candidate,
-    extra_object, resolve_journal,
+    build_supplemental_candidate, extra_object, resolve_journal,
 };
 
 fn config() -> CollectorConfig {
@@ -104,6 +104,25 @@ fn builds_validated_candidates_with_tags_and_metadata() {
     let paper = build_candidate(&config, "europepmc", many_keywords, "2026-12-21").unwrap();
     assert_eq!(paper.tags.len(), 8);
     assert_eq!(paper.tags[0], "长读长");
+}
+
+#[test]
+fn supplemental_candidates_allow_missing_abstracts_without_fabricating_text() {
+    let config = config();
+    let mut regular_missing = input();
+    regular_missing.abstract_text = String::new();
+    assert!(build_candidate(&config, "openalex", regular_missing, "2026-12-21").is_none());
+    let mut missing = input();
+    missing.abstract_text = String::new();
+    let paper = build_supplemental_candidate(&config, "openalex", missing, "2026-12-21").unwrap();
+    assert_eq!(paper.abstract_text, "");
+    assert_eq!(paper.source, "openalex");
+
+    let mut short_abstract = input();
+    short_abstract.abstract_text = "too short".to_owned();
+    let paper =
+        build_supplemental_candidate(&config, "openalex", short_abstract, "2026-12-21").unwrap();
+    assert_eq!(paper.abstract_text, "too short");
 }
 
 #[test]

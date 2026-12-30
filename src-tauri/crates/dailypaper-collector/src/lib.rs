@@ -1,6 +1,6 @@
 //! Public paper-source collection domain: validated models, normalization
-//! helpers and async Europe PMC / PubMed / bioRxiv / arXiv providers built on
-//! `reqwest`.
+//! helpers and async Europe PMC / PubMed / bioRxiv / arXiv / OpenAlex providers
+//! built on `reqwest`.
 //!
 //! Pure metadata normalization and de-duplication stay in `normalize`/`text`;
 //! network I/O is isolated in `http` and `providers`.
@@ -49,8 +49,8 @@ pub use browser::{
 };
 pub use category_selection::{CollectorCategoryGroup, CollectorCategorySelection};
 pub use config::{
-    CollectorConfig, CollectorSchedule, ConfigError, JournalGroups, MAX_SCHEDULE_TIMES,
-    SourceConfig, normalize_schedule_times,
+    CollectorConfig, CollectorSchedule, ConfigError, DEFAULT_OPENALEX_JOURNALS, JournalGroups,
+    MAX_SCHEDULE_TIMES, SourceConfig, default_openalex_journals, normalize_schedule_times,
 };
 pub use config_store::{
     BUNDLED_COLLECTOR_CONFIG, USER_CONFIG_PATH, default_source_config, ensure_user_config,
@@ -72,15 +72,15 @@ pub use progress::{
 };
 pub use providers::{
     ArxivProvider, BioRxivProvider, BrowserProvider, CandidateInput, CollectRequest,
-    EuropePmcProvider, PubMedProvider, build_candidate, extra_object, parse_pubmed_date_parts,
-    resolve_journal,
+    EuropePmcProvider, OpenAlexProvider, PubMedProvider, build_candidate,
+    build_supplemental_candidate, extra_object, parse_pubmed_date_parts, resolve_journal,
 };
 pub use scheduler::{
     CollectorManager, CollectorScheduleResponse, CollectorScheduleStatus, CollectorStatus,
     SchedulerError, TriggerResult, is_due, latest_due_slot, next_run_at, schedule_state,
 };
 pub use service::{
-    CollectError, CollectOptions, CollectRange, CollectionWindow, KNOWN_SOURCES,
+    CollectError, CollectOptions, CollectRange, CollectionWindow, KNOWN_SOURCE_IDS, KNOWN_SOURCES,
     MAX_COLLECT_RANGE_DAYS, ResolvedCollectRange, RunReport, collect, collect_with_progress,
     collect_with_progress_and_browser, is_known_source, resolve_window, resolve_window_at,
 };

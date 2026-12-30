@@ -27,7 +27,7 @@
 
 - 首次运行创建独立 `onboarding` 窗口（816×540 固定、居中、无原生边框/阴影、不可最大化）；`App.vue` 按窗口 label 渲染 `OnboardingPage` 并添加 `html.onboarding-window-mode`。
 - 引导页为 Apple 风格扁平单层界面：无卡片/阴影，非交互区支持 `startDragging`，禁用文字选择与右键，提供主题/语言切换与关闭按钮。
-- 步骤与 URL（`onboarding=1..5`、`collect=1`，仅第 5 步采集开始后写 `collect=1`）同步；第 1 步数据目录只读展示 + 文件夹选择，第 2 步 AI provider `AppSelect`/API Key（可稍后配置），第 3 步仅显示四个来源复选框并校验至少启用一个，第 4 步仅显示无背景卡片的 `CollectorPresetPicker`（与设置页共用多选选择器），每项显示名称与期刊/arXiv/bioRxiv 数量，页签无边框且步骤高度固定，页签固定在上方，仅下方预设网格在内容超出时滚动；多选并集只改本地选择不提前保存，第 5 步显示展平核心/扩展且不分组、不区分“仅核心”的 `JournalPicker`（`initial-selected-only`，可搜索全部期刊手动添加）、启用来源的 `CollectorCategoryPicker`（`initial-selected-only`，可搜索添加并再次点击取消）、`CollectRangePicker`（默认最近 30 天）与开始采集/跳过；三类选择列表统一三列宽度，由 `.onboarding-step-collect` 提供唯一滚动条。
+- 步骤与 URL（`onboarding=1..5`、`collect=1`，仅第 5 步采集开始后写 `collect=1`）同步；第 1 步数据目录只读展示 + 文件夹选择，第 2 步 AI provider `AppSelect`/API Key（可稍后配置），第 3 步仅显示七个来源复选框（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI）并校验至少启用一个，第 4 步仅显示无背景卡片的 `CollectorPresetPicker`（与设置页共用多选选择器），每项显示名称与期刊/arXiv/bioRxiv 数量，页签无边框且步骤高度固定，页签固定在上方，仅下方预设网格在内容超出时滚动；多选并集只改本地选择不提前保存，第 5 步显示展平核心/扩展且不分组、不区分“仅核心”的 `JournalPicker`（`initial-selected-only`，可搜索全部期刊手动添加）、启用来源的 `CollectorCategoryPicker`（`initial-selected-only`，可搜索添加并再次点击取消）、`CollectRangePicker`（默认最近 30 天）与开始采集/跳过；三类选择列表统一三列宽度，由 `.onboarding-step-collect` 提供唯一滚动条。
 - 完成/跳过调用 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开并隐藏主窗口；关闭引导窗口恢复主窗口。
 
 ## 测试入口

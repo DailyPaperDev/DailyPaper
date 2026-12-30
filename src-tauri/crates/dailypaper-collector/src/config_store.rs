@@ -10,7 +10,20 @@ use crate::config::{
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
-const CURRENT_CONFIG_VERSION: u64 = 6;
+const CURRENT_CONFIG_VERSION: u64 = 7;
+const V6_ISSN_JOURNALS: [&str; 11] = [
+    "Nature Neuroscience",
+    "Nature Immunology",
+    "Nature Plants",
+    "Nature Protocols",
+    "Immunity",
+    "Neuron",
+    "Plant Cell",
+    "Annual Review of Genetics",
+    "Annual Review of Genomics and Human Genetics",
+    "Nature Structural & Molecular Biology",
+    "Science Signaling",
+];
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -82,19 +95,24 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
                     }
                 }
             }
-            if version < 6 {
-                for name in ["frontiers", "mdpi"] {
+            if version < 7 {
+                for name in ["openalex", "frontiers", "mdpi"] {
                     let Some(default_source) = default_sources.get(name) else {
                         continue;
+                    };
+                    let fields: &[&str] = if name == "openalex" {
+                        &["baseUrl", "journals"]
+                    } else {
+                        &["baseUrl", "journalUrls", "maxPages"]
                     };
                     match sources.get_mut(name) {
                         Some(Value::Object(existing)) => {
                             if let Some(object) = default_source.as_object() {
-                                for field in ["baseUrl", "journalUrls", "maxPages"] {
-                                    if !existing.contains_key(field)
-                                        && let Some(value) = object.get(field)
+                                for field in fields {
+                                    if !existing.contains_key(*field)
+                                        && let Some(value) = object.get(*field)
                                     {
-                                        existing.insert(field.to_owned(), value.clone());
+                                        existing.insert((*field).to_owned(), value.clone());
                                         changed = true;
                                     }
                                 }
@@ -173,6 +191,42 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
                         issns.insert(name.clone(), value.clone());
                         changed = true;
                     }
+                }
+            }
+        }
+    }
+    if version < 7 {
+        let bundled = bundled_config_value()?;
+        let default_issns = bundled
+            .get("journalIssns")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let tracked: Vec<String> = ["core", "extended"]
+            .into_iter()
+            .filter_map(|key| {
+                root.get("journals")
+                    .and_then(Value::as_object)
+                    .and_then(|journals| journals.get(key))
+                    .and_then(Value::as_array)
+            })
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let issns = root
+            .entry("journalIssns")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(issns) = issns.as_object_mut() {
+            for name in V6_ISSN_JOURNALS {
+                if !tracked.iter().any(|tracked| tracked == name) && !issns.contains_key(name) {
+                    continue;
+                }
+                if let Some(correct) = default_issns.get(name)
+                    && issns.get(name) != Some(correct)
+                {
+                    issns.insert(name.to_owned(), correct.clone());
+                    changed = true;
                 }
             }
         }

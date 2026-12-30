@@ -82,4 +82,5 @@
 | [DP-065](DP-065-release-v0.5.4.md) | 准备并发布 v0.5.4 | P1 | done |
 | [DP-066](DP-066-agent-multiturn-cache.md) | Agent 多轮上下文缓存、去重读取与原文坐标自动计算 | P1 | done |
 | [DP-067](DP-067-dependency-upgrade.md) | 升级前后端依赖到最新正式版 | P1 | done |
+| [DP-068](DP-068-supplemental-journal-collection.md) | 补充未收录期刊采集与 ISSN 修复 | P0 | done |
 | [DP-069](DP-069-browser-publisher-crawler.md) | Tauri WebView 多出版社浏览器采集引擎 | P0 | done |

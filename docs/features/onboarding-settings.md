@@ -4,7 +4,7 @@
 
 - `get_setup_status` 返回 `ok`、`firstRun` 与当前 `dataDir`。
 - 选定文件夹后，主路径立即显示「已选择的数据目录」。取消系统选择器保留上次选择，「撤销选择」恢复当前目录。点击「继续」或「保存并跳过」先等待目录切换成功，失败则保留选择与错误并停在第一步。未更改目录时「跳过」直接完成引导。
-- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..5`、`collect=1`）并在刷新后恢复；五步依次为数据目录（仅空库可切换）、可选 AI provider/API Key、采集来源（Europe PMC/PubMed/bioRxiv/arXiv/Frontiers/MDPI）、专业预设、确认采集范围（按预设选中的期刊可搜索手动添加，另含分区与采集范围），最后开始首次采集或跳过。
+- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..5`、`collect=1`）并在刷新后恢复；五步依次为数据目录（仅空库可切换）、可选 AI provider/API Key、采集来源（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI）、专业预设、确认采集范围（按预设选中的期刊可搜索手动添加，另含分区与采集范围），最后开始首次采集或跳过。
 - `change_setup_data_dir`：仅当当前库无论文/评分/收藏等用户数据且无环境变量路径覆盖时允许切换空目录；拒绝非空目标、非目录或已有数据库/PDF 的文件；创建私有目录、初始化新库并写入默认采集配置/路径配置与位置指针。已有数据必须使用显式在线迁移。
 - `complete_onboarding(skipped)` 写入引导元数据；设置页可重放引导。
 
@@ -33,7 +33,7 @@
 - **配置中心** `dailypaper-core::config`：新增 `AppConfig`（`general` / `appearance` / `collector`）、默认值、`normalized()` 校验与 `ConfigCenter`（`RwLock<AppConfig>`，校验失败不覆盖旧快照）：
   - `general`：`language`（`zh-CN`/`en-US`）、`minimizeToTray`、`launchAtStartup`。
   - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
-  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv`/`arxiv`/`frontiers`/`mdpi` 至少启用一个）。
+  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv`/`arxiv`/`openalex`/`frontiers`/`mdpi` 至少启用一个）。
 - 配置持久化在数据目录私有文件 `config/app.json`；IPC 命令 `get_app_config`/`save_app_config`：保存时校验并同步应用采集偏好（`CollectorManager::apply_preferences` 写入内存与 `config/collector.json`），再保存配置中心。`main.ts` 启动时通过 `stores/config.ts` 初始化并应用主题/语言/字体/字号；`appearance` 使用 `--app-font-family`、`--app-font-size` 与 `html[data-font]`。
 - **系统集成**：注册官方 `tauri-plugin-dialog`、`tauri-plugin-autostart` 插件并在 `capabilities/default.json` 授予最小权限（`dialog:allow-open`、`autostart:default`、`core:window:allow-hide`）；开机自启经 `@tauri-apps/plugin-autostart` 的 `enable/disable/isEnabled` 切换并回写配置；关闭时最小化到托盘经 `set_minimize_to_tray` 动态创建/销毁系统托盘（显示主窗口/退出菜单，点击托盘显示主窗口）；后端仅在托盘创建成功后启用，Linux 需有 StatusNotifierWatcher 托盘宿主，失败时返回错误不隐藏窗口；主窗口标题栏最小化按钮始终调用 `window.minimize()` 最小化到任务栏，仅关闭按钮在启用且托盘可用时调用 `window.hide()`，否则关闭降级普通最小化并提示。
 - **设置页两栏布局**：`SettingsPage.vue` 宽度与论文页面一致（沿用 `.page-width`），左侧无背景目录导航（仅高亮选中文字）、右侧对应分区内容；分区与 URL `section` 同步（`app`/`appearance`/`collector`/`ai`/`data`/`recommend`，兼容旧 `journals`/`schedule`/`paths`/`provider`/`advanced`/`tech` 参数）：
@@ -57,7 +57,7 @@
 
 - **窗口生命周期**：首次运行（未完成引导且无论文）时 Tauri 壳创建独立 `onboarding` 窗口（固定 816×540、居中、无原生边框/阴影、不可最大化，权限加入 `capabilities/default.json`）；`App.vue` 以窗口 label `onboarding` 渲染引导页并添加 `html.onboarding-window-mode`。完成/跳过引导经 `finish_onboarding_window` 重载并显示主窗口、关闭引导窗口；设置页“重新运行首次引导”经 `open_onboarding_window` 打开独立窗口并隐藏主窗口；关闭引导窗口恢复主窗口。WSLg 下默认以 `GDK_BACKEND=x11` 启动保证居中，Wayland 下补偿无边框 GTK CSD 边距以保持 816×540 可见内容区。
 - **引导界面**：Apple 风格扁平单层界面，内容直接置于窗口背景上的无卡片布局（`onboarding-panel` 仅作布局容器，无背景/圆角/阴影/嵌套卡片），系统字体、居中标题与进度步骤、主题切换/语言切换/关闭按钮、圆角胶囊主按钮与填充式控件；整个引导页非交互区域支持按住拖动窗口（`onPagePointerDown` -> `startDragging`），禁用文字选择与右键菜单。
-- **步骤与控件**：第 1 步数据目录只读展示路径 + 系统文件夹选择按钮；第 2 步 AI 使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置，也可稍后配置；第 3 步仅显示 Europe PMC/PubMed/bioRxiv/arXiv/Frontiers/MDPI 六个来源并校验至少启用一个；第 4 步仅显示直接置于页面上的扁平专业方向页签与预设项（无背景卡片、无额外说明），页签无边框并固定在顶部、仅下方预设网格在超出时滚动，每项显示预设名称及对应期刊/arXiv/bioRxiv 数量；支持多选并在再次点击时取消，按所选预设并集更新内存中的期刊与 arXiv/bioRxiv 分区选择；第 5 步展示按预设选中的期刊（不再区分核心/扩展，统一为单一列表，默认仅看已选，搜索时匹配全部期刊以手动添加）、启用来源的已选分区（与期刊共用三列网格和单一外层滚动条，默认仅看已选，可搜索添加并再次点击取消）与采集范围。分区为空或期刊为空时显示内联错误并阻止开始；仅点击“开始采集”才保存并触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。
+- **步骤与控件**：第 1 步数据目录只读展示路径 + 系统文件夹选择按钮；第 2 步 AI 使用统一 `AppSelect` 选择服务类型（无旧 `.provider-select` 外层边框）、模型/API Key 与可展开高级设置，也可稍后配置；第 3 步仅显示 Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI 七个来源并校验至少启用一个；第 4 步仅显示直接置于页面上的扁平专业方向页签与预设项（无背景卡片、无额外说明），页签无边框并固定在顶部、仅下方预设网格在超出时滚动，每项显示预设名称及对应期刊/arXiv/bioRxiv 数量；支持多选并在再次点击时取消，按所选预设并集更新内存中的期刊与 arXiv/bioRxiv 分区选择；第 5 步展示按预设选中的期刊（不再区分核心/扩展，统一为单一列表，默认仅看已选，搜索时匹配全部期刊以手动添加）、启用来源的已选分区（与期刊共用三列网格和单一外层滚动条，默认仅看已选，可搜索添加并再次点击取消）与采集范围。分区为空或期刊为空时显示内联错误并阻止开始；仅点击“开始采集”才保存并触发，不自动采集；跳过/完成后配置中心与采集偏好持久化。
 
 
 ## DP-032：界面语言与启动过渡

@@ -51,7 +51,7 @@ git diff --check
 - 核心测试覆盖：
   - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站/0011 Agent 标注字段）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注（含 Agent pending 生命周期、旧标注 `attachment_id=NULL` 兼容）、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序、Agent 会话 SQLite 镜像/FTS/LIKE 搜索（按 `paper_id` 过滤）与原子重建（`tests/library.rs`、`tests/collection.rs`、`tests/annotations.rs`、`tests/agent.rs`、`tests/migration.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
-  - `dailypaper-collector`：配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移（v1→v6）、规范化/去重、文本转义/实体/HTML 双层清洗与各来源候选回归、reqwest 重试/HTTP mock、六来源 provider（Europe PMC/PubMed/bioRxiv/arXiv 既有覆盖；Frontiers/MDPI 的 `journalUrls`/相对 URL/发布商校验、字段映射、日期/关键词/已知论文过滤、部分失败保留、缺失运行时与 `CollectorManager` 定时注册）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及各来源跳过已知论文测试。
+  - `dailypaper-collector`：配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移（v1→v7，含 11 本 ISSN 修复、OpenAlex 补充期刊清单与 Frontiers/MDPI 来源）、规范化/去重、文本转义/实体/HTML 双层清洗与各来源候选回归、reqwest 重试/HTTP mock、七来源 provider（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI 的页/批次/期刊进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 分区逐区查询/全量请求/本地规范化过滤/关键词/版本、arXiv 分区查询/分页/Atom 元数据/错误响应与 1–20 分区边界、OpenAlex ISSN/日期/关键词过滤/摘要还原/缺失与短摘要/截断后按缺失期刊补查/期刊轮询取样、Frontiers/MDPI 的 `journalUrls`/相对 URL/发布商校验/字段映射/翻页与部分失败保留/缺失运行时）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及各来源跳过已知论文测试；DP-068 新增 OpenAlex 来源的服务级落库与论文池保留测试。
   - `dailypaper-browser`：五家发布商策略与 URL 校验、ScienceDirect 默认策略拒绝、robots 模式解析与精确授权白名单/非法配置 fail closed、覆盖边界、域名串行限速/抖动/指数退避/冷却、缓存 TTL/容量淘汰/私有权限/原子写入/损坏与符号链接回退、挑战检测误判保护，以及 Frontiers 深层 `articles`/`homeComponents.items` Nuxt 解析与非文章过滤、MDPI Nuxt、通用 meta/JSON-LD、Springer/Wiley 链接/DOI 与授权覆盖下的提取/链接过滤（`tests/publishers.rs`、`rate_limit.rs`、`cache.rs`、`challenge.rs`、`extract.rs`）。
   - `dailypaper-net`：代理环境变量解析与 `ALL_PROXY` 回退、代理 URL scheme 校验/归一化、Windows 注册表（非零 DWORD、`REG_EXPAND_SZ`、单地址/分协议独立、SOCKS、通配 override 转 CIDR）/macOS `scutil`（独立 HTTP/HTTPS/SOCKS 开关、IPv6、缺失 HTTPS 字段兼容、`ExceptionsList`）解析、`NO_PROXY` 分隔符/端口/通配/loopback 合并、凭据脱敏、`SharedClient` 代理切换重建，以及伪代理验证 loopback 与通配 `NO_PROXY` 绕过、HTTP/HTTPS 分协议代理路由的集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、共享 `completion_model` 动态模型构建、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输（`tests/{client,provider,errors,tasks,recommendation}.rs`）；不承载 Agent 工具循环或重复事件。
@@ -86,7 +86,7 @@ git diff --check
 
 - 启动后无原生边框主窗口显示，左侧可折叠侧栏与自绘标题栏可用；页面竖向滚动条从标题栏下方开始，不覆盖或包含标题栏；回到顶部、锚点恢复与 PDF 背景滚动锁正常；后端初始化/采集/分页等不阻塞 UI 线程。
 - 标题栏平台样式正确：Windows/Linux 在右侧显示最小化/最大化/关闭，macOS 在左侧显示红/黄/绿交通灯且右侧不出现窗口控制；两平台都可拖动、双击最大化/还原，交通灯 hover/键盘聚焦时显示符号，最小化/最大化/关闭复用托盘与采集确认逻辑；light/dark 切换生效并持久化；不显示检查更新按钮；采集进度胶囊可用。
-- 实时采集进度：在设置页/推荐页/引导触发采集后，无需等待 800ms 轮询即可看到来源级消息从检索、命中/分批/分页到摘要获取、去重、入库连续更新；各来源任务同时启动并各自推进来源级进度（bioRxiv 显示分区检索、分页获取与筛选进度，arXiv 显示分区检索与页进度，Frontiers/MDPI 显示目标期刊列表与筛选进度，且浏览器页面加载由运行时串行）；结束事件到达后状态自动切换为完成/失败并刷新最近报告与检查更新。
+- 实时采集进度：在设置页/推荐页/引导触发采集后，无需等待 800ms 轮询即可看到来源级消息从检索、命中/分批/分页到摘要获取、去重、入库连续更新；Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex 等多来源可并发推进，Frontiers/MDPI 显示目标期刊列表与筛选进度且浏览器页面加载由运行时串行（bioRxiv 显示分区检索、分页获取与筛选进度，arXiv 显示分区检索与页进度，OpenAlex 显示补充期刊批次与筛选进度）；结束事件到达后状态自动切换为完成/失败并刷新最近报告与检查更新。
 - PDF 多标签：多个 PDF 自动缩短宽度、选中仅文字高亮、无背景色块，hover 有背景反馈；点击切换，X 关闭当前切换到相邻，最后关闭卸载覆盖层；切换页面隐藏覆盖层但保留标签与阅读状态，重新点击同一 PDF 恢复页码/缩放/标注状态且不重新加载；隐藏 PDF 不覆盖其他页面或拦截点击。
 - 外链：点击卡片 DOI/资源/补充材料/开放获取链接由系统浏览器打开，WebView 不跳转；非法链接不打开并有错误提示。
 - 每日推荐/论文池/收藏夹/偏好/设置页面：
@@ -320,12 +320,20 @@ git diff --check
 
 ## DP-069 接入 dailypaper-collector 验证（2026-12-30）
 
-- 接入：`dailypaper-collector` 新增 `BrowserPageFetcher`/`BrowserProvider`，支持 `frontiers` 与 `mdpi`，并通过 `CollectorManager::set_browser_fetcher` 接入手动触发与定时调度；`KNOWN_SOURCES` 与核心来源常量扩展为六来源。
+- 接入：`dailypaper-collector` 新增 `BrowserPageFetcher`/`BrowserProvider`，支持 `frontiers` 与 `mdpi`，并通过 `CollectorManager::set_browser_fetcher` 接入手动触发与定时调度；合并 DP-068 的 OpenAlex 后，`KNOWN_SOURCES` 与核心来源常量为七来源。
 - 运行时保护：Tauri `BrowserPageBridge` 复用共享 `BrowserRuntimeState`，同一隐藏 WebView 串行抓取，沿用限速/抖动/缓存/冷却、`maxPages`、`totalItems`、循环 URL 检测与授权域名校验。
-- 配置与数据：collector 配置升级 v6，支持 `journalUrls`/`maxPages` 与 v5→v6 迁移；Frontiers/MDPI 论文可通过存储来源白名单进入论文池与每日推荐，设置页及引导页可启停来源。
-- 离线测试：`browser_provider.rs` 6 项、`config.rs` 6 项、`config_store.rs` 10 项、`dailypaper-storage` 论文池 3 项通过；完整 `cargo test --workspace --offline --locked -- --test-threads=1` 通过。
+- 配置与数据：collector 配置升级 v7，支持 `journalUrls`/`maxPages` 及两个并行 v6 分支的统一迁移（补齐 OpenAlex/Frontiers/MDPI、修复 11 本 ISSN）；Frontiers/MDPI 论文可通过存储来源白名单进入论文池与每日推荐，设置页及引导页可启停来源。
+- 离线测试：`browser_provider.rs` 6 项、`config.rs` 6 项、`config_store.rs` 12 项、`dailypaper-storage` 论文池 3 项通过；完整 `cargo test --workspace --offline --locked -- --test-threads=1` 通过。
 - 静态与前端检查：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`npm run typecheck`、`npm test -- --testTimeout=15000`（83 文件 / 1201 项）、`npm run build`、`git diff --check` 全部通过。
 - 未完成项：未在真实桌面运行 `npm run tauri:dev` 手工联网验收隐藏 WebView 连续导航与出版社定时采集。
+
+## DP-068/DP-069 合并验证（2026-12-30）
+
+- 合并结果：统一为 Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI 七来源与配置 v7；`version < 7` 同时补齐 OpenAlex、Frontiers、MDPI 来源及 32 本补充期刊、修复 11 本 ISSN，覆盖两个并行 v6 分支的升级路径。
+- 冲突修复：合并 `dailypaper-storage` 论文池测试时移除重复的 `paper-6` OpenAlex 插入，保留一条论文记录同时关联 Frontiers 与 OpenAlex 来源元数据；统一采集/后端架构/前端采集/期刊指标/浏览器架构与任务文档中的七来源、v7 描述。
+- Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 前端：`npm run typecheck`、`npm test -- --testTimeout=15000`（83 文件 / 1201 项）、`npm run build` 全部通过；`git diff --check` 通过。
+- 未完成项：未运行 `npm run tauri:dev` 做真实桌面隐藏 WebView 联网采集手工验收。
 
 ## DP-065 v0.5.4 发布准备（2026-12-29）
 

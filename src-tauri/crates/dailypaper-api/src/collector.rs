@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use dailypaper_collector::{
     CollectRange, CollectorArxivCategories, CollectorBiorxivCategories, CollectorJournals,
-    CollectorManager, CollectorScheduleResponse, CollectorStatus, TriggerResult,
+    CollectorManager, CollectorScheduleResponse, CollectorStatus, KNOWN_SOURCE_IDS, TriggerResult,
 };
 use tauri::State;
 
@@ -43,11 +43,9 @@ pub async fn trigger_collect(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     if let Some(source) = &source
-        && !dailypaper_collector::is_known_source(source)
+        && !KNOWN_SOURCE_IDS.contains(&source.as_str())
     {
-        return Err(
-            "source 只能是 europepmc、pubmed、biorxiv、arxiv、frontiers 或 mdpi".to_owned(),
-        );
+        return Err(format!("source 只能是 {}", KNOWN_SOURCE_IDS.join("、")));
     }
     let result = manager
         .trigger_with_range(apply.unwrap_or(true), source, None, range)
