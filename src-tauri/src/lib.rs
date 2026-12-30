@@ -83,6 +83,10 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         .state::<Arc<dailypaper_api::BrowserRuntimeState>>()
         .inner()
         .clone();
+    let browser_literature_search = Arc::new(dailypaper_api::BrowserLiteratureSearch::new(
+        handle.clone(),
+        Arc::clone(&browser_state),
+    ));
     collector_manager.set_browser_fetcher(Arc::new(dailypaper_api::BrowserPageBridge::new(
         handle.clone(),
         Arc::clone(&shared_storage),
@@ -95,7 +99,10 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         },
     ));
     let pdf_service = Arc::new(PdfService::new(Arc::clone(&shared_storage), pdf_dir));
-    let agent_service = Arc::new(AgentService::new(shared_storage, Arc::clone(&pdf_service)));
+    let agent_service = Arc::new(
+        AgentService::new(shared_storage, Arc::clone(&pdf_service))
+            .with_literature_search(browser_literature_search),
+    );
     let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
     let desktop_paths = dailypaper_api::DesktopPathState::new(
         runtime_paths,

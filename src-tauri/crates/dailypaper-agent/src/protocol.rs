@@ -214,6 +214,12 @@ pub enum AgentStreamChunk {
         created_at: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_call_count: Option<usize>,
     },
     Error {
         error_text: String,
@@ -225,6 +231,12 @@ pub enum AgentStreamChunk {
         created_at: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_call_count: Option<usize>,
     },
 }
 

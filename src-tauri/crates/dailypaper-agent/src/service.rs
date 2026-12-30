@@ -8,6 +8,7 @@ use std::{
 use dailypaper_ai::{AiProviderConfig, AiProviderType};
 use dailypaper_pdf::PdfService;
 use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage};
+use rig::tool::ToolContext;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as TokioMutex, watch};
 
@@ -22,10 +23,13 @@ use crate::{
     pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
         AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
-        history_messages, summary_text, user_requests_highlight,
+        estimate_stored_message_tokens, estimate_stored_messages_tokens, history_messages,
+        summary_text, user_requests_annotation_delete, user_requests_annotation_update,
+        user_requests_highlight,
     },
     protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
-    runner::{RunEventSink, execute_agent_run},
+    runner::{AgentCache, RunEventSink, execute_agent_run_with_context},
+    search::LiteratureSearch,
     tools::{SnapshotHub, ToolRuntime, build_tools, prewarm_read_cache},
     util::{
         decode_base64_image, encode_base64, is_svg_media_type, truncate_chars, unique_id,
@@ -35,7 +39,9 @@ use crate::{
 
 const MAX_SEARCH_LIMIT: usize = 100;
 const AUTOMATIC_COMPACT_AFTER: usize = 24;
+const AUTOMATIC_COMPACT_TOKENS: u64 = 48_000;
 const COMPACT_KEEP_RECENT: usize = 8;
+const COMPACT_KEEP_RECENT_TOKENS: u64 = 12_000;
 const COMPACT_MIN_NEW_MESSAGES: usize = 16;
 
 struct ActiveRun {
@@ -47,6 +53,8 @@ pub struct AgentService {
     storage: Arc<Storage>,
     pdf: Arc<PdfService>,
     snapshots: Arc<SnapshotHub>,
+    agent_cache: AgentCache,
+    literature_search: Option<Arc<dyn LiteratureSearch>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
     conversation_writes: TokioMutex<()>,
 }
@@ -73,9 +81,16 @@ impl AgentService {
             storage,
             pdf,
             snapshots: Arc::new(SnapshotHub::new()),
+            agent_cache: AgentCache::new(build_tools()),
+            literature_search: None,
             runs: Mutex::new(HashMap::new()),
             conversation_writes: TokioMutex::new(()),
         }
+    }
+
+    pub fn with_literature_search(mut self, literature_search: Arc<dyn LiteratureSearch>) -> Self {
+        self.literature_search = Some(literature_search);
+        self
     }
 
     fn agent_root(&self) -> PathBuf {
@@ -395,6 +410,9 @@ impl AgentService {
             usage: None,
             created_at: None,
             duration_ms: None,
+            model: None,
+            step_count: None,
+            tool_call_count: None,
         });
     }
 
@@ -579,18 +597,24 @@ impl AgentService {
         detail: &mut AgentConversationDetail,
         model: &str,
     ) -> Result<(), AgentError> {
-        if detail.messages.len() < AUTOMATIC_COMPACT_AFTER {
-            return Ok(());
-        }
         let last_compaction = detail.compactions.last().cloned();
         let already_covered = last_compaction
             .as_ref()
             .map(|compaction| compaction.up_to_index)
             .unwrap_or(0);
-        if detail.messages.len().saturating_sub(already_covered) < COMPACT_MIN_NEW_MESSAGES {
+        let uncovered_count = detail.messages.len().saturating_sub(already_covered);
+        let uncovered_tokens = detail
+            .messages
+            .get(already_covered..)
+            .map(estimate_stored_messages_tokens)
+            .unwrap_or(0);
+        let message_trigger = detail.messages.len() >= AUTOMATIC_COMPACT_AFTER
+            && uncovered_count >= COMPACT_MIN_NEW_MESSAGES;
+        let token_trigger = uncovered_tokens > AUTOMATIC_COMPACT_TOKENS;
+        if !message_trigger && !token_trigger {
             return Ok(());
         }
-        let cutoff = detail.messages.len().saturating_sub(COMPACT_KEEP_RECENT);
+        let cutoff = compaction_cutoff(&detail.messages, already_covered);
         if cutoff <= already_covered {
             return Ok(());
         }
@@ -729,6 +753,13 @@ impl AgentService {
                 return Ok(());
             }
         };
+        let agent = match self.agent_cache.agent_for(&config) {
+            Ok(agent) => agent,
+            Err(error) => {
+                Self::emit_error(&emit, &AgentError::Ai(error));
+                return Ok(());
+            }
+        };
         let references = match paper_references(&self.storage, paper_id.as_deref()).await {
             Ok(references) => references,
             Err(error) => {
@@ -826,6 +857,9 @@ impl AgentService {
                 usage: None,
                 created_at: None,
                 duration_ms: None,
+                model: None,
+                step_count: None,
+                tool_call_count: None,
             });
             return Ok(());
         }
@@ -847,20 +881,23 @@ impl AgentService {
             run_id: run_id.clone(),
             default_page_index,
             allow_highlight: user_requests_highlight(&question),
+            allow_update_annotation: user_requests_annotation_update(&question),
+            allow_delete_annotation: user_requests_annotation_delete(&question),
+            literature_search: self.literature_search.clone(),
             context: request.context.clone(),
             emit: sink.emitter(),
             snapshots: Arc::clone(&self.snapshots),
             cancel: cancel_receiver.clone(),
             read_cache,
         });
-        let tools = build_tools(runtime);
+        let tool_context = ToolContext::new().with_scope(runtime);
         let run_started = Instant::now();
-        let mut output = execute_agent_run(
-            &config,
+        let mut output = execute_agent_run_with_context(
+            agent,
+            tool_context,
             &preamble,
             history,
             prompt,
-            tools,
             reasoning,
             &conversation_id,
             &run_id,
@@ -873,9 +910,12 @@ impl AgentService {
         apply_run_telemetry(
             &mut output.message,
             &output.usage,
+            &output.finish_reason,
             &config.model,
             &finished_at,
             duration_ms,
+            output.step_count,
+            output.tool_call_count,
         );
 
         {
@@ -915,9 +955,12 @@ impl AgentService {
             emit(AgentStreamChunk::Finish {
                 message_id: None,
                 finish_reason: Some("cancelled".to_owned()),
-                usage: Some(output.usage),
+                usage: Some(output.usage.clone()),
                 created_at: Some(finished_at),
                 duration_ms: Some(duration_ms),
+                model: Some(config.model.clone()),
+                step_count: Some(output.step_count),
+                tool_call_count: Some(output.tool_call_count),
             });
             return Ok(());
         }
@@ -925,6 +968,9 @@ impl AgentService {
         let message_id = output.message.as_ref().map(|message| message.id.clone());
         let usage = output.usage;
         let finish_reason = output.finish_reason;
+        let model = config.model;
+        let step_count = output.step_count;
+        let tool_call_count = output.tool_call_count;
         if let Some(error) = output.error {
             if finish_reason == "cancelled" {
                 emit(AgentStreamChunk::Finish {
@@ -933,6 +979,9 @@ impl AgentService {
                     usage: Some(usage),
                     created_at: Some(finished_at),
                     duration_ms: Some(duration_ms),
+                    model: Some(model),
+                    step_count: Some(step_count),
+                    tool_call_count: Some(tool_call_count),
                 });
             } else {
                 emit(AgentStreamChunk::Error {
@@ -941,6 +990,9 @@ impl AgentService {
                     usage: Some(usage),
                     created_at: Some(finished_at),
                     duration_ms: Some(duration_ms),
+                    model: Some(model),
+                    step_count: Some(step_count),
+                    tool_call_count: Some(tool_call_count),
                 });
             }
             return Ok(());
@@ -951,17 +1003,42 @@ impl AgentService {
             usage: Some(usage),
             created_at: Some(finished_at),
             duration_ms: Some(duration_ms),
+            model: Some(model),
+            step_count: Some(step_count),
+            tool_call_count: Some(tool_call_count),
         });
         Ok(())
     }
 }
 
+fn compaction_cutoff(messages: &[AgentStoredMessage], already_covered: usize) -> usize {
+    let mut cutoff = messages.len();
+    let mut kept_messages = 0usize;
+    let mut kept_tokens = 0u64;
+    for (index, message) in messages.iter().enumerate().rev() {
+        if index < already_covered || kept_messages >= COMPACT_KEEP_RECENT {
+            break;
+        }
+        let cost = estimate_stored_message_tokens(message);
+        if kept_messages > 0 && kept_tokens.saturating_add(cost) > COMPACT_KEEP_RECENT_TOKENS {
+            break;
+        }
+        kept_messages += 1;
+        kept_tokens = kept_tokens.saturating_add(cost);
+        cutoff = index;
+    }
+    cutoff.max(already_covered)
+}
+
 fn apply_run_telemetry(
     message: &mut Option<AgentStoredMessage>,
     usage: &Value,
+    finish_reason: &str,
     model: &str,
     finished_at: &str,
     duration_ms: u64,
+    step_count: usize,
+    tool_call_count: usize,
 ) {
     let Some(message) = message.as_mut() else {
         return;
@@ -970,15 +1047,21 @@ fn apply_run_telemetry(
     let metadata = message.metadata.get_or_insert_with(|| json!({}));
     let Some(metadata) = metadata.as_object_mut() else {
         message.metadata = Some(json!({
+            "finishReason": finish_reason,
             "durationMs": duration_ms,
             "usage": usage,
             "model": model,
+            "stepCount": step_count,
+            "toolCallCount": tool_call_count,
         }));
         return;
     };
+    metadata.insert("finishReason".to_owned(), json!(finish_reason));
     metadata.insert("durationMs".to_owned(), json!(duration_ms));
     metadata.insert("usage".to_owned(), usage.clone());
     metadata.insert("model".to_owned(), json!(model));
+    metadata.insert("stepCount".to_owned(), json!(step_count));
+    metadata.insert("toolCallCount".to_owned(), json!(tool_call_count));
 }
 
 fn set_user_model_prompt(message: &mut AgentStoredMessage, prompt: &str) {
@@ -1131,7 +1214,9 @@ fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{pdf_context::IndexedPdf, protocol::AgentContextSnapshot};
+    use crate::{
+        pdf_context::IndexedPdf, protocol::AgentContextSnapshot, tools::build_tools_with_runtime,
+    };
     use dailypaper_storage::AiProviderPatch;
 
     async fn test_service() -> (tempfile::TempDir, AgentService) {
@@ -1267,9 +1352,12 @@ mod tests {
         apply_run_telemetry(
             &mut message,
             &usage,
+            "stop",
             "test-model",
             "2026-01-01T00:00:02.000Z",
             2000,
+            3,
+            2,
         );
 
         let message = message.expect("assistant message");
@@ -1282,14 +1370,20 @@ mod tests {
         assert_eq!(metadata["durationMs"], 2000);
         assert_eq!(metadata["usage"], usage);
         assert_eq!(metadata["model"], "test-model");
+        assert_eq!(metadata["finishReason"], "stop");
+        assert_eq!(metadata["stepCount"], 3);
+        assert_eq!(metadata["toolCallCount"], 2);
 
         let mut no_message = None;
         apply_run_telemetry(
             &mut no_message,
             &usage,
+            "stop",
             "test-model",
             "2026-01-01T00:00:02.000Z",
             2000,
+            0,
+            0,
         );
         assert!(no_message.is_none());
     }
@@ -1327,6 +1421,14 @@ mod tests {
                 .await
                 .expect("append message");
         }
+        detail.messages[5].parts.push(json!({
+            "type": "dynamic-tool",
+            "toolName": "read_page",
+            "toolCallId": "call-5",
+            "state": "output-available",
+            "input": {"pageIndex": 2},
+            "output": {"markdown": "cached page"}
+        }));
 
         service
             .maybe_compact(&store, &mut detail, "test-model")
@@ -1343,6 +1445,7 @@ mod tests {
         assert_eq!(loaded.compactions.len(), 1);
         assert!(loaded.compactions[0].summary.contains("message 0"));
         assert!(loaded.compactions[0].summary.contains("message 15"));
+        assert!(loaded.compactions[0].summary.contains("[tool read_page]"));
         assert!(!loaded.compactions[0].summary.contains("message 16"));
 
         service
@@ -1367,6 +1470,62 @@ mod tests {
         assert_eq!(detail.compactions[1].up_to_index, 24);
         assert!(detail.compactions[1].summary.contains("message 16"));
         assert!(detail.compactions[1].summary.contains("message 23"));
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_triggers_for_oversized_token_history() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = AgentConversationDetail {
+            meta: AgentConversationMeta {
+                conversation_id: "conv-compact-tokens".to_owned(),
+                paper_id: Some("paper-1".to_owned()),
+                attachment_id: None,
+                title: "Token compaction".to_owned(),
+                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                message_count: 16,
+                compacted_at: None,
+            },
+            messages: (0..16)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(
+                        &format!("huge-{index}"),
+                        role,
+                        &format!("message {index} {}", "detail ".repeat(2200)),
+                    )
+                })
+                .collect(),
+            compactions: Vec::new(),
+        };
+        assert!(estimate_stored_messages_tokens(&detail.messages) > AUTOMATIC_COMPACT_TOKENS);
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-compact-tokens", message)
+                .await
+                .expect("append message");
+        }
+
+        service
+            .maybe_compact(&store, &mut detail, "test-model")
+            .await
+            .expect("token compaction");
+        assert_eq!(detail.compactions.len(), 1);
+        assert_eq!(detail.compactions[0].up_to_index, 13);
+        assert!(detail.compactions[0].summary.contains("message 0"));
+        assert!(detail.compactions[0].summary.contains("message 12"));
+        assert!(!detail.compactions[0].summary.contains("message 13"));
+
+        service
+            .maybe_compact(&store, &mut detail, "test-model")
+            .await
+            .expect("no duplicate compaction");
+        assert_eq!(detail.compactions.len(), 1);
     }
 
     #[tokio::test]
@@ -1555,6 +1714,9 @@ mod tests {
             run_id: "run".to_owned(),
             default_page_index: 0,
             allow_highlight,
+            allow_update_annotation: false,
+            allow_delete_annotation: false,
+            literature_search: None,
             context: AgentRunContext::default(),
             emit: Arc::new(|_| {}),
             snapshots: Arc::new(SnapshotHub::new()),
@@ -1571,7 +1733,7 @@ mod tests {
             &temp,
             user_requests_highlight("这张图讲的是什么？"),
         );
-        let ordinary_tools = build_tools(ordinary);
+        let ordinary_tools = build_tools_with_runtime(ordinary);
         let names = ordinary_tools
             .iter()
             .map(|tool| tool.name().to_string())
@@ -1589,7 +1751,7 @@ mod tests {
 
         let explicit =
             test_tool_runtime(&service, &temp, user_requests_highlight("请帮我标记关键点"));
-        let explicit_tools = build_tools(explicit);
+        let explicit_tools = build_tools_with_runtime(explicit);
         let names = explicit_tools
             .iter()
             .map(|tool| tool.name().to_string())
@@ -1716,7 +1878,7 @@ mod tests {
             .expect("append long");
 
         let runtime = test_tool_runtime(&service, &temp, false);
-        let tools = build_tools(runtime);
+        let tools = build_tools_with_runtime(runtime);
 
         let listed = dynamic_tool(&tools, "list_paper_conversations")
             .run(json!({}))

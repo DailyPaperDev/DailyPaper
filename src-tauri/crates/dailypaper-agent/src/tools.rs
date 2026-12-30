@@ -11,8 +11,8 @@ use dailypaper_pdf::{
     lookup_open_access_with_endpoints,
 };
 use dailypaper_storage::{
-    AgentAnnotationInput, AnnotationPage, LibraryPaperMetadata, LibraryReference, Storage,
-    normalize_dedup_doi,
+    AgentAnnotationInput, AnnotationError, AnnotationPage, LibraryPaperMetadata, LibraryReference,
+    PdfAnnotation, Storage, normalize_dedup_doi,
 };
 use rig::{
     message::{
@@ -30,10 +30,20 @@ use crate::{
     error::AgentError,
     pdf_context::{CitationCache, CitedPaperQuery, IndexedPdf, references_for_context},
     protocol::{AgentRect, AgentRunContext, AgentSnapshotSubmission, AgentStreamChunk},
+    search::{
+        LiteratureSearch, LiteratureSearchRequest, LiteratureSearchResponse, LiteratureSearchSource,
+    },
     util::{decode_base64_image, encode_base64, truncate_chars, unique_id},
 };
 
 const SNAPSHOT_TIMEOUT_SECONDS: u64 = 25;
+const DEFAULT_SEARCH_LIMIT: usize = 8;
+const MAX_SEARCH_LIMIT: usize = 20;
+const DEFAULT_SEARCH_READ_LINES: usize = 80;
+const MAX_SEARCH_READ_LINES: usize = 500;
+const DEFAULT_SEARCH_READ_CHARS: usize = 16_000;
+const MIN_SEARCH_READ_CHARS: usize = 500;
+const MAX_SEARCH_READ_CHARS: usize = 40_000;
 
 struct PendingSnapshot {
     run_id: String,
@@ -119,6 +129,9 @@ pub struct ToolRuntime {
     pub run_id: String,
     pub default_page_index: usize,
     pub allow_highlight: bool,
+    pub allow_update_annotation: bool,
+    pub allow_delete_annotation: bool,
+    pub literature_search: Option<Arc<dyn LiteratureSearch>>,
     pub context: AgentRunContext,
     pub emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
     pub snapshots: Arc<SnapshotHub>,
@@ -136,6 +149,14 @@ fn tool_error(error: AgentError) -> ToolExecutionError {
     }
 }
 
+fn annotation_tool_error(error: AnnotationError) -> ToolExecutionError {
+    match error {
+        AnnotationError::NotFound(message) => ToolExecutionError::not_found(message),
+        AnnotationError::Validation(message) => ToolExecutionError::invalid_args(message),
+        AnnotationError::Storage(error) => ToolExecutionError::other(error.to_string()),
+    }
+}
+
 fn is_cancelled(cancel: &watch::Receiver<bool>) -> bool {
     *cancel.borrow()
 }
@@ -148,6 +169,11 @@ fn string_arg(args: &Value, keys: &[&str]) -> Option<String> {
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
     })
+}
+
+fn has_argument(args: &Value, keys: &[&str]) -> bool {
+    keys.iter()
+        .any(|key| args.get(*key).is_some_and(|value| !value.is_null()))
 }
 
 fn required_string(args: &Value, keys: &[&str], label: &str) -> Result<String, ToolExecutionError> {
@@ -243,6 +269,47 @@ fn search_paper_cache_key(args: &Value) -> Option<String> {
     ))
 }
 
+fn search_cache_key(args: &Value) -> Option<String> {
+    if let Some(url) = string_arg(args, &["url"]) {
+        return Some(format!("search:url:{}", serde_json::to_string(&url).ok()?));
+    }
+    let query = string_arg(args, &["query", "text"])?;
+    let source = string_arg(args, &["source"])
+        .map(|raw| {
+            if raw.eq_ignore_ascii_case("auto") {
+                "auto".to_owned()
+            } else {
+                LiteratureSearchSource::parse(&raw)
+                    .map(|source| source.as_str().to_owned())
+                    .unwrap_or_else(|| raw.to_ascii_lowercase())
+            }
+        })
+        .unwrap_or_else(|| "auto".to_owned());
+    let limit = integer_arg(args, &["limit"])
+        .unwrap_or(DEFAULT_SEARCH_LIMIT as i64)
+        .clamp(1, MAX_SEARCH_LIMIT as i64) as usize;
+    Some(format!(
+        "search:{source}:{limit}:{}",
+        serde_json::to_string(&query).ok()?
+    ))
+}
+
+fn read_html_cache_key(args: &Value) -> Option<String> {
+    let file_id = string_arg(args, &["fileId"])?;
+    let start_line = integer_arg(args, &["startLine"]).unwrap_or(1).max(1);
+    let start_column = integer_arg(args, &["startColumn"]).unwrap_or(1).max(1);
+    let max_lines = integer_arg(args, &["maxLines"])
+        .unwrap_or(DEFAULT_SEARCH_READ_LINES as i64)
+        .clamp(1, MAX_SEARCH_READ_LINES as i64);
+    let max_chars = integer_arg(args, &["maxChars"])
+        .unwrap_or(DEFAULT_SEARCH_READ_CHARS as i64)
+        .clamp(MIN_SEARCH_READ_CHARS as i64, MAX_SEARCH_READ_CHARS as i64);
+    Some(format!(
+        "readHtml:{start_line}:{start_column}:{max_lines}:{max_chars}:{}",
+        serde_json::to_string(&file_id).ok()?
+    ))
+}
+
 fn cached_read_output(runtime: &ToolRuntime, key: &str) -> Option<Value> {
     runtime
         .read_cache
@@ -301,6 +368,8 @@ pub(crate) fn prewarm_read_cache(
             let key = match tool_name {
                 "read_page" => read_page_cache_key(input, output, default_page, page_count),
                 "search_paper" => search_paper_cache_key(input),
+                "search" => search_cache_key(input),
+                "readHtml" => read_html_cache_key(input),
                 _ => None,
             };
             let Some(key) = key else {
@@ -931,6 +1000,248 @@ async fn tool_search_paper(
         "matches": matches,
         "count": matches.len(),
         "pageCount": runtime.active_pdf.page_count(),
+    });
+    remember_read_output(&runtime, cache_key, &output);
+    Ok(ToolOutput::json(output))
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum SearchSourceChoice {
+    Auto,
+    Source(LiteratureSearchSource),
+}
+
+fn parse_search_source(args: &Value) -> Result<SearchSourceChoice, ToolExecutionError> {
+    let Some(raw) = string_arg(args, &["source"]) else {
+        return Ok(SearchSourceChoice::Auto);
+    };
+    if raw.eq_ignore_ascii_case("auto") {
+        return Ok(SearchSourceChoice::Auto);
+    }
+    LiteratureSearchSource::parse(&raw)
+        .map(SearchSourceChoice::Source)
+        .ok_or_else(|| {
+            ToolExecutionError::invalid_args(format!(
+                "不支持的搜索来源：{raw}（可选 auto、pubmed、crossref、nature）"
+            ))
+        })
+}
+
+fn require_literature_search(
+    runtime: &ToolRuntime,
+) -> Result<Arc<dyn LiteratureSearch>, ToolExecutionError> {
+    runtime
+        .literature_search
+        .clone()
+        .ok_or_else(|| ToolExecutionError::other("未配置内置浏览器检索器"))
+}
+
+async fn tool_search(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    if has_argument(&args, &["fileId", "filePath", "path"]) {
+        return Err(ToolExecutionError::invalid_args(
+            "search 仅用于检索或抓取页面；读取临时 HTML 请调用 readHtml 并传入 fileId",
+        ));
+    }
+    let url = string_arg(&args, &["url"]);
+    let query = string_arg(&args, &["query", "text"]);
+    if url.is_some() && query.is_some() {
+        return Err(ToolExecutionError::invalid_args(
+            "url 与 query 只能提供其中一个",
+        ));
+    }
+    let Some(cache_key) = search_cache_key(&args) else {
+        return Err(ToolExecutionError::invalid_args("需要 query 或 url 之一"));
+    };
+    if let Some(cached) = cached_read_output(&runtime, &cache_key) {
+        return Ok(ToolOutput::json(cached));
+    }
+
+    let output = if let Some(url) = url {
+        let provider = require_literature_search(&runtime)?;
+        let response = provider
+            .search(LiteratureSearchRequest::Url { url: url.clone() })
+            .await
+            .map_err(ToolExecutionError::other)?;
+        let html = response
+            .html
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ToolExecutionError::other("浏览器未返回渲染后的 HTML"))?;
+        let saved = runtime
+            .artifacts
+            .save_search_html(&runtime.conversation_id, &url, &html)
+            .await
+            .map_err(tool_error)?;
+        json!({
+            "status": "saved",
+            "mode": "url",
+            "source": if response.source.trim().is_empty() { "url" } else { response.source.as_str() },
+            "requestedUrl": url,
+            "finalUrl": response.final_url,
+            "title": response.title,
+            "fileId": saved.file_id,
+            "characterCount": saved.character_count,
+            "lineCount": saved.line_count,
+            "sizeBytes": saved.size_bytes,
+            "total": response.total,
+            "readHint": "Call readHtml with this fileId and optional startLine, startColumn (when continuing a long line), maxLines, and maxChars to read the rendered HTML you need. Never pass a filesystem path.",
+        })
+    } else {
+        let query =
+            query.ok_or_else(|| ToolExecutionError::invalid_args("需要 query 或 url 之一"))?;
+        let source_choice = parse_search_source(&args)?;
+        let limit = integer_arg(&args, &["limit"])
+            .unwrap_or(DEFAULT_SEARCH_LIMIT as i64)
+            .clamp(1, MAX_SEARCH_LIMIT as i64) as usize;
+        let provider = require_literature_search(&runtime)?;
+        let sources: Vec<LiteratureSearchSource> = match source_choice {
+            SearchSourceChoice::Auto => vec![
+                LiteratureSearchSource::PubMed,
+                LiteratureSearchSource::CrossRef,
+                LiteratureSearchSource::Nature,
+            ],
+            SearchSourceChoice::Source(source) => vec![source],
+        };
+        let mut attempts = Vec::new();
+        let mut sources_tried = Vec::new();
+        let mut chosen: Option<(LiteratureSearchSource, LiteratureSearchResponse)> = None;
+        let mut last_success: Option<(LiteratureSearchSource, LiteratureSearchResponse)> = None;
+        for source in sources {
+            if is_cancelled(&runtime.cancel) {
+                return Err(ToolExecutionError::cancelled("已取消生成"));
+            }
+            sources_tried.push(source.as_str().to_owned());
+            match provider
+                .search(LiteratureSearchRequest::Query {
+                    query: query.clone(),
+                    source,
+                    limit,
+                })
+                .await
+            {
+                Ok(mut response) => {
+                    response.results.truncate(limit);
+                    let count = response.results.len();
+                    attempts.push(json!({
+                        "source": source.as_str(),
+                        "status": "ok",
+                        "count": count,
+                        "total": response.total,
+                    }));
+                    if count > 0 {
+                        chosen = Some((source, response));
+                        break;
+                    }
+                    if last_success.is_none() {
+                        last_success = Some((source, response));
+                    }
+                }
+                Err(error) => {
+                    attempts.push(json!({
+                        "source": source.as_str(),
+                        "status": "error",
+                        "error": truncate_chars(&error, 300),
+                    }));
+                }
+            }
+        }
+        let selected = chosen.or(last_success);
+        let Some((actual_source, response)) = selected else {
+            return Err(ToolExecutionError::other(format!(
+                "外部检索失败：{}",
+                serde_json::to_string(&attempts).unwrap_or_default()
+            )));
+        };
+        let count = response.results.len();
+        let status = if count == 0 { "no_results" } else { "ok" };
+        let requested_source = match source_choice {
+            SearchSourceChoice::Auto => "auto",
+            SearchSourceChoice::Source(source) => source.as_str(),
+        };
+        json!({
+            "status": status,
+            "mode": "query",
+            "query": query,
+            "requestedSource": requested_source,
+            "source": if response.source.trim().is_empty() { actual_source.as_str() } else { response.source.as_str() },
+            "finalUrl": response.final_url,
+            "total": response.total,
+            "results": response.results,
+            "count": count,
+            "sourcesTried": sources_tried,
+            "sourceAttempts": attempts,
+        })
+    };
+    remember_read_output(&runtime, cache_key, &output);
+    Ok(ToolOutput::json(output))
+}
+
+async fn tool_read_html(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    if has_argument(&args, &["filePath", "path"]) {
+        return Err(ToolExecutionError::invalid_args(
+            "readHtml 仅接受 fileId，不允许传递 filePath 或 path",
+        ));
+    }
+    let Some(file_id) = string_arg(&args, &["fileId"]) else {
+        return Err(ToolExecutionError::invalid_args(
+            "缺少参数：fileId（由 search 的 url 模式返回）",
+        ));
+    };
+    let Some(cache_key) = read_html_cache_key(&args) else {
+        return Err(ToolExecutionError::invalid_args("缺少参数：fileId"));
+    };
+    if let Some(cached) = cached_read_output(&runtime, &cache_key) {
+        return Ok(ToolOutput::json(cached));
+    }
+    let start_line = integer_arg(&args, &["startLine"]).unwrap_or(1).max(1) as usize;
+    let start_column = integer_arg(&args, &["startColumn"]).unwrap_or(1).max(1) as usize;
+    let max_lines = integer_arg(&args, &["maxLines"])
+        .unwrap_or(DEFAULT_SEARCH_READ_LINES as i64)
+        .clamp(1, MAX_SEARCH_READ_LINES as i64) as usize;
+    let max_chars = integer_arg(&args, &["maxChars"])
+        .unwrap_or(DEFAULT_SEARCH_READ_CHARS as i64)
+        .clamp(MIN_SEARCH_READ_CHARS as i64, MAX_SEARCH_READ_CHARS as i64)
+        as usize;
+    let slice = runtime
+        .artifacts
+        .read_search_html(
+            &runtime.conversation_id,
+            &file_id,
+            start_line,
+            start_column,
+            max_lines,
+            max_chars,
+        )
+        .await
+        .map_err(tool_error)?;
+    let output = json!({
+        "status": "ok",
+        "fileId": slice.file_id,
+        "characterCount": slice.character_count,
+        "lineCount": slice.line_count,
+        "sizeBytes": slice.size_bytes,
+        "startLine": slice.start_line,
+        "startColumn": slice.start_column,
+        "endLine": slice.end_line,
+        "endColumn": slice.end_column,
+        "returnedLineCount": slice.returned_line_count,
+        "content": slice.content,
+        "contentCharacterCount": slice.content_character_count,
+        "truncated": slice.truncated,
+        "lineTruncated": slice.line_truncated,
+        "nextStartLine": slice.next_start_line,
+        "nextStartColumn": slice.next_start_column,
     });
     remember_read_output(&runtime, cache_key, &output);
     Ok(ToolOutput::json(output))
@@ -1758,6 +2069,176 @@ async fn tool_highlight_passage(
     })))
 }
 
+fn annotation_summary_json(annotation: &PdfAnnotation) -> Value {
+    json!({
+        "annotationId": &annotation.id,
+        "id": &annotation.id,
+        "quote": &annotation.quote,
+        "note": &annotation.note,
+        "color": &annotation.color,
+        "kind": &annotation.kind,
+        "status": &annotation.status,
+        "source": &annotation.source,
+        "pageIndex": annotation.page_index,
+        "pageNumber": annotation.page_index + 1,
+        "createdAt": &annotation.created_at,
+        "updatedAt": &annotation.updated_at,
+    })
+}
+
+fn annotation_visible_for_active_pdf(runtime: &ToolRuntime, annotation: &PdfAnnotation) -> bool {
+    runtime
+        .active_pdf
+        .attachment_id
+        .as_deref()
+        .is_none_or(|target| {
+            annotation
+                .attachment_id
+                .as_deref()
+                .is_none_or(|existing| existing == target)
+        })
+}
+
+async fn current_paper_annotations(
+    runtime: &ToolRuntime,
+    include_discarded: bool,
+) -> Result<(String, Vec<PdfAnnotation>), ToolExecutionError> {
+    let paper_id = current_paper_id(runtime)
+        .ok_or_else(|| ToolExecutionError::not_found("当前 PDF 未关联论文，无法读取标注"))?;
+    let annotations = runtime
+        .storage
+        .list_annotations_filtered(&paper_id, None, include_discarded)
+        .await
+        .map_err(annotation_tool_error)?;
+    Ok((
+        paper_id,
+        annotations
+            .into_iter()
+            .filter(|annotation| annotation_visible_for_active_pdf(runtime, annotation))
+            .collect(),
+    ))
+}
+
+async fn current_annotation(
+    runtime: &ToolRuntime,
+    annotation_id: &str,
+) -> Result<(String, PdfAnnotation), ToolExecutionError> {
+    let (paper_id, annotations) = current_paper_annotations(runtime, true).await?;
+    let annotation = annotations
+        .into_iter()
+        .find(|annotation| annotation.id == annotation_id)
+        .ok_or_else(|| ToolExecutionError::not_found("当前论文或附件下不存在此标注"))?;
+    Ok((paper_id, annotation))
+}
+
+async fn tool_list_annotations(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    let include_discarded = bool_arg(&args, &["includeDiscarded"]).unwrap_or(false);
+    let limit = integer_arg(&args, &["limit"]).unwrap_or(50).clamp(1, 100) as usize;
+    let page_filter = if has_explicit_page_arg(&args) {
+        Some(page_index_from_args(
+            &args,
+            runtime.default_page_index,
+            runtime.active_pdf.page_count(),
+        )?)
+    } else {
+        None
+    };
+    let (paper_id, annotations) = current_paper_annotations(&runtime, include_discarded).await?;
+    let annotations = annotations
+        .into_iter()
+        .filter(|annotation| {
+            page_filter.is_none_or(|page_index| annotation.page_index == page_index as i64)
+        })
+        .collect::<Vec<_>>();
+    let total = annotations.len();
+    let items = annotations
+        .iter()
+        .take(limit)
+        .map(annotation_summary_json)
+        .collect::<Vec<_>>();
+    Ok(ToolOutput::json(json!({
+        "paperId": paper_id,
+        "annotations": items,
+        "count": items.len(),
+        "total": total,
+    })))
+}
+
+async fn tool_update_annotation(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    if !runtime.allow_update_annotation {
+        return Err(ToolExecutionError::invalid_args(
+            "update_annotation 仅在当前用户消息明确请求修改标注时可用",
+        ));
+    }
+    let annotation_id = required_string(&args, &["annotationId", "id"], "annotationId")?;
+    let mut payload = serde_json::Map::new();
+    if let Some(note) = args.get("note").filter(|value| !value.is_null()) {
+        let Some(note) = note.as_str() else {
+            return Err(ToolExecutionError::invalid_args("note 必须是字符串"));
+        };
+        payload.insert("note".to_owned(), Value::String(note.to_owned()));
+    }
+    if let Some(color) = string_arg(&args, &["color"]) {
+        payload.insert(
+            "color".to_owned(),
+            Value::String(normalize_highlight_color(Some(color))),
+        );
+    }
+    if payload.is_empty() {
+        return Err(ToolExecutionError::invalid_args("需要 note 或 color 之一"));
+    }
+    let (paper_id, _) = current_annotation(&runtime, &annotation_id).await?;
+    let annotation = runtime
+        .storage
+        .update_annotation(&paper_id, &annotation_id, &Value::Object(payload))
+        .await
+        .map_err(annotation_tool_error)?;
+    let summary = annotation_summary_json(&annotation);
+    Ok(ToolOutput::json(json!({
+        "status": "updated",
+        "annotationId": annotation.id,
+        "annotation": summary,
+    })))
+}
+
+async fn tool_delete_annotation(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    if !runtime.allow_delete_annotation {
+        return Err(ToolExecutionError::invalid_args(
+            "delete_annotation 仅在当前用户消息明确请求删除标注时可用",
+        ));
+    }
+    let annotation_id = required_string(&args, &["annotationId", "id"], "annotationId")?;
+    let (paper_id, annotation) = current_annotation(&runtime, &annotation_id).await?;
+    runtime
+        .storage
+        .delete_annotation(&paper_id, &annotation_id)
+        .await
+        .map_err(annotation_tool_error)?;
+    Ok(ToolOutput::json(json!({
+        "status": "deleted",
+        "annotationId": annotation_id,
+        "annotation": annotation_summary_json(&annotation),
+    })))
+}
+
 async fn tool_focus_pdf(
     runtime: Arc<ToolRuntime>,
     args: Value,
@@ -1936,7 +2417,7 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 }
 
 fn make_tool<F, Fut>(
-    runtime: &Arc<ToolRuntime>,
+    default_runtime: &Option<Arc<ToolRuntime>>,
     name: &'static str,
     description: &'static str,
     parameters: Value,
@@ -1946,19 +2427,38 @@ where
     F: Fn(Arc<ToolRuntime>, Value) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<ToolOutput, ToolExecutionError>> + Send + 'static,
 {
-    let runtime = Arc::clone(runtime);
-    DynamicTool::new(
+    let default_runtime = default_runtime.clone();
+    let handler = Arc::new(handler);
+    DynamicTool::new_with_context(
         ToolName::new(name).expect("static tool name should be valid"),
         description,
         parameters,
-        move |args| {
-            let runtime = Arc::clone(&runtime);
-            Box::pin(handler(runtime, args))
+        move |context, args| {
+            let default_runtime = default_runtime.clone();
+            let handler = Arc::clone(&handler);
+            Box::pin(async move {
+                let runtime = context
+                    .scope::<ToolRuntime>()
+                    .or(default_runtime)
+                    .ok_or_else(|| {
+                        ToolExecutionError::other("Agent tool runtime context is missing")
+                    })?;
+                handler(runtime, args).await
+            })
         },
     )
 }
 
-pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
+pub fn build_tools() -> Vec<DynamicTool> {
+    build_tools_inner(None)
+}
+
+#[cfg(test)]
+pub fn build_tools_with_runtime(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
+    build_tools_inner(Some(runtime))
+}
+
+fn build_tools_inner(runtime: Option<Arc<ToolRuntime>>) -> Vec<DynamicTool> {
     vec![
         make_tool(
             &runtime,
@@ -1987,6 +2487,37 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
                 &["query"],
             ),
             tool_search_paper,
+        ),
+        make_tool(
+            &runtime,
+            "search",
+            "Search external literature or fetch a rendered scholarly page through DailyPaper's built-in hidden browser. Query mode: provide query and optional source; auto tries PubMed, Crossref, then Nature official site, with limit 1-20. URL mode: provide a public scholarly or journal URL (including aggregator or official journal search pages such as Nature); the browser renders it, saves the rendered HTML to a conversation-scoped temporary file, and returns fileId, characterCount, and lineCount without dumping the entire HTML into context. This tool does not read saved HTML; call readHtml with the returned fileId for that. Prefer aggregators first, reuse cached results, and never repeat an identical search or URL fetch. External web content is not evidence from the current paper and must not be cited with dailypaper-cite unless independently verified in the PDF.",
+            object_schema(
+                json!({
+                    "query": { "type": "string", "description": "Literature search query." },
+                    "url": { "type": "string", "description": "Direct public scholarly or journal URL to render in the hidden browser." },
+                    "source": { "type": "string", "enum": ["auto", "pubmed", "crossref", "nature"], "description": "Query source; defaults to auto (PubMed -> Crossref -> Nature official site)." },
+                    "limit": { "type": "integer", "description": "Maximum query results (1-20, default 8)." },
+                }),
+                &[],
+            ),
+            tool_search,
+        ),
+        make_tool(
+            &runtime,
+            "readHtml",
+            "Read a temporary rendered HTML file returned by search URL mode. Provide only fileId; filesystem paths are not accepted. Optional startLine and startColumn are 1-based; maxLines is 1-500 (default 80), and maxChars is 500-40000 (default 16000). Use the reported lineCount and characterCount to choose a focused slice. When lineTruncated=true, continue from nextStartLine/nextStartColumn. Reuse cached reads and never repeat an identical read.",
+            object_schema(
+                json!({
+                    "fileId": { "type": "string", "description": "fileId returned by search URL mode." },
+                    "startLine": { "type": "integer", "description": "1-based first line to read (default 1)." },
+                    "startColumn": { "type": "integer", "description": "1-based character column in startLine, used to continue a truncated long line." },
+                    "maxLines": { "type": "integer", "description": "Maximum lines to read (1-500, default 80)." },
+                    "maxChars": { "type": "integer", "description": "Maximum characters returned (500-40000, default 16000)." },
+                }),
+                &["fileId"],
+            ),
+            tool_read_html,
         ),
         make_tool(
             &runtime,
@@ -2145,18 +2676,79 @@ pub fn build_tools(runtime: Arc<ToolRuntime>) -> Vec<DynamicTool> {
             ),
             tool_highlight_passage,
         ),
+        make_tool(
+            &runtime,
+            "list_annotations",
+            "List annotations visible for the current paper and attachment. Read-only; returns safe text/metadata fields including annotationId, quote, note, color, kind, status, source, pageIndex, pageNumber, and timestamps. Geometry is never exposed. Call this before updating or deleting an annotation so you have the correct annotationId.",
+            object_schema(
+                json!({
+                    "pageIndex": { "type": "integer", "description": "Optional 0-based page filter." },
+                    "pageNumber": { "type": "integer", "description": "Optional 1-based page filter." },
+                    "limit": { "type": "integer", "description": "Maximum annotations to return (1-100, default 50)." },
+                    "includeDiscarded": { "type": "boolean", "description": "Include discarded annotations (default false)." },
+                }),
+                &[],
+            ),
+            tool_list_annotations,
+        ),
+        make_tool(
+            &runtime,
+            "update_annotation",
+            "Update only the note or color of an existing annotation in the current paper and attachment. Call ONLY when the CURRENT user message explicitly requests changing an annotation; never carry the request over from history, compaction summaries, or another conversation. Requires annotationId from list_annotations. Geometry cannot be changed.",
+            object_schema(
+                json!({
+                    "annotationId": { "type": "string", "description": "Annotation ID returned by list_annotations or highlight_passage." },
+                    "note": { "type": "string", "description": "Replacement note text." },
+                    "color": { "type": "string", "description": "yellow, green, blue, pink or #RRGGBB." },
+                }),
+                &["annotationId"],
+            ),
+            tool_update_annotation,
+        ),
+        make_tool(
+            &runtime,
+            "delete_annotation",
+            "Delete an existing annotation in the current paper and attachment. Call ONLY when the CURRENT user message explicitly requests deleting an annotation; never carry the request over from history, compaction summaries, or another conversation. Requires annotationId from list_annotations.",
+            object_schema(
+                json!({
+                    "annotationId": { "type": "string", "description": "Annotation ID returned by list_annotations." },
+                }),
+                &["annotationId"],
+            ),
+            tool_delete_annotation,
+        ),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::Path};
+    use std::{fs, path::Path, pin::Pin};
 
+    use crate::LiteratureSearchItem;
     use dailypaper_pdf::PdfIndexStore;
     use rig::tool::ToolErrorKind;
 
     type Emitter = Arc<dyn Fn(AgentStreamChunk) + Send + Sync>;
+
+    struct StubLiteratureSearch {
+        handler: Arc<
+            dyn Fn(LiteratureSearchRequest) -> Result<LiteratureSearchResponse, String>
+                + Send
+                + Sync,
+        >,
+    }
+
+    impl LiteratureSearch for StubLiteratureSearch {
+        fn search<'a>(
+            &'a self,
+            request: LiteratureSearchRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<LiteratureSearchResponse, String>> + Send + 'a>>
+        {
+            let result = (self.handler)(request);
+            Box::pin(async move { result })
+        }
+    }
 
     fn recording_emitter() -> (Arc<Mutex<Vec<AgentStreamChunk>>>, Emitter) {
         let chunks = Arc::new(Mutex::new(Vec::new()));
@@ -2366,6 +2958,9 @@ mod tests {
             run_id: "run-1".to_owned(),
             default_page_index: 0,
             allow_highlight,
+            allow_update_annotation: false,
+            allow_delete_annotation: false,
+            literature_search: None,
             context: AgentRunContext::default(),
             emit,
             snapshots: Arc::new(SnapshotHub::new()),
@@ -2459,7 +3054,7 @@ mod tests {
 
         let temp = tempfile::tempdir().expect("tempdir");
         let (runtime, _cancel) = test_runtime(&temp, false, prewarmed).await;
-        let tools = build_tools(runtime);
+        let tools = build_tools_with_runtime(runtime);
 
         let default_page = tool(&tools, "read_page")
             .run(json!({}))
@@ -2496,10 +3091,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn read_html_cache_hits_and_prewarms_from_history() {
+        let file_id = "a".repeat(40);
+        let history = vec![AgentStoredMessage {
+            id: "assistant-read-html".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![json!({
+                "type": "dynamic-tool",
+                "toolName": "readHtml",
+                "toolCallId": "call-read-html",
+                "state": "output-available",
+                "input": {"fileId": file_id.clone(), "startLine": 1, "maxLines": 20, "maxChars": 500},
+                "output": {
+                    "status": "ok",
+                    "fileId": file_id.clone(),
+                    "content": "Cached HTML slice",
+                    "returnedLineCount": 1,
+                    "contentCharacterCount": 17,
+                    "truncated": false,
+                },
+            })],
+            metadata: None,
+            created_at: None,
+        }];
+        let prewarmed = prewarm_read_cache(&history, 0, 1);
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, prewarmed).await;
+        let tools = build_tools_with_runtime(runtime);
+
+        let cached = tool(&tools, "readHtml")
+            .run(json!({
+                "fileId": file_id,
+                "startLine": 1,
+                "maxLines": 20,
+                "maxChars": 500,
+            }))
+            .await
+            .expect("cached readHtml")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(cached["cacheHit"], true);
+        assert_eq!(cached["content"], "Cached HTML slice");
+    }
+
+    #[tokio::test]
+    async fn shared_tools_read_runtime_from_dispatch_context() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let tools = build_tools();
+        let read_page = tool(&tools, "read_page");
+
+        let missing = read_page
+            .run(json!({}))
+            .await
+            .expect_err("runtime must come from the tool context");
+        assert!(missing.to_string().contains("runtime context"));
+
+        let mut context = rig::tool::ToolContext::new().with_scope(runtime);
+        let page = read_page
+            .run_with(&mut context, json!({}))
+            .await
+            .expect("scoped read")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(page["pageIndex"], 0);
+        assert_no_geometry_keys(&page);
+    }
+
+    #[tokio::test]
     async fn search_cache_hits_and_geometry_stays_internal() {
         let temp = tempfile::tempdir().expect("tempdir");
         let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
-        let tools = build_tools(runtime);
+        let tools = build_tools_with_runtime(runtime);
 
         let first = tool(&tools, "search_paper")
             .run(json!({"query": "alpha beta"}))
@@ -2528,7 +3193,7 @@ mod tests {
     async fn tools_expose_original_text_and_compute_geometry_internally() {
         let temp = tempfile::tempdir().expect("tempdir");
         let (runtime, _cancel) = test_runtime(&temp, true, empty_read_cache()).await;
-        let tools = build_tools(Arc::clone(&runtime));
+        let tools = build_tools_with_runtime(Arc::clone(&runtime));
 
         for tool in &tools {
             assert_no_geometry_keys(&tool.definition().parameters);
@@ -2807,5 +3472,351 @@ mod tests {
         assert_eq!(content, None);
         assert_eq!(query.doi.as_deref(), Some("10.1000/ref"));
         assert_eq!(query.query.as_deref(), Some("10.1000/ref"));
+    }
+
+    #[tokio::test]
+    async fn search_query_auto_falls_back_across_sources_and_caches() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let handler_calls = Arc::clone(&calls);
+        let search = Arc::new(StubLiteratureSearch {
+            handler: Arc::new(move |request| {
+                handler_calls.lock().unwrap().push(request.clone());
+                match request {
+                    LiteratureSearchRequest::Query { source, .. } => match source {
+                        LiteratureSearchSource::PubMed => Err("pubmed unavailable".to_owned()),
+                        LiteratureSearchSource::CrossRef => Ok(LiteratureSearchResponse {
+                            source: "crossref".to_owned(),
+                            total: Some(0),
+                            ..Default::default()
+                        }),
+                        LiteratureSearchSource::Nature => Ok(LiteratureSearchResponse {
+                            source: "nature".to_owned(),
+                            final_url: Some("https://www.nature.com/search?q=CRISPR".to_owned()),
+                            total: Some(1),
+                            results: vec![LiteratureSearchItem {
+                                title: "Nature hit".to_owned(),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        }),
+                    },
+                    _ => Err("unexpected url mode".to_owned()),
+                }
+            }),
+        });
+        let mut inner = runtime.as_ref().clone();
+        inner.literature_search = Some(search);
+        let tools = build_tools_with_runtime(Arc::new(inner));
+
+        let first = tool(&tools, "search")
+            .run(json!({"query": "CRISPR"}))
+            .await
+            .expect("search")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(first["status"], "ok");
+        assert_eq!(first["source"], "nature");
+        assert_eq!(first["count"], 1);
+        assert_eq!(
+            first["sourcesTried"],
+            json!(["pubmed", "crossref", "nature"])
+        );
+        assert_eq!(calls.lock().unwrap().len(), 3);
+
+        let second = tool(&tools, "search")
+            .run(json!({"query": "CRISPR"}))
+            .await
+            .expect("cached search")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(second["cacheHit"], true);
+        assert_eq!(second["results"], first["results"]);
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn search_url_saves_html_and_read_html_reads_long_lines_by_column() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let handler_calls = Arc::clone(&calls);
+        let html = "x".repeat(1200);
+        let search = Arc::new(StubLiteratureSearch {
+            handler: Arc::new(move |request| {
+                handler_calls.lock().unwrap().push(request);
+                Ok(LiteratureSearchResponse {
+                    source: "nature".to_owned(),
+                    final_url: Some("https://www.nature.com/articles/demo".to_owned()),
+                    title: Some("Rendered Article".to_owned()),
+                    html: Some(html.clone()),
+                    ..Default::default()
+                })
+            }),
+        });
+        let mut inner = runtime.as_ref().clone();
+        inner.literature_search = Some(search);
+        let tools = build_tools_with_runtime(Arc::new(inner));
+
+        let saved = tool(&tools, "search")
+            .run(json!({"url": "https://www.nature.com/articles/demo"}))
+            .await
+            .expect("fetch url")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(saved["status"], "saved");
+        assert_eq!(saved["characterCount"], 1200);
+        assert_eq!(saved["lineCount"], 1);
+        assert!(saved.get("html").is_none());
+        assert!(saved.get("filePath").is_none());
+        assert!(
+            saved["readHint"]
+                .as_str()
+                .expect("read hint")
+                .contains("readHtml")
+        );
+        let file_id = saved["fileId"].as_str().expect("file id").to_owned();
+        assert_eq!(file_id.len(), 40);
+
+        let search_read_error = tool(&tools, "search")
+            .run(json!({"fileId": file_id.clone()}))
+            .await
+            .expect_err("search must not read html");
+        assert!(search_read_error.to_string().contains("readHtml"));
+
+        let path_error = tool(&tools, "readHtml")
+            .run(json!({"filePath": "/tmp/rendered.html"}))
+            .await
+            .expect_err("readHtml must reject paths");
+        assert!(path_error.to_string().contains("仅接受 fileId"));
+
+        let first = tool(&tools, "readHtml")
+            .run(json!({
+                "fileId": file_id.clone(),
+                "startLine": 1,
+                "startColumn": 1,
+                "maxLines": 1,
+                "maxChars": 500,
+            }))
+            .await
+            .expect("first chunk")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(
+            first["content"].as_str().expect("content").chars().count(),
+            500
+        );
+        assert_eq!(first["lineTruncated"], true);
+        assert_eq!(first["nextStartLine"], 1);
+        assert_eq!(first["nextStartColumn"], 501);
+
+        let second = tool(&tools, "readHtml")
+            .run(json!({
+                "fileId": file_id.clone(),
+                "startLine": 1,
+                "startColumn": 501,
+                "maxLines": 1,
+                "maxChars": 500,
+            }))
+            .await
+            .expect("second chunk")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(second["startColumn"], 501);
+        assert_eq!(second["endColumn"], 1000);
+        assert_eq!(second["nextStartColumn"], 1001);
+
+        let last = tool(&tools, "readHtml")
+            .run(json!({
+                "fileId": file_id.clone(),
+                "startLine": 1,
+                "startColumn": 1001,
+                "maxLines": 1,
+                "maxChars": 500,
+            }))
+            .await
+            .expect("last chunk")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(
+            last["content"].as_str().expect("content").chars().count(),
+            200
+        );
+        assert_eq!(last["truncated"], false);
+        assert!(last.get("nextStartLine").is_some_and(Value::is_null));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+
+        let cached_read = tool(&tools, "readHtml")
+            .run(json!({
+                "fileId": file_id,
+                "startLine": 1,
+                "startColumn": 1,
+                "maxLines": 1,
+                "maxChars": 500,
+            }))
+            .await
+            .expect("cached readHtml")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(cached_read["cacheHit"], true);
+        assert_eq!(cached_read["content"], first["content"]);
+
+        let cached = tool(&tools, "search")
+            .run(json!({"url": "https://www.nature.com/articles/demo"}))
+            .await
+            .expect("cached url")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(cached["cacheHit"], true);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn search_reports_missing_browser_provider() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let tools = build_tools_with_runtime(runtime);
+        let error = tool(&tools, "search")
+            .run(json!({"query": "CRISPR"}))
+            .await
+            .expect_err("missing provider");
+        assert!(error.to_string().contains("未配置内置浏览器检索器"));
+    }
+
+    #[tokio::test]
+    async fn annotations_can_be_listed_updated_deleted_and_are_paper_scoped() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, true, empty_read_cache()).await;
+        let gated_tools = build_tools_with_runtime(Arc::clone(&runtime));
+        let highlighted = tool(&gated_tools, "highlight_passage")
+            .run(json!({
+                "pageIndex": 0,
+                "quote": "Exact definition of alpha beta.",
+            }))
+            .await
+            .expect("highlight")
+            .as_json()
+            .expect("json")
+            .clone();
+        let annotation_id = highlighted["annotationId"]
+            .as_str()
+            .expect("annotation id")
+            .to_owned();
+
+        let update_error = tool(&gated_tools, "update_annotation")
+            .run(json!({"annotationId": annotation_id, "note": "blocked"}))
+            .await
+            .expect_err("update gate");
+        assert_eq!(update_error.kind(), ToolErrorKind::InvalidArgs);
+        let delete_error = tool(&gated_tools, "delete_annotation")
+            .run(json!({"annotationId": annotation_id}))
+            .await
+            .expect_err("delete gate");
+        assert_eq!(delete_error.kind(), ToolErrorKind::InvalidArgs);
+
+        let other_paper = runtime
+            .storage
+            .upsert_library_paper(dailypaper_storage::LibraryPaperInput {
+                metadata: LibraryPaperMetadata {
+                    doi: "10.1000/other-paper".to_owned(),
+                    title: "Other Paper".to_owned(),
+                    ..Default::default()
+                },
+                source: "test".to_owned(),
+                source_id: "paper-2".to_owned(),
+                source_url: String::new(),
+            })
+            .await
+            .expect("other paper")
+            .paper
+            .id;
+        let other_annotation = runtime
+            .storage
+            .create_annotation(
+                &other_paper,
+                &json!({
+                    "pageIndex": 0,
+                    "kind": "highlight",
+                    "color": "#ffd84d",
+                    "quads": [[0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]],
+                    "quote": "Other paper quote",
+                    "note": "other",
+                }),
+            )
+            .await
+            .expect("other annotation");
+
+        let mut inner = runtime.as_ref().clone();
+        inner.allow_update_annotation = true;
+        inner.allow_delete_annotation = true;
+        let tools = build_tools_with_runtime(Arc::new(inner));
+
+        let listed = tool(&tools, "list_annotations")
+            .run(json!({}))
+            .await
+            .expect("list")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(listed["total"], 1);
+        assert_eq!(listed["annotations"][0]["annotationId"], annotation_id);
+        assert_no_geometry_keys(&listed);
+
+        let updated = tool(&tools, "update_annotation")
+            .run(json!({
+                "annotationId": annotation_id,
+                "note": "Updated note",
+                "color": "blue",
+            }))
+            .await
+            .expect("update")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(updated["status"], "updated");
+        assert_eq!(updated["annotation"]["note"], "Updated note");
+        assert_eq!(updated["annotation"]["color"], "#71b7ff");
+        assert_no_geometry_keys(&updated);
+
+        let foreign_update = tool(&tools, "update_annotation")
+            .run(json!({
+                "annotationId": other_annotation.id,
+                "note": "must fail",
+            }))
+            .await
+            .expect_err("foreign update");
+        assert_eq!(foreign_update.kind(), ToolErrorKind::NotFound);
+        let foreign_delete = tool(&tools, "delete_annotation")
+            .run(json!({"annotationId": other_annotation.id}))
+            .await
+            .expect_err("foreign delete");
+        assert_eq!(foreign_delete.kind(), ToolErrorKind::NotFound);
+
+        let deleted = tool(&tools, "delete_annotation")
+            .run(json!({"annotationId": annotation_id}))
+            .await
+            .expect("delete")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(deleted["status"], "deleted");
+        assert_no_geometry_keys(&deleted);
+        let after = tool(&tools, "list_annotations")
+            .run(json!({}))
+            .await
+            .expect("list after delete")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(after["total"], 0);
     }
 }

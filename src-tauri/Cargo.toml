@@ -55,6 +55,7 @@ rig = { version = "0.47.2", default-features = false, features = [
   "reqwest",
   "rustls",
 ] }
+rig-memory = { version = "0.47.2", default-features = false }
 rig-reqwest = { version = "0.47.2", default-features = false, features = [
   "rustls",
   "socks",
