@@ -30,7 +30,10 @@ use crate::{
     compact::CompactPolicy,
     conversation::AgentStoredMessage,
     error::AgentError,
-    prompt::estimate_request_overhead_tokens,
+    prompt::{
+        estimate_request_overhead_tokens, minimal_history_group_tokens,
+        shrink_history_group_to_budget,
+    },
     protocol::{AgentReasoningLevel, AgentStreamChunk},
     util::{sha1_hex, unique_id, utc_now_rfc3339},
 };
@@ -184,7 +187,27 @@ impl ContextBudgetHook {
 
     fn trim_history(&self, prompt: &Message, history: &[Arc<Message>]) -> Vec<Arc<Message>> {
         let overhead = estimate_request_overhead_tokens(&self.preamble, prompt, self.tool_tokens);
-        let budget = self.policy.history_budget_for_overhead(overhead);
+        let mut budget = self.policy.history_budget_for_overhead(overhead);
+        if prompt.results().next().is_some()
+            && let Some(&(start, end)) = history_groups(history).last()
+        {
+            let group = &history[start..end];
+            let pairs_with_prompt = group.iter().any(|message| match message.as_ref() {
+                Message::Assistant(turn) => turn
+                    .tool_calls()
+                    .any(|call| prompt.results().any(|result| result.call == call.id)),
+                _ => false,
+            });
+            if pairs_with_prompt {
+                let messages = group
+                    .iter()
+                    .map(|message| message.as_ref().clone())
+                    .collect::<Vec<_>>();
+                let pairing_floor =
+                    minimal_history_group_tokens(&messages, &HeuristicTokenCounter::default());
+                budget = budget.max(pairing_floor);
+            }
+        }
         trim_history_to_budget(history, budget)
     }
 }
@@ -196,7 +219,7 @@ impl AgentHook for ContextBudgetHook {
         event: CompletionCallEvent<'_>,
     ) -> CompletionCallAction {
         let trimmed = self.trim_history(event.prompt, event.history);
-        if trimmed.len() == event.history.len() {
+        if histories_are_unchanged(event.history, &trimmed) {
             CompletionCallAction::Continue
         } else {
             CompletionCallAction::patch(RequestPatch::new().history(trimmed))
@@ -204,29 +227,51 @@ impl AgentHook for ContextBudgetHook {
     }
 }
 
+fn histories_are_unchanged(before: &[Arc<Message>], after: &[Arc<Message>]) -> bool {
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after.iter())
+            .all(|(left, right)| Arc::ptr_eq(left, right))
+}
+
 fn trim_history_to_budget(history: &[Arc<Message>], token_budget: usize) -> Vec<Arc<Message>> {
     let groups = history_groups(history);
     let counter = HeuristicTokenCounter::default();
-    let mut kept_groups = Vec::new();
+    let mut kept_groups: Vec<Vec<Arc<Message>>> = Vec::new();
     let mut kept_tokens = 0usize;
     for &(start, end) in groups.iter().rev() {
-        let group_tokens = history[start..end]
+        let group = &history[start..end];
+        let group_tokens = group
             .iter()
             .map(|message| counter.count(message))
             .fold(0usize, usize::saturating_add);
         let newest = kept_groups.is_empty();
+        if newest && group_tokens > token_budget {
+            let messages = group
+                .iter()
+                .map(|message| message.as_ref().clone())
+                .collect::<Vec<_>>();
+            let fitted = shrink_history_group_to_budget(&messages, token_budget, &counter);
+            if fitted.is_empty() {
+                break;
+            }
+            kept_tokens = fitted
+                .iter()
+                .map(|message| counter.count(message))
+                .fold(0usize, usize::saturating_add);
+            kept_groups.push(fitted.into_iter().map(Arc::new).collect());
+            continue;
+        }
         if !newest && kept_tokens.saturating_add(group_tokens) > token_budget {
             break;
         }
         kept_tokens = kept_tokens.saturating_add(group_tokens);
-        kept_groups.push((start, end));
-        if newest && kept_tokens > token_budget {
-            break;
-        }
+        kept_groups.push(group.to_vec());
     }
     let mut trimmed = Vec::new();
-    for (start, end) in kept_groups.into_iter().rev() {
-        trimmed.extend(history[start..end].iter().cloned());
+    for group in kept_groups.into_iter().rev() {
+        trimmed.extend(group);
     }
     trimmed
 }
@@ -1615,11 +1660,26 @@ mod tests {
         rig::conversation::pairing::validate(&trimmed).expect("paired history");
 
         let pair_only = tool_call_pair("call-only", &"largest result ".repeat(400));
-        let newest_pair = trim_history_to_budget(&pair_only, 0);
+        let newest_pair = trim_history_to_budget(&pair_only, 64);
         assert_eq!(newest_pair.len(), 2);
         assert!(message_has_tool_call(&newest_pair[0]));
         assert!(message_has_tool_result(&newest_pair[1]));
         rig::conversation::pairing::validate(&newest_pair).expect("paired newest group");
+        let newest_pair_tokens = newest_pair
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(newest_pair_tokens <= 64);
+        let serialized = serde_json::to_string(&newest_pair).expect("serialize newest group");
+        assert!(serialized.contains("largest result"));
+        assert!(serialized.contains('…'));
+        assert!(!serialized.contains(&"largest result ".repeat(400)));
+        assert_eq!(newest_pair.len(), pair_only.len());
+        assert!(!histories_are_unchanged(&pair_only, &newest_pair));
+
+        let emptied_pair = trim_history_to_budget(&pair_only, 0);
+        assert!(emptied_pair.is_empty());
+        rig::conversation::pairing::validate(&emptied_pair).expect("empty paired history");
 
         let orphan_result = Arc::clone(&tool_call_pair("call-orphan", "orphan")[1]);
         let with_orphan = vec![orphan_result, Arc::new(Message::user("valid newest"))];
@@ -1630,6 +1690,37 @@ mod tests {
             Some("valid newest")
         );
         rig::conversation::pairing::validate(&without_orphan).expect("orphan removed");
+    }
+
+    #[test]
+    fn context_budget_trimming_keeps_older_groups_after_shrinking_newest_group() {
+        let newest = Message::User {
+            content: vec![
+                rig::message::UserContent::text("latest"),
+                rig::message::UserContent::image_base64(
+                    "AAAA".to_owned(),
+                    Some(rig::message::ImageMediaType::PNG),
+                    Some(rig::message::ImageDetail::Auto),
+                ),
+            ],
+        };
+        let history = vec![
+            Arc::new(Message::user("old user")),
+            Arc::new(Message::assistant("old assistant")),
+            Arc::new(newest),
+        ];
+        let counter = HeuristicTokenCounter::default();
+        let budget = 64;
+        let trimmed = trim_history_to_budget(&history, budget);
+
+        assert_eq!(trimmed.len(), 3);
+        assert_eq!(trimmed[0].rag_text().as_deref(), Some("old user"));
+        assert_eq!(trimmed[2].rag_text().as_deref(), Some("latest"));
+        let total_tokens = trimmed
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
     }
 
     #[tokio::test]
@@ -1735,7 +1826,7 @@ mod tests {
                         .as_array()
                         .is_some_and(|calls| calls.iter().any(|call| call["id"] == "call_1"))
             })
-            .expect("assistant tool call");
+            .unwrap_or_else(|| panic!("assistant tool call missing: {second_body}"));
         let result_index = second_messages
             .iter()
             .position(|message| message["role"] == "tool" && message["tool_call_id"] == "call_1")
