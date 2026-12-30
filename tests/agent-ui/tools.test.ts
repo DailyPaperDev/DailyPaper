@@ -11,22 +11,27 @@ describe("agent-ui-tools descriptors", () => {
     expect(AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.name)).toEqual([
       "read_page",
       "search_paper",
+      "search",
+      "readHtml",
       "get_figure",
       "locate_region",
       "get_references",
       "lookup_reference",
       "highlight_passage",
+      "list_annotations",
+      "update_annotation",
+      "delete_annotation",
       "focus_pdf",
       "open_cited_paper",
       "request_snapshot",
       "list_paper_conversations",
       "read_paper_conversation",
     ]);
-    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(12);
+    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(17);
     const labelKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.labelKey);
     const descriptionKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.descriptionKey);
-    expect(new Set(labelKeys).size).toBe(12);
-    expect(new Set(descriptionKeys).size).toBe(12);
+    expect(new Set(labelKeys).size).toBe(17);
+    expect(new Set(descriptionKeys).size).toBe(17);
 
     const categories = Object.fromEntries(
       AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, descriptor.category]),
@@ -34,11 +39,16 @@ describe("agent-ui-tools descriptors", () => {
     expect(categories).toEqual({
       read_page: "read",
       search_paper: "search",
+      search: "search",
+      readHtml: "read",
       get_figure: "vision",
       locate_region: "read",
       get_references: "citation",
       lookup_reference: "citation",
       highlight_passage: "annotate",
+      list_annotations: "annotate",
+      update_annotation: "annotate",
+      delete_annotation: "annotate",
       focus_pdf: "navigation",
       open_cited_paper: "citation",
       request_snapshot: "vision",
@@ -66,6 +76,24 @@ describe("agent-ui-tools summaries", () => {
     expect(summarizeAgentToolCall("read_page", { pageNumber: 5 })).toBe("Page 5");
     expect(summarizeAgentToolCall("search_paper", { query: "transformer attention" }, { matches: [1, 2, 3] }))
       .toBe("“transformer attention” → 3 matches");
+    expect(summarizeAgentToolCall("search", {
+      query: "CRISPR delivery",
+      source: "pubmed",
+    }, { mode: "query", results: [{}, {}] }))
+      .toBe("“CRISPR delivery” · pubmed → 2 results");
+    expect(summarizeAgentToolCall("search", {
+      url: "https://www.nature.com/search?q=CRISPR&order=relevance",
+    }, { mode: "url", lineCount: 42, characterCount: 1234 }))
+      .toBe("https://www.nature.com/search?q=CRISPR&order=relevance → 42 lines · 1234 chars");
+    expect(summarizeAgentToolCall("readHtml", {
+      fileId: "abc123",
+      startLine: 5,
+      maxLines: 20,
+    }, {
+      returnedLineCount: 20,
+      contentCharacterCount: 16000,
+      truncated: true,
+    })).toBe("file abc123 · L5 · 20 lines max → 20 lines · 16000 chars · truncated");
   });
 
   it("summarizes vision and region calls", () => {
@@ -102,6 +130,21 @@ describe("agent-ui-tools summaries", () => {
       quote: "Key finding",
     }, { annotationId: "ann-1", status: "pending" }))
       .toBe("Page 4 · “Key finding” → pending · ann-1");
+    expect(summarizeAgentToolCall("list_annotations", {
+      pageIndex: 2,
+      limit: 10,
+    }, { annotations: [{}, {}], total: 2 }))
+      .toBe("Page 3 · limit 10 → 2 annotations");
+    expect(summarizeAgentToolCall("update_annotation", {
+      annotationId: "ann-1",
+      color: "blue",
+      note: "Updated note",
+    }, { status: "updated", annotationId: "ann-1" }))
+      .toBe("ann-1 · blue · note → updated · ann-1");
+    expect(summarizeAgentToolCall("delete_annotation", {
+      annotationId: "ann-2",
+    }, { status: "deleted", annotationId: "ann-2" }))
+      .toBe("ann-2 → deleted · ann-2");
     expect(summarizeAgentToolCall("focus_pdf", {
       pageIndex: 2,
       zoom: 1.25,
