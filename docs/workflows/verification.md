@@ -51,12 +51,13 @@ git diff --check
 - 核心测试覆盖：
   - `dailypaper-storage`：schema 初始化/增量迁移（含 0005 库成员/0006 论文别名/0007 回收站/0011 Agent 标注字段）、bootstrap/签名、paper sources、采集事务与预印本→期刊升级合并、私有文件路径/权限/符号链接防护、显式数据目录迁移、AI provider/功能开关/缓存、评分/档案、推荐偏好、收藏/分页/Markdown、每日快照、PDF 元数据/标注（含 Agent pending 生命周期、旧标注 `attachment_id=NULL` 兼容）、Library 分组/标签/多附件/DOI 与标题规范化去重/重复候选查询/替换更新元信息/标签重命名/回收站删除恢复/CrossRef 刷新元数据/分页搜索排序、Agent 会话 SQLite 镜像/FTS/LIKE 搜索（按 `paper_id` 过滤）与原子重建（`tests/library.rs`、`tests/collection.rs`、`tests/annotations.rs`、`tests/agent.rs`、`tests/migration.rs`）。
   - `dailypaper-recommend`：引擎多维评分/解释/无信号与意图门控（含 bioRxiv 预印本按主题/意图正常评分）、论文池分页/筛选/排序（含未评分档位）、每日推荐完成态/冻结与隐藏逻辑、池增长时未完成快照自动刷新与无信号期刊比例公平选取（含 bioRxiv）、偏好统计/档案/AI 配置，以及每日 ensure/rebuild 校验。
-  - `dailypaper-collector`：配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移（v1→v4）、规范化/去重、文本转义/实体/HTML 双层清洗与四来源候选回归、reqwest 重试/HTTP mock、Europe PMC/PubMed/bioRxiv/arXiv provider（页/批次进度、16 并发 worker 下长查询多批/多页 max-in-flight 断言、PubMed 真实 DOCTYPE DTD 解析与非 ASCII 月份、bioRxiv 分区逐区查询/全量请求/本地规范化过滤/关键词/版本/固定 `bioRxiv` 预印本来源元信息、arXiv 分区查询/分页/Atom 元数据/错误响应与 1–20 分区边界）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及四来源跳过已知论文测试。
+  - `dailypaper-collector`：配置/状态/期刊/arXiv 与 bioRxiv 分区持久化及 version 迁移（v1→v6）、规范化/去重、文本转义/实体/HTML 双层清洗与各来源候选回归、reqwest 重试/HTTP mock、六来源 provider（Europe PMC/PubMed/bioRxiv/arXiv 既有覆盖；Frontiers/MDPI 的 `journalUrls`/相对 URL/发布商校验、字段映射、日期/关键词/已知论文过滤、部分失败保留、缺失运行时与 `CollectorManager` 定时注册）、并发编排/事务入库/dry-run、进度 listener 通知/并发单调更新、调度与 CollectorManager 实时事件转发；DP-033 新增显式范围解析/非法输入校验、`trigger_with_range` 透传、重叠范围去重以及各来源跳过已知论文测试。
+  - `dailypaper-browser`：五家发布商策略与 URL 校验、ScienceDirect 默认策略拒绝、robots 模式解析与精确授权白名单/非法配置 fail closed、覆盖边界、域名串行限速/抖动/指数退避/冷却、缓存 TTL/容量淘汰/私有权限/原子写入/损坏与符号链接回退、挑战检测误判保护，以及 Frontiers 深层 `articles`/`homeComponents.items` Nuxt 解析与非文章过滤、MDPI Nuxt、通用 meta/JSON-LD、Springer/Wiley 链接/DOI 与授权覆盖下的提取/链接过滤（`tests/publishers.rs`、`rate_limit.rs`、`cache.rs`、`challenge.rs`、`extract.rs`）。
   - `dailypaper-net`：代理环境变量解析与 `ALL_PROXY` 回退、代理 URL scheme 校验/归一化、Windows 注册表（非零 DWORD、`REG_EXPAND_SZ`、单地址/分协议独立、SOCKS、通配 override 转 CIDR）/macOS `scutil`（独立 HTTP/HTTPS/SOCKS 开关、IPv6、缺失 HTTPS 字段兼容、`ExceptionsList`）解析、`NO_PROXY` 分隔符/端口/通配/loopback 合并、凭据脱敏、`SharedClient` 代理切换重建，以及伪代理验证 loopback 与通配 `NO_PROXY` 绕过、HTTP/HTTPS 分协议代理路由的集成测试。
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、共享 `completion_model` 动态模型构建、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输（`tests/{client,provider,errors,tasks,recommendation}.rs`）；不承载 Agent 工具循环或重复事件。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）、按 PDF SHA-1 隔离的逐页预解析索引与 `page-v1` 几何（`tests/pdf_index.rs`）。
   - `dailypaper-agent`：Rig 多轮工具循环与 `AgentStreamChunk` reducer、思考强度映射、图片消息构建、取消与配置校验、JSONL 回放/去重/compact、artifacts 内容寻址、快照 hub 与超时、工具参数校验、多附件选择、按 `paperId` 过滤历史与搜索、同一论文多 PDF 共享会话可续问、跨论文续问拒绝、pending 标注确认状态回写 JSONL、未配置 provider/无 PDF 不残留空会话（`tests/conversation.rs`、`tests/pdf_context.rs`、`tests/service.rs` 与 `src/{prompt,runner}.rs` 单元测试）。
-  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label、9 个 Agent 命令/按论文过滤的会话读取与搜索/pending 标注保留丢弃与旧附件标注兼容（`tests/agent.rs`，须 `--test-threads=1`）。
+  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label、9 个 Agent 命令/按论文过滤的会话读取与搜索/pending 标注保留丢弃与旧附件标注兼容（`tests/agent.rs`，须 `--test-threads=1`）；浏览器适配单元测试覆盖发布商/模式/URL 校验、默认强制、授权覆盖边界、导航作用域、缓存复验、回调 JSON 兼容解析、发布商列表与错误分类。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
@@ -85,7 +86,7 @@ git diff --check
 
 - 启动后无原生边框主窗口显示，左侧可折叠侧栏与自绘标题栏可用；页面竖向滚动条从标题栏下方开始，不覆盖或包含标题栏；回到顶部、锚点恢复与 PDF 背景滚动锁正常；后端初始化/采集/分页等不阻塞 UI 线程。
 - 标题栏平台样式正确：Windows/Linux 在右侧显示最小化/最大化/关闭，macOS 在左侧显示红/黄/绿交通灯且右侧不出现窗口控制；两平台都可拖动、双击最大化/还原，交通灯 hover/键盘聚焦时显示符号，最小化/最大化/关闭复用托盘与采集确认逻辑；light/dark 切换生效并持久化；不显示检查更新按钮；采集进度胶囊可用。
-- 实时采集进度：在设置页/推荐页/引导触发采集后，无需等待 800ms 轮询即可看到来源级消息从检索、命中/分批/分页到摘要获取、去重、入库连续更新；Europe PMC/PubMed/bioRxiv/arXiv 多来源同时采集时各自进度并发推进（bioRxiv 显示分区检索、分页获取与筛选进度，arXiv 显示分区检索与页进度）；结束事件到达后状态自动切换为完成/失败并刷新最近报告与检查更新。
+- 实时采集进度：在设置页/推荐页/引导触发采集后，无需等待 800ms 轮询即可看到来源级消息从检索、命中/分批/分页到摘要获取、去重、入库连续更新；各来源任务同时启动并各自推进来源级进度（bioRxiv 显示分区检索、分页获取与筛选进度，arXiv 显示分区检索与页进度，Frontiers/MDPI 显示目标期刊列表与筛选进度，且浏览器页面加载由运行时串行）；结束事件到达后状态自动切换为完成/失败并刷新最近报告与检查更新。
 - PDF 多标签：多个 PDF 自动缩短宽度、选中仅文字高亮、无背景色块，hover 有背景反馈；点击切换，X 关闭当前切换到相邻，最后关闭卸载覆盖层；切换页面隐藏覆盖层但保留标签与阅读状态，重新点击同一 PDF 恢复页码/缩放/标注状态且不重新加载；隐藏 PDF 不覆盖其他页面或拦截点击。
 - 外链：点击卡片 DOI/资源/补充材料/开放获取链接由系统浏览器打开，WebView 不跳转；非法链接不打开并有错误提示。
 - 每日推荐/论文池/收藏夹/偏好/设置页面：
@@ -281,6 +282,50 @@ git diff --check
 - Rust 测试：清除代理后 `cargo test --workspace --offline -- --test-threads=1` 通过；`dailypaper-agent` 50 单元 + 6 conversation + 3 pdf_context + 13 service，`dailypaper-pdf` 覆盖多行引文几何，`dailypaper-api` 覆盖窗口与索引。
 - 前端：`npm run typecheck`、`npm test`（78 文件 / 1134 项）、`npm run test:css`（8 文件 / 138 项）、`npm run build`、`git diff --check` 通过。
 - 未完成项：未运行 `npm run tauri:dev` 做真实桌面人工验收；后端窗口查询当前仍完整加载解压分段后内存分页。
+
+## DP-069 多出版社浏览器采集基础验证（2026-12-29）
+
+- 实现：新增 `dailypaper-browser` 领域 crate 与 `dailypaper-api/src/browser.rs` 隐藏 WebView 适配层，注册 `get_browser_publishers`/`browser_extract_page`；内置 Frontiers、MDPI、Springer Nature、Elsevier/ScienceDirect、Wiley 策略，按域名串行限速/抖动/指数退避/缓存并检测挑战页；ScienceDirect 默认返回 `PolicyDenied` 并提示使用官方 API/TDM。
+- 默认强制与授权边界：`DAILYPAPER_BROWSER_ROBOTS` 默认 `enforce`；仅显式 `off` 且目标精确主机在 `DAILYPAPER_BROWSER_AUTHORIZED_HOSTS` 白名单内时允许覆盖 `PolicyDenied`，并贯穿初始请求、导航重定向、最终 URL、缓存复验与链接提取；非法模式或非法主机名按 fail closed 回退强制模式。覆盖不改变限速、抖动、退避、缓存、挑战冷却、超时与窗口隔离。
+- 隔离与合规：隐藏窗口未加入 `capabilities/`，无 Tauri IPC 权限；导航限制为当前有效策略允许的主机，拒绝新窗口、下载与权限请求；不伪造 User-Agent/指纹、不轮换代理、不自动求解 CAPTCHA 或绕过登录/付费墙。发布商策略为静态快照，正式定时接入前需再次复核 `robots.txt`/ToS。
+- Rust 静态检查：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 通过。
+- Rust 测试：`dailypaper-browser` 35 项集成测试、`dailypaper-api` 9 项单元测试 + 32 项集成测试通过；清除代理后 `cargo test --workspace --offline --locked -- --test-threads=1` 完整运行通过。
+- 前端与代码检查：`npm run typecheck`、`npm run build`、`npm run test:css -- --testTimeout=15000`（8 文件 / 140 项）、`npm test -- --testTimeout=15000`（83 文件 / 1201 项）、`git diff --check` 全部通过。
+- 未完成项：未在真实桌面运行 `npm run tauri:dev` 验证隐藏 WebView 的实际出版社页面加载；浏览器采集尚未接入 `dailypaper-collector` 定时 provider 与前端设置/界面。
+
+## DP-069 Frontiers 列表提取优化验证（2026-12-30）
+
+- 根因与修复：Frontiers 真实页面将文章放在深层 `data[0].articles` 或 `homeComponents[*].$props.items`，旧解析器仅在 `return {` 后 4 KiB 内查找 `articles:[`。现改为在 Nuxt 返回对象中定向扫描 `articles` 与文章型 `items` 数组，解析压缩参数与 `\u002F` 转义，并仅接受含合法 DOI 或 Frontiers 文章 URL 的条目，过滤 research-topic 等非文章内容。
+- 离线测试：新增深层超过旧 4 KiB 扫描窗口的 `articles` 测试与 `homeComponents.items` 混合条目测试；`dailypaper-browser` 37 项集成测试通过。
+- 真实页面校验：对捕获的 Frontiers 期刊首页（约 1.3 MB）与文章列表页（约 1.4 MB）执行 `extract_page`，分别提取 4 篇/4 条链接与 24 篇/24 条链接，debug 构建解析耗时约 72–85 ms。
+- Rust 检查：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked` 与 `git diff --check` 通过；`dailypaper-api` 测试通过。
+
+## DP-069 MDPI 重构与自动翻页验证（2026-12-30）
+
+- MDPI 解析重构：适配当前 `__NUXT_DATA__` 压缩引用数组，期刊首页从 `journal-articles-*` 的 `latest`/`highlyAccessed`/`featured` 分区提取并按 DOI/URL/标题去重，搜索页/最新文章页读取 `articles` 与 `count` 得到文章和 `totalItems`，作者兼容字符串与 `{name}` 对象，期刊信息兼容 `journal-base-*` 与 `journal-header-simple-*`，并提取标准 `<link rel="next">` 生成经授权校验的 `nextPageUrl`。
+- 自动翻页：`browser_extract_page` 新增可选 `maxPages`（默认 1，允许 1–20），仅在列表模式顺序跟随 `nextPageUrl`；每页复用缓存、冷却、域名最小间隔+抖动、挑战检测与访问策略，记录已访问请求/最终 URL 防止循环，跨域或授权范围外下一页直接停止，达到上限时保留下一页链接；任意页失败更新冷却并返回错误，已抓取页仍保留在单页缓存中。
+- 离线测试：新增 MDPI 首页分区合并、搜索页总数/作者结构/下一页、`journal-header-simple`、列表合并去重、下一页域名/同页过滤测试，以及 API 层 `maxPages` 边界、循环/域外/未授权下一页和缓存 `nextPageUrl` 复验测试；`dailypaper-browser` 41 项测试通过，`dailypaper-api` 11 项单元 + 32 项集成测试通过。
+- 真实页面校验：对本地捕获的 MDPI Genes 期刊首页、最新文章页与搜索第 1/2 页执行 `extract_page`，期刊首页提取 14 篇/14 条链接，最新文章与搜索页各提取 50 篇及 `totalItems = 15637`，搜索第 1/2 页分别得到第 2/3 页 `nextPageUrl`。
+- 静态检查：`cargo fmt --all -- --check`、清除代理后的 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 与 `git diff --check` 通过。
+- 未完成项：未在真实桌面运行 `npm run tauri:dev` 验证隐藏 WebView 的连续页面导航；自动翻页目前仅通过提取与调度辅助函数测试验证，正式接入采集 provider 前仍需桌面手工验收。
+
+## DP-069 Frontiers/MDPI 自动解析与翻页补全验证（2026-12-30）
+
+- 字段补全：Frontiers 列表提取 `articleId`、规范化日期（`publishedDate`，缺失时回退 `acceptedDate`/`recentDate`）、作者、摘要、期刊/ISSN、`articleType`、卷号、语言、PDF URL 与 `currentJournal` 期刊信息；MDPI 提取 `id`、规范化 `pubdate`、关键词（`keywords`/`taxonomyConcepts`/关键词标签）、语言、`contentType`、`pdfExists` 开关与 `journal.totalArticles` 总数回退；`ArticleMetadata` 新增 `sourceId`/`keywords`，列表合并会补齐重复文章的缺失字段并合并期刊信息。
+- 翻页补全：在标准 `<link rel="next">` 外，受控支持 MDPI `/search` 的 `More Articles`、`/most-recent` 的 `See All Most Recent Articles` 与 Frontiers `/articles` 的 `See All`/`Next`；续页仍经过域名白名单、授权规则、去 fragment 与当前页去重校验。聚合文章数达到正数 `totalItems` 时提前停止翻页。
+- 离线测试：`dailypaper-browser` 47 项通过（cache 7、challenge 5、extract 21、publishers 8、rate_limit 6）；`dailypaper-api` 12 项单元测试（含 browser 11 项）+ 32 项集成测试通过。
+- 真实样本校验：本地捕获的 Frontiers Plant Science 首页提取 4 篇/4 条链接、文章列表第 1 页提取 24 篇/24 条链接，`totalItems = 37307`，下一页分别为 `https://www.frontiersin.org/journals/plant-science/articles` 与 `https://www.frontiersin.org/journals/plant-science/articles?page=2`；MDPI Genes 首页/最新文章/搜索页分别提取 14/50/50 篇，续页链为 `journal/genes` → `journal/genes/most-recent` → `search?journal=genes&sort=publication_date` → `search?...&page=2`。
+- 静态检查：`cargo fmt --all -- --check`、清除代理后的 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 与 `git diff --check` 通过。
+- 未完成项：未在真实桌面运行 `npm run tauri:dev` 手工验证隐藏 WebView 连续导航；浏览器采集尚未接入 `dailypaper-collector` 定时 provider，字段映射与发布商启停仍待后续任务。
+
+## DP-069 接入 dailypaper-collector 验证（2026-12-30）
+
+- 接入：`dailypaper-collector` 新增 `BrowserPageFetcher`/`BrowserProvider`，支持 `frontiers` 与 `mdpi`，并通过 `CollectorManager::set_browser_fetcher` 接入手动触发与定时调度；`KNOWN_SOURCES` 与核心来源常量扩展为六来源。
+- 运行时保护：Tauri `BrowserPageBridge` 复用共享 `BrowserRuntimeState`，同一隐藏 WebView 串行抓取，沿用限速/抖动/缓存/冷却、`maxPages`、`totalItems`、循环 URL 检测与授权域名校验。
+- 配置与数据：collector 配置升级 v6，支持 `journalUrls`/`maxPages` 与 v5→v6 迁移；Frontiers/MDPI 论文可通过存储来源白名单进入论文池与每日推荐，设置页及引导页可启停来源。
+- 离线测试：`browser_provider.rs` 6 项、`config.rs` 6 项、`config_store.rs` 10 项、`dailypaper-storage` 论文池 3 项通过；完整 `cargo test --workspace --offline --locked -- --test-threads=1` 通过。
+- 静态与前端检查：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`npm run typecheck`、`npm test -- --testTimeout=15000`（83 文件 / 1201 项）、`npm run build`、`git diff --check` 全部通过。
+- 未完成项：未在真实桌面运行 `npm run tauri:dev` 手工联网验收隐藏 WebView 连续导航与出版社定时采集。
 
 ## DP-065 v0.5.4 发布准备（2026-12-29）
 

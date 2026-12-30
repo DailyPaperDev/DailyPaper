@@ -14,7 +14,7 @@
 - `domain/collectRange.ts` 提供 `CollectRangeValue`（最近天数 `days` / 自定义起止 `custom`）、`7/30/90/180` 快捷预设、`3650` 天上限、`collectRangeError`、`collectRangePreview`（按 Asia/Shanghai 今天计算）与 `collectRangeRequest`（构造 `{ days }` 或 `{ since, until }`）。
 - `CollectRangePicker.vue` 提供模式切换、快捷天数、可编辑天数、自定义起止日期、实时范围摘要与去重提示；支持 disabled、`aria-pressed`/`aria-live`、中英文文案，以及设置页 light/dark 与引导窗口 `--ob-*` 主题。
 - `SettingsPage` 采集分区的“采集范围”卡片与 `OnboardingPage` 第 5 步复用同一组件；点击“立即采集”前校验范围，经 `collector.trigger(true, range)` 透传 `range`；非法范围阻止触发并显示错误。
-- 来源开关与期刊勾选在设置页立即保存；并发/篇数与调度时间仅在 `change`（失焦或回车）时保存，不做输入期间的定时保存；引导页仅显式点击“开始采集”才触发，不自动采集。
+- `components/settings/sources.ts` 的 `COLLECT_SOURCE_OPTIONS` 统一提供 Europe PMC、PubMed、bioRxiv、arXiv、Frontiers、MDPI 六个来源开关，设置页与引导页共用；来源开关与期刊勾选在设置页立即保存，并发/篇数与调度时间仅在 `change`（失焦或回车）时保存，不做输入期间的定时保存；引导页仅显式点击“开始采集”才触发，不自动采集。
 
 ## arXiv / bioRxiv 分区选择
 

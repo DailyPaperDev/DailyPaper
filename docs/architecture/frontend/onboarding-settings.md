@@ -18,7 +18,7 @@
 - API Key 例外：失焦不保存，仅在点击“保存 API Key”或回车时显式提交；新建 provider 需完整填写后经该按钮创建，后续非 Key 字段自动保存。
 - 应用分区含更新状态、开机自启、关闭时最小化到托盘、GitHub 外链、反馈邮箱 `suncoolhotice@gmail.com` 与 `changelog.json` 更新日志；反馈邮箱以可选中文本展示，复制按钮调用 `copyTextToClipboard` 并 toast 成功/失败；外观分区含主题、语言与默认侧栏折叠。
 - 采集面板已抽离为 `CollectorSettingsPanel.vue`，用“采集范围 / 采集执行”两个 `.settings-group` 组织来源、`CollectorPresetPicker`、期刊与分区选择、并发/篇数、调度、`CollectRangePicker` 与立即采集；预设区为无外层卡片的 `.collection-preset-section`（标题 + 与引导页共用的扁平多选选择器，网格限高滚动），打开时高亮与当前选择完全匹配的单一预设，应用预设后立即保存非空选择并在再次点击取消时按并集重算，手动编辑期刊/分区清空预设选中态；arXiv/bioRxiv 来源开启时分别显示分区卡片，立即采集前校验至少一个期刊、启用来源至少一个分区并强制保存；保留旧 DOM ID。推荐分区复用 `RecommendationSettings.vue`。
-- 期刊与分区选择使用 `JournalPicker`/`CollectorCategoryPicker` 的搜索、已选筛选、分组计数与折叠，两个选择器均支持 `initialSelectedOnly`（加载后也自动应用，清空选择时退出）；arXiv/bioRxiv 主标签来自 `collectorCategories.ts` 的中英文名称，原始 ID 仅作查询值与 `title`。期刊卡片显示当前可用期刊总数（v5 为 193）。
+- 期刊与分区选择使用 `JournalPicker`/`CollectorCategoryPicker` 的搜索、已选筛选、分组计数与折叠，两个选择器均支持 `initialSelectedOnly`（加载后也自动应用，清空选择时退出）；arXiv/bioRxiv 主标签来自 `collectorCategories.ts` 的中英文名称，原始 ID 仅作查询值与 `title`。期刊卡片显示当前可用期刊总数（当前为 193）。
 - 数据分区只读展示当前数据目录，不提供手动路径输入；点击选择文件夹进入系统目录选择器，迁移前连续两次确认，成功后刷新当前路径。
 - `domain/format.ts` 的 `formatDataDir` 仅用于界面显示 Windows 盘符与 UNC 共享路径；IPC 与持久化保留原始路径格式。每次进入数据分区重新读取 `get_local_paths`，离开后忽略未完成的旧响应。
 - `styles/settings.css` 使用 `min-width: 0`、`max-width: 100%`、`overflow-wrap: anywhere`、长路径换行与窄屏单列，防止控件横向溢出。

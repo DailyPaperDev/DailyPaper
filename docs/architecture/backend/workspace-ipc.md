@@ -5,17 +5,18 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 ## Workspace 结构
 
 - 所有成员与第三方依赖版本/特性集中声明在 `src-tauri/Cargo.toml` 的 `[workspace.dependencies]`，成员 `Cargo.toml` 只通过 `workspace = true` 引用；直接依赖使用稳定版本，不使用 rc/pre-release。
-- 依赖方向为：`dailypaper-core`/`dailypaper-runtime`/`dailypaper-paths`/`dailypaper-net` → 领域 crate（`storage`、`pdf`、`ai`、`collector`、`recommend`、`agent`、`ga`）→ `dailypaper-api` → Tauri 应用壳。领域 crate 不反向依赖 Tauri 或 `dailypaper-api`。
+- 依赖方向为：`dailypaper-core`/`dailypaper-runtime`/`dailypaper-paths`/`dailypaper-net` → 领域 crate（`storage`、`pdf`、`ai`、`collector`、`browser`、`recommend`、`agent`、`ga`）→ `dailypaper-api` → Tauri 应用壳。领域 crate 不反向依赖 Tauri 或 `dailypaper-api`。
 - `dailypaper-api` 是前端 IPC 的唯一适配层，只做输入校验、调用稳定 crate API、序列化响应与安全错误字符串映射，不承载领域算法或直接编写 SQL。
 - `src-tauri/crates/*/tests/` 保存 crate 级集成测试，按模块拆分文件；共享 mock HTTP、临时数据库等辅助放在 `tests/support/mod.rs`，不在 `src/` 中另放 `tests.rs`。
 
 ## Tauri 壳与能力配置
 
 - `src/main.rs` 在 WSL/WSLg 且未显式设置 `GDK_BACKEND` 时默认使用 `x11` 以便窗口精确居中；`src/lib.rs` 注册 `tauri-plugin-updater`、`tauri-plugin-process`、`tauri-plugin-dialog` 与 `tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`。
-- 应用启动时在 `tauri::async_runtime::spawn` 中完成后端初始化，再回到主线程创建窗口：加载 runtime/config/paths/storage、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService`、`AgentService` 与调度轮询；`setup` 同时注册 `GaRuntimeState`（默认启用 `G-HF70VPS5VB`，可用环境变量覆盖或关闭）；随后根据 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口。
+- 应用启动时在 `tauri::async_runtime::spawn` 中完成后端初始化，再回到主线程创建窗口：加载 runtime/config/paths/storage、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService`、`AgentService` 与调度轮询；`setup` 同时注册 `GaRuntimeState`（默认启用 `G-HF70VPS5VB`，可用环境变量覆盖或关闭）与 `BrowserRuntimeState::from_env()`（默认强制发布商策略，可显式配置 robots 模式与精确授权主机白名单，非法配置回退强制模式）；初始化阶段将 `BrowserPageBridge` 注册到 `CollectorManager`，使 Frontiers/MDPI 手动与定时采集复用同一 WebView 运行时；随后根据 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口。
 - 主窗口、引导窗口与 `pdf_window.rs` 创建的独立 PDF 窗口统一使用 `.devtools(cfg!(debug_assertions))`：release 构建关闭 WebView 检查器，开发构建保留右键与调试工具。
 - `tauri.conf.json` 声明显式 `label` 的无原生边框主窗口与独立 `onboarding` 窗口（816×540 固定居中、无阴影、不可最大化），并配置 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名与 GitHub Release updater 端点。
 - `capabilities/default.json` 覆盖 `main`/`onboarding`，授予 updater/process/autostart 与窗口、对话框权限（含 `dialog:allow-open`/`allow-confirm`/`allow-message`/`allow-save`、`core:window:allow-hide` 等）；`capabilities/pdf-window.json` 以 `pdf-*` glob 覆盖独立 PDF 窗口，授予其自绘标题栏拖动/窗口控制、全屏与 `dialog:allow-save` 权限。
+- `publisher-collector` 与 `analytics-transport` 隐藏 WebView 均不写入 `capabilities/`，远程页面没有 Tauri IPC 权限；`publisher-collector` 另通过导航白名单、禁止新窗口/下载/权限请求隔离发布商页面。
 - 发布 CI 在 `.github/workflows/release.yml` 校验标签版本、构建三平台安装包、生成 updater 签名与 `latest.json`，全部成功后发布 GitHub Release。
 
 ## `dailypaper-api` 模块边界
@@ -29,6 +30,7 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 | `pdf.rs` / `pdf_window.rs` | PDF 设置/下载/重试/本地字节/后端元信息/标注 CRUD；独立 PDF 窗口的创建、路由参数与 `pdf-restore-to-main` 还原事件 |
 | `library.rs` | Library 页面/分组/标签/多附件、导入 PDF 与重复决策、DOI 添加、发送到 Library、PDF 来源列表与手动下载、CrossRef 元信息刷新、回收站与彻底删除 |
 | `collector.rs` | 采集状态、日程、期刊与 arXiv/bioRxiv 分区选择、手动触发（支持可选 `range`）与实时进度结果 |
+| `browser.rs` | 隐藏 WebView 多出版社采集：`get_browser_publishers`/`browser_extract_page`、发布商域名白名单、串行加载与提取、可选 `maxPages` 顺序翻页、域名限速/退避、缓存、挑战检测与 `BrowserRuntimeState` |
 | `ai.rs` | AI 功能开关、provider 设置/连接测试、摘要/标题翻译、全文解读与推荐偏好辅助 |
 | `setup.rs` / `paths.rs` | 首次引导完成/空库目录切换、当前数据目录读取与显式数据目录迁移状态 |
 | `agent.rs` | 9 个阅读 Agent 命令：启动/取消运行、快照提交、会话列表/读取/重命名/删除/搜索、待确认标注保留/丢弃 |

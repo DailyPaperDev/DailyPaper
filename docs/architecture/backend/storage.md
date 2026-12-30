@@ -6,7 +6,7 @@
 
 - `lib.rs`：`Storage` 共享热切换状态（`Arc<RwLock<StorageState>>`）、migrations、完整性检查、健康摘要、轻量 `bootstrap`（元数据、期刊分组、运行摘要、计数、AI 配置/开关与签名）以及 `open_with_data_dir`/`swap_to`。
 - `sql.rs` / `fs_util.rs`：SQLite UTC 时间与论文存在性检查、数据库 sidecar 判断、`VACUUM INTO` 快照与文件辅助，供迁移与各数据模块复用。
-- `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段、`library_member` 读模型）、关键词查询与聚合计数；`list_papers()` 返回全部论文，`list_pool_papers()` 只保留存在 `europepmc`/`pubmed`/`biorxiv`/`arxiv` 来源或无 `paper_sources` 的兼容论文，排除仅由 Library 入库（如 `pdf`/`crossref`）的论文。
+- `papers.rs`：论文读模型（camelCase 序列化、洞察/PDF 缓存字段、`library_member` 读模型）、关键词查询与聚合计数；`list_papers()` 返回全部论文，`list_pool_papers()` 只保留存在 `europepmc`/`pubmed`/`biorxiv`/`arxiv`/`frontiers`/`mdpi` 来源或无 `paper_sources` 的兼容论文，排除仅由 Library 入库（如 `pdf`/`crossref`）的论文。
 - `collection/mod.rs`：`apply_collection_batch` 在单事务写入 run、期刊、论文、关键词、来源元信息与 meta；关键词经 NFKC、空白折叠与小写规范化；`sync_paper_keywords` 供其他模块复用。
 - `daily.rs`：每日推荐快照列表、幂等插入与替换。
 - `favorites.rs` / `favorites_page.rs`：收藏切换、笔记、Markdown 导出与收藏页服务端分页/隐藏过滤/标签；取消或重新收藏时清理收藏 PDF 尝试记录，`is_favorite` 供后台任务确认状态。
