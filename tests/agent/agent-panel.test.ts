@@ -38,7 +38,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 import AgentPanel from "../../src/components/agent/AgentPanel.vue";
 import { i18n } from "../../src/i18n";
 import { useConfirmStore } from "../../src/stores/confirm";
+import { useSettingsStore } from "../../src/stores/settings";
 import { useUiStore } from "../../src/stores/ui";
+import type { AiProvider } from "../../src/types/api";
 
 interface TestPanelProps {
   paperId: string;
@@ -89,26 +91,50 @@ function configureProvider(
   models: string[] = ["gpt-4o", "gpt-4o-mini"],
   model: string = models[0],
 ): void {
-  setHandler("get_ai_providers", () => ({
-    ok: true,
-    providers: [{
-      id: "provider-1",
-      name: "OpenAI",
-      providerType: "openai-compatible",
-      baseUrl: "https://api.openai.com/v1",
-      model,
-      models,
-      apiKeyHint: "sk-...",
-      configured: true,
-      isDefault: true,
-    }],
-    defaultId: "provider-1",
+  configureProviders([{ id: "provider-1", name: "OpenAI", model, models }], "provider-1");
+}
+
+type ProviderOverrides = Partial<AiProvider> & Pick<AiProvider, "id" | "name" | "model">;
+
+function providerFixture(provider: ProviderOverrides): AiProvider {
+  return {
+    providerType: "openai-compatible",
+    baseUrl: "https://api.openai.com/v1",
+    models: [provider.model],
+    apiKeyHint: "sk-...",
     configured: true,
+    isDefault: false,
+    ...provider,
+  };
+}
+
+function providersResponse(
+  providers: ProviderOverrides[],
+  defaultId: string | null = providers[0]?.id ?? null,
+): { ok: true; providers: AiProvider[]; defaultId: string | null; configured: boolean } {
+  const fixtures = providers.map((provider) => providerFixture({
+    ...provider,
+    isDefault: provider.id === defaultId,
   }));
+  return {
+    ok: true,
+    providers: fixtures,
+    defaultId,
+    configured: fixtures.some((provider) => provider.configured),
+  };
+}
+
+function configureProviders(
+  providers: ProviderOverrides[],
+  defaultId: string | null = providers[0]?.id ?? null,
+): AiProvider[] {
+  const response = providersResponse(providers, defaultId);
+  setHandler("get_ai_providers", () => response);
   setHandler("get_ai_features", () => ({
     ok: true,
     features: { translation: true, insights: true, recommendation: true },
   }));
+  return response.providers;
 }
 
 function callsOf(command: string): Invocation[] {
@@ -195,6 +221,7 @@ afterEach(() => {
     wrappers.pop()?.unmount();
   }
   window.localStorage.removeItem("dailypaper.agentModel");
+  window.localStorage.removeItem("dailypaper.agentProviderId");
   i18n.global.locale.value = "zh-CN";
 });
 
@@ -1693,10 +1720,245 @@ describe("AgentPanel", () => {
     expect(options.map((option) => option.text())).toEqual(["gpt-4o", "gpt-4o-mini"]);
     await options[1].trigger("click");
     expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("gpt-4o-mini");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-1");
 
     await submitComposer(wrapper, "Explain the method");
     await settle();
+    expect(request?.providerId).toBe("provider-1");
     expect(request?.model).toBe("gpt-4o-mini");
+  });
+
+  it("switches across configured providers, persists the choice and sends providerId with the model", async () => {
+    configureProviders([
+      {
+        id: "provider-1",
+        name: "OpenAI",
+        providerType: "openai-compatible",
+        model: "gpt-4o",
+        models: ["gpt-4o", "gpt-4o-mini"],
+      },
+      {
+        id: "provider-2",
+        name: "Anthropic",
+        providerType: "anthropic",
+        model: "claude-sonnet",
+        models: ["claude-sonnet", "claude-haiku"],
+      },
+    ], "provider-1");
+    const requests: Array<Record<string, any>> = [];
+    setHandler("start_agent_run", (args) => {
+      requests.push(args.request);
+      channelOf(args)?.emit({ type: "finish", finishReason: "stop" });
+    });
+    const wrapper = mountPanel();
+    await settle();
+    const providerRequestCount = callsOf("get_ai_providers").length;
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("OpenAI");
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual([
+      "OpenAI",
+      "Anthropic",
+    ]);
+    const options = wrapper.findAll(".agent-composer__model-option");
+    expect(options.map((option) => option.text())).toEqual([
+      "gpt-4o",
+      "gpt-4o-mini",
+      "claude-sonnet",
+      "claude-haiku",
+    ]);
+
+    await options[2].trigger("click");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-2");
+    expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("claude-sonnet");
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("claude-sonnet");
+    expect(callsOf("get_ai_providers")).toHaveLength(providerRequestCount);
+
+    await submitComposer(wrapper, "Compare methods");
+    await settle();
+    expect(requests[0]?.providerId).toBe("provider-2");
+    expect(requests[0]?.model).toBe("claude-sonnet");
+
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    await wrapper.findAll(".agent-composer__model-option")[1].trigger("click");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-1");
+    expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("gpt-4o-mini");
+    await submitComposer(wrapper, "Second question");
+    await settle();
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.providerId).toBe("provider-2");
+    expect(requests[0]?.model).toBe("claude-sonnet");
+    expect(requests[1]?.providerId).toBe("provider-1");
+    expect(requests[1]?.model).toBe("gpt-4o-mini");
+  });
+
+  it("restores the persisted provider and model selection", async () => {
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"] },
+      { id: "provider-2", name: "Anthropic", model: "claude-sonnet", models: ["claude-sonnet", "claude-haiku"] },
+    ], "provider-1");
+    window.localStorage.setItem("dailypaper.agentProviderId", "provider-2");
+    window.localStorage.setItem("dailypaper.agentModel", "claude-haiku");
+    let request: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      request = args.request;
+      channelOf(args)?.emit({ type: "finish", finishReason: "stop" });
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("claude-haiku");
+    await submitComposer(wrapper, "Resume this thread");
+    await settle();
+    expect(request?.providerId).toBe("provider-2");
+    expect(request?.model).toBe("claude-haiku");
+  });
+
+  it("keeps a legacy persisted model that belongs to another configured provider", async () => {
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"] },
+      { id: "provider-2", name: "Anthropic", model: "claude-sonnet", models: ["claude-sonnet"] },
+    ], "provider-1");
+    window.localStorage.setItem("dailypaper.agentModel", "claude-sonnet");
+    const wrapper = mountPanel();
+    await settle();
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("claude-sonnet");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-2");
+  });
+
+  it("falls back to the default provider model when the saved provider/model pair is invalid", async () => {
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o", "gpt-4o-mini"] },
+      { id: "provider-2", name: "Anthropic", model: "claude-sonnet", models: ["claude-sonnet"] },
+    ], "provider-1");
+    window.localStorage.setItem("dailypaper.agentProviderId", "provider-2");
+    window.localStorage.setItem("dailypaper.agentModel", "gpt-4o-mini");
+    let request: Record<string, any> | undefined;
+    setHandler("start_agent_run", (args) => {
+      request = args.request;
+      channelOf(args)?.emit({ type: "finish", finishReason: "stop" });
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("OpenAI");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("gpt-4o");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-1");
+    expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("gpt-4o");
+    await submitComposer(wrapper, "Continue");
+    await settle();
+    expect(request?.providerId).toBe("provider-1");
+    expect(request?.model).toBe("gpt-4o");
+  });
+
+  it("prefers configured providers with models and falls back to the active provider when none are configured", async () => {
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"], configured: false },
+      { id: "provider-2", name: "Anthropic", model: "claude-sonnet", models: ["claude-sonnet"], configured: true },
+    ], "provider-1");
+    const configuredWrapper = mountPanel();
+    await settle();
+
+    expect(configuredWrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(configuredWrapper.find(".agent-composer__model-name").text()).toBe("claude-sonnet");
+    await configuredWrapper.find(".agent-composer__model-trigger").trigger("click");
+    await configuredWrapper.find('[data-model-root-pane="model"]').trigger("click");
+    expect(configuredWrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual([
+      "Anthropic",
+    ]);
+    expect(configuredWrapper.findAll(".agent-composer__model-option").map((option) => option.text())).toEqual([
+      "claude-sonnet",
+    ]);
+    configuredWrapper.unmount();
+    const configuredIndex = wrappers.indexOf(configuredWrapper);
+    if (configuredIndex >= 0) wrappers.splice(configuredIndex, 1);
+
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"], configured: false },
+    ], "provider-1");
+    const fallbackWrapper = mountPanel();
+    await settle();
+    expect(fallbackWrapper.find(".agent-composer__model-provider").text()).toBe("OpenAI");
+    expect(fallbackWrapper.find(".agent-composer__model-name").text()).toBe("gpt-4o");
+  });
+
+  it("reflects live settings provider changes and only replaces an invalid selection", async () => {
+    const initial = configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o", "gpt-4o-mini"] },
+      { id: "provider-2", name: "Anthropic", model: "claude-sonnet", models: ["claude-sonnet"] },
+    ], "provider-1");
+    const wrapper = mountPanel();
+    await settle();
+    const settingsStore = useSettingsStore();
+
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    await wrapper.findAll(".agent-composer__model-option")[2].trigger("click");
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    const providerRequestCount = callsOf("get_ai_providers").length;
+
+    settingsStore.providers = [
+      { ...initial[0], model: "gpt-4.1", models: ["gpt-4.1"] },
+      { ...initial[1], models: ["claude-sonnet", "claude-opus"] },
+    ];
+    await nextTick();
+    await nextTick();
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("claude-sonnet");
+    expect(callsOf("get_ai_providers")).toHaveLength(providerRequestCount);
+
+    settingsStore.providers = [
+      { ...initial[0], model: "gpt-4.1", models: ["gpt-4.1"] },
+    ];
+    await nextTick();
+    await nextTick();
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("OpenAI");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("gpt-4.1");
+    expect(window.localStorage.getItem("dailypaper.agentProviderId")).toBe("provider-1");
+    expect(window.localStorage.getItem("dailypaper.agentModel")).toBe("gpt-4.1");
+  });
+
+  it("refreshes providers on mount and window focus without duplicate or post-unmount requests", async () => {
+    configureProviders([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"] },
+    ], "provider-1");
+    const response = providersResponse([
+      { id: "provider-1", name: "OpenAI", model: "gpt-4o", models: ["gpt-4o"] },
+    ], "provider-1");
+    const firstResponse = deferred<typeof response>();
+    let providerRequestCount = 0;
+    setHandler("get_ai_providers", () => {
+      providerRequestCount += 1;
+      return providerRequestCount === 1 ? firstResponse.promise : response;
+    });
+    const wrapper = mountPanel();
+    await nextTick();
+    expect(callsOf("get_ai_providers")).toHaveLength(1);
+
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await nextTick();
+    expect(callsOf("get_ai_providers")).toHaveLength(1);
+
+    firstResponse.resolve(response);
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(callsOf("get_ai_providers")).toHaveLength(2);
+
+    wrapper.unmount();
+    const wrapperIndex = wrappers.indexOf(wrapper);
+    if (wrapperIndex >= 0) wrappers.splice(wrapperIndex, 1);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(callsOf("get_ai_providers")).toHaveLength(2);
   });
 
   it("asks for a save path before writing downloaded SVG and HTML artifacts", async () => {

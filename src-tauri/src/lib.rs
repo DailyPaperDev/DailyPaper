@@ -414,6 +414,7 @@ pub fn run() {
             dailypaper_api::save_ai_features,
             dailypaper_api::save_ai_settings,
             dailypaper_api::get_ai_providers,
+            dailypaper_api::discover_ai_models,
             dailypaper_api::create_ai_provider,
             dailypaper_api::update_ai_provider,
             dailypaper_api::delete_ai_provider,

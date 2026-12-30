@@ -63,6 +63,7 @@ export type {
   AgentArtifactSaveHandler,
   AgentArtifactSavePayload,
   AgentComposerContext,
+  AgentComposerModelOption,
   AgentComposerSubmitPayload,
   AgentConversationSummary,
   AgentHighlightActionPayload,

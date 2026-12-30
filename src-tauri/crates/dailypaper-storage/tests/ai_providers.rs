@@ -475,3 +475,102 @@ async fn falls_back_to_the_primary_model_for_legacy_empty_model_lists() {
     assert_eq!(provider.model, "model-x");
     assert_eq!(provider.models, vec!["model-x"]);
 }
+
+#[tokio::test]
+async fn accepts_openai_completions_provider_type() {
+    let (_temp, storage, _pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Completions".to_owned()),
+            provider_type: Some("openai-completions".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            api_key: Some("sk-completions".to_owned()),
+            is_default: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.provider_type, "openai-completions");
+
+    let stored = storage.get_private_ai_provider(&created.id).await.unwrap();
+    assert_eq!(stored.provider_type, "openai-completions");
+}
+
+#[tokio::test]
+async fn migration_0014_preserves_provider_rows_and_allows_completions() {
+    let temp = tempdir().unwrap();
+    let database = temp.path().join("legacy.db");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=rwc", database.display()))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE ai_providers (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            provider_type TEXT NOT NULL DEFAULT 'openai-compatible'
+                CHECK (provider_type IN ('openai-compatible', 'anthropic', 'gemini')),
+            base_url TEXT NOT NULL,
+            model TEXT NOT NULL,
+            api_key TEXT NOT NULL DEFAULT '',
+            is_default BOOLEAN NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            models_json TEXT NOT NULL DEFAULT '[]'
+        );
+        INSERT INTO ai_providers (
+            id, name, provider_type, base_url, model, api_key, is_default,
+            created_at, updated_at, models_json
+        ) VALUES (
+            'legacy', 'Legacy', 'openai-compatible', 'https://api.example.com/v1',
+            'legacy-model', 'sk-legacy', 1, '2026-01-01T00:00:00Z',
+            '2026-01-01T00:00:00Z', '[\"legacy-model\"]'
+        );",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(include_str!(
+        "../migrations/0014_ai_provider_completions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let table_sql: String = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_providers'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(table_sql.contains("openai-completions"));
+    let preserved: (String, String, String) = sqlx::query_as(
+        "SELECT provider_type, api_key, models_json FROM ai_providers WHERE id = 'legacy'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(preserved.0, "openai-compatible");
+    assert_eq!(preserved.1, "sk-legacy");
+    assert_eq!(preserved.2, "[\"legacy-model\"]");
+
+    sqlx::query(
+        "INSERT INTO ai_providers (
+            id, name, provider_type, base_url, model, api_key, is_default,
+            created_at, updated_at, models_json
+        ) VALUES (
+            'completions', 'Completions', 'openai-completions', 'https://api.example.com/v1',
+            'completion-model', 'sk-new', 0, '2026-01-01T00:00:00Z',
+            '2026-01-01T00:00:00Z', '[\"completion-model\"]'
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai_providers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}

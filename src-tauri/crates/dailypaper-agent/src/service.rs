@@ -7,7 +7,7 @@ use std::{
 
 use dailypaper_ai::{AiProviderConfig, AiProviderType};
 use dailypaper_pdf::PdfService;
-use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage};
+use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage, StorageError};
 use rig::tool::ToolContext;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as TokioMutex, watch};
@@ -418,13 +418,27 @@ impl AgentService {
 
     async fn active_provider(
         &self,
+        provider_id: Option<&str>,
         requested_model: Option<&str>,
     ) -> Result<AiProviderConfig, AgentError> {
-        let secret = self
-            .storage
-            .get_active_ai_provider()
-            .await?
-            .ok_or_else(|| AgentError::validation("请先在“设置”中配置 AI Provider"))?;
+        let provider_id = provider_id.map(str::trim).filter(|value| !value.is_empty());
+        let secret = match provider_id {
+            Some(provider_id) => self
+                .storage
+                .get_private_ai_provider(provider_id)
+                .await
+                .map_err(|error| match error {
+                    StorageError::InvalidValue(_) => {
+                        AgentError::validation("所选 AI Provider 不存在或不可用")
+                    }
+                    other => AgentError::from(other),
+                })?,
+            None => self
+                .storage
+                .get_active_ai_provider()
+                .await?
+                .ok_or_else(|| AgentError::validation("请先在“设置”中配置 AI Provider"))?,
+        };
         let requested_model = requested_model
             .map(str::trim)
             .filter(|value| !value.is_empty());
@@ -746,7 +760,10 @@ impl AgentService {
             Self::emit_error(&emit, &error);
             return Ok(());
         }
-        let config = match self.active_provider(request.model.as_deref()).await {
+        let config = match self
+            .active_provider(request.provider_id.as_deref(), request.model.as_deref())
+            .await
+        {
             Ok(config) => config,
             Err(error) => {
                 Self::emit_error(&emit, &error);
@@ -1606,18 +1623,183 @@ mod tests {
             .await
             .expect("create provider");
 
-        let default_config = service.active_provider(None).await.expect("default model");
+        let default_config = service
+            .active_provider(None, None)
+            .await
+            .expect("default model");
         assert_eq!(default_config.model, "model-x");
         let selected = service
-            .active_provider(Some("  model-b  "))
+            .active_provider(None, Some("  model-b  "))
             .await
             .expect("selected model");
         assert_eq!(selected.model, "model-b");
 
         let error = service
-            .active_provider(Some("missing-model"))
+            .active_provider(None, Some("missing-model"))
             .await
             .expect_err("unknown model");
+        assert!(matches!(error, AgentError::Validation(_)));
+    }
+
+    #[tokio::test]
+    async fn active_provider_selects_non_default_provider_and_its_default_model() {
+        let (_temp, service) = test_service().await;
+        let default = service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Default".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://default.example.com/v1".to_owned()),
+                model: Some("default-model".to_owned()),
+                models: Some(vec!["default-alt".to_owned()]),
+                api_key: Some("sk-default".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create default provider");
+        let selected = service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Secondary".to_owned()),
+                provider_type: Some("anthropic".to_owned()),
+                base_url: Some("https://api.anthropic.com".to_owned()),
+                model: Some("claude-default".to_owned()),
+                models: Some(vec!["claude-alt".to_owned()]),
+                api_key: Some("sk-ant-test".to_owned()),
+                is_default: Some(false),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create secondary provider");
+        assert_ne!(selected.id, default.id);
+
+        let lookup_id = format!("  {}  ", selected.id);
+        let config = service
+            .active_provider(Some(&lookup_id), None)
+            .await
+            .expect("selected provider default model");
+        assert_eq!(config.provider_type, AiProviderType::Anthropic);
+        assert_eq!(config.base_url, "https://api.anthropic.com");
+        assert_eq!(config.model, "claude-default");
+
+        let config = service
+            .active_provider(Some(&selected.id), Some("claude-alt"))
+            .await
+            .expect("selected provider explicit model");
+        assert_eq!(config.model, "claude-alt");
+    }
+
+    #[tokio::test]
+    async fn active_provider_falls_back_to_default_when_provider_id_is_omitted_or_blank() {
+        let (_temp, service) = test_service().await;
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Default".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://default.example.com/v1".to_owned()),
+                model: Some("default-model".to_owned()),
+                models: None,
+                api_key: Some("sk-default".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create default provider");
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Secondary".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://secondary.example.com/v1".to_owned()),
+                model: Some("secondary-model".to_owned()),
+                models: None,
+                api_key: Some("sk-secondary".to_owned()),
+                is_default: Some(false),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create secondary provider");
+
+        for provider_id in [None, Some("   ")] {
+            let config = service
+                .active_provider(provider_id, None)
+                .await
+                .expect("default provider fallback");
+            assert_eq!(config.base_url, "https://default.example.com/v1");
+            assert_eq!(config.model, "default-model");
+        }
+    }
+
+    #[tokio::test]
+    async fn active_provider_rejects_unknown_provider_id_with_safe_validation_error() {
+        let (_temp, service) = test_service().await;
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Default".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://default.example.com/v1".to_owned()),
+                model: Some("default-model".to_owned()),
+                models: None,
+                api_key: Some("sk-default".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create default provider");
+
+        let error = service
+            .active_provider(Some("prov-missing"), None)
+            .await
+            .expect_err("unknown provider");
+        assert!(matches!(error, AgentError::Validation(_)));
+        assert_eq!(error.to_string(), "所选 AI Provider 不存在或不可用");
+    }
+
+    #[tokio::test]
+    async fn active_provider_rejects_model_from_another_provider() {
+        let (_temp, service) = test_service().await;
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Default".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://default.example.com/v1".to_owned()),
+                model: Some("default-model".to_owned()),
+                models: None,
+                api_key: Some("sk-default".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create default provider");
+        let secondary = service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Secondary".to_owned()),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some("https://secondary.example.com/v1".to_owned()),
+                model: Some("secondary-model".to_owned()),
+                models: Some(vec!["secondary-alt".to_owned()]),
+                api_key: Some("sk-secondary".to_owned()),
+                is_default: Some(false),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create secondary provider");
+
+        let error = service
+            .active_provider(Some(&secondary.id), Some("default-model"))
+            .await
+            .expect_err("model belongs to default provider");
+        assert!(matches!(error, AgentError::Validation(_)));
+
+        let error = service
+            .active_provider(Some(&secondary.id), Some("secondary-missing"))
+            .await
+            .expect_err("unknown model in selected provider");
         assert!(matches!(error, AgentError::Validation(_)));
     }
 

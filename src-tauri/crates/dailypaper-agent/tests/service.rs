@@ -147,6 +147,7 @@ async fn run_without_configured_provider_emits_error_and_leaves_no_conversation_
         message: Some(user_message("What is this paper about?")),
         messages: Vec::new(),
         reasoning: Default::default(),
+        provider_id: None,
         model: None,
         context: AgentRunContext {
             paper_id: Some(paper_id),
@@ -166,6 +167,106 @@ async fn run_without_configured_provider_emits_error_and_leaves_no_conversation_
 }
 
 #[tokio::test]
+async fn run_rejects_unknown_provider_id_before_creating_conversation() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    context
+        .storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Default Provider".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.org/v1".to_owned()),
+            model: Some("default-model".to_owned()),
+            models: None,
+            api_key: Some("test-key".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .expect("create provider");
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let (chunks, emit) = recording_emitter();
+    let request = AgentRunRequest {
+        conversation_id: None,
+        message: Some(user_message("Use the selected provider")),
+        messages: Vec::new(),
+        reasoning: Default::default(),
+        provider_id: Some("prov-missing".to_owned()),
+        model: None,
+        context: AgentRunContext {
+            paper_id: Some(paper_id),
+            attachment_id: Some("att-1".to_owned()),
+            ..Default::default()
+        },
+    };
+
+    service.run(request, emit).await.expect("run returns Ok");
+    let chunks = chunks.lock().unwrap();
+    assert_error_category(&chunks, "input");
+    assert!(chunks.iter().any(|chunk| matches!(
+        chunk,
+        AgentStreamChunk::Error { error_text, .. } if error_text.contains("AI Provider")
+    )));
+    assert!(conversation_files(&context).is_empty());
+}
+
+#[tokio::test]
+async fn run_validates_model_against_selected_non_default_provider() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    context
+        .storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Default Provider".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://default.example.org/v1".to_owned()),
+            model: Some("default-model".to_owned()),
+            models: None,
+            api_key: Some("default-key".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .expect("create default provider");
+    let selected = context
+        .storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Selected Provider".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://selected.example.org/v1".to_owned()),
+            model: Some("selected-model".to_owned()),
+            models: Some(vec!["selected-alt".to_owned()]),
+            api_key: Some("selected-key".to_owned()),
+            is_default: Some(false),
+            clear_api_key: None,
+        })
+        .await
+        .expect("create selected provider");
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let (chunks, emit) = recording_emitter();
+    let request = AgentRunRequest {
+        conversation_id: None,
+        message: Some(user_message("Use the selected provider model")),
+        messages: Vec::new(),
+        reasoning: Default::default(),
+        provider_id: Some(selected.id),
+        model: Some("default-model".to_owned()),
+        context: AgentRunContext {
+            paper_id: Some(paper_id),
+            attachment_id: Some("att-1".to_owned()),
+            ..Default::default()
+        },
+    };
+
+    service.run(request, emit).await.expect("run returns Ok");
+    let chunks = chunks.lock().unwrap();
+    assert_error_category(&chunks, "input");
+    assert!(chunks.iter().any(|chunk| matches!(
+        chunk,
+        AgentStreamChunk::Error { error_text, .. } if error_text.contains("模型")
+    )));
+    assert!(conversation_files(&context).is_empty());
+}
+
+#[tokio::test]
 async fn run_without_pdf_context_emits_error_and_leaves_no_conversation_file() {
     let context = test_context().await;
     let service = AgentService::new(context.storage.clone(), context.pdf.clone());
@@ -175,6 +276,7 @@ async fn run_without_pdf_context_emits_error_and_leaves_no_conversation_file() {
         message: Some(user_message("Hello")),
         messages: Vec::new(),
         reasoning: Default::default(),
+        provider_id: None,
         model: None,
         context: AgentRunContext::default(),
     };
@@ -209,6 +311,7 @@ async fn run_with_invalid_snapshot_emits_error_before_creating_conversation() {
         message: Some(user_message("Describe the snapshot")),
         messages: Vec::new(),
         reasoning: Default::default(),
+        provider_id: None,
         model: None,
         context: AgentRunContext {
             paper_id: Some(paper_id),
@@ -377,6 +480,7 @@ async fn run_allows_continuing_a_conversation_from_another_attachment_of_the_sam
         message: Some(user_message("Follow-up")),
         messages: Vec::new(),
         reasoning: Default::default(),
+        provider_id: None,
         model: None,
         context: AgentRunContext {
             paper_id: Some(paper_id),
@@ -435,6 +539,7 @@ async fn run_rejects_a_conversation_from_another_paper() {
         message: Some(user_message("Follow-up")),
         messages: Vec::new(),
         reasoning: Default::default(),
+        provider_id: None,
         model: None,
         context: AgentRunContext {
             paper_id: Some(paper_id),

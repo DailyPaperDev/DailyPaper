@@ -730,6 +730,7 @@ async function migrateDataDir(): Promise<void> {
                   :key="editingProviderKey"
                   :form="form"
                   :is-new="isNew"
+                  :provider-id="editing?.id ?? ''"
                   :configured="Boolean(editing?.configured)"
                   :masked-key-hint="editing?.apiKeyHint ?? ''"
                   :advanced-open="providerAdvancedOpen"

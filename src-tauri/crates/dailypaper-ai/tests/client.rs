@@ -44,6 +44,26 @@ fn responses_body(text: &str) -> String {
     .to_string()
 }
 
+fn chat_completions_body(text: &str) -> String {
+    json!({
+        "id": "chatcmpl_1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "test-model",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": text},
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": 1,
+            "completion_tokens": 1,
+            "total_tokens": 2
+        }
+    })
+    .to_string()
+}
+
 #[test]
 fn redacts_api_keys_in_debug_and_validates_config() {
     let value = provider_config("https://api.example.org/v1", "secret-key-1234");
@@ -112,6 +132,31 @@ async fn completes_through_rig_responses_api_and_reports_safe_errors() {
         .await
         .unwrap_err();
     assert_eq!(error.category, AiErrorCategory::Connection);
+}
+
+#[tokio::test]
+async fn completes_through_rig_chat_completions_for_openai_completions() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        chat_completions_body("  你好，Completions  "),
+    )])
+    .await;
+    let config = AiProviderConfig::new(
+        AiProviderType::OpenAiCompletions,
+        format!("{}/v1", server.base_url),
+        "test-model",
+        "test-key",
+    );
+    let output = complete(&config, "system", "hello", 0.1, "翻译")
+        .await
+        .unwrap();
+    assert_eq!(output, "你好，Completions");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].target, "/v1/chat/completions");
+    assert!(requests[0].body.contains("test-model"));
+    assert_eq!(requests[0].header("authorization"), Some("Bearer test-key"));
 }
 
 #[tokio::test]

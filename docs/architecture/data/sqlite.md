@@ -15,6 +15,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 - `0011_agent.sql`：`pdf_annotations` 增加 `attachment_id`/`source`/`status`/`conversation_id`/`run_id`/`tool_call_id`，并新增 `agent_conversations`、`agent_message_index`、`agent_message_fts`（FTS5）搜索镜像。
 - `0012_ai_provider_models.sql`：AI provider 多模型 `models_json` 等字段。
 - `0013_title_translation.sql`：`papers` 增加独立标题翻译缓存 `title_zh`、`title_translated_at`、`title_translation_model`，不改摘要翻译列。
+- `0014_ai_provider_completions.sql`：重建 `ai_providers` 以扩展 `provider_type` 的 `CHECK` 约束，支持 `openai-completions`，完整保留既有 provider 行、Key、默认项与 `models_json`。
 
 ## 数据域与读写职责
 

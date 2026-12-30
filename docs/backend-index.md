@@ -15,7 +15,7 @@
 | [architecture/backend/recommendations.md](architecture/backend/recommendations.md) | 推荐引擎、论文池、偏好与每日推荐读模型 |
 | [architecture/backend/collector.md](architecture/backend/collector.md) | 公开来源采集、去重、并发编排、进度与调度 |
 | [architecture/backend/browser.md](architecture/backend/browser.md) | Tauri 隐藏 WebView 多出版社采集、发布商策略/默认强制与授权白名单、限速缓存、挑战检测与页面提取 |
-| [architecture/backend/ai.md](architecture/backend/ai.md) | AI provider、Rig 模型与单轮任务 |
+| [architecture/backend/ai.md](architecture/backend/ai.md) | AI provider、模型发现、Rig 模型与单轮任务 |
 | [architecture/backend/pdf.md](architecture/backend/pdf.md) | PDF 来源发现、下载、元信息/全文与预解析索引 |
 | [architecture/backend/agent.md](architecture/backend/agent.md) | 阅读 Agent、JSONL 对话、工具与产物/标注 |
 | [architecture/backend/ga.md](architecture/backend/ga.md) | Google Analytics 4 Loopback WebView 隔离传输、`client_id` 持久化与安全约束 |
@@ -58,11 +58,17 @@
 | `crates/dailypaper-recommend/` | 推荐引擎、论文池与偏好读模型 | [recommendations](architecture/backend/recommendations.md) |
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
 | `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测、文献检索与页面提取 | [browser](architecture/backend/browser.md) |
-| `crates/dailypaper-ai/` | AI provider、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
+| `crates/dailypaper-ai/` | AI provider、模型发现、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
 | `crates/dailypaper-pdf/` | PDF 来源发现、下载、解析、元信息与预解析索引 | [pdf](architecture/backend/pdf.md) |
 | `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、事件速率限制、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
 | `crates/dailypaper-api/` | 前端 IPC 薄适配层 | [workspace-ipc](architecture/backend/workspace-ipc.md) |
 | `crates/*/tests/` | crate 级集成测试（按模块拆分，共享 `tests/support/mod.rs`） | [testing](workflows/testing.md) |
+
+AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
+
+| 路径 | 职责 | 详情 |
+| --- | --- | --- |
+| `discovery.rs` | 模型列表发现、15 秒超时、去重与最多 500 条截断、结果规范化 | [ai](architecture/backend/ai.md) |
 
 采集器分区选择与预印本来源源码（`src-tauri/crates/dailypaper-collector/src/`）：
 
@@ -84,7 +90,7 @@
 | Crate | 测试文件 |
 | --- | --- |
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
-| `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
+| `dailypaper-ai` | `client.rs`, `discovery.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
 | `dailypaper-browser` | `cache.rs`, `challenge.rs`, `extract.rs`, `publishers.rs`, `rate_limit.rs`, `search.rs` |
 | `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `browser_provider.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |

@@ -1508,6 +1508,143 @@ describe("AgentComposer", () => {
     expect(wrapper.find(".agent-composer__model-menu").exists()).toBe(false);
   });
 
+  it("groups grouped model options by provider, searches provider/model and sends providerId", async () => {
+    const wrapper = mountTracked(AgentComposer, {
+      props: {
+        modelValue: "Compare methods",
+        model: "gpt-4o",
+        providerId: "anthropic",
+        groupedModelOptions: [
+          { providerId: "openai", providerName: "OpenAI", model: "gpt-4o" },
+          { providerId: "openai", providerName: "OpenAI", model: "gpt-4o-mini" },
+          { providerId: "anthropic", providerName: "Anthropic", model: "gpt-4o" },
+          { providerId: "anthropic", providerName: "Anthropic", model: "claude-3-7-sonnet" },
+        ],
+        reasoning: "high",
+      },
+    });
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("Anthropic");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("gpt-4o");
+    expect(wrapper.find(".agent-composer__model-trigger").text()).toContain("Anthropic");
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    expect(wrapper.find('[data-model-root-pane="model"] .agent-composer__model-nav-value').text()).toBe("Anthropic / gpt-4o");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+
+    expect(wrapper.find(".agent-composer__model-options").attributes("role")).toBe("listbox");
+    expect(wrapper.findAll(".agent-composer__model-group").map((group) => group.attributes("aria-label"))).toEqual([
+      "OpenAI",
+      "Anthropic",
+    ]);
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual([
+      "OpenAI",
+      "Anthropic",
+    ]);
+    const options = wrapper.findAll(".agent-composer__model-option");
+    expect(options).toHaveLength(4);
+    expect(options[0].attributes("aria-selected")).toBe("false");
+    expect(options[2].attributes("aria-selected")).toBe("true");
+    expect(options[2].classes()).toContain("is-selected");
+
+    const search = wrapper.find<HTMLInputElement>(".agent-composer__model-search-input");
+    await search.setValue("openai mini");
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual(["OpenAI"]);
+    expect(wrapper.findAll(".agent-composer__model-option").map((option) => option.text())).toEqual(["gpt-4o-mini"]);
+    await search.setValue("oai mini");
+    expect(wrapper.findAll(".agent-composer__model-option").map((option) => option.text())).toEqual(["gpt-4o-mini"]);
+    await search.setValue("anthropic/claude");
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual(["Anthropic"]);
+    expect(wrapper.findAll(".agent-composer__model-option").map((option) => option.text())).toEqual(["claude-3-7-sonnet"]);
+
+    await wrapper.find(".agent-composer__model-option").trigger("click");
+    expect(wrapper.emitted("update:model")?.[0]).toEqual(["claude-3-7-sonnet"]);
+    expect(wrapper.emitted("select-model")?.[0]).toEqual([{
+      providerId: "anthropic",
+      providerName: "Anthropic",
+      model: "claude-3-7-sonnet",
+    }]);
+
+    await wrapper.setProps({ model: "claude-3-7-sonnet", providerId: "anthropic" });
+    await wrapper.find(".agent-composer__action").trigger("click");
+    expect(wrapper.emitted("send")?.[0]?.[0]).toMatchObject({
+      text: "Compare methods",
+      reasoning: "high",
+      providerId: "anthropic",
+      model: "claude-3-7-sonnet",
+    });
+  });
+
+  it("supports grouped menu keyboard navigation, focus and Escape handling", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const wrapper = mountTracked(AgentComposer, {
+      attachTo: host,
+      props: {
+        modelValue: "Hello",
+        model: "claude-3-7-sonnet",
+        providerId: "anthropic",
+        groupedModelOptions: [
+          { providerId: "anthropic", providerName: "Anthropic", model: "claude-3-7-sonnet" },
+          { providerId: "anthropic", providerName: "Anthropic", model: "claude-3-5-haiku" },
+          { providerId: "openai", providerName: "OpenAI", model: "gpt-4o" },
+        ],
+      },
+    });
+
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    await nextTick();
+    const search = wrapper.find<HTMLInputElement>(".agent-composer__model-search-input");
+    expect(document.activeElement).toBe(search.element);
+
+    const menu = wrapper.find(".agent-composer__model-menu");
+    await menu.trigger("keydown", { key: "ArrowDown" });
+    expect(wrapper.findAll(".agent-composer__model-option")[1].classes()).toContain("is-active");
+    await menu.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("update:model")?.[0]).toEqual(["claude-3-5-haiku"]);
+    expect(wrapper.emitted("select-model")?.[0]).toEqual([{
+      providerId: "anthropic",
+      providerName: "Anthropic",
+      model: "claude-3-5-haiku",
+    }]);
+    expect(wrapper.find(".agent-composer__model-menu").exists()).toBe(false);
+
+    await wrapper.find(".agent-composer__model-trigger").trigger("keydown", { key: "ArrowDown" });
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    await wrapper.find(".agent-composer__model-search-input").setValue("openai");
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual(["OpenAI"]);
+    expect(wrapper.findAll(".agent-composer__model-option").map((option) => option.text())).toEqual(["gpt-4o"]);
+    await wrapper.find(".agent-composer__model-menu").trigger("keydown", { key: "Escape" });
+    expect(wrapper.find('[data-model-root-pane="model"]').exists()).toBe(true);
+    await wrapper.find(".agent-composer__model-menu").trigger("keydown", { key: "Escape" });
+    expect(wrapper.find(".agent-composer__model-menu").exists()).toBe(false);
+    wrapper.unmount();
+    const wrapperIndex = wrappers.indexOf(wrapper);
+    if (wrapperIndex >= 0) wrappers.splice(wrapperIndex, 1);
+    host.remove();
+  });
+
+  it("renders a single configured provider group clearly", async () => {
+    const wrapper = mountTracked(AgentComposer, {
+      props: {
+        modelValue: "",
+        model: "deepseek-chat",
+        providerId: "deepseek",
+        groupedModelOptions: [
+          { providerId: "deepseek", providerName: "DeepSeek", model: "deepseek-chat" },
+        ],
+      },
+    });
+
+    expect(wrapper.find(".agent-composer__model-provider").text()).toBe("DeepSeek");
+    expect(wrapper.find(".agent-composer__model-name").text()).toBe("deepseek-chat");
+    await wrapper.find(".agent-composer__model-trigger").trigger("click");
+    await wrapper.find('[data-model-root-pane="model"]').trigger("click");
+    expect(wrapper.findAll(".agent-composer__model-group-label").map((label) => label.text())).toEqual(["DeepSeek"]);
+    expect(wrapper.findAll(".agent-composer__model-option")).toHaveLength(1);
+    expect(wrapper.find(".agent-composer__model-option").attributes("aria-selected")).toBe("true");
+  });
+
   it("backs out of the effort pane with Escape before closing the root menu", async () => {
     const wrapper = mountTracked(AgentComposer, {
       props: {

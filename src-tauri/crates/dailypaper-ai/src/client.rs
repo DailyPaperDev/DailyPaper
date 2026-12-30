@@ -11,7 +11,11 @@ use rig::{
         MultipartForm, Request, Response, Result as HttpResult, StreamingResponse,
     },
     operation::Completion,
-    providers::{anthropic::AnthropicConfig, gemini::GeminiConfig, openai::OpenAIConfig},
+    providers::{
+        anthropic::AnthropicConfig,
+        gemini::GeminiConfig,
+        openai::{OpenAIConfig, Route},
+    },
     wasm_compat::{WasmBoxedFuture, WasmCompatSend},
 };
 
@@ -136,6 +140,14 @@ fn build_completion_model(config: &AiProviderConfig, shared: SharedClient) -> Dy
                 .with_base_url(config.base_url.clone())
                 .connect(transport);
             client.responses(config.model.clone()).erase()
+        }
+        AiProviderType::OpenAiCompletions => {
+            let transport = build_transport(&config.base_url, shared);
+            let client = OpenAIConfig::new(config.api_key.clone())
+                .with_base_url(config.base_url.clone())
+                .with_route(Route::Chat)
+                .connect(transport);
+            client.completion(config.model.clone()).erase()
         }
         AiProviderType::Anthropic => {
             let transport = build_transport(&config.base_url, shared);

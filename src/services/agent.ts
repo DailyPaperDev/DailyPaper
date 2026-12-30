@@ -122,6 +122,8 @@ export interface AgentRunRequestInput {
   message?: AgentUIMessage;
   messages?: AgentUIMessage[];
   reasoning?: AgentReasoningEffort;
+  providerId?: string;
+  model?: string;
   context?: AgentTauriRunRequest["context"];
 }
 

@@ -31,9 +31,10 @@ pub use agent::{
     start_agent_run, submit_agent_snapshot,
 };
 pub use ai::{
-    AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,
-    interpret_paper, save_ai_features, save_ai_settings, set_default_ai_provider, test_ai_provider,
-    translate_paper, update_ai_provider,
+    AiOperationLocks, DiscoverAiModelsRequest, create_ai_provider, delete_ai_provider,
+    discover_ai_models, get_ai_features, get_ai_providers, interpret_paper, save_ai_features,
+    save_ai_settings, set_default_ai_provider, test_ai_provider, translate_paper,
+    update_ai_provider,
 };
 pub use browser::{
     BrowserLiteratureSearch, BrowserPageBridge, BrowserPageResponse, BrowserPageSource,

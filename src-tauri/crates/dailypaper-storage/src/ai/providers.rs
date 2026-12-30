@@ -187,7 +187,10 @@ fn validate_field(value: &str, label: &str, required: bool) -> Result<String, St
 
 fn validate_provider_type(value: &str) -> Result<String, StorageError> {
     let kind = value.trim();
-    if matches!(kind, "openai-compatible" | "anthropic" | "gemini") {
+    if matches!(
+        kind,
+        "openai-compatible" | "openai-completions" | "anthropic" | "gemini"
+    ) {
         Ok(kind.to_owned())
     } else {
         Err(invalid(format!("不支持的 provider 类型：{kind}")))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import { providerOption } from "../../domain/providers";
+import { providerTypeOption } from "../../domain/providers";
 import type { AiProvider } from "../../types/api";
 
 const props = withDefaults(defineProps<{
@@ -21,7 +21,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 function providerTypeLabel(type: string): string {
-  return providerOption(type).label;
+  return providerTypeOption(type).label;
 }
 
 function isOpen(id: string): boolean {

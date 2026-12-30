@@ -96,6 +96,8 @@ pub struct AgentRunRequest {
     #[serde(default)]
     pub reasoning: AgentReasoningLevel,
     #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     pub context: AgentRunContext,
@@ -261,5 +263,31 @@ impl AgentStreamChunk {
             Self::Finish { .. } => "finish",
             Self::Error { .. } => "error",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::AgentRunRequest;
+
+    #[test]
+    fn run_request_provider_id_is_optional_and_camel_case() {
+        let legacy: AgentRunRequest =
+            serde_json::from_value(json!({"model": "legacy-model"})).expect("legacy request");
+        assert!(legacy.provider_id.is_none());
+        assert_eq!(legacy.model.as_deref(), Some("legacy-model"));
+
+        let selected: AgentRunRequest = serde_json::from_value(json!({
+            "providerId": "prov-secondary",
+            "model": "selected-model",
+        }))
+        .expect("selected provider request");
+        assert_eq!(selected.provider_id.as_deref(), Some("prov-secondary"));
+        assert_eq!(selected.model.as_deref(), Some("selected-model"));
+
+        let serialized = serde_json::to_value(&selected).expect("serialize request");
+        assert_eq!(serialized["providerId"], "prov-secondary");
     }
 }

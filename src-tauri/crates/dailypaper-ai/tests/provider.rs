@@ -5,11 +5,26 @@ use dailypaper_ai::{
 
 #[test]
 fn parses_provider_types_and_default_urls() {
-    for kind in ["openai-compatible", "anthropic", "gemini"] {
+    for kind in [
+        "openai-compatible",
+        "openai-completions",
+        "anthropic",
+        "gemini",
+    ] {
         let parsed = AiProviderType::parse(kind).unwrap();
         assert_eq!(parsed.as_str(), kind);
         assert!(AiProviderType::default_base_url(parsed).starts_with("https://"));
     }
+    assert_eq!(
+        AiProviderType::default_base_url(AiProviderType::OpenAiCompletions),
+        "https://api.openai.com/v1"
+    );
+    let serialized = serde_json::to_string(&AiProviderType::OpenAiCompletions).unwrap();
+    assert_eq!(serialized, "\"openai-completions\"");
+    assert_eq!(
+        serde_json::from_str::<AiProviderType>(&serialized).unwrap(),
+        AiProviderType::OpenAiCompletions
+    );
     assert_eq!(
         AiProviderType::parse("unknown").unwrap_err().category,
         AiErrorCategory::Config

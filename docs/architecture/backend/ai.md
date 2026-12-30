@@ -1,14 +1,21 @@
-# 后端分层：AI Provider 与单轮任务
+# 后端分层：AI Provider、模型发现与单轮任务
 
 `dailypaper-ai` 只负责 AI provider 配置校验、模型构建、动态代理传输、单轮任务与会话无关的文本任务；不承载 Agent 多轮工具循环、工具协议或 Agent 事件流（由 `dailypaper-agent` 负责）。
 
 ## Provider 与传输
 
-- 支持的 provider 类型为 `openai-compatible`、`anthropic` 与 `gemini`，各自提供默认 Base URL。配置校验检查非空 Key/Base URL/模型、HTTP(S) URL 合法性、字段长度上限（`MAX_FIELD = 300`、`MAX_URL = 2000`）。
+- 支持的 provider 类型为 `openai-compatible`（OpenAI Responses 兼容，保留旧行为）、`openai-completions`（OpenAI Chat Completions 兼容）、`anthropic` 与 `gemini`，各自提供默认 Base URL；存储层 `ai_providers.provider_type` 同步允许这四种值，既有 `openai-compatible` 记录继续走 Responses。配置校验检查非空 Key/Base URL/模型、HTTP(S) URL 合法性、字段长度上限（`MAX_FIELD = 300`、`MAX_URL = 2000`）。
 - API Key 仅保存在本地数据库；`mask_key` 只返回尾部掩码或“已配置”，`AiProviderConfig` 的 `Debug` 实现将 Key 替换为 `REDACTED`；公开响应/日志/错误不得包含明文 Key。
-- `completion_model` 返回 `DynModel<Completion>`，统一构建 OpenAI-compatible Responses、Anthropic Messages 与 Gemini 模型，供单轮任务和 `dailypaper-agent` 复用；`complete` 执行单轮系统提示 + 用户提示完成。
-- 自定义 `DynamicReqwestClient` 每次请求从 `dailypaper-net::SharedClient` 获取当前代理客户端，代理切换后立即生效；OpenAI-compatible 的 `opencode.ai`（含子域）base URL 通过中间件注入 `x-opencode-session: dailypaper` 请求头并走 Responses 端点。
+- `completion_model` 返回 `DynModel<Completion>`：`openai-compatible` 使用 Rig Responses API（`/responses`），`openai-completions` 使用 Chat 路由的 `completion`（`/chat/completions`），`anthropic` 使用 Messages，`gemini` 使用 Gemini completion；供单轮任务和 `dailypaper-agent` 复用。`complete` 执行单轮系统提示 + 用户提示完成。
+- 自定义 `DynamicReqwestClient` 每次请求从 `dailypaper-net::SharedClient` 获取当前代理客户端，代理切换后立即生效；`opencode.ai`（含子域）的 base URL 通过中间件注入 `x-opencode-session: dailypaper` 请求头，旧 `openai-compatible` 配置走 Responses 端点。
 - `map_provider_error`/错误分类将 Rig/HTTP 错误映射为安全 `AiError` 与 `AiErrorCategory`，`AiErrorCategory::as_str` 供上层复用；错误文本不包含密钥或完整响应体。
+
+## 模型发现
+
+- Tauri IPC 命令 `discover_ai_models` 接收 `{ input }`，`input` 支持 camelCase 可选字段 `providerId`、`providerType`、`baseUrl` 与 `apiKey`，返回 `{ models, truncated, total }`。提供 `providerId` 时从本地存储读取已保存 Provider，并以保存的类型/Base URL/Key 作为缺省值；非空显式字段优先覆盖对应保存值。未提供 `providerId` 时必须显式给出 `providerType`、`baseUrl` 与 `apiKey`。
+- `dailypaper-ai::discover_models` 按类型通过 Rig 调用模型列表接口：两种 OpenAI 兼容类型使用 OpenAI `/models`，Anthropic 使用分页 `/v1/models`，Gemini 使用 `/v1beta/models` 列表。请求走共享动态代理客户端，整体超时为 15 秒，超时返回安全的连接错误。
+- 发现结果会裁剪空白、丢弃空 ID 与重复 ID 并保持首次出现顺序；`total` 为去重后的总数，超过 500 条时仅返回前 500 条并置 `truncated = true`。每个模型包含 `id` 及可选的 `name`、`contextWindow`、`maxOutputTokens`、`kind`，空字段省略。
+- 后端发现逻辑无持久化副作用，不会自动保存或覆盖 Provider 模型配置；是否应用候选由前端在用户确认后写回。API Key 仅用于出站请求，`DiscoverAiModelsRequest` 与 `AiModelDiscoveryInput` 的 `Debug` 输出均脱敏为 `REDACTED`；认证/网络/响应错误经统一错误映射，返回不包含明文 Key 或完整响应体的安全信息，IPC 响应也不会回传 Key。
 
 ## 单轮任务
 
@@ -19,4 +26,4 @@
 
 ## 测试入口
 
-- `dailypaper-ai/tests/` 覆盖 provider 校验/脱敏/错误分类、共享 `completion_model` 的动态模型构建、mock HTTP 的翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 与 `/responses` 路径断言、动态代理客户端以及错误映射。
+- `dailypaper-ai/tests/` 覆盖 provider 类型解析、校验/脱敏/错误分类、共享 `completion_model` 的动态模型构建、OpenAI Responses 与 Chat Completions 路径差异、mock HTTP 的翻译/解读/偏好扩展、模型发现（OpenAI 两种类型、Anthropic 分页、Gemini 列表、去重、500 条截断与 `total`/`truncated`、错误脱敏）、OpenCode 域名 `x-opencode-session: dailypaper` 与 `/responses` 路径断言、动态代理客户端以及错误映射。

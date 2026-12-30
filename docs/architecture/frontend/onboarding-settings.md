@@ -1,6 +1,6 @@
 # 前端分层：首次引导与设置
 
-覆盖 `pages/OnboardingPage.vue`、`pages/SettingsPage.vue`、`stores/config.ts`、`stores/settings.ts`、`stores/onboarding.ts`、`components/settings/`、`components/preferences/RecommendationSettings.vue` 与相关样式。行为约束见 [onboarding-settings.md](../../features/onboarding-settings.md)。
+覆盖 `pages/OnboardingPage.vue`、`pages/SettingsPage.vue`、`stores/config.ts`、`stores/settings.ts`、`stores/onboarding.ts`、`components/settings/`、`domain/aiProviderPresets.ts`、`domain/providers.ts`、`components/preferences/RecommendationSettings.vue` 与相关样式。行为约束见 [onboarding-settings.md](../../features/onboarding-settings.md)。
 
 ## 配置中心与系统集成
 
@@ -8,8 +8,17 @@
 - `setLaunchAtStartup` 调用 `@tauri-apps/plugin-autostart`，配置保存失败时回滚 OS 设置；`setMinimizeToTray` 经 IPC 校验托盘创建后再落盘，失败回滚并保留错误状态。
 - `services/system.ts` 封装系统目录选择 `pickDirectory`、PDF 文件选择 `pickPdfFile` 与开机自启插件调用；不使用浏览器目录输入或伪文件选择器。
 - `main.ts` 挂载前加载配置中心，确保主窗口、引导窗口与独立 PDF 窗口应用同一主题/语言/外观。
-- `stores/settings.ts` 管理 AI provider 列表/默认项、待续操作恢复与 AI 功能开关；`ProviderForm` 用于引导页，设置页复用 `AiProvidersSection`/`AiProviderEditor`/`ProviderModelList`/`ApiKeyField` 拆分组件，API Key 失焦不保存。
-- `AiProviderEditor` 内联编辑名称/类型/API Key/多模型与折叠的高级设置（Base URL、默认开关），统一保存/取消；`ProviderModelList` 维护默认模型行 + 额外模型行、设为默认/删除，并校验非空/重复/最多 32 个；`ApiKeyField` 对已配置 Key 掩码展示，支持替换/清除暂存与取消清除、密码/明文显隐切换。
+- `stores/settings.ts` 管理 AI provider 列表/默认项、待续操作恢复与 AI 功能开关；`ProviderForm` 用于引导页，设置页复用 `AiProvidersSection`/`AiProviderEditor`/`ProviderModelDiscovery`/`ProviderModelList`/`ApiKeyField` 拆分组件，API Key 失焦不保存。
+- `ProviderForm` 与 `AiProviderEditor` 共用 `domain/aiProviderPresets.ts` 的 19 个预设及“自定义服务”匹配逻辑，以及 `domain/providers.ts` 的 `providerTypeOptions()` 四协议选项（旧 `providerOptions()` 保留三协议兼容接口）；`AiProviderEditor` 内联编辑名称/协议/API Key/多模型与折叠的高级设置（Base URL、默认开关），统一保存/取消；`ProviderModelList` 维护默认模型行 + 额外模型行、设为默认/删除，并校验非空/重复/最多 32 个；`ApiKeyField` 对已配置 Key 掩码展示，支持替换/清除暂存与取消清除、密码/明文显隐切换。
+
+## AI Provider 预设与模型发现
+
+- `domain/aiProviderPresets.ts` 导出 `AI_PROVIDER_PRESETS`（19 个 `{ id, name, providerType, baseUrl }` 预设）与 `findAiProviderPreset`；表单按名称、协议和 Base URL 完全匹配当前预设，否则显示“自定义服务”。切换到不同预设会填充三项字段、清空旧模型与模型列表并将发现面板重置为初始态；选择“自定义服务”保留当前字段并显式显示为自定义，手动修改字段后重新按完全匹配计算。
+- `domain/providers.ts` 的 `providerTypeOptions()` 返回 `openai-compatible`（OpenAI Responses 兼容）、`openai-completions`（OpenAI Chat Completions 兼容）、`anthropic` 与 `gemini`；`providerOption`/`switchProviderDefaults` 供表单复用，`providerOptions()` 仅保留既有三协议调用兼容。
+- `ProviderModelDiscovery.vue` 仅在用户点击“获取可用模型”时调用 `discover_ai_models`（要求 Base URL 非空、未禁用且存在当前 API Key，或编辑已有 Provider 时具备 `providerId + configured` 且未暂存清除 Key）；不随 Base URL、API Key 或模型输入自动请求，Base URL/API Key/Provider 配置变化只重置面板（模型列表编辑不触发发现请求）。加载中显示加载态与取消按钮；请求序号校验丢弃过期响应，卸载时使未完成请求失效；支持空态、错误态、按模型 ID/名称客户端搜索、全选当前筛选结果（受剩余名额限制）与取消全选（仅清空发现候选项，已配置保留模型仍在）。
+- 发现候选暂存在 `selectedIds`，应用前不修改 `form.model`/`form.models`；不在候选中的已有模型作为“保留已配置模型”始终保留。候选与保留模型合计显示 `已选 x / 32`，达到 32 后禁用未选项并提示；后端最多返回 500 条并返回 `truncated`/`total`，前端据此显示截断提示。点击“应用”时按当前顺序保留仍被选中的已有模型并追加新选模型，原默认模型仍存在则保持默认，否则取首个；随后通过 `apply` 事件写回表单并重置面板，失败或空结果时仍可手工编辑模型兜底。
+- `services/aiproviders.ts` / `services/desktop.ts` 封装 `discover_ai_models`：IPC 入参为 `{ input: AiModelDiscoveryInput }`（`providerId?`、`providerType?`、`baseUrl?`、`apiKey?`），返回 `{ models: [{ id, name?, contextWindow?, maxOutputTokens?, kind? }], truncated, total }`。编辑已有 Provider 且未输入新 Key 时发送 `providerId`，由后端读取已保存 Key；显式输入的新 Key 优先于已保存 Key，暂存清除且未输入新 Key 时前端禁用发现。
+- 前端仅通过 IPC 入参把 API Key 交给后端，不进入发现结果或 Provider 列表（列表只返回掩码提示）；后端 `Debug` 输出脱敏，错误映射为安全的分类消息，不向界面回显原始 Provider 响应或 Key。
 
 ## 设置页
 
@@ -32,5 +41,5 @@
 
 ## 测试入口
 
-- `tests/pages/{onboarding,settings}.test.ts`、`tests/components/{provider-form,journal-picker,collector-category-picker}.test.ts`、`tests/unit/domain/{collectorPresets,urlState}.test.ts`、`tests/unit/composables/useUrlStateSync.test.ts` 与 `tests/unit/stores/{onboarding,config,settings}.test.ts` 覆盖五步 URL、专业预设内存应用、设置页预设多选/取消/即时保存/匹配高亮/手动编辑清除、期刊仅已选/搜索手动添加、分区多选与取消、空期刊/空分区阻止采集、设置期刊总数与自动保存、API Key 显式提交、数据目录展示与窗口生命周期；`tests/css/settings-papers.test.ts` 与 `tests/css/onboarding.test.ts` 覆盖扁平预设区与布局约束。
+- `tests/pages/{onboarding,settings}.test.ts`、`tests/components/{provider-form,provider-model-discovery,journal-picker,collector-category-picker}.test.ts`、`tests/unit/domain/{aiProviderPresets,collectorPresets,urlState}.test.ts`、`tests/unit/composables/useUrlStateSync.test.ts` 与 `tests/unit/stores/{onboarding,config,settings}.test.ts` 覆盖五步 URL、Provider 预设与协议选择、手动模型发现/取消/搜索/全选/32 上限/截断/保留已配置模型/应用及已保存 Key 复用、专业预设内存应用、设置页预设多选/取消/即时保存/匹配高亮/手动编辑清除、期刊仅已选/搜索手动添加、分区多选与取消、空期刊/空分区阻止采集、设置期刊总数与自动保存、API Key 显式提交、数据目录展示与窗口生命周期；`tests/css/settings-papers.test.ts` 与 `tests/css/onboarding.test.ts` 覆盖扁平预设区与布局约束。
 

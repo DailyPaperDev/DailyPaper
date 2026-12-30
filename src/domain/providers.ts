@@ -1,6 +1,7 @@
 import { translate as t } from "../i18n";
+import type { AiProviderType } from "../types/api";
 
-export type ProviderType = "openai-compatible" | "anthropic" | "gemini";
+export type ProviderType = AiProviderType;
 
 interface ProviderOption {
   value: ProviderType;
@@ -9,10 +10,23 @@ interface ProviderOption {
   modelHint: string;
 }
 
-const PROVIDER_BASES: Array<{ value: ProviderType; labelKey: string; modelHintKey: string; baseUrl: string }> = [
+const PROVIDER_BASES: Array<{
+  value: ProviderType;
+  labelKey: string;
+  legacyLabelKey?: string;
+  modelHintKey: string;
+  baseUrl: string;
+}> = [
   {
     value: "openai-compatible",
-    labelKey: "providers.openaiCompatible",
+    labelKey: "settingsPage.ai.providerTypeResponses",
+    legacyLabelKey: "providers.openaiCompatible",
+    modelHintKey: "providers.modelHintOpenAI",
+    baseUrl: "https://api.openai.com/v1",
+  },
+  {
+    value: "openai-completions",
+    labelKey: "settingsPage.ai.providerTypeCompletions",
     modelHintKey: "providers.modelHintOpenAI",
     baseUrl: "https://api.openai.com/v1",
   },
@@ -30,17 +44,36 @@ const PROVIDER_BASES: Array<{ value: ProviderType; labelKey: string; modelHintKe
   },
 ];
 
-export function providerOptions(): ProviderOption[] {
-  return PROVIDER_BASES.map((item) => ({
+function providerOptionFrom(
+  item: (typeof PROVIDER_BASES)[number],
+  legacyLabel = false,
+): ProviderOption {
+  return {
     value: item.value,
-    label: t(item.labelKey),
+    label: t(legacyLabel && item.legacyLabelKey ? item.legacyLabelKey : item.labelKey),
     baseUrl: item.baseUrl,
     modelHint: t(item.modelHintKey),
-  }));
+  };
+}
+
+/** Legacy provider choices kept for compatibility with existing callers. */
+export function providerOptions(): ProviderOption[] {
+  return PROVIDER_BASES
+    .filter((item) => item.value !== "openai-completions")
+    .map((item) => providerOptionFrom(item, true));
+}
+
+/** Selectable provider protocols, including OpenAI Completions and Responses. */
+export function providerTypeOptions(): ProviderOption[] {
+  return PROVIDER_BASES.map((item) => providerOptionFrom(item));
 }
 
 export function providerOption(type: string): ProviderOption {
-  return providerOptions().find((item) => item.value === type) || providerOptions()[0];
+  return providerTypeOptions().find((item) => item.value === type) || providerTypeOptions()[0];
+}
+
+export function providerTypeOption(type: string): ProviderOption {
+  return providerOption(type);
 }
 
 /** Fill the conventional endpoint/model hint when switching provider types. */

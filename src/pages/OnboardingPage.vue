@@ -402,6 +402,7 @@ function onPagePointerDown(event: PointerEvent): void {
               variant="onboarding"
               :form="providerForm"
               api-key-input-id="onboarding-api-key-input"
+              :provider-id="providerEditing?.id ?? ''"
               :api-key-configured="providerConfigured"
               @type-change="changeProviderType"
             />

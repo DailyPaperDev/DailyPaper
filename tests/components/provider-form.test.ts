@@ -119,11 +119,12 @@ describe("ProviderForm", () => {
     await wrapper.find("button.app-select__trigger").trigger("click");
     const options = [...document.body.querySelectorAll<HTMLButtonElement>(".app-select-option")];
     expect(options.map((el) => el.textContent?.trim())).toEqual([
-      t("providers.openaiCompatible"),
+      t("settingsPage.ai.providerTypeResponses"),
+      t("settingsPage.ai.providerTypeCompletions"),
       t("providers.anthropic"),
       t("providers.gemini"),
     ]);
-    options[1].click();
+    options[2].click();
     expect(wrapper.emitted("type-change")).toEqual([["anthropic"]]);
   });
 

@@ -1,11 +1,13 @@
 use std::{
     collections::HashMap,
+    fmt,
     sync::{Arc, Mutex},
 };
 
 use dailypaper_ai::{
-    AiErrorCategory, AiProviderConfig, AiProviderType, InsightField,
-    generate_insight as generate_ai_insight, translate_abstract, translate_title,
+    AiErrorCategory, AiModelDiscoveryInput, AiModelDiscoveryResult, AiProviderConfig,
+    AiProviderType, InsightField, discover_models, generate_insight as generate_ai_insight,
+    translate_abstract, translate_title,
 };
 use dailypaper_pdf::FullTextService;
 use dailypaper_storage::{
@@ -133,6 +135,31 @@ pub struct ProviderTestResult {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverAiModelsRequest {
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub provider_type: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+impl fmt::Debug for DiscoverAiModelsRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DiscoverAiModelsRequest")
+            .field("provider_id", &self.provider_id)
+            .field("provider_type", &self.provider_type)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "REDACTED"))
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranslationResponse {
@@ -153,6 +180,51 @@ pub(crate) fn provider_config(secret: &AiProviderSecret) -> Result<AiProviderCon
         secret.model.clone(),
         secret.api_key.clone(),
     ))
+}
+
+fn trimmed_non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+async fn resolve_model_discovery_input(
+    storage: &Storage,
+    request: DiscoverAiModelsRequest,
+) -> Result<AiModelDiscoveryInput, String> {
+    let stored = match trimmed_non_empty(request.provider_id.as_deref()) {
+        Some(provider_id) => Some(
+            storage
+                .get_private_ai_provider(provider_id)
+                .await
+                .map_err(|error| error.to_string())?,
+        ),
+        None => None,
+    };
+    let provider_type = trimmed_non_empty(request.provider_type.as_deref())
+        .map(str::to_owned)
+        .or_else(|| stored.as_ref().map(|secret| secret.provider_type.clone()))
+        .ok_or_else(|| "缺少 providerType".to_owned())?;
+    let base_url = trimmed_non_empty(request.base_url.as_deref())
+        .map(str::to_owned)
+        .or_else(|| stored.as_ref().map(|secret| secret.base_url.clone()))
+        .ok_or_else(|| "缺少 baseUrl".to_owned())?;
+    let api_key = trimmed_non_empty(request.api_key.as_deref())
+        .map(str::to_owned)
+        .or_else(|| stored.as_ref().map(|secret| secret.api_key.clone()))
+        .ok_or_else(|| "缺少 apiKey".to_owned())?;
+    let provider_type = AiProviderType::parse(&provider_type).map_err(|error| error.message)?;
+    Ok(AiModelDiscoveryInput {
+        provider_type,
+        base_url,
+        api_key,
+    })
+}
+
+async fn discover_ai_models_with_storage(
+    storage: &Storage,
+    request: DiscoverAiModelsRequest,
+) -> Result<AiModelDiscoveryResult, String> {
+    let input = resolve_model_discovery_input(storage, request).await?;
+    discover_models(input).await.map_err(|error| error.message)
 }
 
 #[tauri::command]
@@ -196,6 +268,14 @@ pub async fn get_ai_providers(storage: State<'_, Storage>) -> Result<AiProviders
         .await
         .map_err(|error| error.to_string())?;
     Ok(state.into())
+}
+
+#[tauri::command]
+pub async fn discover_ai_models(
+    storage: State<'_, Storage>,
+    input: DiscoverAiModelsRequest,
+) -> Result<AiModelDiscoveryResult, String> {
+    discover_ai_models_with_storage(storage.inner(), input).await
 }
 
 #[tauri::command]
@@ -526,4 +606,138 @@ pub async fn interpret_paper(
         local_pdf: source.local_pdf,
         source: Some(source.source),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dailypaper_storage::AiProviderPatch;
+    use tempfile::tempdir;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    async fn start_models_server(
+        expected_requests: usize,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for _ in 0..expected_requests {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let count = stream.read(&mut chunk).await.unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk[..count]);
+                    if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&buffer).into_owned());
+                let body = r#"{"data":[{"id":"model-a","name":"Model A"}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+            requests
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    #[test]
+    fn deserializes_discovery_request_and_redacts_api_key() {
+        let request: DiscoverAiModelsRequest = serde_json::from_str(
+            r#"{"providerId":"p1","providerType":"openai-completions","baseUrl":"https://api.example.org/v1","apiKey":"secret-key-1234"}"#,
+        )
+        .unwrap();
+        assert_eq!(request.provider_id.as_deref(), Some("p1"));
+        assert_eq!(request.provider_type.as_deref(), Some("openai-completions"));
+        assert_eq!(
+            request.base_url.as_deref(),
+            Some("https://api.example.org/v1")
+        );
+        assert_eq!(request.api_key.as_deref(), Some("secret-key-1234"));
+
+        let debug = format!("{request:?}");
+        assert!(!debug.contains("secret-key-1234"));
+        assert!(debug.contains("REDACTED"));
+    }
+
+    #[tokio::test]
+    async fn discovers_models_with_stored_key_fallback_and_explicit_override() {
+        let temp = tempdir().unwrap();
+        let storage = Storage::open(&temp.path().join("radar.db")).await.unwrap();
+
+        let missing = discover_ai_models_with_storage(
+            &storage,
+            DiscoverAiModelsRequest {
+                provider_id: None,
+                provider_type: None,
+                base_url: None,
+                api_key: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, "缺少 providerType");
+
+        let (base_url, handle) = start_models_server(2).await;
+        let created = storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Saved".to_owned()),
+                provider_type: Some("openai-completions".to_owned()),
+                base_url: Some(format!("{base_url}/v1")),
+                model: Some("model-x".to_owned()),
+                api_key: Some("saved-secret".to_owned()),
+                is_default: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let stored = discover_ai_models_with_storage(
+            &storage,
+            DiscoverAiModelsRequest {
+                provider_id: Some(created.id.clone()),
+                provider_type: None,
+                base_url: None,
+                api_key: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(stored.models[0].id, "model-a");
+
+        let overridden = discover_ai_models_with_storage(
+            &storage,
+            DiscoverAiModelsRequest {
+                provider_id: Some(created.id),
+                provider_type: Some("openai-compatible".to_owned()),
+                base_url: Some(format!("{base_url}/v1")),
+                api_key: Some("override-secret".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(overridden.total, 1);
+
+        let requests = handle.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("GET /v1/models "));
+        assert!(requests[1].starts_with("GET /v1/models "));
+        let first = requests[0].to_ascii_lowercase();
+        assert!(first.contains("authorization: bearer saved-secret"));
+        let second = requests[1].to_ascii_lowercase();
+        assert!(second.contains("authorization: bearer override-secret"));
+    }
 }
