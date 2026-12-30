@@ -26,6 +26,13 @@ export interface AgentUiLabels {
   usageCacheRead: string;
   usageCacheWrite: string;
   usageModel: string;
+  runSummaryTitle: string;
+  runSummaryCompleted: string;
+  runSummaryCancelled: string;
+  runSummaryFailed: string;
+  runSummarySteps: string;
+  runSummaryToolCalls: string;
+  runSummaryCacheHit: string;
   reasoningTitle: string;
   reasoningStreamingTitle: string;
   fileLabel: string;
@@ -156,6 +163,13 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   usageCacheRead: "Cached input {tokens}",
   usageCacheWrite: "Cache write {tokens}",
   usageModel: "Model {model}",
+  runSummaryTitle: "Run summary",
+  runSummaryCompleted: "Completed",
+  runSummaryCancelled: "Cancelled",
+  runSummaryFailed: "Failed",
+  runSummarySteps: "{count} steps",
+  runSummaryToolCalls: "{count} tool calls",
+  runSummaryCacheHit: "Cache hit {percent}%",
   reasoningTitle: "Reasoning",
   reasoningStreamingTitle: "Reasoning…",
   fileLabel: "Attachment",
@@ -445,4 +459,15 @@ export function formatAgentUsageTitle(
     lines.push(formatAgentUiLabel(labels.usageModel, { model: trimmedModel }));
   }
   return lines.join("\n");
+}
+
+export function formatAgentCacheHitRate(
+  usage: AgentTokenUsage,
+  labels: AgentUiLabels,
+): string | undefined {
+  const input = nonNegativeNumber(usage.inputTokens);
+  const cachedInput = nonNegativeNumber(usage.cachedInputTokens);
+  if (input === undefined || cachedInput === undefined || input <= 0) return undefined;
+  const percent = Math.min(100, Math.max(0, Math.round((cachedInput / input) * 100)));
+  return formatAgentUiLabel(labels.runSummaryCacheHit, { percent });
 }

@@ -31,6 +31,7 @@ export {
   AGENT_TOOL_STATE_LABEL_FIELDS,
   agentUsageTotal,
   defaultAgentUiLabels,
+  formatAgentCacheHitRate,
   formatAgentDuration,
   formatAgentExactTokenCount,
   formatAgentMessageClock,

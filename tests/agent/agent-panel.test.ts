@@ -730,6 +730,62 @@ describe("AgentPanel", () => {
     expect(highlights[1].find(".agent-tool__actions").exists()).toBe(false);
   });
 
+  it("refreshes annotations after annotation update and delete tools", async () => {
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-ann-mutation",
+        paperId: "paper-1",
+        title: "Annotation edits",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({
+        type: "run-start",
+        runId: "run-ann-mutation",
+        conversationId: "conv-ann-mutation",
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-list",
+        toolName: "list_annotations",
+        output: { annotations: [{ annotationId: "ann-1" }], count: 1, total: 1 },
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-update",
+        toolName: "update_annotation",
+        output: { status: "updated", annotationId: "ann-1" },
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-update",
+        toolName: "update_annotation",
+        output: { status: "updated", annotationId: "ann-1" },
+      });
+      channel.emit({
+        type: "tool-output-available",
+        toolCallId: "tc-delete",
+        toolName: "delete_annotation",
+        output: { status: "deleted", annotationId: "ann-2" },
+      });
+      channel.emit({ type: "finish" });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Update and delete annotations");
+    await settle();
+
+    expect(wrapper.emitted("annotations-changed")).toHaveLength(2);
+    expect(wrapper.find(".agent-tool[data-tool-name='list_annotations']").exists()).toBe(true);
+    expect(wrapper.find(".agent-tool[data-tool-name='update_annotation']").exists()).toBe(true);
+    expect(wrapper.find(".agent-tool[data-tool-name='delete_annotation']").exists()).toBe(true);
+  });
+
   it("forwards focus_pdf quote and figure selectors without geometry", async () => {
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
@@ -1733,5 +1789,55 @@ describe("AgentPanel", () => {
     expect(hoisted.saveDialog).toHaveBeenCalledTimes(1);
     expect(callsOf("save_agent_artifact")).toHaveLength(0);
     expect(ui.toast.visible).toBe(false);
+  });
+
+  it("renders a run summary with token, timing, model, step and tool telemetry", async () => {
+    configureProvider();
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-summary", conversationId: "conv-summary" });
+      channel.emit({ type: "text-start", id: "text-summary" });
+      channel.emit({ type: "text-delta", id: "text-summary", delta: "Done." });
+      channel.emit({ type: "text-end", id: "text-summary" });
+      channel.emit({
+        type: "finish",
+        finishReason: "stop",
+        model: "gpt-4o",
+        stepCount: 3,
+        toolCallCount: 2,
+        durationMs: 65_000,
+        usage: {
+          inputTokens: 2000,
+          outputTokens: 400,
+          reasoningTokens: 80,
+          cachedInputTokens: 1500,
+          cacheCreationInputTokens: 100,
+        },
+      });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Summarize this run");
+    await settle();
+
+    const summary = wrapper.find(".agent-message.is-assistant .agent-message__summary");
+    expect(summary.exists()).toBe(true);
+    expect(summary.classes()).toContain("is-completed");
+    expect(summary.find(".agent-message__summary-title").text()).toBe("本轮总结");
+    expect(summary.find(".agent-message__summary-status").text()).toBe("已完成");
+    const items = summary.findAll(".agent-message__summary-item").map((item) => item.text());
+    expect(items).toContain("用时 1分5秒");
+    expect(items).toContain("用量 2.4K tok");
+    expect(items).toContain("输入 2,000 tok");
+    expect(items).toContain("输出 400 tok");
+    expect(items).toContain("推理 80 tok");
+    expect(items).toContain("缓存命中 75%");
+    expect(items).toContain("缓存读取 1,500 tok");
+    expect(items).toContain("缓存写入 100 tok");
+    expect(items).toContain("模型 gpt-4o");
+    expect(items).toContain("3 个步骤");
+    expect(items).toContain("2 次工具调用");
   });
 });

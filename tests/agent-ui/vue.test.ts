@@ -11,6 +11,7 @@ import {
   agentUsageTotal,
   defaultAgentUiLabels,
   firstReasoningLine,
+  formatAgentCacheHitRate,
   formatAgentDuration,
   formatAgentExactTokenCount,
   formatAgentMessageClock,
@@ -122,6 +123,14 @@ describe("agent-ui-vue labels", () => {
       "Cache write 50 tok",
       "Model gpt-4o",
     ].join("\n"));
+    expect(formatAgentCacheHitRate({ inputTokens: 2000, cachedInputTokens: 1500 }, labels))
+      .toBe("Cache hit 75%");
+    expect(formatAgentCacheHitRate({ inputTokens: 1000, cachedInputTokens: 333 }, labels))
+      .toBe("Cache hit 33%");
+    expect(formatAgentCacheHitRate({ inputTokens: 0, cachedInputTokens: 0 }, labels)).toBeUndefined();
+    expect(formatAgentCacheHitRate({ inputTokens: 100 }, labels)).toBeUndefined();
+    expect(formatAgentCacheHitRate({ inputTokens: 100, cachedInputTokens: 200 }, labels))
+      .toBe("Cache hit 100%");
   });
 });
 
@@ -170,6 +179,118 @@ describe("AgentMessage", () => {
       props: { message: assistantWith([{ type: "text", text: "No metadata" }]) },
     });
     expect(plain.find(".agent-message__meta").exists()).toBe(false);
+  });
+
+  it("renders a run summary card after the assistant response finishes", () => {
+    const message: AgentUIMessage = {
+      id: "assistant-summary",
+      role: "assistant",
+      parts: [{ type: "text", text: "Answer", state: "done" }],
+      metadata: {
+        finishReason: "stop",
+        durationMs: 12_300,
+        model: "gpt-4o",
+        stepCount: 5,
+        toolCallCount: 3,
+        usage: {
+          inputTokens: 2000,
+          outputTokens: 400,
+          reasoningTokens: 120,
+          cachedInputTokens: 1500,
+          cacheCreationInputTokens: 100,
+        },
+      },
+    };
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const summary = wrapper.find(".agent-message__summary");
+    expect(summary.exists()).toBe(true);
+    expect(summary.classes()).toContain("is-completed");
+    expect(summary.attributes("aria-label")).toBe("Run summary");
+    expect(summary.find(".agent-message__summary-header").text()).toContain("Run summary");
+    expect(summary.find(".agent-message__summary-status").text()).toBe("Completed");
+    expect(summary.findAll(".agent-message__summary-item").map((item) => item.text())).toEqual([
+      "Duration 12s",
+      "Usage 2.4K tok",
+      "Input 2,000 tok",
+      "Output 400 tok",
+      "Reasoning 120 tok",
+      "Cache hit 75%",
+      "Cached input 1,500 tok",
+      "Cache write 100 tok",
+      "Model gpt-4o",
+      "5 steps",
+      "3 tool calls",
+    ]);
+  });
+
+  it("hides the run summary while streaming and tolerates legacy telemetry", () => {
+    const streaming = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "assistant-streaming",
+          role: "assistant",
+          parts: [{ type: "text", text: "Partial", state: "streaming" }],
+          metadata: { durationMs: 4200, usage: { totalTokens: 10 } },
+        },
+      },
+    });
+    expect(streaming.find(".agent-message__summary").exists()).toBe(false);
+
+    const cancelled = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "assistant-cancelled",
+          role: "assistant",
+          parts: [{ type: "text", text: "Stopped", state: "done" }],
+          metadata: { finishReason: "cancelled", durationMs: 1500 },
+        },
+      },
+    });
+    expect(cancelled.find(".agent-message__summary").classes()).toContain("is-cancelled");
+    expect(cancelled.find(".agent-message__summary-status").text()).toBe("Cancelled");
+
+    const failed = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "assistant-failed",
+          role: "assistant",
+          parts: [],
+          metadata: { errorText: "Provider unavailable", durationMs: 900 },
+        },
+      },
+    });
+    expect(failed.find(".agent-message__summary").classes()).toContain("is-failed");
+    expect(failed.find(".agent-message__summary-status").text()).toBe("Failed");
+
+    const legacy = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "assistant-legacy",
+          role: "assistant",
+          parts: [{ type: "text", text: "Old answer", state: "done" }],
+          metadata: { durationMs: 2000, usage: { totalTokens: 30 } },
+        },
+      },
+    });
+    const legacySummary = legacy.find(".agent-message__summary");
+    expect(legacySummary.exists()).toBe(true);
+    expect(legacySummary.find(".agent-message__summary-status").exists()).toBe(false);
+    expect(legacySummary.findAll(".agent-message__summary-item").map((item) => item.text())).toEqual([
+      "Duration 2s",
+      "Usage 30 tok",
+    ]);
+
+    const userMessage = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "user-summary",
+          role: "user",
+          parts: [{ type: "text", text: "Question", state: "done" }],
+          metadata: { durationMs: 1200, usage: { totalTokens: 10 } },
+        },
+      },
+    });
+    expect(userMessage.find(".agent-message__summary").exists()).toBe(false);
   });
 
   it("renders text, collapsed reasoning, file previews, sources and tool parts in order", async () => {

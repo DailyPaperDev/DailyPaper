@@ -291,20 +291,35 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   roleUser: t("agent.ui.roleUser"),
   roleAssistant: t("agent.ui.roleAssistant"),
   roleSystem: t("agent.ui.roleSystem"),
-  clockMonthDay: t("agent.ui.clockMonthDay"),
-  clockYearMonthDay: t("agent.ui.clockYearMonthDay"),
-  durationLabel: t("agent.ui.durationLabel"),
-  durationSeconds: t("agent.ui.durationSeconds"),
-  durationMinutes: t("agent.ui.durationMinutes"),
-  durationHours: t("agent.ui.durationHours"),
-  usageLabel: t("agent.ui.usageLabel"),
-  tokenCount: t("agent.ui.tokenCount"),
-  usageInput: t("agent.ui.usageInput"),
-  usageOutput: t("agent.ui.usageOutput"),
-  usageReasoning: t("agent.ui.usageReasoning"),
-  usageCacheRead: t("agent.ui.usageCacheRead"),
-  usageCacheWrite: t("agent.ui.usageCacheWrite"),
-  usageModel: t("agent.ui.usageModel"),
+  clockMonthDay: t("agent.ui.clockMonthDay", { month: "{month}", day: "{day}" }),
+  clockYearMonthDay: t("agent.ui.clockYearMonthDay", {
+    year: "{year}",
+    month: "{month}",
+    day: "{day}",
+  }),
+  durationLabel: t("agent.ui.durationLabel", { duration: "{duration}" }),
+  durationSeconds: t("agent.ui.durationSeconds", { seconds: "{seconds}" }),
+  durationMinutes: t("agent.ui.durationMinutes", { minutes: "{minutes}", seconds: "{seconds}" }),
+  durationHours: t("agent.ui.durationHours", {
+    hours: "{hours}",
+    minutes: "{minutes}",
+    seconds: "{seconds}",
+  }),
+  usageLabel: t("agent.ui.usageLabel", { tokens: "{tokens}" }),
+  tokenCount: t("agent.ui.tokenCount", { count: "{count}" }),
+  usageInput: t("agent.ui.usageInput", { tokens: "{tokens}" }),
+  usageOutput: t("agent.ui.usageOutput", { tokens: "{tokens}" }),
+  usageReasoning: t("agent.ui.usageReasoning", { tokens: "{tokens}" }),
+  usageCacheRead: t("agent.ui.usageCacheRead", { tokens: "{tokens}" }),
+  usageCacheWrite: t("agent.ui.usageCacheWrite", { tokens: "{tokens}" }),
+  usageModel: t("agent.ui.usageModel", { model: "{model}" }),
+  runSummaryTitle: t("agent.ui.runSummaryTitle"),
+  runSummaryCompleted: t("agent.ui.runSummaryCompleted"),
+  runSummaryCancelled: t("agent.ui.runSummaryCancelled"),
+  runSummaryFailed: t("agent.ui.runSummaryFailed"),
+  runSummarySteps: t("agent.ui.runSummarySteps", { count: "{count}" }),
+  runSummaryToolCalls: t("agent.ui.runSummaryToolCalls", { count: "{count}" }),
+  runSummaryCacheHit: t("agent.ui.runSummaryCacheHit", { percent: "{percent}" }),
   reasoningTitle: t("agent.ui.reasoningTitle"),
   reasoningStreamingTitle: t("agent.ui.reasoningStreamingTitle"),
   fileLabel: t("agent.ui.fileLabel"),
@@ -1296,7 +1311,11 @@ function handleChunkSideEffects(chunk: AgentStreamChunk, seenToolOutputs: Set<st
     if (target) emit("focus-pdf", target);
     return;
   }
-  if (chunk.toolName === "highlight_passage") {
+  if (
+    chunk.toolName === "highlight_passage"
+    || chunk.toolName === "update_annotation"
+    || chunk.toolName === "delete_annotation"
+  ) {
     emit("annotations-changed");
   }
 }

@@ -8,7 +8,9 @@ import {
   extractConversationText,
   formatAgentToolName,
   isToolPart,
+  normalizeAgentCount,
   normalizeAgentDurationMs,
+  normalizeAgentModel,
   normalizeAgentMessages,
   normalizeAgentTokenUsage,
   reduceAgentStream,
@@ -172,7 +174,9 @@ describe("agent-ui-core messages", () => {
         metadata: {
           runId: "r1",
           duration_ms: 4321.9,
-          model: "gpt-4o",
+          model: "  gpt-4o  ",
+          step_count: 3.9,
+          tool_call_count: 2,
           usage: {
             input_tokens: 1200,
             output_tokens: 300,
@@ -193,6 +197,8 @@ describe("agent-ui-core messages", () => {
       runId: "r1",
       durationMs: 4321,
       model: "gpt-4o",
+      stepCount: 3,
+      toolCallCount: 2,
       usage: {
         inputTokens: 1200,
         outputTokens: 300,
@@ -276,6 +282,11 @@ describe("agent-ui-core reducer", () => {
     expect(normalizeAgentDurationMs(12.9)).toBe(12);
     expect(normalizeAgentDurationMs(-1)).toBeUndefined();
     expect(normalizeAgentDurationMs("12")).toBeUndefined();
+    expect(normalizeAgentCount(4.8)).toBe(4);
+    expect(normalizeAgentCount(-1)).toBeUndefined();
+    expect(normalizeAgentCount(Number.NaN)).toBeUndefined();
+    expect(normalizeAgentModel("  gpt-4o  ")).toBe("gpt-4o");
+    expect(normalizeAgentModel("   ")).toBeUndefined();
   });
 
   it("streams text, reasoning, tools, sources and steps in order and finalizes on finish", () => {
@@ -362,6 +373,9 @@ describe("agent-ui-core reducer", () => {
       },
       createdAt: "2026-12-26T01:02:03.000Z",
       durationMs: 2500,
+      model: "  gpt-4o  ",
+      stepCount: 4.7,
+      toolCallCount: 2.2,
     });
     expect(finished[1].createdAt).toBe("2026-12-26T01:02:03.000Z");
     expect(finished[1].metadata).toEqual({
@@ -376,6 +390,9 @@ describe("agent-ui-core reducer", () => {
         cost: { cacheRead: 0.01 },
       },
       durationMs: 2500,
+      model: "gpt-4o",
+      stepCount: 4,
+      toolCallCount: 2,
     });
 
     const errored = reduceAgentStream(withRun, {
@@ -385,6 +402,9 @@ describe("agent-ui-core reducer", () => {
       usage: { outputTokens: 40 },
       createdAt: "2026-12-26T01:02:04.000Z",
       durationMs: 900,
+      model: "gpt-4o-mini",
+      stepCount: 2,
+      toolCallCount: 1,
     });
     expect(errored[1].createdAt).toBe("2026-12-26T01:02:04.000Z");
     expect(errored[1].metadata).toMatchObject({
@@ -394,6 +414,9 @@ describe("agent-ui-core reducer", () => {
       errorCategory: "provider",
       usage: { outputTokens: 40, totalTokens: 40 },
       durationMs: 900,
+      model: "gpt-4o-mini",
+      stepCount: 2,
+      toolCallCount: 1,
     });
   });
 
