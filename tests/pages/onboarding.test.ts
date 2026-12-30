@@ -295,6 +295,53 @@ describe("OnboardingPage step 2 AI provider", () => {
     expect(wrapper.find(".onboarding-step-sources").exists()).toBe(true);
   });
 
+  it("blocks invalid model limits before creating a provider", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(2),
+    });
+    const form = wrapper.find("#onboarding-provider-form");
+    await form.find("#onboarding-api-key-input").setValue("sk-onboarding-key");
+    const modelInput = form.findAll(".provider-grid > label")[1].find("input");
+    await modelInput.setValue("gpt-4o");
+    const contextInput = form.find('[data-model-limit="contextWindow"]');
+    const outputInput = form.find('[data-model-limit="maxOutputTokens"]');
+
+    await contextInput.setValue("8192");
+    await outputInput.setValue("8192");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle();
+    expect(wrapper.find('.onboarding-error[role="alert"]').text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(invocationsOf("create_ai_provider")).toHaveLength(0);
+    expect(useOnboardingStore(pinia).step).toBe(2);
+
+    await outputInput.setValue("");
+    await contextInput.setValue("1.5");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle();
+    expect(wrapper.find('.onboarding-error[role="alert"]').text()).toBe(
+      t("settingsPage.ai.modelSpecPositiveIntegerError", {
+        field: t("settingsPage.ai.contextWindow"),
+      }),
+    );
+    expect(invocationsOf("create_ai_provider")).toHaveLength(0);
+
+    await contextInput.setValue("128000");
+    await outputInput.setValue("8192");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle(8);
+    expect(invocationsOf("create_ai_provider")).toHaveLength(1);
+    expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
+      input: expect.objectContaining({
+        model: "gpt-4o",
+        modelSpecs: [{ id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 }],
+      }),
+    });
+    expect(useOnboardingStore(pinia).step).toBe(3);
+  });
+
   it("applies a provider preset, discovers models and saves the selected model", async () => {
     setInvokeHandler("discover_ai_models", () => ({
       models: [

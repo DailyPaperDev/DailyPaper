@@ -220,6 +220,12 @@ export type AiProviderType =
   | "anthropic"
   | "gemini";
 
+export interface AiProviderModelSpec {
+  id: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
 export interface AiProvider {
   id: string;
   name: string;
@@ -227,6 +233,7 @@ export interface AiProvider {
   baseUrl: string;
   model: string;
   models?: string[];
+  modelSpecs?: AiProviderModelSpec[];
   apiKeyHint: string;
   configured: boolean;
   isDefault: boolean;
@@ -238,6 +245,7 @@ export interface AiProviderInput {
   baseUrl?: string;
   model?: string;
   models?: string[];
+  modelSpecs?: AiProviderModelSpec[];
   apiKey?: string;
   isDefault?: boolean;
   clearApiKey?: boolean;

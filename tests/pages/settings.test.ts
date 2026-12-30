@@ -1004,6 +1004,118 @@ describe("SettingsPage AI and data sections", () => {
     expect(router.currentRoute.value.query.provider).toBeUndefined();
   });
 
+  it("edits model limits and keeps specs synchronized across rename, default change and removal", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        models: ["gpt-4o", "gpt-4.1"],
+        modelSpecs: [
+          { id: "gpt-4o-mini", contextWindow: 128000, maxOutputTokens: 8192 },
+          { id: "gpt-4o", contextWindow: 256000 },
+          { id: "gpt-4.1", contextWindow: 1000000, maxOutputTokens: 32768 },
+        ],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    const limitValue = (row: ReturnType<typeof form.findAll>[number], field: string) => (
+      row.find<HTMLInputElement>(`[data-limit-field="${field}"]`).element.value
+    );
+    let rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual([
+      "128000", "256000", "1000000",
+    ]);
+    expect(rows.map((row) => limitValue(row, "maxOutputTokens"))).toEqual(["8192", "", "32768"]);
+
+    await rows[0].find('[data-limit-field="contextWindow"]').setValue("200000");
+    await settle();
+    await rows[0].find('[data-limit-field="maxOutputTokens"]').setValue("12000");
+    await settle();
+
+    await form.findAll(".ai-model-default-btn")[1].trigger("click");
+    await settle();
+    rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => (row.find(".ai-model-row__input").element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.1"]);
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual([
+      "256000", "200000", "1000000",
+    ]);
+    expect(rows.map((row) => limitValue(row, "maxOutputTokens"))).toEqual(["", "12000", "32768"]);
+
+    await rows[1].find(".ai-model-row__input").setValue("gpt-4o-mini-renamed");
+    await settle();
+    await form.findAll(".ai-model-remove-btn")[2].trigger("click");
+    await settle();
+    rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => (row.find(".ai-model-row__input").element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini-renamed"]);
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual(["256000", "200000"]);
+
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({
+        model: "gpt-4o",
+        models: ["gpt-4o", "gpt-4o-mini-renamed"],
+        modelSpecs: [
+          { id: "gpt-4o", contextWindow: 256000 },
+          { id: "gpt-4o-mini-renamed", contextWindow: 200000, maxOutputTokens: 12000 },
+        ],
+      }),
+    });
+  });
+
+  it("blocks saving invalid model limits and displays validation feedback", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 8192, maxOutputTokens: 4096 }],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    const contextInput = form.find('[data-limit-field="contextWindow"]');
+    const maxOutputInput = form.find('[data-limit-field="maxOutputTokens"]');
+    await maxOutputInput.setValue("8192");
+    await settle();
+
+    expect(form.find(".ai-model-error").text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(form.find(".ai-provider-editor__note").text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(maxOutputInput.attributes("aria-invalid")).toBe("true");
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeDefined();
+    await form.trigger("submit");
+    await settle(4);
+    expect(invocationsOf("update_ai_provider")).toHaveLength(0);
+
+    await contextInput.setValue("0");
+    await settle();
+    expect(form.find(".ai-model-error").text()).toBe(
+      t("settingsPage.ai.modelSpecPositiveIntegerError", { field: t("settingsPage.ai.contextWindow") }),
+    );
+    expect(contextInput.attributes("aria-invalid")).toBe("true");
+  });
+
   it("restores the advanced fold from the URL and submits the edited Base URL", async () => {
     const { wrapper, router } = await mountPage(SettingsPage, {
       route: { name: "settings", query: { section: "ai", provider: "provider-1", advanced: "1" } },
@@ -1089,7 +1201,7 @@ describe("SettingsPage AI and data sections", () => {
     setInvokeHandler("discover_ai_models", () => ({
       models: [
         { id: "model-a", name: "Model A" },
-        { id: "model-b", name: "Model B" },
+        { id: "model-b", name: "Model B", contextWindow: 128000, maxOutputTokens: 8192 },
         { id: "model-c", name: "Model C" },
       ],
       truncated: false,
@@ -1136,6 +1248,7 @@ describe("SettingsPage AI and data sections", () => {
       input: expect.objectContaining({
         model: "model-b",
         models: ["model-b"],
+        modelSpecs: [{ id: "model-b", contextWindow: 128000, maxOutputTokens: 8192 }],
         apiKey: "sk-create",
       }),
     });
@@ -1143,8 +1256,19 @@ describe("SettingsPage AI and data sections", () => {
   });
 
   it("reuses the saved key when editing and keeps configured models absent from discovery", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 64000 }],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
     setInvokeHandler("discover_ai_models", () => ({
-      models: [{ id: "gpt-4o" }, { id: "gpt-4.1" }],
+      models: [
+        { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+        { id: "gpt-4.1" },
+      ],
       truncated: false,
       total: 2,
     }));
@@ -1180,6 +1304,10 @@ describe("SettingsPage AI and data sections", () => {
     expect(input).toMatchObject({
       model: "gpt-4o-mini",
       models: ["gpt-4o-mini", "gpt-4o"],
+      modelSpecs: [
+        { id: "gpt-4o-mini", contextWindow: 64000 },
+        { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+      ],
       apiKey: "",
     });
     expect(input).not.toHaveProperty("clearApiKey");

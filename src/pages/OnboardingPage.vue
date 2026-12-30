@@ -4,7 +4,11 @@ import AppIcon from "../components/ui/AppIcon.vue";
 import { errorMessage, formatDataDir, sourceLabel } from "../domain";
 import { useRouter } from "vue-router";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useProviderForm } from "../composables/useProviderForm";
+import {
+  providerModelSpecsForModels,
+  useProviderForm,
+  validateProviderModelSpecs,
+} from "../composables/useProviderForm";
 import { pickDirectory } from "../services/system";
 import { finishDesktopOnboardingWindow } from "../services/desktop";
 import { useCollectorStore } from "../stores/collector";
@@ -208,6 +212,20 @@ async function submitProvider(): Promise<void> {
   }
   if (error === "fields") {
     onboarding.lastError = t("onboarding.errors.needFields");
+    return;
+  }
+  const modelSpecError = validateProviderModelSpecs(
+    providerModelSpecsForModels(providerForm.value.modelSpecs, providerForm.value.model, providerForm.value.models),
+  );
+  if (modelSpecError) {
+    if (modelSpecError.type === "invalidPositiveInteger") {
+      const field = modelSpecError.field === "contextWindow"
+        ? t("settingsPage.ai.contextWindow")
+        : t("settingsPage.ai.maxOutputTokens");
+      onboarding.lastError = t("settingsPage.ai.modelSpecPositiveIntegerError", { field });
+    } else {
+      onboarding.lastError = t("settingsPage.ai.modelSpecOutputLessThanContextError");
+    }
     return;
   }
   const input = buildProviderInput({ isDefault: true });

@@ -5,9 +5,12 @@ import { AI_PROVIDER_PRESETS } from "../../domain/aiProviderPresets";
 import { providerTypeOption, providerTypeOptions } from "../../domain/providers";
 import {
   MAX_PROVIDER_MODELS,
+  providerModelSpecsForModels,
+  validateProviderModelSpecs,
   validateProviderModels,
   type ProviderFormState,
 } from "../../composables/useProviderForm";
+import type { AiProviderModelSpec } from "../../types/api";
 import AppSelect from "../ui/AppSelect.vue";
 import AppSwitch from "../ui/AppSwitch.vue";
 import ApiKeyField from "./ApiKeyField.vue";
@@ -83,6 +86,19 @@ const modelError = computed(() => {
   if (error === "empty") return t("settingsPage.ai.modelEmptyError");
   return "";
 });
+const modelSpecError = computed(() => {
+  const error = validateProviderModelSpecs(
+    providerModelSpecsForModels(props.form.modelSpecs, props.form.model, props.form.models),
+  );
+  if (!error) return "";
+  if (error.type === "invalidPositiveInteger") {
+    const field = error.field === "contextWindow"
+      ? t("settingsPage.ai.contextWindow")
+      : t("settingsPage.ai.maxOutputTokens");
+    return t("settingsPage.ai.modelSpecPositiveIntegerError", { field });
+  }
+  return t("settingsPage.ai.modelSpecOutputLessThanContextError");
+});
 const fieldsError = computed(() => {
   if (!props.form.name.trim() || !props.form.baseUrl.trim()) {
     return t("settingsPage.ai.fieldsRequired");
@@ -92,7 +108,7 @@ const fieldsError = computed(() => {
 const keyError = computed(() => (
   props.isNew && !props.form.apiKey.trim() ? t("settingsPage.ai.apiKeyRequired") : ""
 ));
-const validationNote = computed(() => fieldsError.value || modelError.value || keyError.value);
+const validationNote = computed(() => fieldsError.value || modelError.value || modelSpecError.value || keyError.value);
 const footerNote = computed(() => {
   if (props.saving) return "";
   if (props.error.trim() && !validationNote.value) return props.error.trim();
@@ -134,11 +150,17 @@ function onPresetChange(value: string): void {
   props.form.baseUrl = preset.baseUrl;
   props.form.model = "";
   props.form.models = [];
+  props.form.modelSpecs = [];
 }
 
-function onApplyDiscoveredModels(payload: { defaultModel: string; models: string[] }): void {
+function onApplyDiscoveredModels(payload: {
+  defaultModel: string;
+  models: string[];
+  modelSpecs: AiProviderModelSpec[];
+}): void {
   props.form.model = payload.defaultModel;
   props.form.models = payload.models;
+  props.form.modelSpecs = payload.modelSpecs;
 }
 
 function onApiKeyInput(value: string): void {
@@ -229,6 +251,7 @@ function submit(): void {
       :staged-clear="stagedClear"
       :default-model="form.model"
       :models="form.models"
+      :model-specs="form.modelSpecs"
       :disabled="saving"
       :reset-key="discoveryResetKey"
       @apply="onApplyDiscoveredModels"
@@ -237,9 +260,11 @@ function submit(): void {
     <ProviderModelList
       :default-model="form.model"
       :models="form.models"
+      :model-specs="form.modelSpecs"
       :disabled="saving"
       @update:default-model="form.model = $event"
       @update:models="form.models = $event"
+      @update:model-specs="form.modelSpecs = $event"
     />
 
     <section class="ai-provider-editor__fold" :aria-label="t('settingsPage.ai.advanced')">

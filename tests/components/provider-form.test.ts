@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import ProviderForm from "../../src/components/settings/ProviderForm.vue";
 import { useProviderForm, type ProviderFormState } from "../../src/composables/useProviderForm";
@@ -7,6 +8,18 @@ import type { AiProvider } from "../../src/types/api";
 import { mountWithI18n } from "./helpers";
 import { translate as t } from "../../src/i18n";
 
+const hoisted = vi.hoisted(() => ({
+  discoverModels: null as any,
+}));
+
+vi.mock("../../src/services/aiproviders", () => ({
+  discoverModelsApi: (...args: unknown[]) => hoisted.discoverModels(...args),
+}));
+
+beforeEach(() => {
+  hoisted.discoverModels = vi.fn().mockResolvedValue({ models: [], truncated: false, total: 0 });
+});
+
 function makeForm(partial: Partial<ProviderFormState> = {}): ProviderFormState {
   return {
     name: "默认 Provider",
@@ -14,6 +27,7 @@ function makeForm(partial: Partial<ProviderFormState> = {}): ProviderFormState {
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
     models: [],
+    modelSpecs: [],
     apiKey: "",
     isDefault: false,
     ...partial,
@@ -212,6 +226,111 @@ describe("ProviderForm", () => {
     expect(form.models).toEqual(["gpt-5", "gpt-5-mini", "GPT-5", "claude-sonnet"]);
     expect(wrapper.emitted("changed")).toHaveLength(1);
   });
+
+  it("edits default model limits, follows model renames and validates them", async () => {
+    const { wrapper, form } = mountForm({ variant: "onboarding" }, reactive(makeForm({
+      model: "gpt-4o-mini",
+      modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 128000, maxOutputTokens: 8192 }],
+    })));
+    const contextInput = wrapper.find('[data-model-limit="contextWindow"]');
+    const maxOutputInput = wrapper.find('[data-model-limit="maxOutputTokens"]');
+    expect(contextInput.attributes("type")).toBe("number");
+    expect((contextInput.element as HTMLInputElement).value).toBe("128000");
+    expect((maxOutputInput.element as HTMLInputElement).value).toBe("8192");
+
+    await contextInput.setValue("200000");
+    expect(form.modelSpecs).toEqual([
+      { id: "gpt-4o-mini", contextWindow: 200000, maxOutputTokens: 8192 },
+    ]);
+    await maxOutputInput.setValue("12000");
+    expect(form.modelSpecs).toEqual([
+      { id: "gpt-4o-mini", contextWindow: 200000, maxOutputTokens: 12000 },
+    ]);
+
+    const modelInput = wrapper.findAll("input[type='text']")[0];
+    await modelInput.setValue("gpt-4o-next");
+    expect(form.modelSpecs).toEqual([
+      { id: "gpt-4o-next", contextWindow: 200000, maxOutputTokens: 12000 },
+    ]);
+    expect(wrapper.emitted("changed")).toHaveLength(3);
+
+    await maxOutputInput.setValue("250000");
+    expect(wrapper.find(".provider-model-limits__error").text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    await maxOutputInput.setValue("12000");
+    expect(wrapper.find(".provider-model-limits__error").exists()).toBe(false);
+
+    await contextInput.setValue("0");
+    expect(wrapper.find(".provider-model-limits__error").text()).toBe(
+      t("settingsPage.ai.modelSpecPositiveIntegerError", { field: t("settingsPage.ai.contextWindow") }),
+    );
+    await contextInput.setValue("");
+    await maxOutputInput.setValue("");
+    expect(form.modelSpecs).toEqual([]);
+  });
+
+  it("disables default model limits until the default model name is present", async () => {
+    const { wrapper, form } = mountForm({ variant: "onboarding" }, reactive(makeForm({
+      model: "",
+      modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 128000 }],
+    })));
+    const contextInput = wrapper.find('[data-model-limit="contextWindow"]');
+    expect(contextInput.attributes("disabled")).toBeDefined();
+
+    await wrapper.findAll("input[type='text']")[0].setValue("gpt-4o-mini");
+    expect(form.model).toBe("gpt-4o-mini");
+    expect(contextInput.attributes("disabled")).toBeUndefined();
+    expect((contextInput.element as HTMLInputElement).value).toBe("128000");
+  });
+
+  it("preserves both model specs when renaming through an existing model name", async () => {
+    const { wrapper, form } = mountForm({ variant: "onboarding" }, reactive(makeForm({
+      model: "gpt-4",
+      models: ["gpt-4o"],
+      modelSpecs: [
+        { id: "gpt-4", contextWindow: 8192, maxOutputTokens: 2048 },
+        { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+      ],
+    })));
+    const modelInput = wrapper.findAll("input[type='text']")[0];
+
+    await modelInput.setValue("gpt-4o");
+    expect(form.model).toBe("gpt-4o");
+    expect(form.modelSpecs).toEqual([
+      { id: "gpt-4", contextWindow: 8192, maxOutputTokens: 2048 },
+      { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+    ]);
+
+    await modelInput.setValue("gpt-4o-mini");
+    expect(form.model).toBe("gpt-4o-mini");
+    expect(form.modelSpecs).toEqual([
+      { id: "gpt-4o-mini", contextWindow: 8192, maxOutputTokens: 2048 },
+      { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+    ]);
+  });
+
+  it("applies discovered model limits and preserves missing existing limits", async () => {
+    const { wrapper, form } = mountForm({ variant: "onboarding" }, reactive(makeForm({
+      model: "model-a",
+      models: [],
+      modelSpecs: [{ id: "model-a", contextWindow: 64000, maxOutputTokens: 4096 }],
+      apiKey: "sk-test",
+    })));
+    hoisted.discoverModels.mockResolvedValueOnce({
+      models: [{ id: "model-a", contextWindow: 128000 }],
+      truncated: false,
+      total: 1,
+    });
+
+    await wrapper.find('[data-action="discover-models"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-action="apply-models"]').trigger("click");
+
+    expect(form.model).toBe("model-a");
+    expect(form.modelSpecs).toEqual([
+      { id: "model-a", contextWindow: 128000, maxOutputTokens: 4096 },
+    ]);
+  });
 });
 
 function makeProvider(partial: Partial<AiProvider> = {}): AiProvider {
@@ -237,6 +356,7 @@ describe("useProviderForm", () => {
       baseUrl: providerOption("openai-compatible").baseUrl,
       model: "",
       models: [],
+      modelSpecs: [],
       apiKey: "",
       isDefault: false,
     });
@@ -291,6 +411,7 @@ describe("useProviderForm", () => {
       baseUrl: "https://api.anthropic.com",
       model: "claude-3",
       models: [],
+      modelSpecs: [],
       apiKey: "",
       isDefault: true,
     });
@@ -359,6 +480,7 @@ describe("useProviderForm", () => {
       baseUrl: "https://g",
       model: "m",
       models: ["m"],
+      modelSpecs: [],
       apiKey: "key",
       isDefault: true,
     });
@@ -368,6 +490,7 @@ describe("useProviderForm", () => {
       baseUrl: "https://g",
       model: "m",
       models: ["m"],
+      modelSpecs: [],
       apiKey: "",
       isDefault: false,
     });

@@ -1,5 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h } from "vue";
 import ProviderModelDiscovery from "../../src/components/settings/ProviderModelDiscovery.vue";
 import { translate as t } from "../../src/i18n";
 import type { AiDiscoveredModel, AiModelDiscoveryResponse } from "../../src/types/api";
@@ -105,6 +106,7 @@ describe("ProviderModelDiscovery", () => {
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "model-a",
       models: [],
+      modelSpecs: [],
     }]]);
     expect(wrapper.find(".provider-model-discovery__panel").exists()).toBe(false);
   });
@@ -153,7 +155,99 @@ describe("ProviderModelDiscovery", () => {
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "legacy-default",
       models: ["legacy-extra", "model-b"],
+      modelSpecs: [],
     }]]);
+  });
+
+  it("applies discovered limits and preserves existing specs when discovery omits fields", async () => {
+    hoisted.discoverModels.mockResolvedValueOnce(response([
+      { id: "model-a", contextWindow: 128000, maxOutputTokens: 8192 },
+      { id: "model-b", contextWindow: 200000 },
+    ]));
+    const wrapper = mountDiscovery({
+      defaultModel: "legacy-default",
+      models: ["legacy-extra", "model-a", "model-b"],
+      modelSpecs: [
+        { id: "legacy-default", contextWindow: 64000 },
+        { id: "legacy-extra", maxOutputTokens: 2048 },
+        { id: "model-a", contextWindow: 32000, maxOutputTokens: 4096 },
+        { id: "model-b", maxOutputTokens: 4096 },
+      ],
+    });
+    await fetchModels(wrapper);
+    await wrapper.find('[data-action="apply-models"]').trigger("click");
+
+    expect(wrapper.emitted("apply")).toEqual([[{
+      defaultModel: "legacy-default",
+      models: ["legacy-extra", "model-a", "model-b"],
+      modelSpecs: [
+        { id: "legacy-default", contextWindow: 64000 },
+        { id: "legacy-extra", maxOutputTokens: 2048 },
+        { id: "model-a", contextWindow: 128000, maxOutputTokens: 8192 },
+        { id: "model-b", contextWindow: 200000, maxOutputTokens: 4096 },
+      ],
+    }]]);
+  });
+
+  it("keeps merged discovered limits valid when fields conflict", async () => {
+    hoisted.discoverModels.mockResolvedValueOnce(response([
+      { id: "model-a", contextWindow: 4096 },
+      { id: "model-b", maxOutputTokens: 100000 },
+    ]));
+    const wrapper = mountDiscovery({
+      defaultModel: "model-a",
+      models: ["model-b"],
+      modelSpecs: [
+        { id: "model-a", contextWindow: 64000, maxOutputTokens: 8192 },
+        { id: "model-b", contextWindow: 8192, maxOutputTokens: 2048 },
+      ],
+    });
+    await fetchModels(wrapper);
+    await wrapper.find('[data-action="apply-models"]').trigger("click");
+
+    expect(wrapper.emitted("apply")).toEqual([[{
+      defaultModel: "model-a",
+      models: ["model-b"],
+      modelSpecs: [
+        { id: "model-a", contextWindow: 4096 },
+        { id: "model-b", contextWindow: 8192, maxOutputTokens: 2048 },
+      ],
+    }]]);
+  });
+
+  it("disables discovery selection controls and apply while disabled", async () => {
+    hoisted.discoverModels.mockResolvedValueOnce(response([{ id: "model-a" }]));
+    const wrapper = mountDiscovery();
+    await fetchModels(wrapper);
+    await wrapper.setProps({ disabled: true });
+
+    expect(wrapper.find('[data-action="select-all"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[data-action="clear-all"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[data-action="apply-models"]').attributes("disabled")).toBeDefined();
+    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    expect(wrapper.emitted("apply")).toBeUndefined();
+  });
+
+  it("prevents Enter in the discovery search from submitting a parent form", async () => {
+    hoisted.discoverModels.mockResolvedValueOnce(response([{ id: "model-a" }]));
+    const Host = defineComponent({
+      setup() {
+        return () => h("form", [h(ProviderModelDiscovery, {
+          providerType: "openai-completions",
+          baseUrl: "https://api.example/v1",
+          apiKey: "sk-test",
+          defaultModel: "",
+          models: [],
+        })]);
+      },
+    });
+    const wrapper = mountWithI18n(Host);
+    await wrapper.find('[data-action="discover-models"]').trigger("click");
+    await flushPromises();
+
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    wrapper.find(".provider-model-discovery__search").element.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it("caps selection at the model limit and reports truncated discovery", async () => {
@@ -195,6 +289,7 @@ describe("ProviderModelDiscovery", () => {
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "existing-default",
       models: existingExtras,
+      modelSpecs: [],
     }]]);
   });
 

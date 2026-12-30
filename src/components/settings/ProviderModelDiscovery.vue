@@ -3,9 +3,17 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { errorMessage } from "../../domain";
 import type { ProviderType } from "../../domain/providers";
-import { MAX_PROVIDER_MODELS } from "../../composables/useProviderForm";
+import {
+  MAX_PROVIDER_MODEL_LIMIT,
+  MAX_PROVIDER_MODELS,
+  normalizeProviderModelSpecs,
+} from "../../composables/useProviderForm";
 import { discoverModelsApi } from "../../services/aiproviders";
-import type { AiDiscoveredModel, AiModelDiscoveryInput } from "../../types/api";
+import type {
+  AiDiscoveredModel,
+  AiModelDiscoveryInput,
+  AiProviderModelSpec,
+} from "../../types/api";
 
 const props = withDefaults(defineProps<{
   providerId?: string;
@@ -16,6 +24,7 @@ const props = withDefaults(defineProps<{
   stagedClear?: boolean;
   defaultModel: string;
   models?: string[];
+  modelSpecs?: AiProviderModelSpec[];
   disabled?: boolean;
   resetKey?: number;
 }>(), {
@@ -23,12 +32,17 @@ const props = withDefaults(defineProps<{
   configured: false,
   stagedClear: false,
   models: () => [],
+  modelSpecs: () => [],
   disabled: false,
   resetKey: 0,
 });
 
 const emit = defineEmits<{
-  (event: "apply", payload: { defaultModel: string; models: string[] }): void;
+  (event: "apply", payload: {
+    defaultModel: string;
+    models: string[];
+    modelSpecs: AiProviderModelSpec[];
+  }): void;
 }>();
 
 type DiscoveryStatus = "idle" | "loading" | "success" | "empty" | "error";
@@ -73,6 +87,51 @@ function normalizeCandidates(models: readonly AiDiscoveredModel[] | undefined): 
   return [...byId.values()];
 }
 
+function positiveLimit(value: number | undefined): number | undefined {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= MAX_PROVIDER_MODEL_LIMIT
+    ? value
+    : undefined;
+}
+
+function mergeModelSpec(
+  id: string,
+  existing: AiProviderModelSpec | undefined,
+  discovered: AiDiscoveredModel | undefined,
+): AiProviderModelSpec | null {
+  const discoveredContext = positiveLimit(discovered?.contextWindow);
+  const discoveredMaxOutput = positiveLimit(discovered?.maxOutputTokens);
+  const contextWindow = discoveredContext ?? positiveLimit(existing?.contextWindow);
+  let maxOutputTokens = positiveLimit(existing?.maxOutputTokens);
+  if (discoveredMaxOutput !== undefined && (contextWindow === undefined || discoveredMaxOutput < contextWindow)) {
+    maxOutputTokens = discoveredMaxOutput;
+  }
+  if (contextWindow !== undefined && maxOutputTokens !== undefined && maxOutputTokens >= contextWindow) {
+    maxOutputTokens = undefined;
+  }
+  if (contextWindow === undefined && maxOutputTokens === undefined) return null;
+  const spec: AiProviderModelSpec = { id };
+  if (contextWindow !== undefined) spec.contextWindow = contextWindow;
+  if (maxOutputTokens !== undefined) spec.maxOutputTokens = maxOutputTokens;
+  return spec;
+}
+
+function mergeSelectedModelSpecs(orderedModels: readonly string[]): AiProviderModelSpec[] {
+  const existingSpecs = new Map(
+    normalizeProviderModelSpecs(props.modelSpecs).map((spec) => [spec.id, spec]),
+  );
+  const candidatesById = new Map(candidates.value.map((model) => [model.id, model]));
+  const merged: AiProviderModelSpec[] = [];
+  for (const id of orderedModels) {
+    const spec = mergeModelSpec(id, existingSpecs.get(id), candidatesById.get(id));
+    if (!spec) continue;
+    merged.push(spec);
+  }
+  return normalizeProviderModelSpecs(merged, orderedModels);
+}
+
 const currentModels = computed(() => normalizeModelNames([props.defaultModel, ...(props.models ?? [])]));
 const candidateIds = computed(() => new Set(candidates.value.map((model) => model.id)));
 const preservedModels = computed(() => currentModels.value.filter((model) => !candidateIds.value.has(model)));
@@ -101,10 +160,11 @@ const showPanel = computed(() => status.value !== "idle");
 const remainingSlots = computed(() => Math.max(0, MAX_PROVIDER_MODELS - selectedCount.value));
 const atModelLimit = computed(() => selectedCount.value >= MAX_PROVIDER_MODELS);
 const canSelectAll = computed(() => (
-  remainingSlots.value > 0
+  !props.disabled
+  && remainingSlots.value > 0
   && filteredCandidates.value.some((model) => !selectedSet.value.has(model.id))
 ));
-const canClearAll = computed(() => selectedIds.value.length > 0);
+const canClearAll = computed(() => !props.disabled && selectedIds.value.length > 0);
 const showTruncated = computed(() => truncated.value || total.value > candidates.value.length);
 const totalCount = computed(() => Math.max(total.value, candidates.value.length));
 const fetchHint = computed(() => {
@@ -181,6 +241,7 @@ async function fetchModels(): Promise<void> {
 
 function onCandidateChange(id: string, event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
+  if (props.disabled) return;
   if (event.target.checked) {
     if (selectedSet.value.has(id) || selectedCount.value >= MAX_PROVIDER_MODELS) return;
     selectedIds.value = [...selectedIds.value, id];
@@ -190,7 +251,7 @@ function onCandidateChange(id: string, event: Event): void {
 }
 
 function selectAllVisible(): void {
-  if (remainingSlots.value <= 0) return;
+  if (props.disabled || remainingSlots.value <= 0) return;
   const additions = filteredCandidates.value
     .map((model) => model.id)
     .filter((id) => !selectedSet.value.has(id))
@@ -199,11 +260,12 @@ function selectAllVisible(): void {
 }
 
 function clearAllSelected(): void {
+  if (props.disabled) return;
   selectedIds.value = [];
 }
 
 function applySelection(): void {
-  if (selectedCount.value <= 0 || selectedCount.value > MAX_PROVIDER_MODELS) return;
+  if (props.disabled || selectedCount.value <= 0 || selectedCount.value > MAX_PROVIDER_MODELS) return;
   const selectedDiscovered = candidates.value
     .filter((model) => selectedSet.value.has(model.id))
     .map((model) => model.id);
@@ -216,7 +278,8 @@ function applySelection(): void {
   const existingDefault = props.defaultModel.trim();
   const defaultModel = existingDefault && ordered.includes(existingDefault) ? existingDefault : ordered[0];
   const models = ordered.filter((model) => model !== defaultModel);
-  emit("apply", { defaultModel, models });
+  const modelSpecs = mergeSelectedModelSpecs(ordered);
+  emit("apply", { defaultModel, models, modelSpecs });
   resetDiscovery();
 }
 
@@ -299,6 +362,7 @@ onBeforeUnmount(() => {
           :placeholder="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
           :aria-label="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
           :disabled="disabled"
+          @keydown.enter.prevent
         >
 
         <div class="provider-model-discovery__toolbar">
@@ -371,7 +435,7 @@ onBeforeUnmount(() => {
             type="button"
             class="provider-model-discovery__apply"
             data-action="apply-models"
-            :disabled="selectedCount <= 0 || selectedCount > MAX_PROVIDER_MODELS"
+            :disabled="disabled || selectedCount <= 0 || selectedCount > MAX_PROVIDER_MODELS"
             @click="applySelection"
           >{{ t("settingsPage.ai.discoverModelsApply", { count: selectedCount }) }}</button>
         </div>

@@ -8,7 +8,9 @@ import { copyTextToClipboard, errorMessage, formatDataDir, type IconName } from 
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import {
   MAX_PROVIDER_MODELS,
+  providerModelSpecsForModels,
   useProviderForm,
+  validateProviderModelSpecs,
   validateProviderModels,
 } from "../composables/useProviderForm";
 import { applyQueryPatch, currentRouteTarget, useRouteWriter } from "../composables/useUrlQuery";
@@ -407,6 +409,16 @@ function cancelForm(): void {
   providerAdvancedOpen.value = false;
 }
 
+function modelSpecErrorText(error: NonNullable<ReturnType<typeof validateProviderModelSpecs>>): string {
+  if (error.type === "invalidPositiveInteger") {
+    const field = error.field === "contextWindow"
+      ? t("settingsPage.ai.contextWindow")
+      : t("settingsPage.ai.maxOutputTokens");
+    return t("settingsPage.ai.modelSpecPositiveIntegerError", { field });
+  }
+  return t("settingsPage.ai.modelSpecOutputLessThanContextError");
+}
+
 async function saveProvider(clearKey: boolean): Promise<void> {
   if (!showProviderForm.value || providerSaving.value) return;
   if (!fieldsComplete.value) {
@@ -421,6 +433,13 @@ async function saveProvider(clearKey: boolean): Promise<void> {
         ? t("settingsPage.ai.modelDuplicateError", { model: form.value.model.trim() })
         : t("settingsPage.ai.modelEmptyError");
     ui.showToast(message, true);
+    return;
+  }
+  const modelSpecError = validateProviderModelSpecs(
+    providerModelSpecsForModels(form.value.modelSpecs, form.value.model, form.value.models),
+  );
+  if (modelSpecError) {
+    ui.showToast(modelSpecErrorText(modelSpecError), true);
     return;
   }
   if (isNew.value && !form.value.apiKey.trim()) {
