@@ -234,6 +234,9 @@ export interface AgentFinishChunk {
   type: "finish";
   messageId?: string;
   finishReason?: string;
+  model?: string;
+  stepCount?: number;
+  toolCallCount?: number;
   usage?: AgentTokenUsage;
   createdAt?: string;
   durationMs?: number;
@@ -243,6 +246,9 @@ export interface AgentErrorChunk {
   type: "error";
   errorText: string;
   category?: string;
+  model?: string;
+  stepCount?: number;
+  toolCallCount?: number;
   usage?: AgentTokenUsage;
   createdAt?: string;
   durationMs?: number;

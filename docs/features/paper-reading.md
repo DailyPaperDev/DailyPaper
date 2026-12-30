@@ -107,5 +107,5 @@
 ## DP-066：Agent 多轮缓存与原文驱动定位
 
 - **无轮数硬上限与多轮缓存**：Agent 工具循环移除 12 轮硬上限（以 `UNLIMITED_AGENT_TURNS = usize::MAX` 表达），保留 300 秒整次运行超时、取消信号与快照 25 秒超时；系统提示词只保留论文身份与稳定规则，当前页/语言/Library 状态/参考文献/选区焦点移入用户上下文，用户消息持久化 `metadata.modelPrompt` 以保持前缀一致，`GenerationOptions` 启用 `CacheRetention::Short`、会话 `cache_key` 与 `OnUnsupported::Ignore` 以复用 Provider 缓存。
-- **历史完整回放与去重读取**：历史消息不再截断 40 条，按 `step-start` 重建 Assistant 文本与工具调用并生成配对 tool results，失败/中断调用补齐错误结果，旧会话中的坐标与元素 ID 在回放前剥离并通过 Rig 配对校验；`read_page`/`search_paper` 在会话内缓存成功结果并从同附件历史预热，命中返回 `cacheHit` 与 `reuseHint`，提示词要求模型复用历史读取与缓存结果；自动 compact 摘要包含工具步骤与精简后的无几何输出。
+- **历史完整回放与去重读取**：历史消息不再截断 40 条，按 `step-start` 重建 Assistant 文本与工具调用并生成配对 tool results，失败/中断调用补齐错误结果，旧会话中的坐标与元素 ID 在回放前剥离并通过 Rig 配对校验；`read_page`/`search_paper` 在会话内缓存成功结果并从同附件历史预热，命中返回 `cacheHit` 与 `reuseHint`，提示词要求模型复用历史读取与缓存结果；自动 compact 摘要包含工具步骤与精简后的无几何输出；DP-071 起自动 compact 按模型上下文 token 预算动态触发并裁剪历史，摘要不可用时确定性回退覆盖整个被压缩区间，每次模型调用前还会按剩余上下文预算只读裁剪本次请求的累计历史。
 - **模型只读原文，坐标后端计算**：提示词、工具 schema 与工具输出移除 `bbox`/`rect`/`quads`/`elementId`/`imageId`；`read_page` 返回有序原文与 `[Image]` 占位，`search_paper` 只返回页码/quote/score，`get_figure`/`locate_region` 按图号/图注/quote 定位，`highlight_passage` 只收精确 quote 并由后端跨 span 匹配后写入 quads/bbox，`focus_pdf` 以 quote/图号/zoom 驱动前端搜索定位，`request_snapshot` 由后端内部计算裁剪区域；前端保留旧 rect 兼容，并在无几何 pending 标记卡片上用 `pageIndex + quote` 跳转。

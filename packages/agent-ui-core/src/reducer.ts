@@ -123,6 +123,15 @@ export function normalizeAgentDurationMs(value: unknown): number | undefined {
   return duration === undefined ? undefined : Math.floor(duration);
 }
 
+export function normalizeAgentCount(value: unknown): number | undefined {
+  const count = finiteNonNegativeNumber(value);
+  return count === undefined ? undefined : Math.floor(count);
+}
+
+export function normalizeAgentModel(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function findLastIndex<T>(items: readonly T[], predicate: (item: T, index: number) => boolean): number {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     if (predicate(items[index], index)) return index;
@@ -416,6 +425,9 @@ function normalizeCreatedAt(value: unknown): string | undefined {
 function telemetryMetadataPatch(chunk: {
   usage?: AgentTokenUsage;
   durationMs?: number;
+  model?: string;
+  stepCount?: number;
+  toolCallCount?: number;
 }): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
   if (chunk.usage !== undefined) {
@@ -424,6 +436,12 @@ function telemetryMetadataPatch(chunk: {
   }
   const durationMs = normalizeAgentDurationMs(chunk.durationMs);
   if (durationMs !== undefined) patch.durationMs = durationMs;
+  const model = normalizeAgentModel(chunk.model);
+  if (model !== undefined) patch.model = model;
+  const stepCount = normalizeAgentCount(chunk.stepCount);
+  if (stepCount !== undefined) patch.stepCount = stepCount;
+  const toolCallCount = normalizeAgentCount(chunk.toolCallCount);
+  if (toolCallCount !== undefined) patch.toolCallCount = toolCallCount;
   return patch;
 }
 

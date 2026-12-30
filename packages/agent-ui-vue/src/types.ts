@@ -53,9 +53,16 @@ export interface AgentComposerContext {
   removable?: boolean;
 }
 
+export interface AgentComposerModelOption {
+  providerId: string;
+  providerName: string;
+  model: string;
+}
+
 export interface AgentComposerSubmitPayload {
   text: string;
   reasoning: AgentReasoningEffort;
+  providerId?: string;
   model?: string;
   contexts: AgentComposerContext[];
 }

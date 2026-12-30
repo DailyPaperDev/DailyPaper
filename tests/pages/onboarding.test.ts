@@ -2,6 +2,7 @@ import "./setup-mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { enableAutoUnmount } from "@vue/test-utils";
 import OnboardingPage from "../../src/pages/OnboardingPage.vue";
+import { AI_PROVIDER_PRESETS } from "../../src/domain/aiProviderPresets";
 import { translate as t } from "../../src/i18n";
 import { useCollectorStore } from "../../src/stores/collector";
 import { useConfigStore } from "../../src/stores/config";
@@ -74,6 +75,7 @@ function setupOnboardingHandlers(): void {
       defaultId: "new-1",
       configured: true,
     }),
+    discover_ai_models: () => ({ models: [], truncated: false, total: 0 }),
     finish_onboarding_window: () => null,
     trigger_collect: () => ({ running: true }),
     open_onboarding_window: () => null,
@@ -291,6 +293,118 @@ describe("OnboardingPage step 2 AI provider", () => {
     expect(useOnboardingStore(pinia).step).toBe(3);
     expect(wrapper.find(".onboarding-title").text()).toBe(t("onboarding.steps.sources"));
     expect(wrapper.find(".onboarding-step-sources").exists()).toBe(true);
+  });
+
+  it("blocks invalid model limits before creating a provider", async () => {
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(2),
+    });
+    const form = wrapper.find("#onboarding-provider-form");
+    await form.find("#onboarding-api-key-input").setValue("sk-onboarding-key");
+    const modelInput = form.findAll(".provider-grid > label")[1].find("input");
+    await modelInput.setValue("gpt-4o");
+    const contextInput = form.find('[data-model-limit="contextWindow"]');
+    const outputInput = form.find('[data-model-limit="maxOutputTokens"]');
+
+    await contextInput.setValue("8192");
+    await outputInput.setValue("8192");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle();
+    expect(wrapper.find('.onboarding-error[role="alert"]').text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(invocationsOf("create_ai_provider")).toHaveLength(0);
+    expect(useOnboardingStore(pinia).step).toBe(2);
+
+    await outputInput.setValue("");
+    await contextInput.setValue("1.5");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle();
+    expect(wrapper.find('.onboarding-error[role="alert"]').text()).toBe(
+      t("settingsPage.ai.modelSpecPositiveIntegerError", {
+        field: t("settingsPage.ai.contextWindow"),
+      }),
+    );
+    expect(invocationsOf("create_ai_provider")).toHaveLength(0);
+
+    await contextInput.setValue("128000");
+    await outputInput.setValue("8192");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle(8);
+    expect(invocationsOf("create_ai_provider")).toHaveLength(1);
+    expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
+      input: expect.objectContaining({
+        model: "gpt-4o",
+        modelSpecs: [{ id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 }],
+      }),
+    });
+    expect(useOnboardingStore(pinia).step).toBe(3);
+  });
+
+  it("applies a provider preset, discovers models and saves the selected model", async () => {
+    setInvokeHandler("discover_ai_models", () => ({
+      models: [
+        { id: "deepseek-chat", name: "DeepSeek Chat" },
+        { id: "deepseek-reasoner", name: "DeepSeek Reasoner" },
+      ],
+      truncated: false,
+      total: 2,
+    }));
+    const { wrapper, pinia } = await mountPage(OnboardingPage, {
+      route: { name: "recommend" },
+      settleRounds: 6,
+      beforeMount: () => prepareOnboardingStep(2),
+    });
+
+    const form = wrapper.find("#onboarding-provider-form");
+    await form.find("#onboarding-provider-preset").trigger("click");
+    await settle(2);
+    const preset = AI_PROVIDER_PRESETS.find((item) => item.id === "deepseek");
+    expect(preset).toBeDefined();
+    const option = [...document.body.querySelectorAll<HTMLButtonElement>("#onboarding-provider-preset-menu .app-select-option")]
+      .find((item) => item.textContent?.trim() === preset!.name);
+    expect(option).toBeDefined();
+    option!.click();
+    await settle(4);
+
+    expect(form.find("#onboarding-provider-type").text()).toContain(t("settingsPage.ai.providerTypeCompletions"));
+    const details = form.find("details.advanced-details");
+    const detailInputs = details.findAll('input[type="text"]');
+    expect((detailInputs[0].element as HTMLInputElement).value).toBe(preset!.name);
+    expect((detailInputs[1].element as HTMLInputElement).value).toBe(preset!.baseUrl);
+
+    await form.find("#onboarding-api-key-input").setValue("sk-onboarding");
+    await form.find('[data-action="discover-models"]').trigger("click");
+    await settle(6);
+    expect(invocationsOf("discover_ai_models").at(-1)?.args).toEqual({
+      input: {
+        providerType: "openai-completions",
+        baseUrl: preset!.baseUrl,
+        apiKey: "sk-onboarding",
+      },
+    });
+    expect(form.findAll('.ai-model-candidate input[type="checkbox"]')
+      .map((input) => (input.element as HTMLInputElement).checked)).toEqual([true, true]);
+    await form.find('[data-action="apply-models"]').trigger("click");
+    await settle(4);
+
+    const modelInput = form.findAll('.provider-grid > label')[1].find("input");
+    expect((modelInput.element as HTMLInputElement).value).toBe("deepseek-chat");
+    await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
+    await settle(8);
+    expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
+      input: expect.objectContaining({
+        name: "DeepSeek",
+        providerType: "openai-completions",
+        baseUrl: preset!.baseUrl,
+        model: "deepseek-chat",
+        models: ["deepseek-chat", "deepseek-reasoner"],
+        apiKey: "sk-onboarding",
+        isDefault: true,
+      }),
+    });
+    expect(useOnboardingStore(pinia).step).toBe(3);
   });
 });
 

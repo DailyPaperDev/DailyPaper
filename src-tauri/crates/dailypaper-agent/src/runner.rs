@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -10,27 +10,49 @@ use dailypaper_ai::{
 use futures::StreamExt;
 use rig::{
     Agent, AgentBuilder,
-    agent::{CompletionCall, MultiTurnStreamItem},
+    agent::{
+        AgentHook, CompletionCall, CompletionCallAction, CompletionCallEvent, HookContext,
+        MultiTurnStreamItem, RequestPatch,
+    },
     completion::{
         CacheRetention, Effort, GenerationOptions, Message, OnUnsupported, PromptError, Reasoning,
     },
     message::{AssistantContent, MimeType, ToolCall, ToolResultContent},
     operation::Completion,
     streaming::{Item, PartKind, StreamEvent},
-    tool::DynamicTool,
+    tool::{DynamicTool, ToolContext},
 };
+use rig_memory::HeuristicTokenCounter;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
+    compact::CompactPolicy,
     conversation::AgentStoredMessage,
     error::AgentError,
+    prompt::{
+        estimate_request_overhead_tokens, minimal_history_group_tokens,
+        shrink_history_group_to_budget,
+    },
     protocol::{AgentReasoningLevel, AgentStreamChunk},
-    util::{unique_id, utc_now_rfc3339},
+    util::{sha1_hex, unique_id, utc_now_rfc3339},
 };
 
 const UNLIMITED_AGENT_TURNS: usize = usize::MAX;
 const AGENT_RUN_TIMEOUT_SECONDS: u64 = 300;
+const MAX_CACHED_AGENTS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunTelemetry {
+    pub step_count: usize,
+    pub tool_call_count: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RunContextBudget {
+    pub policy: CompactPolicy,
+    pub tool_tokens: u64,
+}
 
 pub struct RunOutput {
     pub message: Option<AgentStoredMessage>,
@@ -38,11 +60,270 @@ pub struct RunOutput {
     pub finish_reason: String,
     pub final_text: String,
     pub error: Option<AgentError>,
+    pub step_count: usize,
+    pub tool_call_count: usize,
 }
 
 struct RunResult {
     final_text: String,
     usage: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AgentCacheKey {
+    provider_type: String,
+    base_url: String,
+    model: String,
+    api_key_hash: String,
+}
+
+impl AgentCacheKey {
+    fn from_config(config: &AiProviderConfig) -> Self {
+        Self {
+            provider_type: config.provider_type.as_str().to_owned(),
+            base_url: config.base_url.trim().trim_end_matches('/').to_owned(),
+            model: config.model.trim().to_owned(),
+            api_key_hash: sha1_hex(config.api_key.as_bytes()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct AgentCacheState {
+    entries: HashMap<AgentCacheKey, Agent>,
+    order: VecDeque<AgentCacheKey>,
+}
+
+pub struct AgentCache {
+    tools: Vec<DynamicTool>,
+    tool_tokens: u64,
+    state: Mutex<AgentCacheState>,
+}
+
+impl AgentCache {
+    pub fn new(tools: Vec<DynamicTool>) -> Self {
+        let tool_tokens = estimate_tool_tokens(&tools);
+        Self {
+            tools,
+            tool_tokens,
+            state: Mutex::new(AgentCacheState::default()),
+        }
+    }
+
+    pub fn tool_token_estimate(&self) -> u64 {
+        self.tool_tokens
+    }
+
+    pub fn agent_for(&self, config: &AiProviderConfig) -> Result<Agent, AiError> {
+        config.validate()?;
+        let key = AgentCacheKey::from_config(config);
+        if let Some(agent) = self.take_cached(&key) {
+            return Ok(agent);
+        }
+        let model = completion_model(config)?;
+        let agent = build_agent(model, self.tools.clone());
+        Ok(self.insert(key, agent))
+    }
+
+    fn take_cached(&self, key: &AgentCacheKey) -> Option<Agent> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let agent = state.entries.get(key).cloned()?;
+        if let Some(index) = state.order.iter().position(|item| item == key) {
+            state.order.remove(index);
+        }
+        state.order.push_back(key.clone());
+        Some(agent)
+    }
+
+    fn insert(&self, key: AgentCacheKey, agent: Agent) -> Agent {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(existing) = state.entries.get(&key) {
+            return existing.clone();
+        }
+        while state.entries.len() >= MAX_CACHED_AGENTS {
+            let Some(oldest) = state.order.pop_front() else {
+                break;
+            };
+            state.entries.remove(&oldest);
+        }
+        state.order.push_back(key.clone());
+        state.entries.insert(key, agent.clone());
+        agent
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entries
+            .len()
+    }
+}
+
+fn estimate_tool_tokens(tools: &[DynamicTool]) -> u64 {
+    let counter = HeuristicTokenCounter::default();
+    tools
+        .iter()
+        .map(|tool| counter.count_tool(&tool.definition()) as u64)
+        .fold(0u64, u64::saturating_add)
+}
+
+#[derive(Clone)]
+struct ContextBudgetHook {
+    policy: CompactPolicy,
+    preamble: String,
+    tool_tokens: u64,
+}
+
+impl ContextBudgetHook {
+    fn new(policy: CompactPolicy, preamble: &str, tool_tokens: u64) -> Self {
+        Self {
+            policy,
+            preamble: preamble.to_owned(),
+            tool_tokens,
+        }
+    }
+
+    fn trim_history(&self, prompt: &Message, history: &[Arc<Message>]) -> Vec<Arc<Message>> {
+        let overhead = estimate_request_overhead_tokens(&self.preamble, prompt, self.tool_tokens);
+        let mut budget = self.policy.history_budget_for_overhead(overhead);
+        if prompt.results().next().is_some()
+            && let Some(&(start, end)) = history_groups(history).last()
+        {
+            let group = &history[start..end];
+            let pairs_with_prompt = group.iter().any(|message| match message.as_ref() {
+                Message::Assistant(turn) => turn
+                    .tool_calls()
+                    .any(|call| prompt.results().any(|result| result.call == call.id)),
+                _ => false,
+            });
+            if pairs_with_prompt {
+                let messages = group
+                    .iter()
+                    .map(|message| message.as_ref().clone())
+                    .collect::<Vec<_>>();
+                let pairing_floor =
+                    minimal_history_group_tokens(&messages, &HeuristicTokenCounter::default());
+                budget = budget.max(pairing_floor);
+            }
+        }
+        trim_history_to_budget(history, budget)
+    }
+}
+
+impl AgentHook for ContextBudgetHook {
+    async fn on_completion_call(
+        &self,
+        _ctx: &HookContext,
+        event: CompletionCallEvent<'_>,
+    ) -> CompletionCallAction {
+        let trimmed = self.trim_history(event.prompt, event.history);
+        if histories_are_unchanged(event.history, &trimmed) {
+            CompletionCallAction::Continue
+        } else {
+            CompletionCallAction::patch(RequestPatch::new().history(trimmed))
+        }
+    }
+}
+
+fn histories_are_unchanged(before: &[Arc<Message>], after: &[Arc<Message>]) -> bool {
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after.iter())
+            .all(|(left, right)| Arc::ptr_eq(left, right))
+}
+
+fn trim_history_to_budget(history: &[Arc<Message>], token_budget: usize) -> Vec<Arc<Message>> {
+    let groups = history_groups(history);
+    let counter = HeuristicTokenCounter::default();
+    let mut kept_groups: Vec<Vec<Arc<Message>>> = Vec::new();
+    let mut kept_tokens = 0usize;
+    for &(start, end) in groups.iter().rev() {
+        let group = &history[start..end];
+        let group_tokens = group
+            .iter()
+            .map(|message| counter.count(message))
+            .fold(0usize, usize::saturating_add);
+        let newest = kept_groups.is_empty();
+        if newest && group_tokens > token_budget {
+            let messages = group
+                .iter()
+                .map(|message| message.as_ref().clone())
+                .collect::<Vec<_>>();
+            let fitted = shrink_history_group_to_budget(&messages, token_budget, &counter);
+            if fitted.is_empty() {
+                break;
+            }
+            kept_tokens = fitted
+                .iter()
+                .map(|message| counter.count(message))
+                .fold(0usize, usize::saturating_add);
+            kept_groups.push(fitted.into_iter().map(Arc::new).collect());
+            continue;
+        }
+        if !newest && kept_tokens.saturating_add(group_tokens) > token_budget {
+            break;
+        }
+        kept_tokens = kept_tokens.saturating_add(group_tokens);
+        kept_groups.push(group.to_vec());
+    }
+    let mut trimmed = Vec::new();
+    for group in kept_groups.into_iter().rev() {
+        trimmed.extend(group);
+    }
+    trimmed
+}
+
+fn history_groups(history: &[Arc<Message>]) -> Vec<(usize, usize)> {
+    let mut groups = Vec::new();
+    let mut index = 0;
+    while index < history.len() {
+        if message_has_tool_call(&history[index]) {
+            let start = index;
+            index += 1;
+            while index < history.len() && message_has_tool_result(&history[index]) {
+                index += 1;
+            }
+            groups.push((start, index));
+        } else if message_has_tool_result(&history[index]) {
+            index += 1;
+        } else {
+            groups.push((index, index + 1));
+            index += 1;
+        }
+    }
+    groups
+}
+
+fn message_has_tool_call(message: &Message) -> bool {
+    matches!(message, Message::Assistant(assistant) if assistant.tool_calls().next().is_some())
+}
+
+fn message_has_tool_result(message: &Message) -> bool {
+    message.results().next().is_some()
+}
+
+#[derive(Default)]
+struct SharedRunTelemetry {
+    inner: Mutex<RunTelemetry>,
+}
+
+impl SharedRunTelemetry {
+    fn record_step(&self, step_count: usize) {
+        let mut telemetry = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        telemetry.step_count = telemetry.step_count.max(step_count);
+    }
+
+    fn record_tool_call(&self) {
+        let mut telemetry = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        telemetry.tool_call_count = telemetry.tool_call_count.saturating_add(1);
+    }
+
+    fn snapshot(&self) -> RunTelemetry {
+        *self.inner.lock().unwrap_or_else(|error| error.into_inner())
+    }
 }
 
 impl AgentReasoningLevel {
@@ -397,7 +678,13 @@ impl RunEventSink {
         }
     }
 
-    pub fn finish(&self, run_id: &str, finish_reason: &str, usage: Value) -> RunOutput {
+    pub fn finish(
+        &self,
+        run_id: &str,
+        finish_reason: &str,
+        usage: Value,
+        telemetry: RunTelemetry,
+    ) -> RunOutput {
         let usage = normalize_usage(usage);
         let mut accumulator = self
             .accumulator
@@ -418,6 +705,8 @@ impl RunEventSink {
                     "runId": run_id,
                     "finishReason": finish_reason,
                     "usage": usage,
+                    "stepCount": telemetry.step_count,
+                    "toolCallCount": telemetry.tool_call_count,
                 })),
                 created_at: Some(utc_now_rfc3339()),
             })
@@ -428,12 +717,19 @@ impl RunEventSink {
             finish_reason: finish_reason.to_owned(),
             final_text,
             error: None,
+            step_count: telemetry.step_count,
+            tool_call_count: telemetry.tool_call_count,
         }
     }
 
-    pub fn finish_with_error(&self, run_id: &str, error: AgentError) -> RunOutput {
+    pub fn finish_with_error(
+        &self,
+        run_id: &str,
+        error: AgentError,
+        telemetry: RunTelemetry,
+    ) -> RunOutput {
         let finish_reason = Self::abort_reason(&error).to_owned();
-        let mut output = self.finish(run_id, &finish_reason, json!({}));
+        let mut output = self.finish(run_id, &finish_reason, json!({}), telemetry);
         output.error = Some(error);
         output
     }
@@ -503,18 +799,10 @@ fn normalize_usage_cost(value: Value) -> Value {
     Value::Object(normalized)
 }
 
-fn build_agent(
-    model: impl Into<rig::DynModel<Completion>>,
-    preamble: &str,
-    tools: Vec<DynamicTool>,
-    reasoning: AgentReasoningLevel,
-    cache_key: Option<&str>,
-) -> Agent {
+fn build_agent(model: impl Into<rig::DynModel<Completion>>, tools: Vec<DynamicTool>) -> Agent {
     AgentBuilder::new(model)
-        .preamble(preamble.to_owned())
+        .name("dailypaper-reading-agent")
         .dynamic_tools(tools)
-        .options(reasoning.to_generation_options(cache_key))
-        .temperature(0.2)
         .build()
 }
 
@@ -556,10 +844,10 @@ fn tool_output_value(content: &[ToolResultContent]) -> Value {
     }
 }
 
-fn emit_tool_call(call: &ToolCall, emitted: &mut HashSet<String>, sink: &RunEventSink) {
+fn emit_tool_call(call: &ToolCall, emitted: &mut HashSet<String>, sink: &RunEventSink) -> bool {
     let call_id = call.id.to_string();
     if !emitted.insert(call_id.clone()) {
-        return;
+        return false;
     }
     let tool_name = call.function.name.to_string();
     let raw_arguments = call.function.raw_arguments();
@@ -578,9 +866,11 @@ fn emit_tool_call(call: &ToolCall, emitted: &mut HashSet<String>, sink: &RunEven
         tool_name,
         input: Value::Object(call.function.arguments.clone()),
     });
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub async fn execute_agent_run(
     config: &AiProviderConfig,
     preamble: &str,
@@ -593,85 +883,152 @@ pub async fn execute_agent_run(
     sink: Arc<RunEventSink>,
     cancel: watch::Receiver<bool>,
 ) -> RunOutput {
-    let result = run_agent_stream(
-        config,
+    let telemetry = Arc::new(SharedRunTelemetry::default());
+    let model = match completion_model(config) {
+        Ok(model) => model,
+        Err(error) => {
+            return sink.finish_with_error(run_id, AgentError::Ai(error), telemetry.snapshot());
+        }
+    };
+    let context_budget = RunContextBudget {
+        policy: CompactPolicy::from_config(config),
+        tool_tokens: estimate_tool_tokens(&tools),
+    };
+    let agent = build_agent(model, tools);
+    let max_tokens = config
+        .max_output_tokens
+        .filter(|value| *value > 0)
+        .map(u64::from);
+    execute_agent_run_with_context(
+        agent,
+        ToolContext::new(),
         preamble,
+        context_budget,
         history,
         prompt,
-        tools,
         reasoning,
+        max_tokens,
         conversation_id,
-        Some(Duration::from_secs(AGENT_RUN_TIMEOUT_SECONDS)),
+        run_id,
+        sink,
+        cancel,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_agent_run_with_context(
+    agent: Agent,
+    tool_context: ToolContext,
+    preamble: &str,
+    context_budget: RunContextBudget,
+    history: Vec<Message>,
+    prompt: Message,
+    reasoning: AgentReasoningLevel,
+    max_tokens: Option<u64>,
+    conversation_id: &str,
+    run_id: &str,
+    sink: Arc<RunEventSink>,
+    cancel: watch::Receiver<bool>,
+) -> RunOutput {
+    let telemetry = Arc::new(SharedRunTelemetry::default());
+    let result = run_agent_stream(
+        agent,
+        tool_context,
+        preamble,
+        context_budget,
+        history,
+        prompt,
+        reasoning,
+        max_tokens,
+        conversation_id,
         cancel,
         Arc::clone(&sink),
+        Arc::clone(&telemetry),
     )
     .await;
+    let stats = telemetry.snapshot();
     match result {
         Ok(result) => {
-            let mut output = sink.finish(run_id, "stop", result.usage);
+            let mut output = sink.finish(run_id, "stop", result.usage, stats);
             if !result.final_text.trim().is_empty() && output.final_text.trim().is_empty() {
                 output.final_text = result.final_text;
             }
             output
         }
-        Err(error) => sink.finish_with_error(run_id, AgentError::Ai(error)),
+        Err(error) => sink.finish_with_error(run_id, AgentError::Ai(error), stats),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn run_agent_stream(
-    config: &AiProviderConfig,
+    agent: Agent,
+    tool_context: ToolContext,
     preamble: &str,
+    context_budget: RunContextBudget,
     history: Vec<Message>,
     prompt: Message,
-    tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
+    max_tokens: Option<u64>,
     conversation_id: &str,
-    timeout: Option<Duration>,
     mut cancel: watch::Receiver<bool>,
     sink: Arc<RunEventSink>,
+    telemetry: Arc<SharedRunTelemetry>,
 ) -> Result<RunResult, AiError> {
     let future = run_agent_stream_inner(
-        config,
+        agent,
+        tool_context,
         preamble,
+        context_budget,
         history,
         prompt,
-        tools,
         reasoning,
+        max_tokens,
         conversation_id,
         &mut cancel,
         sink,
+        telemetry,
     );
-    match timeout {
-        Some(timeout) => tokio::time::timeout(timeout, future)
-            .await
-            .map_err(|_| AiError::new(AiErrorCategory::Connection, "论文阅读 Agent 运行超时"))?,
-        None => future.await,
-    }
+    tokio::time::timeout(Duration::from_secs(AGENT_RUN_TIMEOUT_SECONDS), future)
+        .await
+        .map_err(|_| AiError::new(AiErrorCategory::Connection, "论文阅读 Agent 运行超时"))?
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn run_agent_stream_inner(
-    config: &AiProviderConfig,
+    agent: Agent,
+    tool_context: ToolContext,
     preamble: &str,
+    context_budget: RunContextBudget,
     history: Vec<Message>,
     prompt: Message,
-    tools: Vec<DynamicTool>,
     reasoning: AgentReasoningLevel,
+    max_tokens: Option<u64>,
     conversation_id: &str,
     cancel: &mut watch::Receiver<bool>,
     sink: Arc<RunEventSink>,
+    telemetry: Arc<SharedRunTelemetry>,
 ) -> Result<RunResult, AiError> {
-    let model = completion_model(config)?;
     if *cancel.borrow() {
         return Err(cancelled_error());
     }
-    let agent = build_agent(model, preamble, tools, reasoning, Some(conversation_id));
-    let mut stream = agent
+    let mut runner = agent
         .prompt(prompt)
+        .preamble(preamble.to_owned())
+        .options(reasoning.to_generation_options(Some(conversation_id)))
+        .temperature(0.2)
         .history(history)
-        .max_turns(UNLIMITED_AGENT_TURNS)
-        .stream();
+        .tool_context(tool_context)
+        .max_turns(UNLIMITED_AGENT_TURNS);
+    if let Some(max_tokens) = max_tokens.filter(|value| *value > 0) {
+        runner = runner.max_tokens(max_tokens);
+    }
+    runner = runner.add_hook(ContextBudgetHook::new(
+        context_budget.policy,
+        preamble,
+        context_budget.tool_tokens,
+    ));
+    let mut stream = runner.stream();
 
     let mut turn = 0usize;
     let mut current_turn_started = false;
@@ -742,7 +1099,9 @@ async fn run_agent_stream_inner(
                             }
                         }
                         AssistantContent::ToolCall(call) => {
-                            emit_tool_call(&call, &mut emitted_calls, &sink);
+                            if emit_tool_call(&call, &mut emitted_calls, &sink) {
+                                telemetry.record_tool_call();
+                            }
                         }
                         _ => {}
                     },
@@ -750,7 +1109,9 @@ async fn run_agent_stream_inner(
                 }
             }
             MultiTurnStreamItem::ToolCall { tool_call } => {
-                emit_tool_call(&tool_call, &mut emitted_calls, &sink);
+                if emit_tool_call(&tool_call, &mut emitted_calls, &sink) {
+                    telemetry.record_tool_call();
+                }
             }
             MultiTurnStreamItem::ToolResult { tool_result } => {
                 let call_id = tool_result.call.to_string();
@@ -774,6 +1135,7 @@ async fn run_agent_stream_inner(
                 }
             }
             MultiTurnStreamItem::CompletionCall(CompletionCall { call_index, .. }) => {
+                telemetry.record_step(call_index + 1);
                 turn = call_index + 1;
                 current_turn_started = false;
                 part_ids.clear();
@@ -798,6 +1160,10 @@ async fn run_agent_stream_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rig::{
+        message::{AssistantMessage, ToolFunction, ToolName},
+        tool::ToolOutput,
+    };
 
     fn text_chunk(id: &str, delta: &str) -> AgentStreamChunk {
         AgentStreamChunk::TextDelta {
@@ -808,6 +1174,100 @@ mod tests {
 
     fn empty_sink() -> Arc<RunEventSink> {
         Arc::new(RunEventSink::new(Arc::new(|_| {})))
+    }
+
+    fn tool_call_pair(id: &str, output: &str) -> Vec<Arc<Message>> {
+        let name = ToolName::new("read_page").expect("tool name");
+        let call = ToolCall::from_wire(id, ToolFunction::new(name, json!({"pageIndex": 0})));
+        let result = call.result(vec![ToolResultContent::text(output)]);
+        vec![
+            Arc::new(Message::Assistant(AssistantMessage::new(vec![
+                AssistantContent::ToolCall(call),
+            ]))),
+            Arc::new(Message::tool_results(vec![result])),
+        ]
+    }
+
+    async fn write_sse_response(stream: &mut tokio::net::TcpStream, body: &str) {
+        use tokio::io::AsyncWriteExt;
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream
+            .write_all(response.as_bytes())
+            .await
+            .expect("write mock response");
+        let _ = stream.shutdown().await;
+    }
+
+    async fn read_http_request_body(stream: &mut tokio::net::TcpStream) -> Option<String> {
+        use tokio::io::AsyncReadExt;
+
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_end = loop {
+            let count = stream.read(&mut chunk).await.ok()?;
+            if count == 0 {
+                return None;
+            }
+            buffer.extend_from_slice(&chunk[..count]);
+            if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buffer[..header_end]);
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        let mut body = buffer[header_end + 4..].to_vec();
+        while body.len() < content_length {
+            let count = stream.read(&mut chunk).await.ok()?;
+            if count == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..count]);
+        }
+        body.truncate(content_length);
+        Some(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[test]
+    fn agent_cache_reuses_configs_and_bounds_entries() {
+        let cache = AgentCache::new(Vec::new());
+        let config = test_config("key-a");
+        cache.agent_for(&config).expect("first agent");
+        cache.agent_for(&config).expect("cached agent");
+        assert_eq!(cache.len(), 1);
+
+        let mut different_model = config.clone();
+        different_model.model = "other-model".to_owned();
+        cache.agent_for(&different_model).expect("model agent");
+        assert_eq!(cache.len(), 2);
+
+        let mut different_key = config.clone();
+        different_key.api_key = "key-b".to_owned();
+        cache.agent_for(&different_key).expect("key agent");
+        assert_eq!(cache.len(), 3);
+
+        assert!(cache.agent_for(&test_config("")).is_err());
+        assert_eq!(cache.len(), 3);
+
+        for index in 0..MAX_CACHED_AGENTS {
+            let mut config = config.clone();
+            config.model = format!("bounded-model-{index}");
+            cache.agent_for(&config).expect("bounded agent");
+        }
+        assert_eq!(cache.len(), MAX_CACHED_AGENTS);
     }
 
     fn test_config(api_key: &str) -> AiProviderConfig {
@@ -1058,12 +1518,24 @@ mod tests {
             id: "text-0".to_owned(),
         });
         sink.emit_chunk(text_chunk("text-0", "final answer"));
-        let output = sink.finish("run-1", "stop", json!({"totalTokens": 3}));
+        let output = sink.finish(
+            "run-1",
+            "stop",
+            json!({"totalTokens": 3}),
+            RunTelemetry {
+                step_count: 2,
+                tool_call_count: 1,
+            },
+        );
         let message = output.message.expect("assistant message");
         assert_eq!(message.role, "assistant");
         assert_eq!(output.final_text, "final answer");
         assert_eq!(message.metadata.as_ref().unwrap()["runId"], "run-1");
         assert_eq!(message.metadata.as_ref().unwrap()["finishReason"], "stop");
+        assert_eq!(message.metadata.as_ref().unwrap()["stepCount"], 2);
+        assert_eq!(message.metadata.as_ref().unwrap()["toolCallCount"], 1);
+        assert_eq!(output.step_count, 2);
+        assert_eq!(output.tool_call_count, 1);
         assert_eq!(chunks.lock().unwrap().len(), 2);
 
         assert_eq!(
@@ -1158,5 +1630,268 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn context_budget_trimming_preserves_tool_pairs_and_newest_groups() {
+        let mut history = vec![
+            Arc::new(Message::user(format!("old-user {}", "x".repeat(800)))),
+            Arc::new(Message::assistant(format!(
+                "old-assistant {}",
+                "y".repeat(800)
+            ))),
+        ];
+        history.extend(tool_call_pair("call-old", &"old result ".repeat(200)));
+        history.extend(tool_call_pair("call-new", &"new result ".repeat(200)));
+        history.push(Arc::new(Message::user("newest-marker")));
+
+        let counter = HeuristicTokenCounter::default();
+        let pair_tokens = history[4..6]
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        let newest_tokens = counter.count(&history[6]);
+        let trimmed = trim_history_to_budget(&history, pair_tokens + newest_tokens);
+
+        assert_eq!(trimmed.len(), 3);
+        assert!(message_has_tool_call(&trimmed[0]));
+        assert!(message_has_tool_result(&trimmed[1]));
+        assert_eq!(trimmed[2].rag_text().as_deref(), Some("newest-marker"));
+        rig::conversation::pairing::validate(&trimmed).expect("paired history");
+
+        let pair_only = tool_call_pair("call-only", &"largest result ".repeat(400));
+        let newest_pair = trim_history_to_budget(&pair_only, 64);
+        assert_eq!(newest_pair.len(), 2);
+        assert!(message_has_tool_call(&newest_pair[0]));
+        assert!(message_has_tool_result(&newest_pair[1]));
+        rig::conversation::pairing::validate(&newest_pair).expect("paired newest group");
+        let newest_pair_tokens = newest_pair
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(newest_pair_tokens <= 64);
+        let serialized = serde_json::to_string(&newest_pair).expect("serialize newest group");
+        assert!(serialized.contains("largest result"));
+        assert!(serialized.contains('…'));
+        assert!(!serialized.contains(&"largest result ".repeat(400)));
+        assert_eq!(newest_pair.len(), pair_only.len());
+        assert!(!histories_are_unchanged(&pair_only, &newest_pair));
+
+        let emptied_pair = trim_history_to_budget(&pair_only, 0);
+        assert!(emptied_pair.is_empty());
+        rig::conversation::pairing::validate(&emptied_pair).expect("empty paired history");
+
+        let orphan_result = Arc::clone(&tool_call_pair("call-orphan", "orphan")[1]);
+        let with_orphan = vec![orphan_result, Arc::new(Message::user("valid newest"))];
+        let without_orphan = trim_history_to_budget(&with_orphan, usize::MAX);
+        assert_eq!(without_orphan.len(), 1);
+        assert_eq!(
+            without_orphan[0].rag_text().as_deref(),
+            Some("valid newest")
+        );
+        rig::conversation::pairing::validate(&without_orphan).expect("orphan removed");
+    }
+
+    #[test]
+    fn context_budget_trimming_keeps_older_groups_after_shrinking_newest_group() {
+        let newest = Message::User {
+            content: vec![
+                rig::message::UserContent::text("latest"),
+                rig::message::UserContent::image_base64(
+                    "AAAA".to_owned(),
+                    Some(rig::message::ImageMediaType::PNG),
+                    Some(rig::message::ImageDetail::Auto),
+                ),
+            ],
+        };
+        let history = vec![
+            Arc::new(Message::user("old user")),
+            Arc::new(Message::assistant("old assistant")),
+            Arc::new(newest),
+        ];
+        let counter = HeuristicTokenCounter::default();
+        let budget = 64;
+        let trimmed = trim_history_to_budget(&history, budget);
+
+        assert_eq!(trimmed.len(), 3);
+        assert_eq!(trimmed[0].rag_text().as_deref(), Some("old user"));
+        assert_eq!(trimmed[2].rag_text().as_deref(), Some("latest"));
+        let total_tokens = trimmed
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_trims_follow_up_history_without_breaking_tool_pairing() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let (body_tx, mut body_rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool_call_response = concat!(
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"echo","arguments":"{\"value\":\"hi\"}"}}]},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let final_response = concat!(
+            r#"data: {"id":"chatcmpl-2","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-2","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let server = tokio::spawn(async move {
+            for response_body in [tool_call_response, final_response] {
+                let (mut stream, _) = listener.accept().await.expect("accept request");
+                let body = read_http_request_body(&mut stream)
+                    .await
+                    .expect("read request body");
+                body_tx.send(body).expect("send captured body");
+                write_sse_response(&mut stream, response_body).await;
+            }
+        });
+
+        let tool = DynamicTool::new(
+            ToolName::new("echo").expect("tool name"),
+            "Echoes the supplied value.",
+            json!({
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"]
+            }),
+            |_arguments: Value| {
+                Box::pin(async {
+                    Ok(ToolOutput::text(format!(
+                        "tool result {}",
+                        "r".repeat(20_000)
+                    )))
+                })
+            },
+        );
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "test-model",
+            "test-key",
+        )
+        .with_limits(Some(4_096), Some(512));
+        let history = vec![
+            Message::user(format!("early-history-marker {}", "a".repeat(200))),
+            Message::assistant(format!("early-assistant-marker {}", "b".repeat(200))),
+        ];
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "system preamble",
+            history,
+            Message::user("current prompt"),
+            vec![tool],
+            AgentReasoningLevel::Off,
+            "conv-context-budget",
+            "run-context-budget",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+        assert_eq!(output.finish_reason, "stop", "error={:?}", output.error);
+        assert_eq!(output.tool_call_count, 1);
+
+        let first_body = body_rx.recv().await.expect("first request body");
+        let second_body = body_rx.recv().await.expect("second request body");
+        server.await.expect("mock server task");
+        assert!(first_body.contains("early-history-marker"));
+        assert!(first_body.contains("early-assistant-marker"));
+        assert!(!second_body.contains("early-history-marker"));
+        assert!(!second_body.contains("early-assistant-marker"));
+
+        let first_request: Value = serde_json::from_str(&first_body).expect("first request json");
+        let second_request: Value =
+            serde_json::from_str(&second_body).expect("second request json");
+        let first_messages = first_request["messages"]
+            .as_array()
+            .expect("first request messages");
+        let second_messages = second_request["messages"]
+            .as_array()
+            .expect("second request messages");
+        assert!(second_messages.len() < first_messages.len());
+        let call_index = second_messages
+            .iter()
+            .position(|message| {
+                message["role"] == "assistant"
+                    && message["tool_calls"]
+                        .as_array()
+                        .is_some_and(|calls| calls.iter().any(|call| call["id"] == "call_1"))
+            })
+            .unwrap_or_else(|| panic!("assistant tool call missing: {second_body}"));
+        let result_index = second_messages
+            .iter()
+            .position(|message| message["role"] == "tool" && message["tool_call_id"] == "call_1")
+            .expect("tool result");
+        assert!(call_index < result_index);
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_passes_max_output_tokens_to_request() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let (body_tx, body_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept request");
+            let body = read_http_request_body(&mut stream)
+                .await
+                .expect("read request body");
+            let _ = body_tx.send(body);
+            let response_body = concat!(
+                "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n",
+                "data: [DONE]\n\n",
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("write mock response");
+            let _ = stream.shutdown().await;
+        });
+
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "test-model",
+            "test-key",
+        )
+        .with_limits(Some(32_000), Some(1_234));
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "preamble",
+            Vec::new(),
+            Message::user("hello"),
+            Vec::new(),
+            AgentReasoningLevel::Off,
+            "conv-max-tokens",
+            "run-max-tokens",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+        assert_eq!(output.finish_reason, "stop", "error={:?}", output.error);
+
+        let body = body_rx.await.expect("captured request body");
+        let request: Value = serde_json::from_str(&body).expect("request json");
+        assert_eq!(request["max_tokens"], 1_234);
+        server.await.expect("mock server task");
     }
 }

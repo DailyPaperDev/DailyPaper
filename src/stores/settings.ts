@@ -35,6 +35,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const providers = ref<AiProvider[]>([]);
   const defaultId = ref<string | null>(null);
   const featureSaving = ref(false);
+  let providerRefreshVersion = 0;
 
   const activeProvider = computed<AiProvider | null>(
     () => providers.value.find((item) => item.id === defaultId.value) ?? providers.value[0] ?? null,
@@ -46,14 +47,16 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function refresh(): Promise<void> {
+    const version = ++providerRefreshVersion;
     try {
       const [providerState, featureState] = await Promise.all([
         getProvidersApi(),
         getAiFeaturesApi(),
       ]);
-      applyProviderState(providerState);
+      if (version === providerRefreshVersion) applyProviderState(providerState);
       if (featureState?.features) content.setAiFeatures(featureState.features);
     } catch (error) {
+      if (version !== providerRefreshVersion) return;
       ui.showToast(t("stores.settings.readFailed", { error: errorMessage(error) }), true);
     }
   }
@@ -114,7 +117,9 @@ export const useSettingsStore = defineStore("settings", () => {
     after?: () => Promise<void>,
   ): Promise<boolean> {
     try {
-      applyProviderState(await request());
+      const state = await request();
+      providerRefreshVersion += 1;
+      applyProviderState(state);
       if (successKey) ui.showToast(t(successKey));
       if (after) await after();
       return true;

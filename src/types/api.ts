@@ -214,13 +214,26 @@ export interface PathMigrationStatusResponse {
   error: string | null;
 }
 
+export type AiProviderType =
+  | "openai-compatible"
+  | "openai-completions"
+  | "anthropic"
+  | "gemini";
+
+export interface AiProviderModelSpec {
+  id: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
 export interface AiProvider {
   id: string;
   name: string;
-  providerType: "openai-compatible" | "anthropic" | "gemini";
+  providerType: AiProviderType;
   baseUrl: string;
   model: string;
   models?: string[];
+  modelSpecs?: AiProviderModelSpec[];
   apiKeyHint: string;
   configured: boolean;
   isDefault: boolean;
@@ -232,9 +245,31 @@ export interface AiProviderInput {
   baseUrl?: string;
   model?: string;
   models?: string[];
+  modelSpecs?: AiProviderModelSpec[];
   apiKey?: string;
   isDefault?: boolean;
   clearApiKey?: boolean;
+}
+
+export interface AiDiscoveredModel {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  kind?: string;
+}
+
+export interface AiModelDiscoveryInput {
+  providerId?: string;
+  providerType?: AiProviderType;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+export interface AiModelDiscoveryResponse {
+  models: AiDiscoveredModel[];
+  truncated: boolean;
+  total: number;
 }
 
 export interface AiSettingsResponse {

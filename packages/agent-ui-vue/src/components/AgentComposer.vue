@@ -12,13 +12,16 @@ import {
 } from "../labels";
 import type {
   AgentComposerContext,
+  AgentComposerModelOption,
   AgentComposerSubmitPayload,
 } from "../types";
 
 const props = withDefaults(defineProps<{
   modelValue?: string;
   model?: string;
+  providerId?: string;
   modelOptions?: readonly string[];
+  groupedModelOptions?: readonly AgentComposerModelOption[];
   busy?: boolean;
   disabled?: boolean;
   reasoning?: AgentReasoningEffort;
@@ -32,7 +35,9 @@ const props = withDefaults(defineProps<{
 }>(), {
   modelValue: "",
   model: "",
+  providerId: "",
   modelOptions: () => [],
+  groupedModelOptions: () => [],
   busy: false,
   disabled: false,
   reasoning: "medium",
@@ -46,6 +51,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (event: "update:modelValue", value: string): void;
   (event: "update:model", value: string): void;
+  (event: "select-model", option: AgentComposerModelOption): void;
   (event: "update:reasoning", value: AgentReasoningEffort): void;
   (event: "send", payload: AgentComposerSubmitPayload): void;
   (event: "stop"): void;
@@ -65,7 +71,7 @@ const reasoningIndex = computed(() => {
 });
 const reasoningValue = computed(() => props.reasoningOptions[reasoningIndex.value] ?? props.reasoning);
 const reasoningValueLabel = computed(() => reasoningLabel(reasoningValue.value));
-const normalizedModelOptions = computed(() => {
+const normalizedStringModelOptions = computed(() => {
   const result: string[] = [];
   for (const value of props.modelOptions) {
     const model = value.trim();
@@ -74,22 +80,146 @@ const normalizedModelOptions = computed(() => {
   }
   return result;
 });
-const currentModel = computed(() => {
-  const selected = props.model.trim();
-  if (selected && normalizedModelOptions.value.includes(selected)) return selected;
-  return normalizedModelOptions.value[0] ?? selected;
+
+interface NormalizedModelOption extends AgentComposerModelOption {
+  key: string;
+}
+
+const normalizedGroupedModelOptions = computed<NormalizedModelOption[]>(() => {
+  const result: NormalizedModelOption[] = [];
+  const seen = new Set<string>();
+  for (const option of props.groupedModelOptions) {
+    const providerId = option.providerId.trim();
+    const model = option.model.trim();
+    if (!providerId || !model) continue;
+    const key = `${providerId}\u0000${model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      key,
+      providerId,
+      providerName: option.providerName.trim() || providerId,
+      model,
+    });
+  }
+  return result;
 });
-const showModelSelector = computed(() => normalizedModelOptions.value.length > 0);
+const usesGroupedModelOptions = computed(() => normalizedGroupedModelOptions.value.length > 0);
+const allModelOptions = computed<NormalizedModelOption[]>(() => {
+  if (usesGroupedModelOptions.value) return normalizedGroupedModelOptions.value;
+  return normalizedStringModelOptions.value.map((model) => ({
+    key: model,
+    providerId: "",
+    providerName: "",
+    model,
+  }));
+});
+
+function sameModelOption(
+  left: Pick<AgentComposerModelOption, "providerId" | "model"> | null | undefined,
+  right: Pick<AgentComposerModelOption, "providerId" | "model"> | null | undefined,
+): boolean {
+  if (!left || !right) return false;
+  if (usesGroupedModelOptions.value) {
+    return left.providerId === right.providerId && left.model === right.model;
+  }
+  return left.model === right.model;
+}
+
+const currentModelOption = computed<NormalizedModelOption | null>(() => {
+  const options = allModelOptions.value;
+  if (!options.length) return null;
+  const selectedModel = props.model.trim();
+  if (usesGroupedModelOptions.value) {
+    const selectedProviderId = props.providerId.trim();
+    if (selectedProviderId) {
+      const exact = options.find((option) => (
+        option.providerId === selectedProviderId && option.model === selectedModel
+      ));
+      if (exact) return exact;
+      return options.find((option) => option.providerId === selectedProviderId) ?? options[0];
+    }
+    if (selectedModel) {
+      const match = options.find((option) => option.model === selectedModel);
+      if (match) return match;
+    }
+    return options[0];
+  }
+  if (selectedModel) {
+    const match = options.find((option) => option.model === selectedModel);
+    if (match) return match;
+  }
+  return options[0];
+});
+const currentModel = computed(() => currentModelOption.value?.model ?? props.model.trim());
+const currentProviderName = computed(() => (
+  usesGroupedModelOptions.value ? currentModelOption.value?.providerName ?? "" : ""
+));
+const currentModelDisplay = computed(() => {
+  const model = currentModel.value || resolvedLabels.value.modelLabel;
+  return currentProviderName.value ? `${currentProviderName.value} / ${model}` : model;
+});
+const currentModelIndex = computed(() => {
+  const option = currentModelOption.value;
+  if (!option) return -1;
+  return allModelOptions.value.findIndex((candidate) => sameModelOption(candidate, option));
+});
+function isCurrentModelOption(option: AgentComposerModelOption): boolean {
+  return sameModelOption(option, currentModelOption.value);
+}
+const showModelSelector = computed(() => allModelOptions.value.length > 0);
 type ModelMenuPane = "root" | "model" | "effort";
 const modelMenuPane = ref<ModelMenuPane>("root");
 const modelSearchQuery = ref("");
 const modelSearchRef = ref<HTMLInputElement | null>(null);
 const highlightedModelIndex = ref(0);
 const highlightedReasoningIndex = ref(0);
+function modelSearchFields(option: NormalizedModelOption): string[] {
+  return [
+    option.providerName,
+    option.providerId,
+    option.model,
+    `${option.providerName}/${option.model}`,
+    `${option.providerId}/${option.model}`,
+  ].map((value) => value.toLowerCase());
+}
+function matchesModelSearchToken(field: string, token: string): boolean {
+  if (field.includes(token)) return true;
+  let cursor = 0;
+  for (const character of field) {
+    if (character === token[cursor]) cursor += 1;
+    if (cursor === token.length) return true;
+  }
+  return false;
+}
 const filteredModelOptions = computed(() => {
   const query = modelSearchQuery.value.trim().toLowerCase();
-  if (!query) return normalizedModelOptions.value;
-  return normalizedModelOptions.value.filter((model) => model.toLowerCase().includes(query));
+  if (!query) return allModelOptions.value;
+  const tokens = query.split(/\s+/).filter(Boolean);
+  return allModelOptions.value.filter((option) => {
+    const fields = modelSearchFields(option);
+    return tokens.every((token) => fields.some((field) => matchesModelSearchToken(field, token)));
+  });
+});
+interface FilteredModelGroup {
+  key: string;
+  providerName: string;
+  options: Array<{ option: NormalizedModelOption; index: number }>;
+}
+const filteredModelGroups = computed<FilteredModelGroup[]>(() => {
+  const groups: FilteredModelGroup[] = [];
+  const groupMap = new Map<string, FilteredModelGroup>();
+  filteredModelOptions.value.forEach((option, index) => {
+    const key = usesGroupedModelOptions.value ? option.providerId : "__default__";
+    let group = groupMap.get(key);
+    if (!group) {
+      group = { key, providerName: option.providerName, options: [] };
+      groupMap.set(key, group);
+      groups.push(group);
+    }
+    group.options.push({ option, index });
+  });
+  return groups;
 });
 const activeModelIndex = computed(() => {
   const length = filteredModelOptions.value.length;
@@ -103,8 +233,8 @@ const activeReasoningIndex = computed(() => {
 });
 const modelSelectLabel = computed(() => formatAgentUiLabel(resolvedLabels.value.modelSelect, {
   model: showReasoningSelector.value
-    ? `${currentModel.value || resolvedLabels.value.modelLabel} · ${reasoningValueLabel.value}`
-    : (currentModel.value || resolvedLabels.value.modelLabel),
+    ? `${currentModelDisplay.value} · ${reasoningValueLabel.value}`
+    : currentModelDisplay.value,
 }));
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -163,10 +293,16 @@ function onCompositionEnd(): void {
 
 function submit(): void {
   if (!canSend.value) return;
+  const option = currentModelOption.value;
+  const model = option?.model ?? props.model.trim();
+  const providerId = usesGroupedModelOptions.value
+    ? (option?.providerId ?? props.providerId.trim())
+    : "";
   emit("send", {
     text: props.modelValue.trim(),
     reasoning: props.reasoning,
-    ...(currentModel.value ? { model: currentModel.value } : {}),
+    ...(model ? { model } : {}),
+    ...(providerId ? { providerId } : {}),
     contexts: props.contexts.map((context) => ({ ...context })),
   });
 }
@@ -214,7 +350,7 @@ function focusModelPane(pane: ModelMenuPane): void {
 function openModelMenu(initialPane: ModelMenuPane = "root"): void {
   if (!showModelSelector.value || props.disabled || props.busy) return;
   modelSearchQuery.value = "";
-  const selectedIndex = normalizedModelOptions.value.indexOf(currentModel.value);
+  const selectedIndex = currentModelIndex.value;
   highlightedModelIndex.value = selectedIndex >= 0 ? selectedIndex : 0;
   highlightedReasoningIndex.value = reasoningIndex.value;
   modelMenuPane.value = initialPane;
@@ -241,7 +377,7 @@ function drillModelPane(pane: "model" | "effort"): void {
   if (pane === "model" && !showModelSelector.value) return;
   if (pane === "effort" && !showReasoningSelector.value) return;
   modelSearchQuery.value = "";
-  const selectedIndex = normalizedModelOptions.value.indexOf(currentModel.value);
+  const selectedIndex = currentModelIndex.value;
   highlightedModelIndex.value = selectedIndex >= 0 ? selectedIndex : 0;
   highlightedReasoningIndex.value = reasoningIndex.value;
   modelMenuPane.value = pane;
@@ -258,8 +394,15 @@ function backToModelRoot(): void {
   });
 }
 
-function selectModel(model: string): void {
-  emit("update:model", model);
+function selectModelOption(option: NormalizedModelOption): void {
+  emit("update:model", option.model);
+  if (usesGroupedModelOptions.value) {
+    emit("select-model", {
+      providerId: option.providerId,
+      providerName: option.providerName,
+      model: option.model,
+    });
+  }
   closeModelMenu(true);
 }
 
@@ -305,7 +448,7 @@ function onModelSearchInput(event: Event): void {
 
 function clearModelSearch(): void {
   modelSearchQuery.value = "";
-  const selectedIndex = normalizedModelOptions.value.indexOf(currentModel.value);
+  const selectedIndex = currentModelIndex.value;
   highlightedModelIndex.value = selectedIndex >= 0 ? selectedIndex : 0;
   void nextTick(() => modelSearchRef.value?.focus());
 }
@@ -374,7 +517,7 @@ function onModelMenuKeydown(event: KeyboardEvent): void {
       const option = filteredModelOptions.value[activeModelIndex.value];
       if (!option) return;
       event.preventDefault();
-      selectModel(option);
+      selectModelOption(option);
       return;
     }
     const option = props.reasoningOptions[activeReasoningIndex.value];
@@ -478,6 +621,8 @@ watch(() => props.disabled || props.busy, (locked) => {
             @click="toggleModelMenu"
             @keydown="onModelButtonKeydown"
           >
+            <span v-if="currentProviderName" class="agent-composer__model-provider">{{ currentProviderName }}</span>
+            <span v-if="currentProviderName" class="agent-composer__model-separator" aria-hidden="true">/</span>
             <span class="agent-composer__model-name">{{ currentModel }}</span>
             <span v-if="showReasoningSelector" class="agent-composer__model-effort">
               {{ reasoningValueLabel }}
@@ -511,7 +656,7 @@ watch(() => props.disabled || props.busy, (locked) => {
                   @click="drillModelPane('model')"
                 >
                   <span class="agent-composer__model-nav-label">{{ resolvedLabels.modelLabel }}</span>
-                  <span class="agent-composer__model-nav-value">{{ currentModel }}</span>
+                  <span class="agent-composer__model-nav-value">{{ currentModelDisplay }}</span>
                   <svg class="agent-composer__model-nav-chevron" viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
@@ -570,24 +715,41 @@ watch(() => props.disabled || props.busy, (locked) => {
                   role="listbox"
                   :aria-label="resolvedLabels.modelLabel"
                 >
-                  <button
-                    v-for="(option, optionIndex) in filteredModelOptions"
-                    :id="`${modelListId}-option-${optionIndex}`"
-                    :key="option"
-                    type="button"
-                    class="agent-composer__model-option"
-                    :class="{ 'is-selected': option === currentModel, 'is-active': optionIndex === activeModelIndex }"
-                    role="option"
-                    :aria-selected="option === currentModel ? 'true' : 'false'"
-                    :tabindex="-1"
-                    @click="selectModel(option)"
-                    @mouseenter="highlightedModelIndex = optionIndex"
+                  <div
+                    v-for="group in filteredModelGroups"
+                    :key="group.key"
+                    class="agent-composer__model-group"
+                    :role="usesGroupedModelOptions ? 'group' : undefined"
+                    :aria-label="usesGroupedModelOptions ? group.providerName : undefined"
                   >
-                    <span class="agent-composer__model-option-name">{{ option }}</span>
-                    <svg v-if="option === currentModel" viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="m3.5 8.2 2.9 2.9 6.1-6.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                  </button>
+                    <div
+                      v-if="usesGroupedModelOptions"
+                      class="agent-composer__model-group-label"
+                      aria-hidden="true"
+                    >
+                      {{ group.providerName }}
+                    </div>
+                    <button
+                      v-for="entry in group.options"
+                      :id="`${modelListId}-option-${entry.index}`"
+                      :key="entry.option.key"
+                      type="button"
+                      class="agent-composer__model-option"
+                      :class="{ 'is-selected': isCurrentModelOption(entry.option), 'is-active': entry.index === activeModelIndex }"
+                      role="option"
+                      :aria-selected="isCurrentModelOption(entry.option) ? 'true' : 'false'"
+                      :data-provider-id="entry.option.providerId || undefined"
+                      :data-model="entry.option.model"
+                      :tabindex="-1"
+                      @click="selectModelOption(entry.option)"
+                      @mouseenter="highlightedModelIndex = entry.index"
+                    >
+                      <span class="agent-composer__model-option-name">{{ entry.option.model }}</span>
+                      <svg v-if="isCurrentModelOption(entry.option)" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3.5 8.2 2.9 2.9 6.1-6.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 <p v-if="filteredModelOptions.length === 0" class="agent-composer__model-empty">
@@ -822,6 +984,22 @@ watch(() => props.disabled || props.busy, (locked) => {
   white-space: nowrap;
 }
 
+.agent-composer__model-provider {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--agent-muted, #657083);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-composer__model-separator {
+  flex: none;
+  color: var(--agent-muted, #657083);
+  font-size: 12px;
+}
+
 .agent-composer__model-effort {
   flex: 0 1000 auto;
   min-width: 0;
@@ -994,6 +1172,30 @@ watch(() => props.disabled || props.busy, (locked) => {
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
   transition: scrollbar-color 160ms ease;
+}
+
+.agent-composer__model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-composer__model-group + .agent-composer__model-group {
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--agent-border, #dfe3ea);
+}
+
+.agent-composer__model-group-label {
+  padding: 2px 7px;
+  overflow: hidden;
+  color: var(--agent-muted, #657083);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-composer__model-options:hover,

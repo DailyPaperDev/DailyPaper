@@ -3,6 +3,7 @@
 //! full-text insight / recommendation-profile AI tasks.
 
 mod client;
+mod discovery;
 mod errors;
 mod prompts;
 mod provider;
@@ -12,6 +13,9 @@ mod tasks;
 #[doc(hidden)]
 pub use client::complete_with_http_client;
 pub use client::{AiProviderConfig, complete, completion_model, map_provider_error};
+pub use discovery::{
+    AiModelDiscoveryInput, AiModelDiscoveryResult, DiscoveredAiModel, discover_models,
+};
 pub use errors::{
     AiError, AiErrorCategory, classify_provider_error, missing_input_error, missing_key_error,
     missing_provider_error,

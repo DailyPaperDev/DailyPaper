@@ -192,6 +192,25 @@ describe("useSettingsStore providers and refresh", () => {
     });
     expect(settings.providers).toEqual([]);
   });
+
+  it("ignores a stale refresh that resolves after a provider mutation", async () => {
+    const stale = deferred<AiProvidersResponse>();
+    const fresh = providersResponse({
+      providers: [provider({ id: "prov-new", name: "New Provider", isDefault: true })],
+      defaultId: "prov-new",
+    });
+    hoisted.getProviders.mockReturnValueOnce(stale.promise);
+    hoisted.createProvider.mockResolvedValueOnce(fresh);
+    const { settings } = setup();
+
+    const refreshing = settings.refresh();
+    await settings.create({ name: "New Provider" });
+    stale.resolve(providersResponse());
+    await refreshing;
+    await flushPromises();
+
+    expect(settings.activeProvider?.id).toBe("prov-new");
+  });
 });
 
 describe("useSettingsStore setFeature", () => {

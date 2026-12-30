@@ -13,6 +13,11 @@ import {
   isHtmlCodeBlock,
 } from "../html";
 import { buildSafeSvgDataUrl, extractSvgTitle, isSvgCodeBlock } from "../svg";
+import {
+  CLIPBOARD_FEEDBACK_DURATION_MS,
+  writeClipboardText,
+  type ClipboardCopyStatus,
+} from "../clipboard";
 import type { AgentArtifactSaveHandler, AgentImageZoomPayload } from "../types";
 import AgentCodeBlock from "./AgentCodeBlock.vue";
 import AgentMarkdownInline from "./AgentMarkdownInline.vue";
@@ -151,9 +156,7 @@ const HTML_FIT_HORIZONTAL_GUTTER = 32;
 const HTML_FIT_VERTICAL_GUTTER = 16;
 const HTML_FIT_FALLBACK_TOOLBAR_HEIGHT = 35;
 
-type CopyStatus = "idle" | "copied" | "failed";
-const COPY_FEEDBACK_DURATION_MS = 1500;
-const copyStatuses = reactive<Record<number, CopyStatus>>({});
+const copyStatuses = reactive<Record<number, ClipboardCopyStatus>>({});
 const copyTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 function alignmentStyle(align: MarkdownAlign): CSSProperties {
@@ -272,7 +275,7 @@ function blockCollapseActionLabel(key: number | undefined): string {
   return isBlockCollapsed(key) ? props.blockExpandLabel : props.blockCollapseLabel;
 }
 
-function copyStatusFor(key: number | undefined): CopyStatus {
+function copyStatusFor(key: number | undefined): ClipboardCopyStatus {
   if (key === undefined) return "idle";
   return copyStatuses[key] ?? "idle";
 }
@@ -295,42 +298,6 @@ function clearAllCopyTimers(): void {
   for (const key of Array.from(copyTimers.keys())) clearCopyTimer(key);
 }
 
-function legacyCopyText(text: string): boolean {
-  if (typeof document === "undefined" || !document.body) return false;
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.top = "-9999px";
-  textarea.style.left = "-9999px";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  try {
-    textarea.focus();
-    textarea.select();
-    return typeof document.execCommand === "function" && document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-  }
-}
-
-async function writeClipboardText(text: string): Promise<boolean> {
-  try {
-    if (
-      typeof navigator !== "undefined"
-      && typeof navigator.clipboard?.writeText === "function"
-    ) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to the legacy selection-based copy path.
-  }
-  return legacyCopyText(text);
-}
-
 async function copyBlockCode(key: number | undefined, text: string): Promise<void> {
   if (key === undefined) return;
   clearCopyTimer(key);
@@ -344,7 +311,7 @@ async function copyBlockCode(key: number | undefined, text: string): Promise<voi
   const timer = setTimeout(() => {
     copyTimers.delete(key);
     if (copyStatuses[key] === "copied") copyStatuses[key] = "idle";
-  }, COPY_FEEDBACK_DURATION_MS);
+  }, CLIPBOARD_FEEDBACK_DURATION_MS);
   copyTimers.set(key, timer);
 }
 

@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { providerOption, providerOptions } from "../../domain/providers";
+import { AI_PROVIDER_PRESETS } from "../../domain/aiProviderPresets";
+import { providerTypeOption, providerTypeOptions } from "../../domain/providers";
 import {
   MAX_PROVIDER_MODELS,
+  providerModelSpecsForModels,
+  validateProviderModelSpecs,
   validateProviderModels,
   type ProviderFormState,
 } from "../../composables/useProviderForm";
+import type { AiProviderModelSpec } from "../../types/api";
 import AppSelect from "../ui/AppSelect.vue";
 import AppSwitch from "../ui/AppSwitch.vue";
 import ApiKeyField from "./ApiKeyField.vue";
+import ProviderModelDiscovery from "./ProviderModelDiscovery.vue";
 import ProviderModelList from "./ProviderModelList.vue";
 
 const props = withDefaults(defineProps<{
   form: ProviderFormState;
   isNew: boolean;
+  providerId?: string;
   configured?: boolean;
   maskedKeyHint?: string;
   advancedOpen?: boolean;
@@ -22,6 +28,7 @@ const props = withDefaults(defineProps<{
   defaultLocked?: boolean;
   error?: string;
 }>(), {
+  providerId: "",
   configured: false,
   maskedKeyHint: "",
   advancedOpen: false,
@@ -39,8 +46,26 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const stagedClear = ref(false);
-const selectOptions = computed(() => providerOptions());
-const baseUrlPlaceholder = computed(() => providerOption(props.form.providerType).baseUrl);
+const discoveryResetKey = ref(0);
+const customPresetSelected = ref(false);
+const selectOptions = computed(() => providerTypeOptions());
+const presetOptions = computed(() => [
+  { value: "custom", label: t("settingsPage.ai.customProviderPreset") },
+  ...AI_PROVIDER_PRESETS.map((preset) => ({ value: preset.id, label: preset.name })),
+]);
+const selectedPresetId = computed(() => {
+  if (customPresetSelected.value) return "custom";
+  const match = AI_PROVIDER_PRESETS.find((preset) => (
+    preset.name === props.form.name.trim()
+    && preset.providerType === props.form.providerType
+    && preset.baseUrl === props.form.baseUrl.trim()
+  ));
+  return match?.id ?? "custom";
+});
+watch(() => [props.form.name, props.form.providerType, props.form.baseUrl], () => {
+  customPresetSelected.value = false;
+});
+const baseUrlPlaceholder = computed(() => providerTypeOption(props.form.providerType).baseUrl);
 const modelError = computed(() => {
   const error = validateProviderModels(props.form.model, props.form.models);
   if (error === "max") {
@@ -61,6 +86,19 @@ const modelError = computed(() => {
   if (error === "empty") return t("settingsPage.ai.modelEmptyError");
   return "";
 });
+const modelSpecError = computed(() => {
+  const error = validateProviderModelSpecs(
+    providerModelSpecsForModels(props.form.modelSpecs, props.form.model, props.form.models),
+  );
+  if (!error) return "";
+  if (error.type === "invalidPositiveInteger") {
+    const field = error.field === "contextWindow"
+      ? t("settingsPage.ai.contextWindow")
+      : t("settingsPage.ai.maxOutputTokens");
+    return t("settingsPage.ai.modelSpecPositiveIntegerError", { field });
+  }
+  return t("settingsPage.ai.modelSpecOutputLessThanContextError");
+});
 const fieldsError = computed(() => {
   if (!props.form.name.trim() || !props.form.baseUrl.trim()) {
     return t("settingsPage.ai.fieldsRequired");
@@ -70,7 +108,7 @@ const fieldsError = computed(() => {
 const keyError = computed(() => (
   props.isNew && !props.form.apiKey.trim() ? t("settingsPage.ai.apiKeyRequired") : ""
 ));
-const validationNote = computed(() => fieldsError.value || modelError.value || keyError.value);
+const validationNote = computed(() => fieldsError.value || modelError.value || modelSpecError.value || keyError.value);
 const footerNote = computed(() => {
   if (props.saving) return "";
   if (props.error.trim() && !validationNote.value) return props.error.trim();
@@ -90,6 +128,39 @@ function onNameInput(event: Event): void {
 function onBaseUrlInput(event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
   props.form.baseUrl = event.target.value;
+}
+
+function onTypeChange(value: string): void {
+  discoveryResetKey.value += 1;
+  emit("type-change", value);
+}
+
+function onPresetChange(value: string): void {
+  if (value === "custom") {
+    customPresetSelected.value = true;
+    return;
+  }
+  const preset = AI_PROVIDER_PRESETS.find((item) => item.id === value);
+  if (!preset || selectedPresetId.value === value) return;
+  customPresetSelected.value = false;
+  discoveryResetKey.value += 1;
+  emit("type-change", preset.providerType);
+  props.form.providerType = preset.providerType;
+  props.form.name = preset.name;
+  props.form.baseUrl = preset.baseUrl;
+  props.form.model = "";
+  props.form.models = [];
+  props.form.modelSpecs = [];
+}
+
+function onApplyDiscoveredModels(payload: {
+  defaultModel: string;
+  models: string[];
+  modelSpecs: AiProviderModelSpec[];
+}): void {
+  props.form.model = payload.defaultModel;
+  props.form.models = payload.models;
+  props.form.modelSpecs = payload.modelSpecs;
 }
 
 function onApiKeyInput(value: string): void {
@@ -121,6 +192,18 @@ function submit(): void {
 
 <template>
   <form id="provider-form" class="ai-provider-editor" @submit.prevent="submit">
+    <label class="ai-provider-editor__field">
+      <span class="ai-provider-editor__label">{{ t("settingsPage.ai.providerPreset") }}</span>
+      <AppSelect
+        id="ai-provider-preset"
+        :model-value="selectedPresetId"
+        :options="presetOptions"
+        :aria-label="t('settingsPage.ai.providerPreset')"
+        :disabled="saving"
+        @update:model-value="onPresetChange"
+      />
+    </label>
+
     <div class="ai-provider-editor__pair">
       <label class="ai-provider-editor__field">
         <span class="ai-provider-editor__label">{{ t("settingsPage.ai.name") }}</span>
@@ -137,11 +220,12 @@ function submit(): void {
       <div class="ai-provider-editor__field">
         <span class="ai-provider-editor__label">{{ t("settingsPage.ai.providerType") }}</span>
         <AppSelect
+          id="ai-provider-type"
           :model-value="form.providerType"
           :options="selectOptions"
           :aria-label="t('settingsPage.ai.providerType')"
           :disabled="saving"
-          @update:model-value="emit('type-change', $event)"
+          @update:model-value="onTypeChange"
         />
       </div>
     </div>
@@ -158,12 +242,29 @@ function submit(): void {
       @cancel-clear="onCancelClear"
     />
 
+    <ProviderModelDiscovery
+      :provider-id="providerId"
+      :provider-type="form.providerType"
+      :base-url="form.baseUrl"
+      :api-key="form.apiKey"
+      :configured="configured"
+      :staged-clear="stagedClear"
+      :default-model="form.model"
+      :models="form.models"
+      :model-specs="form.modelSpecs"
+      :disabled="saving"
+      :reset-key="discoveryResetKey"
+      @apply="onApplyDiscoveredModels"
+    />
+
     <ProviderModelList
       :default-model="form.model"
       :models="form.models"
+      :model-specs="form.modelSpecs"
       :disabled="saving"
       @update:default-model="form.model = $event"
       @update:models="form.models = $event"
+      @update:model-specs="form.modelSpecs = $event"
     />
 
     <section class="ai-provider-editor__fold" :aria-label="t('settingsPage.ai.advanced')">

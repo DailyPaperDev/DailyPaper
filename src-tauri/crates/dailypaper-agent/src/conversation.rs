@@ -95,6 +95,13 @@ pub struct AgentConversationDetail {
     pub compactions: Vec<AgentCompaction>,
 }
 
+pub fn latest_compaction(detail: &AgentConversationDetail) -> Option<&AgentCompaction> {
+    detail
+        .compactions
+        .iter()
+        .max_by_key(|compaction| compaction.up_to_index)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentConversationWindow {
     pub conversation: AgentConversationDetail,
@@ -499,6 +506,7 @@ pub fn conversation_from_jsonl(
             }
         }
     }
+    compactions.sort_by_key(|compaction| compaction.up_to_index);
     let mut meta = meta.unwrap_or_else(|| AgentConversationMeta {
         conversation_id: conversation_id.to_owned(),
         paper_id: None,
@@ -871,6 +879,44 @@ mod tests {
         assert_eq!(detail.compactions.len(), 1);
         assert_eq!(detail.meta.title, "Test");
         assert_eq!(conversation_preview(&detail.messages), "hello");
+    }
+
+    #[test]
+    fn jsonl_replay_orders_compactions_and_selects_highest_cutoff() {
+        let compactions = [("c-older", 2_usize, "older"), ("c-newer", 5_usize, "newer")];
+        let mut lines = vec![
+            serde_json::to_string(&ConversationLine::Meta {
+                meta: sample_meta("conv-1"),
+            })
+            .unwrap(),
+        ];
+        for (id, cutoff, summary) in compactions.into_iter().rev() {
+            lines.push(
+                serde_json::to_string(&ConversationLine::Compaction {
+                    compaction: AgentCompaction {
+                        id: id.to_owned(),
+                        summary: summary.to_owned(),
+                        up_to_index: cutoff,
+                        created_at: "2026-01-01T00:00:02.000Z".to_owned(),
+                        model: None,
+                    },
+                })
+                .unwrap(),
+            );
+        }
+        let detail = conversation_from_jsonl("conv-1", &lines.join("\n")).expect("replay");
+        assert_eq!(
+            detail
+                .compactions
+                .iter()
+                .map(|item| item.up_to_index)
+                .collect::<Vec<_>>(),
+            vec![2, 5]
+        );
+        assert_eq!(
+            latest_compaction(&detail).map(|item| item.id.as_str()),
+            Some("c-newer")
+        );
     }
 
     #[test]

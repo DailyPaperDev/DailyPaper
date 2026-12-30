@@ -37,8 +37,8 @@
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
 | `packages/agent-ui-core/` | 无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化/序列化、chunk reducer 与工具状态 | [reading-agent](architecture/frontend/reading-agent.md) |
-| `packages/agent-ui-vue/` | Agent 会话/消息/Markdown/代码块组件、labels、`markdown.ts`/`html.ts`/`svg.ts` 与 reasoning 预览 | [reading-agent](architecture/frontend/reading-agent.md) |
-| `packages/agent-ui-tools/` | 12 个 Agent 工具描述、图标/分类、输入输出摘要与审批元数据 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `packages/agent-ui-vue/` | Agent 会话/消息/Markdown/代码块组件、labels、`markdown.ts`/`html.ts`/`svg.ts`/`clipboard.ts` 与 reasoning 预览 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `packages/agent-ui-tools/` | 17 个 Agent 工具描述、图标/分类、输入输出摘要与审批元数据 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `packages/agent-ui-tauri/` | Tauri Channel/invoke transport、语言上下文与 Agent 命令封装 | [reading-agent](architecture/frontend/reading-agent.md) |
 
 ## 前端源码（`src/`）
@@ -66,11 +66,12 @@
 | `components/paper/PdfPageInput.vue` | PDF 页码输入胶囊 | [paper-reading](architecture/frontend/paper-reading.md) |
 | `components/paper/PdfMetadataDialog.vue` | PDF 元信息弹窗 | [paper-reading](architecture/frontend/paper-reading.md) |
 | `components/paper/PdfViewer.vue` | PDF 覆盖层/独立窗口查看器与 Agent 侧栏宿主 | [paper-reading](architecture/frontend/paper-reading.md)、[reading-agent](architecture/frontend/reading-agent.md) |
-| `components/settings/ProviderForm.vue` | 首次引导用 AI provider 表单 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/ProviderForm.vue` | 首次引导用 AI provider 表单（预设、协议与模型发现） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/AiProvidersSection.vue` | 设置页 AI provider 卡片列表 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
-| `components/settings/AiProviderEditor.vue` | 设置页 AI provider 内联编辑器 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/AiProviderEditor.vue` | 设置页 AI provider 内联编辑器（预设、协议与模型发现） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/ProviderModelDiscovery.vue` | AI provider 可用模型发现、搜索、筛选、32 模型选择与长度字段合并 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/ApiKeyField.vue` | API Key 掩码/替换/清除字段 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
-| `components/settings/ProviderModelList.vue` | AI provider 多模型编辑器 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/ProviderModelList.vue` | AI provider 多模型及上下文/输出长度编辑器 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/CollectorPresetPicker.vue` | 按专业方向组织的期刊与分区预设选择器（设置页/引导页复用） | [collection](architecture/frontend/collection.md)、[onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/CollectorSettingsPanel.vue` | 设置页采集配置面板（采集范围/采集执行分组） | [collection](architecture/frontend/collection.md)、[onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/JournalPicker.vue` | 期刊搜索/分组多选器（含 IF 徽标） | [collection](architecture/frontend/collection.md)、[journal-metrics](architecture/frontend/journal-metrics.md) |
@@ -130,6 +131,7 @@
 | `domain/urlState.ts` | URL 查询参数解析与校验 | [frontend](architecture/frontend.md) |
 | `domain/collectorCategories.ts` | arXiv/bioRxiv 分区与分组的中英文可读名称、搜索文本 | [collection](architecture/frontend/collection.md) |
 | `domain/collectorPresets.ts` | 7 个专业方向、31 组期刊/分区预设与匹配逻辑 | [collection](architecture/frontend/collection.md) |
+| `domain/aiProviderPresets.ts` | 19 个 AI provider 预设（名称、协议、Base URL）与查找 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `domain/journalImpactFactors.ts` | 193 本期刊影响因子静态数据 | [journal-metrics](architecture/frontend/journal-metrics.md) |
 | `domain/*.ts` | 其余纯逻辑与 DOM 辅助（`changelog`/`collectRange`/`constants`/`dom`/`errors`/`fit`/`format`/`icons`/`index`/`insights`/`library`/`libraryIcons`/`pdfAnnotations`/`prompt`/`providers`/`storage`/`tooltip`） | [frontend](architecture/frontend.md) |
 | `types/api.ts` | IPC 数据模型 TypeScript 类型 | [frontend](architecture/frontend.md) |
@@ -143,6 +145,9 @@
 | `tests/css/` | 样式管线、主题、级联与布局/样式契约 | [testing](workflows/testing.md) |
 | `tests/components/` | Vue Test Utils 组件交互与结构契约 | [testing](workflows/testing.md) |
 | `tests/components/collector-category-picker.test.ts` | arXiv/bioRxiv 分区选择器可读名称、搜索、计数、上下限与恢复默认契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
+| `tests/components/provider-model-discovery.test.ts` | AI provider 模型发现、取消、搜索、保留/应用、32 上限与模型长度合并契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
+| `tests/components/provider-model-list.test.ts` | AI provider 模型重命名临时冲突保护、同级冲突消解与重复行删除规格清理契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
+| `tests/unit/domain/aiProviderPresets.test.ts` | 19 个 AI provider 预设、协议与查找契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
 | `tests/unit/domain/collectorPresets.test.ts` | 7 方向 31 预设、可用项过滤、当前预设识别与本地化契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
 | `tests/pages/` | App 壳层与各页面集成（mock IPC） | [testing](workflows/testing.md) |
 | `tests/unit/` | domain、composables、services 与 Pinia stores 单元测试 | [testing](workflows/testing.md) |

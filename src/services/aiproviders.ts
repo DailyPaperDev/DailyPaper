@@ -1,4 +1,6 @@
 import type {
+  AiModelDiscoveryInput,
+  AiModelDiscoveryResponse,
   AiProviderInput,
   AiProvidersResponse,
   ProviderTestResult,
@@ -6,6 +8,7 @@ import type {
 import {
   createDesktopAiProvider,
   deleteDesktopAiProvider,
+  discoverDesktopAiModels,
   getDesktopAiProviders,
   setDefaultDesktopAiProvider,
   testDesktopAiProvider,
@@ -36,4 +39,8 @@ export function setDefaultProviderApi(id: string): Promise<AiProvidersResponse> 
 
 export function testProviderApi(id: string): Promise<ProviderTestResult> {
   return testDesktopAiProvider(id);
+}
+
+export function discoverModelsApi(input: AiModelDiscoveryInput): Promise<AiModelDiscoveryResponse> {
+  return discoverDesktopAiModels(input);
 }

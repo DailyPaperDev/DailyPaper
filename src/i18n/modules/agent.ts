@@ -56,6 +56,13 @@ export const agentMessages = {
         usageCacheRead: "缓存读取 {tokens}",
         usageCacheWrite: "缓存写入 {tokens}",
         usageModel: "模型 {model}",
+        runSummaryTitle: "本轮总结",
+        runSummaryCompleted: "已完成",
+        runSummaryCancelled: "已取消",
+        runSummaryFailed: "失败",
+        runSummarySteps: "{count} 个步骤",
+        runSummaryToolCalls: "{count} 次工具调用",
+        runSummaryCacheHit: "缓存命中 {percent}%",
         reasoningTitle: "思考过程",
         reasoningStreamingTitle: "正在思考…",
         fileLabel: "附件",
@@ -178,6 +185,14 @@ export const agentMessages = {
           label: "搜索论文",
           description: "在当前论文中搜索段落、术语或图表",
         },
+        search: {
+          label: "检索文献与网页",
+          description: "通过内置浏览器检索 PubMed/Crossref/Nature 或渲染指定 URL，并将 HTML 保存到临时文件",
+        },
+        readHtml: {
+          label: "读取 HTML",
+          description: "按 fileId 从临时 HTML 文件按行和字符范围分段读取内容，不接受文件路径",
+        },
         getFigure: {
           label: "获取图表",
           description: "按页码和图号、图注定位并读取图表",
@@ -197,6 +212,18 @@ export const agentMessages = {
         highlightPassage: {
           label: "标记段落",
           description: "按精确原文创建待确认标记，坐标由后端自动计算",
+        },
+        listAnnotations: {
+          label: "列出标注",
+          description: "列出当前论文或附件的标注元数据，不包含坐标",
+        },
+        updateAnnotation: {
+          label: "更新标注",
+          description: "在当前消息明确请求时修改标注的备注或颜色",
+        },
+        deleteAnnotation: {
+          label: "删除标注",
+          description: "在当前消息明确请求时删除当前论文中的标注",
         },
         focusPdf: {
           label: "定位 PDF",
@@ -278,6 +305,13 @@ export const agentMessages = {
         usageCacheRead: "Cached input {tokens}",
         usageCacheWrite: "Cache write {tokens}",
         usageModel: "Model {model}",
+        runSummaryTitle: "Run summary",
+        runSummaryCompleted: "Completed",
+        runSummaryCancelled: "Cancelled",
+        runSummaryFailed: "Failed",
+        runSummarySteps: "{count} steps",
+        runSummaryToolCalls: "{count} tool calls",
+        runSummaryCacheHit: "Cache hit {percent}%",
         reasoningTitle: "Reasoning",
         reasoningStreamingTitle: "Thinking…",
         fileLabel: "Attachment",
@@ -400,6 +434,14 @@ export const agentMessages = {
           label: "Search paper",
           description: "Search passages, terms, or figures in the current paper",
         },
+        search: {
+          label: "Search literature and web",
+          description: "Search PubMed/Crossref/Nature or render a URL with the built-in browser and save the HTML to a temporary file",
+        },
+        readHtml: {
+          label: "Read HTML",
+          description: "Read a saved temporary HTML file by fileId and line/character range; filesystem paths are not accepted",
+        },
         getFigure: {
           label: "Get figure",
           description: "Locate and read a figure by page and figure number or caption",
@@ -419,6 +461,18 @@ export const agentMessages = {
         highlightPassage: {
           label: "Highlight passage",
           description: "Create a pending highlight from an exact quote; geometry is computed by the backend",
+        },
+        listAnnotations: {
+          label: "List annotations",
+          description: "List annotation metadata for the current paper or attachment without geometry",
+        },
+        updateAnnotation: {
+          label: "Update annotation",
+          description: "Change an annotation's note or color when the current message explicitly requests it",
+        },
+        deleteAnnotation: {
+          label: "Delete annotation",
+          description: "Delete an annotation from the current paper when the current message explicitly requests it",
         },
         focusPdf: {
           label: "Focus PDF",

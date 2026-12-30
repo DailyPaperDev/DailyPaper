@@ -71,8 +71,7 @@ async fn preferences_report_profile_stats_archives_and_ai_configuration() {
             model: Some("model-x".to_owned()),
             api_key: Some("sk-test-key".to_owned()),
             is_default: Some(true),
-            models: None,
-            clear_api_key: None,
+            ..Default::default()
         })
         .await
         .unwrap();

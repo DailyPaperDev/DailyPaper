@@ -11,7 +11,11 @@ use rig::{
         MultipartForm, Request, Response, Result as HttpResult, StreamingResponse,
     },
     operation::Completion,
-    providers::{anthropic::AnthropicConfig, gemini::GeminiConfig, openai::OpenAIConfig},
+    providers::{
+        anthropic::AnthropicConfig,
+        gemini::GeminiConfig,
+        openai::{OpenAIConfig, Route},
+    },
     wasm_compat::{WasmBoxedFuture, WasmCompatSend},
 };
 
@@ -26,6 +30,8 @@ pub struct AiProviderConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    pub context_window: Option<u32>,
+    pub max_output_tokens: Option<u32>,
 }
 
 impl AiProviderConfig {
@@ -40,7 +46,19 @@ impl AiProviderConfig {
             base_url: base_url.into(),
             model: model.into(),
             api_key: api_key.into(),
+            context_window: None,
+            max_output_tokens: None,
         }
+    }
+
+    pub fn with_limits(
+        mut self,
+        context_window: Option<u32>,
+        max_output_tokens: Option<u32>,
+    ) -> Self {
+        self.context_window = context_window;
+        self.max_output_tokens = max_output_tokens;
+        self
     }
 
     pub fn validate(&self) -> Result<(), AiError> {
@@ -52,6 +70,27 @@ impl AiProviderConfig {
         }
         validate_base_url(&self.base_url)?;
         validate_field(&self.model, "模型", true)?;
+        if self.context_window == Some(0) {
+            return Err(AiError::new(
+                AiErrorCategory::Config,
+                "上下文长度必须大于 0",
+            ));
+        }
+        if self.max_output_tokens == Some(0) {
+            return Err(AiError::new(
+                AiErrorCategory::Config,
+                "最大输出长度必须大于 0",
+            ));
+        }
+        if let (Some(context_window), Some(max_output_tokens)) =
+            (self.context_window, self.max_output_tokens)
+            && max_output_tokens >= context_window
+        {
+            return Err(AiError::new(
+                AiErrorCategory::Config,
+                "最大输出长度必须小于上下文长度",
+            ));
+        }
         Ok(())
     }
 }
@@ -63,6 +102,8 @@ impl fmt::Debug for AiProviderConfig {
             .field("provider_type", &self.provider_type)
             .field("base_url", &self.base_url)
             .field("model", &self.model)
+            .field("context_window", &self.context_window)
+            .field("max_output_tokens", &self.max_output_tokens)
             .field(
                 "api_key",
                 &if self.api_key.is_empty() {
@@ -113,9 +154,12 @@ pub async fn complete_with_http_client(
 ) -> Result<String, AiError> {
     config.validate()?;
     let model = build_completion_model(config, shared);
-    let request = CompletionRequest::new(prompt)
+    let mut request = CompletionRequest::new(prompt)
         .preamble(system_prompt)
         .temperature(temperature);
+    if let Some(max_tokens) = config.max_output_tokens {
+        request = request.max_tokens(u64::from(max_tokens));
+    }
     let output = model
         .call(request)
         .await
@@ -136,6 +180,14 @@ fn build_completion_model(config: &AiProviderConfig, shared: SharedClient) -> Dy
                 .with_base_url(config.base_url.clone())
                 .connect(transport);
             client.responses(config.model.clone()).erase()
+        }
+        AiProviderType::OpenAiCompletions => {
+            let transport = build_transport(&config.base_url, shared);
+            let client = OpenAIConfig::new(config.api_key.clone())
+                .with_base_url(config.base_url.clone())
+                .with_route(Route::Chat)
+                .connect(transport);
+            client.completion(config.model.clone()).erase()
         }
         AiProviderType::Anthropic => {
             let transport = build_transport(&config.base_url, shared);

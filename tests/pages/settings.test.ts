@@ -10,6 +10,7 @@ import { useContentStore } from "../../src/stores/content";
 import { usePdfStore } from "../../src/stores/pdf";
 import { useThemeStore } from "../../src/stores/theme";
 import { useUiStore } from "../../src/stores/ui";
+import { AI_PROVIDER_PRESETS } from "../../src/domain/aiProviderPresets";
 import {
   aiFeatures,
   bootstrapFixture,
@@ -115,6 +116,7 @@ function setupSettingsHandlers(): void {
       configured: true,
     }),
     test_ai_provider: () => ({ ok: true }),
+    discover_ai_models: () => ({ models: [], truncated: false, total: 0 }),
     trigger_collect: () => ({ running: true }),
     open_onboarding_window: () => null,
     open_external_url: () => ({ ok: true }),
@@ -805,7 +807,7 @@ describe("SettingsPage AI and data sections", () => {
     expect(card.exists()).toBe(true);
     expect(card.find(".ai-provider-card__name").text()).toBe("OpenAI Compatible");
     expect(card.findAll(".ai-provider-card__tag").map((tag) => tag.text())).toEqual([
-      t("providers.openaiCompatible"),
+      t("settingsPage.ai.providerTypeResponses"),
       t("settingsPage.ai.defaultBadge"),
     ]);
     expect(card.find(".ai-provider-card__dot.is-configured").attributes("aria-label"))
@@ -1002,6 +1004,118 @@ describe("SettingsPage AI and data sections", () => {
     expect(router.currentRoute.value.query.provider).toBeUndefined();
   });
 
+  it("edits model limits and keeps specs synchronized across rename, default change and removal", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        models: ["gpt-4o", "gpt-4.1"],
+        modelSpecs: [
+          { id: "gpt-4o-mini", contextWindow: 128000, maxOutputTokens: 8192 },
+          { id: "gpt-4o", contextWindow: 256000 },
+          { id: "gpt-4.1", contextWindow: 1000000, maxOutputTokens: 32768 },
+        ],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    const limitValue = (row: ReturnType<typeof form.findAll>[number], field: string) => (
+      row.find<HTMLInputElement>(`[data-limit-field="${field}"]`).element.value
+    );
+    let rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual([
+      "128000", "256000", "1000000",
+    ]);
+    expect(rows.map((row) => limitValue(row, "maxOutputTokens"))).toEqual(["8192", "", "32768"]);
+
+    await rows[0].find('[data-limit-field="contextWindow"]').setValue("200000");
+    await settle();
+    await rows[0].find('[data-limit-field="maxOutputTokens"]').setValue("12000");
+    await settle();
+
+    await form.findAll(".ai-model-default-btn")[1].trigger("click");
+    await settle();
+    rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => (row.find(".ai-model-row__input").element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.1"]);
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual([
+      "256000", "200000", "1000000",
+    ]);
+    expect(rows.map((row) => limitValue(row, "maxOutputTokens"))).toEqual(["", "12000", "32768"]);
+
+    await rows[1].find(".ai-model-row__input").setValue("gpt-4o-mini-renamed");
+    await settle();
+    await form.findAll(".ai-model-remove-btn")[2].trigger("click");
+    await settle();
+    rows = form.findAll(".ai-model-row");
+    expect(rows.map((row) => (row.find(".ai-model-row__input").element as HTMLInputElement).value))
+      .toEqual(["gpt-4o", "gpt-4o-mini-renamed"]);
+    expect(rows.map((row) => limitValue(row, "contextWindow"))).toEqual(["256000", "200000"]);
+
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({
+        model: "gpt-4o",
+        models: ["gpt-4o", "gpt-4o-mini-renamed"],
+        modelSpecs: [
+          { id: "gpt-4o", contextWindow: 256000 },
+          { id: "gpt-4o-mini-renamed", contextWindow: 200000, maxOutputTokens: 12000 },
+        ],
+      }),
+    });
+  });
+
+  it("blocks saving invalid model limits and displays validation feedback", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 8192, maxOutputTokens: 4096 }],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    const contextInput = form.find('[data-limit-field="contextWindow"]');
+    const maxOutputInput = form.find('[data-limit-field="maxOutputTokens"]');
+    await maxOutputInput.setValue("8192");
+    await settle();
+
+    expect(form.find(".ai-model-error").text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(form.find(".ai-provider-editor__note").text())
+      .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
+    expect(maxOutputInput.attributes("aria-invalid")).toBe("true");
+    expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeDefined();
+    await form.trigger("submit");
+    await settle(4);
+    expect(invocationsOf("update_ai_provider")).toHaveLength(0);
+
+    await contextInput.setValue("0");
+    await settle();
+    expect(form.find(".ai-model-error").text()).toBe(
+      t("settingsPage.ai.modelSpecPositiveIntegerError", { field: t("settingsPage.ai.contextWindow") }),
+    );
+    expect(contextInput.attributes("aria-invalid")).toBe("true");
+  });
+
   it("restores the advanced fold from the URL and submits the edited Base URL", async () => {
     const { wrapper, router } = await mountPage(SettingsPage, {
       route: { name: "settings", query: { section: "ai", provider: "provider-1", advanced: "1" } },
@@ -1025,6 +1139,210 @@ describe("SettingsPage AI and data sections", () => {
       input: expect.objectContaining({ baseUrl: "https://proxy.example/v1" }),
     });
     expect(router.currentRoute.value.query.advanced).toBeUndefined();
+  });
+
+  it("fills preset fields and clears discovered candidates when switching presets", async () => {
+    setInvokeHandler("discover_ai_models", () => ({
+      models: [{ id: "model-a" }, { id: "model-b" }],
+      truncated: false,
+      total: 2,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    await wrapper.find(".ai-providers__add").trigger("click");
+    await settle(6);
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await form.find("#ai-api-key-input").setValue("sk-preset");
+    await form.find('[data-action="discover-models"]').trigger("click");
+    await settle(6);
+    expect(form.find(".provider-model-discovery__panel").exists()).toBe(true);
+    await form.find('[data-action="apply-models"]').trigger("click");
+    await settle(4);
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["model-a", "model-b"]);
+
+    await form.find("#ai-provider-preset").trigger("click");
+    await settle(2);
+    const preset = AI_PROVIDER_PRESETS.find((item) => item.id === "deepseek");
+    expect(preset).toBeDefined();
+    const presetOption = [...document.body.querySelectorAll<HTMLButtonElement>("#ai-provider-preset-menu .app-select-option")]
+      .find((option) => option.textContent?.trim() === preset!.name);
+    expect(presetOption).toBeDefined();
+    presetOption!.click();
+    await settle(4);
+
+    expect((form.find('input[type="text"]').element as HTMLInputElement).value).toBe(preset!.name);
+    expect(form.find("#ai-provider-type").text()).toContain(t("settingsPage.ai.providerTypeCompletions"));
+    const baseUrl = form.find('.ai-provider-editor__fold-body input[type="text"]');
+    expect((baseUrl.element as HTMLInputElement).value).toBe(preset!.baseUrl);
+    expect(form.find(".provider-model-discovery__panel").exists()).toBe(false);
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual([""]);
+
+    await form.find("#ai-provider-preset").trigger("click");
+    await settle(2);
+    const customOption = [...document.body.querySelectorAll<HTMLButtonElement>("#ai-provider-preset-menu .app-select-option")]
+      .find((option) => option.textContent?.trim() === t("settingsPage.ai.customProviderPreset"));
+    expect(customOption).toBeDefined();
+    customOption!.click();
+    await settle(4);
+    expect(form.find("#ai-provider-preset").text()).toContain(t("settingsPage.ai.customProviderPreset"));
+    expect((form.find('input[type="text"]').element as HTMLInputElement).value).toBe(preset!.name);
+    expect((baseUrl.element as HTMLInputElement).value).toBe(preset!.baseUrl);
+  });
+
+  it("discovers models for a new provider, applies a searched selection and saves the payload", async () => {
+    setInvokeHandler("discover_ai_models", () => ({
+      models: [
+        { id: "model-a", name: "Model A" },
+        { id: "model-b", name: "Model B", contextWindow: 128000, maxOutputTokens: 8192 },
+        { id: "model-c", name: "Model C" },
+      ],
+      truncated: false,
+      total: 3,
+    }));
+    const { wrapper, router } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    await wrapper.find(".ai-providers__add").trigger("click");
+    await settle(6);
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    const fetchButton = form.find('[data-action="discover-models"]');
+    expect(fetchButton.attributes("disabled")).toBeDefined();
+    await form.find("#ai-api-key-input").setValue("sk-create");
+    expect(fetchButton.attributes("disabled")).toBeUndefined();
+    await fetchButton.trigger("click");
+    await settle(6);
+
+    expect(invocationsOf("discover_ai_models").at(-1)?.args).toEqual({
+      input: {
+        providerType: "openai-compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-create",
+      },
+    });
+    expect(form.findAll(".ai-model-candidate")).toHaveLength(3);
+    await form.find('[data-action="clear-all"]').trigger("click");
+    await form.find(".provider-model-discovery__search").setValue("MODEL-B");
+    expect(form.findAll(".ai-model-candidate")).toHaveLength(1);
+    await form.find('.ai-model-candidate[data-model-id="model-b"] input').setValue(true);
+    await form.find('[data-action="apply-models"]').trigger("click");
+    await settle(4);
+
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["model-b"]);
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
+      input: expect.objectContaining({
+        model: "model-b",
+        models: ["model-b"],
+        modelSpecs: [{ id: "model-b", contextWindow: 128000, maxOutputTokens: 8192 }],
+        apiKey: "sk-create",
+      }),
+    });
+    expect(router.currentRoute.value.query.provider).toBeUndefined();
+  });
+
+  it("reuses the saved key when editing and keeps configured models absent from discovery", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [providerFixture({
+        modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 64000 }],
+      })],
+      defaultId: "provider-1",
+      configured: true,
+    }));
+    setInvokeHandler("discover_ai_models", () => ({
+      models: [
+        { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+        { id: "gpt-4.1" },
+      ],
+      truncated: false,
+      total: 2,
+    }));
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await form.find('[data-action="discover-models"]').trigger("click");
+    await settle(6);
+    expect(invocationsOf("discover_ai_models").at(-1)?.args).toEqual({
+      input: {
+        providerId: "provider-1",
+        providerType: "openai-compatible",
+        baseUrl: "https://api.openai.com/v1",
+      },
+    });
+    expect(form.find(".provider-model-discovery__preserved").text()).toContain("gpt-4o-mini");
+
+    await form.find('.ai-model-candidate[data-model-id="gpt-4o"] input').setValue(true);
+    await form.find('[data-action="apply-models"]').trigger("click");
+    await settle(4);
+    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+      .toEqual(["gpt-4o-mini", "gpt-4o"]);
+
+    await form.trigger("submit");
+    await settle(6);
+    const input = invocationsOf("update_ai_provider").at(-1)?.args?.input as Record<string, unknown>;
+    expect(input).toMatchObject({
+      model: "gpt-4o-mini",
+      models: ["gpt-4o-mini", "gpt-4o"],
+      modelSpecs: [
+        { id: "gpt-4o-mini", contextWindow: 64000 },
+        { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
+      ],
+      apiKey: "",
+    });
+    expect(input).not.toHaveProperty("clearApiKey");
+  });
+
+  it("reports discovery failures without blocking manual model editing and saving", async () => {
+    setInvokeHandler("discover_ai_models", () => {
+      throw new Error("provider unavailable");
+    });
+    const { wrapper } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai", provider: "provider-1" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: true }));
+      },
+    });
+
+    const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await form.find('[data-action="discover-models"]').trigger("click");
+    await settle(6);
+    expect(form.text()).toContain(t("settingsPage.ai.discoverModelsFailed", {
+      error: "provider unavailable",
+    }));
+
+    const modelInput = form.find(".ai-model-row__input");
+    await modelInput.setValue("manual-model");
+    await form.trigger("submit");
+    await settle(6);
+    expect(invocationsOf("update_ai_provider").at(-1)?.args).toMatchObject({
+      providerId: "provider-1",
+      input: expect.objectContaining({
+        model: "manual-model",
+        models: ["manual-model"],
+      }),
+    });
   });
 
   it("applies feature toggles optimistically while saving and keeps the confirmed state", async () => {

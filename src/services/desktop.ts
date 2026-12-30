@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AiModelDiscoveryInput,
+  AiModelDiscoveryResponse,
   AiFeatures,
   AppConfig,
   AiFeaturesResponse,
@@ -253,6 +255,12 @@ export function setDefaultDesktopAiProvider(providerId: string): Promise<AiProvi
 
 export function testDesktopAiProvider(providerId: string): Promise<ProviderTestResult> {
   return invoke<ProviderTestResult>("test_ai_provider", { providerId });
+}
+
+export function discoverDesktopAiModels(
+  input: AiModelDiscoveryInput,
+): Promise<AiModelDiscoveryResponse> {
+  return invoke<AiModelDiscoveryResponse>("discover_ai_models", { input });
 }
 
 export function translateDesktopPaper(

@@ -10,6 +10,8 @@ pub const MAX_URL: usize = 2000;
 pub enum AiProviderType {
     #[serde(rename = "openai-compatible")]
     OpenAiCompatible,
+    #[serde(rename = "openai-completions")]
+    OpenAiCompletions,
     #[serde(rename = "anthropic")]
     Anthropic,
     #[serde(rename = "gemini")]
@@ -20,6 +22,7 @@ impl AiProviderType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OpenAiCompatible => "openai-compatible",
+            Self::OpenAiCompletions => "openai-completions",
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
         }
@@ -28,6 +31,7 @@ impl AiProviderType {
     pub fn parse(value: &str) -> Result<Self, AiError> {
         match value.trim() {
             "openai-compatible" => Ok(Self::OpenAiCompatible),
+            "openai-completions" => Ok(Self::OpenAiCompletions),
             "anthropic" => Ok(Self::Anthropic),
             "gemini" => Ok(Self::Gemini),
             other => Err(AiError::new(
@@ -39,7 +43,7 @@ impl AiProviderType {
 
     pub fn default_base_url(self) -> &'static str {
         match self {
-            Self::OpenAiCompatible => "https://api.openai.com/v1",
+            Self::OpenAiCompatible | Self::OpenAiCompletions => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com",
             Self::Gemini => "https://generativelanguage.googleapis.com",
         }

@@ -44,6 +44,26 @@ fn responses_body(text: &str) -> String {
     .to_string()
 }
 
+fn chat_completions_body(text: &str) -> String {
+    json!({
+        "id": "chatcmpl_1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "test-model",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": text},
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": 1,
+            "completion_tokens": 1,
+            "total_tokens": 2
+        }
+    })
+    .to_string()
+}
+
 #[test]
 fn redacts_api_keys_in_debug_and_validates_config() {
     let value = provider_config("https://api.example.org/v1", "secret-key-1234");
@@ -71,6 +91,52 @@ fn redacts_api_keys_in_debug_and_validates_config() {
         bad_url.validate().unwrap_err().category,
         AiErrorCategory::Config
     );
+
+    let invalid_limits =
+        provider_config("https://api.example.org/v1", "key").with_limits(Some(8192), Some(8192));
+    assert_eq!(
+        invalid_limits.validate().unwrap_err().category,
+        AiErrorCategory::Config
+    );
+    let zero_window =
+        provider_config("https://api.example.org/v1", "key").with_limits(Some(0), Some(1024));
+    assert_eq!(
+        zero_window.validate().unwrap_err().category,
+        AiErrorCategory::Config
+    );
+    let valid_limits = provider_config("https://api.example.org/v1", "key")
+        .with_limits(Some(128_000), Some(8_192));
+    assert_eq!(valid_limits.context_window, Some(128_000));
+    assert_eq!(valid_limits.max_output_tokens, Some(8_192));
+    valid_limits.validate().expect("valid limits");
+}
+
+#[tokio::test]
+async fn forwards_max_output_tokens_to_responses_and_chat_completions() {
+    let responses = MockServer::start(vec![MockResponse::json(200, responses_body("ok"))]).await;
+    let config = provider_config(&format!("{}/v1", responses.base_url), "test-key")
+        .with_limits(Some(128_000), Some(1_234));
+    complete(&config, "system", "hello", 0.1, "翻译")
+        .await
+        .unwrap();
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].body.contains("\"max_output_tokens\":1234"));
+
+    let chat = MockServer::start(vec![MockResponse::json(200, chat_completions_body("ok"))]).await;
+    let config = AiProviderConfig::new(
+        AiProviderType::OpenAiCompletions,
+        format!("{}/v1", chat.base_url),
+        "test-model",
+        "test-key",
+    )
+    .with_limits(Some(32_000), Some(2_048));
+    complete(&config, "system", "hello", 0.1, "翻译")
+        .await
+        .unwrap();
+    let requests = chat.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].body.contains("\"max_tokens\":2048"));
 }
 
 #[tokio::test]
@@ -112,6 +178,31 @@ async fn completes_through_rig_responses_api_and_reports_safe_errors() {
         .await
         .unwrap_err();
     assert_eq!(error.category, AiErrorCategory::Connection);
+}
+
+#[tokio::test]
+async fn completes_through_rig_chat_completions_for_openai_completions() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        chat_completions_body("  你好，Completions  "),
+    )])
+    .await;
+    let config = AiProviderConfig::new(
+        AiProviderType::OpenAiCompletions,
+        format!("{}/v1", server.base_url),
+        "test-model",
+        "test-key",
+    );
+    let output = complete(&config, "system", "hello", 0.1, "翻译")
+        .await
+        .unwrap();
+    assert_eq!(output, "你好，Completions");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].target, "/v1/chat/completions");
+    assert!(requests[0].body.contains("test-model"));
+    assert_eq!(requests[0].header("authorization"), Some("Bearer test-key"));
 }
 
 #[tokio::test]

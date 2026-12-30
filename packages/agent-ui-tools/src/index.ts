@@ -83,6 +83,82 @@ function outputText(value: unknown): string | undefined {
   return asString(value.text) ?? asString(value.markdown) ?? asString(value.summary) ?? asString(value.caption);
 }
 
+function searchInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return genericSummary(input);
+  const url = asString(input.url);
+  if (url) return truncate(url, 64);
+  const query = asString(input.query) ?? asString(input.text);
+  if (!query) return undefined;
+  const source = asString(input.source);
+  return [quoted(query, 44), source && source !== "auto" ? source : undefined]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function searchOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  const mode = asString(output.mode);
+  if (mode === "url") {
+    const lineCount = asFiniteNumber(output.lineCount);
+    const characterCount = asFiniteNumber(output.characterCount);
+    const parts: string[] = [];
+    if (lineCount !== undefined) parts.push(`${Math.max(0, Math.round(lineCount))} lines`);
+    if (characterCount !== undefined) parts.push(`${Math.max(0, Math.round(characterCount))} chars`);
+    if (parts.length > 0) return parts.join(" · ");
+  }
+  const count = countOf(output, ["results", "items", "hits"]);
+  return count === undefined ? genericSummary(output) : `${count} results`;
+}
+
+function readHtmlInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return genericSummary(input);
+  const fileId = asString(input.fileId);
+  if (!fileId) return undefined;
+  const parts = [`file ${truncate(fileId, 32)}`];
+  const startLine = asFiniteNumber(input.startLine);
+  const startColumn = asFiniteNumber(input.startColumn);
+  if (startLine !== undefined) {
+    const line = `L${Math.max(1, Math.floor(startLine))}`;
+    parts.push(startColumn !== undefined && startColumn > 1
+      ? `${line}:${Math.floor(startColumn)}`
+      : line);
+  }
+  const maxLines = asFiniteNumber(input.maxLines);
+  if (maxLines !== undefined) parts.push(`${Math.max(1, Math.floor(maxLines))} lines max`);
+  return parts.join(" · ");
+}
+
+function readHtmlOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  const lineCount = asFiniteNumber(output.returnedLineCount);
+  const characterCount = asFiniteNumber(output.contentCharacterCount);
+  const parts: string[] = [];
+  if (lineCount !== undefined) parts.push(`${Math.max(0, Math.round(lineCount))} lines`);
+  if (characterCount !== undefined) parts.push(`${Math.max(0, Math.round(characterCount))} chars`);
+  if (output.truncated === true) parts.push("truncated");
+  return parts.length > 0 ? parts.join(" · ") : genericSummary(output);
+}
+
+function annotationInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return genericSummary(input);
+  const id = asString(input.annotationId) ?? asString(input.id);
+  const parts: string[] = [];
+  if (id) parts.push(truncate(id, 28));
+  const color = asString(input.color);
+  if (color) parts.push(color);
+  if (typeof input.note === "string") parts.push("note");
+  return parts.join(" · ") || undefined;
+}
+
+function annotationMutationOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  const status = asString(output.status);
+  const annotationId = asString(output.annotationId)
+    ?? (isRecord(output.annotation) ? asString(output.annotation.id) : undefined);
+  if (status && annotationId) return `${status} · ${truncate(annotationId, 28)}`;
+  return status ?? annotationId ?? genericSummary(output);
+}
+
 function figureSelectorSummary(input: UnknownRecord): string | undefined {
   const label = asString(input.figureLabel);
   if (label) return truncate(label, 40);
@@ -154,6 +230,26 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
       const count = countOf(output, ["matches", "results", "hits", "items"]);
       return count === undefined ? genericSummary(output) : `${count} matches`;
     },
+  },
+  {
+    name: "search",
+    labelKey: "agentUi.tools.search.label",
+    descriptionKey: "agentUi.tools.search.description",
+    icon: "search",
+    category: "search",
+    requiresApproval: false,
+    summarizeInput: searchInputSummary,
+    summarizeOutput: searchOutputSummary,
+  },
+  {
+    name: "readHtml",
+    labelKey: "agentUi.tools.readHtml.label",
+    descriptionKey: "agentUi.tools.readHtml.description",
+    icon: "file-text",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: readHtmlInputSummary,
+    summarizeOutput: readHtmlOutputSummary,
   },
   {
     name: "get_figure",
@@ -250,6 +346,46 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
       if (status && annotationId) return `${status} · ${truncate(annotationId, 24)}`;
       return status ?? annotationId ?? genericSummary(output);
     },
+  },
+  {
+    name: "list_annotations",
+    labelKey: "agentUi.tools.listAnnotations.label",
+    descriptionKey: "agentUi.tools.listAnnotations.description",
+    icon: "bookmark",
+    category: "annotate",
+    requiresApproval: false,
+    summarizeInput: (input) => {
+      if (!isRecord(input)) return genericSummary(input);
+      const parts = [pageFromInput(input)];
+      const limit = asFiniteNumber(input.limit);
+      if (limit !== undefined) parts.push(`limit ${Math.max(1, Math.floor(limit))}`);
+      if (input.includeDiscarded === true) parts.push("include discarded");
+      return parts.filter(Boolean).join(" · ") || undefined;
+    },
+    summarizeOutput: (output) => {
+      const count = countOf(output, ["annotations", "items"]);
+      return count === undefined ? genericSummary(output) : `${count} annotations`;
+    },
+  },
+  {
+    name: "update_annotation",
+    labelKey: "agentUi.tools.updateAnnotation.label",
+    descriptionKey: "agentUi.tools.updateAnnotation.description",
+    icon: "pencil",
+    category: "annotate",
+    requiresApproval: false,
+    summarizeInput: annotationInputSummary,
+    summarizeOutput: annotationMutationOutputSummary,
+  },
+  {
+    name: "delete_annotation",
+    labelKey: "agentUi.tools.deleteAnnotation.label",
+    descriptionKey: "agentUi.tools.deleteAnnotation.description",
+    icon: "trash-2",
+    category: "annotate",
+    requiresApproval: false,
+    summarizeInput: annotationInputSummary,
+    summarizeOutput: annotationMutationOutputSummary,
   },
   {
     name: "focus_pdf",

@@ -1,3 +1,7 @@
+<script lang="ts">
+const settingsRefreshByStore = new WeakMap<object, Promise<void>>();
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -25,6 +29,7 @@ import {
   AgentHistoryPanel,
   type AgentArtifactSavePayload,
   type AgentComposerContext,
+  type AgentComposerModelOption,
   type AgentComposerSubmitPayload,
   type AgentConversationSummary,
   type AgentHighlightActionPayload,
@@ -42,6 +47,7 @@ import {
   type AgentResolveAction,
   type AgentSearchHit,
 } from "../../services/agent";
+import type { AiProvider } from "../../types/api";
 import IconButton from "../ui/IconButton.vue";
 import AgentMessageFeed from "./AgentMessageFeed.vue";
 
@@ -96,6 +102,7 @@ const settingsStore = useSettingsStore();
 const ui = useUiStore();
 const transport = createTauriAgentTransport();
 const AGENT_MODEL_STORAGE_KEY = "dailypaper.agentModel";
+const AGENT_PROVIDER_STORAGE_KEY = "dailypaper.agentProviderId";
 const AGENT_FULLSCREEN_COLUMN_STORAGE_KEY = "dailypaper.agentFullscreenColumnWidth";
 const AGENT_FULLSCREEN_COLUMN_DEFAULT_WIDTH = 748;
 const AGENT_FULLSCREEN_COLUMN_MIN_WIDTH = 320;
@@ -105,6 +112,14 @@ const AGENT_CONVERSATION_PAGE_SIZE = 40;
 function storedAgentModel(): string {
   try {
     return window.localStorage.getItem(AGENT_MODEL_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storedAgentProviderId(): string {
+  try {
+    return window.localStorage.getItem(AGENT_PROVIDER_STORAGE_KEY)?.trim() ?? "";
   } catch {
     return "";
   }
@@ -146,6 +161,7 @@ const conversationLoadingOlder = ref(false);
 const conversationHasMore = ref(false);
 const conversationError = ref("");
 const draft = ref("");
+const selectedProviderId = ref(storedAgentProviderId());
 const selectedModel = ref(storedAgentModel());
 const fullscreenColumnWidth = ref(storedFullscreenColumnWidth());
 const reasoning = ref<AgentReasoningEffort>("medium");
@@ -291,20 +307,35 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   roleUser: t("agent.ui.roleUser"),
   roleAssistant: t("agent.ui.roleAssistant"),
   roleSystem: t("agent.ui.roleSystem"),
-  clockMonthDay: t("agent.ui.clockMonthDay"),
-  clockYearMonthDay: t("agent.ui.clockYearMonthDay"),
-  durationLabel: t("agent.ui.durationLabel"),
-  durationSeconds: t("agent.ui.durationSeconds"),
-  durationMinutes: t("agent.ui.durationMinutes"),
-  durationHours: t("agent.ui.durationHours"),
-  usageLabel: t("agent.ui.usageLabel"),
-  tokenCount: t("agent.ui.tokenCount"),
-  usageInput: t("agent.ui.usageInput"),
-  usageOutput: t("agent.ui.usageOutput"),
-  usageReasoning: t("agent.ui.usageReasoning"),
-  usageCacheRead: t("agent.ui.usageCacheRead"),
-  usageCacheWrite: t("agent.ui.usageCacheWrite"),
-  usageModel: t("agent.ui.usageModel"),
+  clockMonthDay: t("agent.ui.clockMonthDay", { month: "{month}", day: "{day}" }),
+  clockYearMonthDay: t("agent.ui.clockYearMonthDay", {
+    year: "{year}",
+    month: "{month}",
+    day: "{day}",
+  }),
+  durationLabel: t("agent.ui.durationLabel", { duration: "{duration}" }),
+  durationSeconds: t("agent.ui.durationSeconds", { seconds: "{seconds}" }),
+  durationMinutes: t("agent.ui.durationMinutes", { minutes: "{minutes}", seconds: "{seconds}" }),
+  durationHours: t("agent.ui.durationHours", {
+    hours: "{hours}",
+    minutes: "{minutes}",
+    seconds: "{seconds}",
+  }),
+  usageLabel: t("agent.ui.usageLabel", { tokens: "{tokens}" }),
+  tokenCount: t("agent.ui.tokenCount", { count: "{count}" }),
+  usageInput: t("agent.ui.usageInput", { tokens: "{tokens}" }),
+  usageOutput: t("agent.ui.usageOutput", { tokens: "{tokens}" }),
+  usageReasoning: t("agent.ui.usageReasoning", { tokens: "{tokens}" }),
+  usageCacheRead: t("agent.ui.usageCacheRead", { tokens: "{tokens}" }),
+  usageCacheWrite: t("agent.ui.usageCacheWrite", { tokens: "{tokens}" }),
+  usageModel: t("agent.ui.usageModel", { model: "{model}" }),
+  runSummaryTitle: t("agent.ui.runSummaryTitle"),
+  runSummaryCompleted: t("agent.ui.runSummaryCompleted"),
+  runSummaryCancelled: t("agent.ui.runSummaryCancelled"),
+  runSummaryFailed: t("agent.ui.runSummaryFailed"),
+  runSummarySteps: t("agent.ui.runSummarySteps", { count: "{count}" }),
+  runSummaryToolCalls: t("agent.ui.runSummaryToolCalls", { count: "{count}" }),
+  runSummaryCacheHit: t("agent.ui.runSummaryCacheHit", { percent: "{percent}" }),
   reasoningTitle: t("agent.ui.reasoningTitle"),
   reasoningStreamingTitle: t("agent.ui.reasoningStreamingTitle"),
   fileLabel: t("agent.ui.fileLabel"),
@@ -438,11 +469,10 @@ const normalizedPageIndex = computed(() => {
 
 const pageChipLabel = computed(() => t("agent.context.page", { page: normalizedPageIndex.value + 1 }));
 
-const availableModels = computed<string[]>(() => {
-  const provider = settingsStore.activeProvider;
-  const values = provider?.models?.length
+function providerModels(provider: AiProvider): string[] {
+  const values = provider.models?.length
     ? provider.models
-    : provider?.model
+    : provider.model
       ? [provider.model]
       : [];
   const models: string[] = [];
@@ -452,30 +482,96 @@ const availableModels = computed<string[]>(() => {
     models.push(model);
   }
   return models;
+}
+
+const routableProviders = computed<AiProvider[]>(() => {
+  const configured = settingsStore.providers.filter(
+    (provider) => provider.configured && providerModels(provider).length > 0,
+  );
+  if (configured.length > 0) return configured;
+  const active = settingsStore.activeProvider;
+  return active && providerModels(active).length > 0 ? [active] : [];
 });
 
+const agentModelOptions = computed<AgentComposerModelOption[]>(() => {
+  const options: AgentComposerModelOption[] = [];
+  const seen = new Set<string>();
+  for (const provider of routableProviders.value) {
+    const providerId = provider.id.trim();
+    if (!providerId) continue;
+    const providerName = provider.name.trim() || providerId;
+    for (const model of providerModels(provider)) {
+      const key = `${providerId}\u0000${model}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({ providerId, providerName, model });
+    }
+  }
+  return options;
+});
+
+function defaultAgentModelOption(): AgentComposerModelOption | undefined {
+  const options = agentModelOptions.value;
+  if (!options.length) return undefined;
+  const activeProvider = settingsStore.activeProvider;
+  if (activeProvider) {
+    const activeOptions = options.filter((option) => option.providerId === activeProvider.id);
+    if (activeOptions.length > 0) {
+      const preferred = activeProvider.model.trim();
+      return activeOptions.find((option) => option.model === preferred) ?? activeOptions[0];
+    }
+  }
+  return options[0];
+}
+
 function syncSelectedModel(): void {
-  const models = availableModels.value;
-  if (!models.length) return;
-  const provider = settingsStore.activeProvider;
-  if (!selectedModel.value || !models.includes(selectedModel.value)) {
-    selectedModel.value = provider?.model && models.includes(provider.model)
-      ? provider.model
-      : models[0];
+  const options = agentModelOptions.value;
+  if (!options.length) return;
+  const providerId = selectedProviderId.value.trim();
+  const model = selectedModel.value.trim();
+  let selected: AgentComposerModelOption | undefined;
+  if (providerId) {
+    selected = options.find((option) => (
+      option.providerId === providerId && option.model === model
+    ));
+  } else if (model) {
+    const activeProvider = settingsStore.activeProvider;
+    if (activeProvider) {
+      selected = options.find((option) => (
+        option.providerId === activeProvider.id && option.model === model
+      ));
+    }
+    if (!selected) selected = options.find((option) => option.model === model);
+  }
+  if (!selected) selected = defaultAgentModelOption();
+  if (!selected) return;
+  if (selectedProviderId.value !== selected.providerId) {
+    selectedProviderId.value = selected.providerId;
+  }
+  if (selectedModel.value !== selected.model) {
+    selectedModel.value = selected.model;
   }
 }
 
-watch(availableModels, syncSelectedModel, { immediate: true });
+watch(agentModelOptions, syncSelectedModel, { immediate: true });
 
-watch(selectedModel, (model) => {
+watch([selectedProviderId, selectedModel], ([providerId, model]) => {
   try {
-    const value = model.trim();
-    if (value) window.localStorage.setItem(AGENT_MODEL_STORAGE_KEY, value);
+    const nextProvider = providerId.trim();
+    if (nextProvider) window.localStorage.setItem(AGENT_PROVIDER_STORAGE_KEY, nextProvider);
+    else window.localStorage.removeItem(AGENT_PROVIDER_STORAGE_KEY);
+    const nextModel = model.trim();
+    if (nextModel) window.localStorage.setItem(AGENT_MODEL_STORAGE_KEY, nextModel);
     else window.localStorage.removeItem(AGENT_MODEL_STORAGE_KEY);
   } catch {
     // Ignore unavailable persistence in restricted webview contexts.
   }
 });
+
+function onSelectModel(option: AgentComposerModelOption): void {
+  selectedProviderId.value = option.providerId.trim();
+  selectedModel.value = option.model.trim();
+}
 
 const selectionKey = computed(() => {
   const selection = props.selection;
@@ -1296,7 +1392,11 @@ function handleChunkSideEffects(chunk: AgentStreamChunk, seenToolOutputs: Set<st
     if (target) emit("focus-pdf", target);
     return;
   }
-  if (chunk.toolName === "highlight_passage") {
+  if (
+    chunk.toolName === "highlight_passage"
+    || chunk.toolName === "update_annotation"
+    || chunk.toolName === "delete_annotation"
+  ) {
     emit("annotations-changed");
   }
 }
@@ -1353,15 +1453,16 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
   let runStarted = false;
   let terminalReceived = false;
   const seenToolOutputs = new Set<string>();
+  const runProviderId = payload.providerId?.trim() || selectedProviderId.value.trim();
+  const runModel = payload.model?.trim() || selectedModel.value.trim();
 
   const request: AgentTauriRunRequest = {
     ...(activeConversationId.value ? { conversationId: activeConversationId.value } : {}),
     message: userMessage,
     messages: serializeConversationForStorage(nextMessages),
     reasoning: payload.reasoning,
-    ...((payload.model?.trim() || selectedModel.value.trim())
-      ? { model: payload.model?.trim() || selectedModel.value.trim() }
-      : {}),
+    ...(runProviderId ? { providerId: runProviderId } : {}),
+    ...(runModel ? { model: runModel } : {}),
     context: buildContext(),
   };
 
@@ -1445,12 +1546,30 @@ watch(() => props.paperId, (paperId, previous) => {
   void agentStore.ensureConversations(paperId);
 });
 
+function refreshSettingsProviders(): void {
+  if (settingsRefreshByStore.has(settingsStore)) return;
+  const pending = settingsStore.refresh();
+  settingsRefreshByStore.set(settingsStore, pending);
+  const clear = (): void => {
+    if (settingsRefreshByStore.get(settingsStore) === pending) {
+      settingsRefreshByStore.delete(settingsStore);
+    }
+  };
+  void pending.then(clear, clear);
+}
+
+function onWindowFocus(): void {
+  refreshSettingsProviders();
+}
+
 onMounted(() => {
-  if (!settingsStore.providers.length) void settingsStore.refresh();
+  refreshSettingsProviders();
+  window.addEventListener("focus", onWindowFocus);
   void agentStore.ensureConversations(props.paperId);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("focus", onWindowFocus);
   if (searchTimer !== null) window.clearTimeout(searchTimer);
   if (highlightTimer !== null) window.clearTimeout(highlightTimer);
   if (streamFlushTimer !== null) {
@@ -1612,7 +1731,8 @@ onBeforeUnmount(() => {
             v-model="draft"
             v-model:model="selectedModel"
             v-model:reasoning="reasoning"
-            :model-options="availableModels"
+            :provider-id="selectedProviderId"
+            :grouped-model-options="agentModelOptions"
             :contexts="contexts"
             :labels="uiLabels"
             :busy="busy"
@@ -1620,6 +1740,7 @@ onBeforeUnmount(() => {
             :hero="hero"
             :max-rows="14"
             @send="onSend"
+            @select-model="onSelectModel"
             @stop="stopRun"
             @remove-context="removeContext"
           />

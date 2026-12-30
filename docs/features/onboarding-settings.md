@@ -4,7 +4,7 @@
 
 - `get_setup_status` 返回 `ok`、`firstRun` 与当前 `dataDir`。
 - 选定文件夹后，主路径立即显示「已选择的数据目录」。取消系统选择器保留上次选择，「撤销选择」恢复当前目录。点击「继续」或「保存并跳过」先等待目录切换成功，失败则保留选择与错误并停在第一步。未更改目录时「跳过」直接完成引导。
-- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..5`、`collect=1`）并在刷新后恢复；五步依次为数据目录（仅空库可切换）、可选 AI provider/API Key、采集来源（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI）、专业预设、确认采集范围（按预设选中的期刊可搜索手动添加，另含分区与采集范围），最后开始首次采集或跳过。
+- 首次无数据且未完成引导时显示 `OnboardingPage`：步骤与采集重放写入 URL（`onboarding=1..5`、`collect=1`）并在刷新后恢复；五步依次为数据目录（仅空库可切换）、可选 AI provider/API Key（支持 19 个 Provider 预设与自定义、协议区分、手动模型发现及默认模型上下文/输出长度；提交前校验正整数范围 `1..=4_294_967_295` 与最大输出小于上下文，也可稍后配置）、采集来源（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex/Frontiers/MDPI）、专业预设、确认采集范围（按预设选中的期刊可搜索手动添加，另含分区与采集范围），最后开始首次采集或跳过。
 - `change_setup_data_dir`：仅当当前库无论文/评分/收藏等用户数据且无环境变量路径覆盖时允许切换空目录；拒绝非空目标、非目录或已有数据库/PDF 的文件；创建私有目录、初始化新库并写入默认采集配置/路径配置与位置指针。已有数据必须使用显式在线迁移。
 - `complete_onboarding(skipped)` 写入引导元数据；设置页可重放引导。
 
@@ -16,7 +16,8 @@
 - **外观与语言**：主题（跟随系统/浅色/深色）、语言（中文/English）与默认侧栏折叠。
 - **论文采集**：由 `CollectorSettingsPanel.vue` 分为“采集范围”和“采集执行”两组。“采集范围”包含来源开关、按 7 个专业方向组织的 31 组期刊/分区预设（与引导页一致的扁平多选选择器：无外层卡片、页签无边框且固定、仅预设网格限高滚动，预设项放大居中并显示覆盖数量）、核心与 181 本扩展期刊（共 193 本，期刊卡片显示当前期刊总数）的搜索/已选筛选/折叠选择器，以及启用 arXiv/bioRxiv 时显示的 155/27 个直白学科分区选择器；“采集执行”包含并发数、单来源篇数、折叠展示当前定时的多时间点调度、采集时间范围与立即采集。预设、期刊与分区均支持多选与再次点击取消；应用预设按并集更新选择并对非空项立即保存，打开设置时若当前选择匹配单一预设会高亮该项，手动调整期刊/分区后清空预设选中态；分区取消到空时在卡片内提示错误并阻止“立即采集”；点击“立即采集”前要求至少选择一个期刊且每个启用来源至少保留一个分区，并展示进度/最近报告/来源错误。
 - **推荐与偏好**：复用 `components/preferences/RecommendationSettings.vue` 展示评分统计、推荐偏好表单、评分档案与 AI 关联入口。
-- **AI 服务**：AI 功能开关、provider 列表、默认切换、新增/编辑/删除 provider（名称/类型 openai-compatible/anthropic/gemini、Base URL、模型、API Key、是否默认、清除 Key）；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。OpenAI-compatible 的 OpenCode Go（`https://opencode.ai/zen/go/v1` 等 `opencode.ai` 域名）自动使用 Responses 端点并附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
+- **AI 服务**：AI 功能开关、provider 列表、默认切换、新增/编辑/删除 provider（名称/协议/Base URL/模型列表、每模型上下文长度/最大输出长度、API Key/是否默认/清除 Key）；设置页与首次引导提供 19 个 Provider 预设（OpenCode Go、OpenAI、Anthropic、Google Gemini、DeepSeek、OpenRouter、Moonshot AI、Moonshot AI CN、Z.ai、Z.ai CN、MiniMax、MiniMax CN、Groq、Mistral、Together AI、xAI、NVIDIA NIM、Cerebras、Hugging Face）与“自定义服务”，选择预设填充名称、协议与 Base URL，仍可手动修改。协议明确区分 `openai-compatible`（OpenAI Responses 兼容）、`openai-completions`（OpenAI Chat Completions 兼容）、`anthropic` 与 `gemini`；API Key 只保存本地且列表仅返回掩码提示，编辑时需点击“保存 API Key”按钮（或回车）显式提交，失焦不自动保存；提供连接测试（`test_ai_provider`）与安全错误分类。模型长度字段可选，填写时须为 `1..=4_294_967_295` 的整数；同时填写时最大输出长度必须小于上下文长度。首次引导与设置页保存前均校验并提示明确错误，后端保存时同样拒绝未知模型、空 ID、`0`、超出 `1..=4_294_967_295`、最大输出不小于上下文与超过 32 条（重复模型 ID 去重）；模型重命名经过临时重名或暂时清空时保留源规格且不覆盖已有目标规格，最终唯一后迁移，默认切换不丢失规格，删除时同步清理长度配置。`contextWindow` 决定自动 compact 阈值（未配置时沿用旧版 48K/32K/12K 回退，不受 `maxOutputTokens` 影响）；`maxOutputTokens` 约束有效输出与摘要输出上限，配置 `contextWindow` 时还影响输入/历史预算与尾部保留。OpenCode Go 使用 `openai-compatible`（Responses）并自动附带 `x-opencode-session: dailypaper` 请求头，无需额外配置。
+- **模型发现**：AI provider 表单提供手动触发的“获取可用模型”，不会随 Base URL/API Key/模型输入自动请求；须填写 Base URL 且提供当前 API Key，或编辑已保存 Key 的 Provider 时通过 `providerId` 复用已保存 Key（暂存清除且未输入新 Key 时不可复用）。发现期间显示加载态并支持取消，过期响应会被忽略；结果支持按模型 ID/名称搜索、全选当前筛选结果、取消全选、保留不在结果中的已配置模型，合计受 32 个模型上限约束，并显示截断提示（后端最多返回 500 条并返回 `truncated`/`total`）。候选仅在点击“应用”后写入表单默认模型与模型列表，并将结果中的 `contextWindow`/`maxOutputTokens` 合并到对应模型规格：有效候选字段优先，候选缺失字段保留已有值，未变化模型保留已有规格；若合并后 `maxOutputTokens >= contextWindow`（例如发现结果给出更小的上下文长度但未给出输出上限），丢弃已有最大输出长度以保证规格合法；原默认模型仍在选中集合时保持默认，否则取首个；空结果或失败时仍可手工填写模型兜底。API Key 仅经 IPC 入参使用，不随发现结果回传，列表仅返回掩码提示且错误信息不泄露 Key。
 - **代理与网络**：采集、PDF 查找/下载/全文与 AI 请求自动检测环境变量（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，大小写均可）及系统代理（Windows 注册表、macOS `scutil --proxy`、Linux GNOME `gsettings`），后台约每 2 秒刷新并在代理开关/切换时重建网络客户端；自动适配 Windows 单地址/分协议代理与 macOS 独立 HTTP/HTTPS/SOCKS 开关，支持 HTTP(S) 与 SOCKS 代理，校验代理地址并在协议变量无效时回退 `ALL_PROXY`。本地回环地址始终绕过代理，`NO_PROXY`/Windows `ProxyOverride` 支持逗号/分号、端口、通配域名与 IPv4 通配（如 `192.168.*`），且错误日志不输出代理凭据。自动下载 PDF 开关关闭时不会在收藏时后台获取，但仍可在收藏工具行手动重试。
 - **AI 功能开关**：`get_ai_features`/`save_ai_features` 独立控制翻译、AI 总结解读、AI 推荐偏好辅助；设置页开关采用乐观更新（点击后立即反映目标状态并禁用防重入，保存失败回滚并 toast 提示，推荐 AI 变更成功后刷新已加载的推荐/论文池/收藏/偏好）；关闭后对应按钮/区域隐藏且后端 IPC 门控拒绝；推荐 AI 关闭时偏好评分回退本地关键词/描述匹配。
 - **输入保存**：文本、数字与时间输入仅在用户主动离开字段（失焦或 `change`）时保存，不在输入过程中定时/防抖保存，也不在保存期间禁用正在编辑的输入框以免丢失焦点；推荐偏好连续失焦提交串行排队，不丢弃后一次编辑。开关、下拉与期刊勾选等明确选择立即保存。
@@ -114,3 +115,11 @@
 - `CollectorPresetPicker` 覆盖生命科学、物理学、数学、计算机与 AI、化学、工程、经济与金融 7 个方向共 31 组预设，包含植物、动物/生态、力学、电磁/光学、凝聚态、天体物理、机器学习、计算机视觉、自然语言处理、机器人等细分方向；引导页与设置页共用去卡片背景的扁平多选界面，页签无边框固定、预设网格限高滚动、每项居中显示期刊/arXiv/bioRxiv 数量，支持跨方向多选与再次点击取消，应用后仍可逐项调整，手动修改期刊或分区会清空预设选中态。
 - 期刊选择器与 arXiv/bioRxiv 分区选择器均增加搜索、仅看已选、分组计数、折叠和空态；arXiv/bioRxiv 主标签使用中英文直白名称，原始官方 ID 保留为 tooltip/查询值。
 - 首次引导第 4 步与设置页提供一致的扁平多选预设选择，所选预设按并集去重；引导步骤只改内存选择，设置页对非空项立即保存并在打开时高亮匹配的单一预设。第 5 步不再区分核心/扩展期刊，期刊与 arXiv/bioRxiv 分区共用一致三列列宽和单一外层滚动条，可搜索手动添加或取消，继续由“开始采集/先进入”显式保存。
+
+## DP-071：AI Provider 预设、模型发现与 OpenAI Completions
+
+- 设置页与首次引导新增 19 个 Provider 预设与“自定义服务”；预设按名称、协议和 Base URL 完全匹配，切换到不同预设会填充对应值并清空旧模型列表以避免跨服务残留，选择“自定义服务”保留当前字段并显式显示为自定义，手动修改任意字段后按完全匹配重新计算。
+- 协议新增 `openai-completions`（OpenAI Chat Completions 兼容），既有 `openai-compatible` 保持 OpenAI Responses 兼容，与 `anthropic`/`gemini` 均可选；既有 Provider 数据无需迁移。
+- 模型发现由按钮手动触发，提供加载/成功/空结果/失败状态与取消，支持搜索、全选/取消全选、保留已配置模型、32 模型上限和截断提示；发现候选仅在“应用”后写入表单，手工模型编辑与保存链路保留为兜底，编辑已有 Provider 且 Key 留空时通过 `providerId` 复用已保存 Key。
+- IPC `discover_ai_models` 接收 `{ input: { providerId?, providerType?, baseUrl?, apiKey? } }`，返回 `{ models: [{ id, name?, contextWindow?, maxOutputTokens?, kind? }], truncated, total }`；后端去重并最多返回 500 条，API Key 仅在请求中传递，不进入返回结果、Debug 输出脱敏且错误不回显原始 Key。
+- 模型长度配置：Provider 的每个模型可保存可选 `contextWindow`/`maxOutputTokens`；设置页提供逐模型输入，首次引导为默认模型提供同一组输入，校验正整数、同时填写时最大输出长度小于上下文长度且最多 32 条；模型重命名经临时重名或清空时保留源规格且不覆盖已有目标规格，最终唯一后迁移，默认切换与删除同步规格；模型发现按字段合并候选长度（有效候选字段优先、候选缺失字段保留已有规格；若合并后输出上限不小于上下文长度则丢弃已有最大输出长度），并保留未变化模型的规格。`contextWindow` 决定自动 compact 阈值（未配置时沿用 48K/32K/12K 回退，不受 `maxOutputTokens` 影响）；`maxOutputTokens` 约束有效输出与摘要输出上限，配置 `contextWindow` 时还影响输入/历史预算与尾部保留。
