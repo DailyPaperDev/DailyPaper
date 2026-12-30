@@ -1626,14 +1626,23 @@ pub fn history_messages_with_budget(
             .map(|item| counter.count(item))
             .fold(0usize, usize::saturating_add);
         let is_latest = kept_groups.is_empty();
+        if is_latest && group_tokens > token_budget {
+            let fitted = shrink_history_group_to_budget(&group, token_budget, &counter);
+            if fitted.is_empty() {
+                break;
+            }
+            kept_tokens = fitted
+                .iter()
+                .map(|item| counter.count(item))
+                .fold(0usize, usize::saturating_add);
+            kept_groups.push(fitted);
+            continue;
+        }
         if !is_latest && kept_tokens.saturating_add(group_tokens) > token_budget {
             break;
         }
         kept_tokens = kept_tokens.saturating_add(group_tokens);
         kept_groups.push(group);
-        if is_latest && kept_tokens > token_budget {
-            break;
-        }
     }
 
     let remaining_budget = token_budget.saturating_sub(kept_tokens);
@@ -1648,6 +1657,319 @@ pub fn history_messages_with_budget(
         history.extend(group);
     }
     history
+}
+
+pub(crate) fn shrink_history_group_to_budget(
+    messages: &[Message],
+    token_budget: usize,
+    counter: &HeuristicTokenCounter,
+) -> Vec<Message> {
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let full_tokens = messages
+        .iter()
+        .map(|message| counter.count(message))
+        .fold(0usize, usize::saturating_add);
+    if full_tokens <= token_budget {
+        return messages.to_vec();
+    }
+
+    let max_bytes = messages.iter().map(message_text_bytes).max().unwrap_or(0);
+    let search_high = max_bytes.min(token_budget.saturating_mul(4).saturating_add(16));
+    for (drop_attachments, drop_optional) in [(false, false), (true, false), (true, true)] {
+        let skeleton = render_history_group(messages, 0, drop_attachments, drop_optional);
+        if skeleton.is_empty() {
+            continue;
+        }
+        let skeleton_tokens = skeleton
+            .iter()
+            .map(|message| counter.count(message))
+            .fold(0usize, usize::saturating_add);
+        if skeleton_tokens > token_budget {
+            continue;
+        }
+        let mut best = skeleton;
+        let mut low = 0usize;
+        let mut high = search_high;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let candidate = render_history_group(messages, mid, drop_attachments, drop_optional);
+            let tokens = candidate
+                .iter()
+                .map(|message| counter.count(message))
+                .fold(0usize, usize::saturating_add);
+            if tokens <= token_budget {
+                best = candidate;
+                low = mid.saturating_add(1);
+            } else if mid == 0 {
+                break;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return best;
+    }
+    Vec::new()
+}
+
+pub(crate) fn minimal_history_group_tokens(
+    messages: &[Message],
+    counter: &HeuristicTokenCounter,
+) -> usize {
+    render_history_group(messages, 0, true, true)
+        .iter()
+        .map(|message| counter.count(message))
+        .fold(0usize, usize::saturating_add)
+}
+
+fn render_history_group(
+    messages: &[Message],
+    byte_limit: usize,
+    drop_attachments: bool,
+    drop_optional: bool,
+) -> Vec<Message> {
+    messages
+        .iter()
+        .filter_map(|message| {
+            truncate_history_message(message, byte_limit, drop_attachments, drop_optional)
+        })
+        .collect()
+}
+
+fn truncate_history_message(
+    message: &Message,
+    byte_limit: usize,
+    drop_attachments: bool,
+    drop_optional: bool,
+) -> Option<Message> {
+    match message {
+        Message::System { content } => Some(Message::System {
+            content: truncate_text_to_bytes(content, byte_limit),
+        }),
+        Message::User { content } => {
+            let content = content
+                .iter()
+                .filter_map(|item| match item {
+                    UserContent::Text(text) => Some(UserContent::text(truncate_text_to_bytes(
+                        &text.text, byte_limit,
+                    ))),
+                    UserContent::ToolResult(result) => {
+                        let mut result = result.clone();
+                        result.content = result
+                            .content
+                            .into_iter()
+                            .filter_map(|part| match part {
+                                ToolResultContent::Text(text) => Some(ToolResultContent::text(
+                                    truncate_text_to_bytes(&text.text, byte_limit),
+                                )),
+                                ToolResultContent::Json { value } => Some(ToolResultContent::text(
+                                    truncate_text_to_bytes(&value.to_string(), byte_limit),
+                                )),
+                                ToolResultContent::Image(_) if drop_attachments => None,
+                                other => Some(other),
+                            })
+                            .collect();
+                        if result.content.is_empty() {
+                            result
+                                .content
+                                .push(ToolResultContent::text(if byte_limit == 0 {
+                                    "…".to_owned()
+                                } else {
+                                    truncate_text_to_bytes("[attachment omitted]", byte_limit)
+                                }));
+                        }
+                        Some(UserContent::ToolResult(result))
+                    }
+                    UserContent::Image(_)
+                    | UserContent::Audio(_)
+                    | UserContent::Video(_)
+                    | UserContent::Document(_)
+                        if drop_attachments =>
+                    {
+                        None
+                    }
+                    other => Some(other.clone()),
+                })
+                .collect::<Vec<_>>();
+            (!content.is_empty()).then_some(Message::User { content })
+        }
+        Message::Assistant(turn) => {
+            let content = turn
+                .content
+                .iter()
+                .filter_map(|block| match block.canonical() {
+                    AssistantContent::Text(text) => Some(AssistantContent::text(
+                        truncate_text_to_bytes(&text.text, byte_limit),
+                    )),
+                    AssistantContent::Reasoning(_) if drop_optional => None,
+                    AssistantContent::Reasoning(reasoning) => Some(AssistantContent::reasoning(
+                        truncate_text_to_bytes(&reasoning.text, byte_limit),
+                    )),
+                    AssistantContent::ToolCall(call) => Some(AssistantContent::ToolCall(
+                        truncate_history_tool_call(&call, byte_limit),
+                    )),
+                    AssistantContent::Image(_) if drop_attachments => None,
+                    AssistantContent::Opaque(_) if drop_optional => None,
+                    other => Some(other),
+                })
+                .collect::<Vec<_>>();
+            if content.is_empty() {
+                return None;
+            }
+            let mut truncated = turn.clone();
+            truncated.content = content;
+            Some(Message::Assistant(truncated))
+        }
+    }
+}
+
+fn truncate_history_tool_call(call: &ToolCall, byte_limit: usize) -> ToolCall {
+    let mut truncated = call.clone();
+    truncated.native = None;
+    if let Some(raw) = call.function.invalid_arguments.as_deref() {
+        truncated.function.arguments = truncated_tool_arguments(raw, byte_limit);
+        truncated.function.invalid_arguments = None;
+        return truncated;
+    }
+    if byte_limit == 0 {
+        truncated.function.arguments = serde_json::Map::new();
+        truncated.function.invalid_arguments = None;
+        return truncated;
+    }
+    let serialized =
+        serde_json::to_string(&call.function.arguments).unwrap_or_else(|_| "{}".to_owned());
+    if serialized.len() <= byte_limit {
+        return truncated;
+    }
+    truncated.function.arguments = truncated_tool_arguments(&serialized, byte_limit);
+    truncated.function.invalid_arguments = None;
+    truncated
+}
+
+fn truncated_tool_arguments(serialized: &str, byte_limit: usize) -> serde_json::Map<String, Value> {
+    let empty_marker = serde_json::to_string(&json!({ "_truncated": "" }))
+        .map(|value| value.len())
+        .unwrap_or(usize::MAX);
+    if byte_limit < empty_marker {
+        return serde_json::Map::new();
+    }
+    let prefix = escaped_json_string_prefix(serialized, byte_limit - empty_marker);
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("_truncated".to_owned(), Value::String(prefix));
+    arguments
+}
+
+fn escaped_json_string_prefix(source: &str, payload_budget: usize) -> String {
+    let total_chars = source.chars().count();
+    if total_chars == 0 {
+        return String::new();
+    }
+    let candidate = |chars: usize| {
+        let mut value = source.chars().take(chars).collect::<String>();
+        if chars < total_chars {
+            value.push('…');
+        }
+        value
+    };
+    let escaped_len = |value: &str| {
+        serde_json::to_string(value)
+            .map(|serialized| serialized.len().saturating_sub(2))
+            .unwrap_or(usize::MAX)
+    };
+    if escaped_len(source) <= payload_budget {
+        return source.to_owned();
+    }
+    if escaped_len(&candidate(0)) > payload_budget {
+        return String::new();
+    }
+    let mut low = 0usize;
+    let mut high = total_chars;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if escaped_len(&candidate(mid)) <= payload_budget {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    candidate(low)
+}
+
+fn truncate_text_to_bytes(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    const ELLIPSIS: &str = "…";
+    if max_bytes <= ELLIPSIS.len() {
+        return char_boundary_prefix(value, max_bytes).to_owned();
+    }
+    let prefix = char_boundary_prefix(value, max_bytes - ELLIPSIS.len());
+    let mut truncated = String::with_capacity(prefix.len() + ELLIPSIS.len());
+    truncated.push_str(prefix);
+    truncated.push('…');
+    truncated
+}
+
+fn char_boundary_prefix(value: &str, max_bytes: usize) -> &str {
+    let mut end = 0usize;
+    for (index, character) in value.char_indices() {
+        let next = index + character.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    &value[..end]
+}
+
+fn message_text_bytes(message: &Message) -> usize {
+    match message {
+        Message::System { content } => content.len(),
+        Message::User { content } => content
+            .iter()
+            .map(|item| match item {
+                UserContent::Text(text) => text.text.len(),
+                UserContent::ToolResult(result) => result
+                    .content
+                    .iter()
+                    .map(|part| match part {
+                        ToolResultContent::Text(text) => text.text.len(),
+                        ToolResultContent::Json { value } => value.to_string().len(),
+                        ToolResultContent::Image(_) => 0,
+                    })
+                    .max()
+                    .unwrap_or(0),
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0),
+        Message::Assistant(turn) => turn
+            .content
+            .iter()
+            .map(|block| match block.canonical() {
+                AssistantContent::Text(text) => text.text.len(),
+                AssistantContent::Reasoning(reasoning) => reasoning.text.len(),
+                AssistantContent::ToolCall(call) => {
+                    let arguments = serde_json::to_string(&call.function.arguments)
+                        .map(|value| value.len())
+                        .unwrap_or(0);
+                    let invalid = call
+                        .function
+                        .invalid_arguments
+                        .as_deref()
+                        .map(str::len)
+                        .unwrap_or(0);
+                    arguments.max(invalid)
+                }
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0),
+    }
 }
 
 pub(crate) fn compaction_summary_message(summary: &str) -> Message {
@@ -2259,7 +2581,7 @@ mod tests {
     }
 
     #[test]
-    fn history_token_budget_keeps_an_oversized_latest_message() {
+    fn history_token_budget_shrinks_an_oversized_latest_message() {
         let detail = budget_test_detail(
             vec![
                 budget_test_message(0, "user", "old message"),
@@ -2267,11 +2589,129 @@ mod tests {
             ],
             Vec::new(),
         );
-        let history = history_messages_with_budget(&detail, None, 1);
+        let counter = HeuristicTokenCounter::default();
+        let budget = 32;
+        let history = history_messages_with_budget(&detail, None, budget);
         assert_eq!(history.len(), 1);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let total_tokens = history
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
         let serialized = serde_json::to_string(&history).expect("serialize history");
-        assert!(serialized.contains("latest latest"));
+        assert!(serialized.contains("latest"));
+        assert!(serialized.contains('…'));
         assert!(!serialized.contains("old message"));
+    }
+
+    #[test]
+    fn history_token_budget_omits_a_latest_message_that_cannot_fit() {
+        let detail = budget_test_detail(
+            vec![budget_test_message(0, "user", "latest question")],
+            Vec::new(),
+        );
+        let history = history_messages_with_budget(&detail, None, 1);
+        assert!(history.is_empty());
+        rig::conversation::pairing::validate(&history).expect("valid empty history");
+    }
+
+    #[test]
+    fn history_token_budget_shrinks_an_oversized_tool_pair_without_unpairing() {
+        let output = "tool output ".repeat(400);
+        let tool_message = AgentStoredMessage {
+            id: "m-tool-shrink".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![json!({
+                "type": "dynamic-tool",
+                "toolName": "read_page",
+                "toolCallId": "call-shrink",
+                "state": "output-available",
+                "input": {"pageIndex": 0, "text": "x".repeat(2000)},
+                "output": {"markdown": output}
+            })],
+            metadata: None,
+            created_at: None,
+        };
+        let detail = budget_test_detail(vec![tool_message], Vec::new());
+        let counter = HeuristicTokenCounter::default();
+        let budget = 64;
+        let history = history_messages_with_budget(&detail, None, budget);
+        assert_eq!(history.len(), 2);
+        rig::conversation::pairing::validate(&history).expect("valid paired history");
+        let total_tokens = history
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("call-shrink"));
+        assert!(serialized.contains("read_page"));
+        assert!(serialized.contains("tool output"));
+        assert!(serialized.contains('…'));
+        assert!(!serialized.contains(&"tool output ".repeat(400)));
+    }
+
+    #[test]
+    fn shrinking_a_tool_call_keeps_full_arguments_when_they_fit_the_byte_limit() {
+        let name = ToolName::new("echo").expect("tool name");
+        let arguments = json!({"value": "x".repeat(80)});
+        let serialized = serde_json::to_string(&arguments).expect("serialize arguments");
+        let call = ToolCall::from_wire(
+            "call-fit",
+            ToolFunction::new(name.clone(), arguments.clone()),
+        );
+
+        let exact = truncate_history_tool_call(&call, serialized.len());
+        assert_eq!(
+            serde_json::to_value(&exact.function.arguments).expect("exact arguments"),
+            arguments
+        );
+
+        let truncated = truncate_history_tool_call(&call, serialized.len() - 1);
+        let truncated_json =
+            serde_json::to_string(&truncated.function.arguments).expect("serialize truncated");
+        assert!(truncated_json.len() < serialized.len());
+        assert!(truncated_json.contains("_truncated"));
+        assert!(truncated_json.contains('…'));
+        assert_ne!(
+            serde_json::to_value(&truncated.function.arguments).expect("truncated arguments"),
+            arguments
+        );
+
+        let malformed = {
+            let mut value = ToolCall::from_wire("call-invalid", ToolFunction::new(name, json!({})));
+            value.function.invalid_arguments = Some(format!("not-json {}", "z".repeat(300)));
+            value
+        };
+        let truncated = truncate_history_tool_call(&malformed, 80);
+        assert!(truncated.function.invalid_arguments.is_none());
+        let truncated_json =
+            serde_json::to_string(&truncated.function.arguments).expect("serialize invalid");
+        assert!(truncated_json.len() <= 80);
+        assert!(truncated_json.contains("_truncated"));
+        assert!(truncated_json.contains("not-json"));
+        assert!(truncated_json.contains('…'));
+    }
+
+    #[test]
+    fn dropping_a_tool_result_image_leaves_a_bounded_placeholder() {
+        let name = ToolName::new("snapshot").expect("tool name");
+        let call = ToolCall::from_wire("call-image", ToolFunction::new(name, json!({})));
+        let image = rig::message::Image {
+            data: rig::message::DocumentSourceKind::Base64("AAAA".to_owned()),
+            media_type: Some(ImageMediaType::PNG),
+            detail: Some(ImageDetail::Auto),
+            native: None,
+        };
+        let message =
+            Message::tool_results(vec![call.result(vec![ToolResultContent::Image(image)])]);
+
+        let truncated = truncate_history_message(&message, 64, true, false)
+            .expect("tool result remains paired");
+        let serialized = serde_json::to_string(&truncated).expect("serialize tool result");
+        assert!(serialized.contains("attachment omitted"));
+        assert!(!serialized.contains("AAAA"));
     }
 
     #[test]
@@ -2357,12 +2797,15 @@ mod tests {
                 model: None,
             }],
         );
-        let history = history_messages_with_budget(&detail, None, 1);
+        let counter = HeuristicTokenCounter::default();
+        let budget = counter.count(&Message::assistant("newest answer"));
+        let history = history_messages_with_budget(&detail, None, budget);
         assert_eq!(history.len(), 1);
         rig::conversation::pairing::validate(&history).expect("valid history");
         let serialized = serde_json::to_string(&history).expect("serialize history");
         assert!(!serialized.contains("Checkpoint facts"));
         assert!(serialized.contains("newest answer"));
+        assert!(!serialized.contains("old "));
     }
 
     #[test]
