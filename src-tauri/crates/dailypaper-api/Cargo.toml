@@ -11,6 +11,7 @@ sha1 = { workspace = true }
 url = { workspace = true }
 dailypaper-ai = { workspace = true }
 dailypaper-agent = { workspace = true }
+dailypaper-browser = { workspace = true }
 dailypaper-core = { workspace = true }
 dailypaper-collector = { workspace = true }
 dailypaper-ga = { workspace = true }

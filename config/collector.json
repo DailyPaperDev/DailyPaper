@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
@@ -1203,6 +1203,24 @@
         "cs.LG",
         "stat.ML"
       ]
+    },
+    "frontiers": {
+      "enabled": true,
+      "baseUrl": "https://www.frontiersin.org",
+      "maxPages": 3,
+      "journalUrls": {
+        "Frontiers in Plant Science": "https://www.frontiersin.org/journals/plant-science/articles"
+      }
+    },
+    "mdpi": {
+      "enabled": true,
+      "baseUrl": "https://www.mdpi.com",
+      "maxPages": 2,
+      "journalUrls": {
+        "Remote Sensing": "https://www.mdpi.com/journal/remotesensing/most-recent",
+        "Robotics": "https://www.mdpi.com/journal/robotics/most-recent",
+        "Sensors": "https://www.mdpi.com/journal/sensors/most-recent"
+      }
     }
   }
 }

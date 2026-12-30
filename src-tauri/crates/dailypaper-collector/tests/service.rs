@@ -23,6 +23,7 @@ fn config(epmc_url: &str, pubmed_url: &str) -> CollectorConfig {
                 enabled: true,
                 base_url: epmc_url.to_owned(),
                 categories: Vec::new(),
+                ..Default::default()
             },
         );
     }
@@ -33,6 +34,7 @@ fn config(epmc_url: &str, pubmed_url: &str) -> CollectorConfig {
                 enabled: true,
                 base_url: pubmed_url.to_owned(),
                 categories: Vec::new(),
+                ..Default::default()
             },
         );
     }
@@ -284,6 +286,7 @@ async fn skips_papers_already_persisted_in_storage() {
             enabled: true,
             base_url: second_epmc.base_url.clone(),
             categories: Vec::new(),
+            ..Default::default()
         },
     );
     let mut second_options = options_for("2026-12-22");
@@ -467,6 +470,7 @@ async fn collects_biorxiv_preprints_and_persists_extended_group() {
             enabled: true,
             base_url: server.base_url.clone(),
             categories: vec!["Genomics".to_owned()],
+            ..Default::default()
         },
     );
     let mut options = options_for("2026-12-21");
@@ -527,6 +531,7 @@ async fn collects_biorxiv_with_overridden_categories() {
             enabled: true,
             base_url: server.base_url.clone(),
             categories: vec!["Genomics".to_owned()],
+            ..Default::default()
         },
     );
     let mut options = options_for("2026-12-21");
@@ -571,6 +576,7 @@ async fn collects_arxiv_with_selected_categories_and_persists_source() {
             enabled: true,
             base_url: server.base_url.clone(),
             categories: vec!["q-bio.GN".to_owned()],
+            ..Default::default()
         },
     );
     let mut options = options_for("2026-12-21");
@@ -730,6 +736,7 @@ async fn overlapping_range_collection_skips_known_and_does_not_duplicate() {
             enabled: true,
             base_url: second_server.base_url.clone(),
             categories: Vec::new(),
+            ..Default::default()
         },
     );
     let mut second = options_for("2026-12-21");

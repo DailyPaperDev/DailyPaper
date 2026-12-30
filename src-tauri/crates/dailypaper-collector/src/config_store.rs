@@ -4,11 +4,13 @@ use serde_json::{Map, Value, json};
 
 use dailypaper_storage::{Storage, StorageError};
 
-use crate::config::{CollectorConfig, CollectorSchedule, ConfigError, normalize_schedule_times};
+use crate::config::{
+    CollectorConfig, CollectorSchedule, ConfigError, SourceConfig, normalize_schedule_times,
+};
 
 pub const USER_CONFIG_PATH: &str = "config/collector.json";
 pub const BUNDLED_COLLECTOR_CONFIG: &str = include_str!("../../../../config/collector.json");
-const CURRENT_CONFIG_VERSION: u64 = 5;
+const CURRENT_CONFIG_VERSION: u64 = 6;
 
 fn storage_read_error(error: StorageError) -> ConfigError {
     match error {
@@ -22,6 +24,14 @@ fn storage_read_error(error: StorageError) -> ConfigError {
 fn bundled_config_value() -> Result<Value, ConfigError> {
     serde_json::from_str(BUNDLED_COLLECTOR_CONFIG)
         .map_err(|_| ConfigError("collector 配置必须是合法 JSON".to_owned()))
+}
+
+/// Return the bundled source block for `name` so callers can recover when a
+/// persisted user configuration predates a newly added source.
+pub fn default_source_config(name: &str) -> Option<SourceConfig> {
+    let value = bundled_config_value().ok()?;
+    let source = value.get("sources")?.get(name)?.clone();
+    serde_json::from_value(source).ok()
 }
 
 fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
@@ -62,6 +72,32 @@ fn upgrade_config_value(value: &mut Value) -> Result<bool, ConfigError> {
                             {
                                 existing.insert("categories".to_owned(), categories.clone());
                                 changed = true;
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            sources.insert(name.to_owned(), default_source.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if version < 6 {
+                for name in ["frontiers", "mdpi"] {
+                    let Some(default_source) = default_sources.get(name) else {
+                        continue;
+                    };
+                    match sources.get_mut(name) {
+                        Some(Value::Object(existing)) => {
+                            if let Some(object) = default_source.as_object() {
+                                for field in ["baseUrl", "journalUrls", "maxPages"] {
+                                    if !existing.contains_key(field)
+                                        && let Some(value) = object.get(field)
+                                    {
+                                        existing.insert(field.to_owned(), value.clone());
+                                        changed = true;
+                                    }
+                                }
                             }
                         }
                         Some(_) => {}
@@ -271,22 +307,22 @@ pub async fn save_collector_preferences_config(
     let sources = sources
         .as_object_mut()
         .ok_or_else(|| ConfigError("无法读取采集配置".to_owned()))?;
+    let default_sources = bundled_config_value()
+        .ok()
+        .and_then(|value| value.get("sources").cloned())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
     for (name, enabled) in enabled_sources {
-        let entry = sources
-            .entry(name.clone())
-            .or_insert_with(|| match name.as_str() {
-                "arxiv" => json!({
-                    "enabled": *enabled,
-                    "baseUrl": "",
-                    "categories": crate::arxiv_categories::default_arxiv_categories(),
-                }),
-                "biorxiv" => json!({
-                    "enabled": *enabled,
-                    "baseUrl": "",
-                    "categories": crate::biorxiv_categories::default_biorxiv_categories(),
-                }),
-                _ => json!({ "enabled": *enabled, "baseUrl": "" }),
-            });
+        let entry = sources.entry(name.clone()).or_insert_with(|| {
+            let mut source = default_sources
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| json!({ "enabled": *enabled, "baseUrl": "" }));
+            if let Some(object) = source.as_object_mut() {
+                object.insert("enabled".to_owned(), json!(*enabled));
+            }
+            source
+        });
         if let Some(object) = entry.as_object_mut() {
             object.insert("enabled".to_owned(), json!(*enabled));
         }

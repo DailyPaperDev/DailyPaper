@@ -5,8 +5,8 @@ use std::sync::{
 
 use dailypaper_agent::AgentService;
 use dailypaper_collector::{
-    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, SourceConfig, ensure_user_config,
-    load_config,
+    BUNDLED_COLLECTOR_CONFIG, CollectorConfig, CollectorManager, default_source_config,
+    ensure_user_config, load_config,
 };
 use dailypaper_core::ConfigCenter;
 use dailypaper_paths::{DataDirectoryStore, PathInputs, RuntimePaths};
@@ -65,18 +65,9 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         if let Some(source) = collector_config.sources.get_mut(name) {
             source.enabled = *enabled;
         } else {
-            collector_config.sources.insert(
-                name.clone(),
-                SourceConfig {
-                    enabled: *enabled,
-                    base_url: String::new(),
-                    categories: match name.as_str() {
-                        "arxiv" => dailypaper_collector::default_arxiv_categories(),
-                        "biorxiv" => dailypaper_collector::default_biorxiv_categories(),
-                        _ => Vec::new(),
-                    },
-                },
-            );
+            let mut source = default_source_config(name).unwrap_or_default();
+            source.enabled = *enabled;
+            collector_config.sources.insert(name.clone(), source);
         }
     }
     dailypaper_net::refresh_proxy();
@@ -88,6 +79,15 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         Arc::clone(&shared_storage),
         collector_config,
     ));
+    let browser_state = handle
+        .state::<Arc<dailypaper_api::BrowserRuntimeState>>()
+        .inner()
+        .clone();
+    collector_manager.set_browser_fetcher(Arc::new(dailypaper_api::BrowserPageBridge::new(
+        handle.clone(),
+        Arc::clone(&shared_storage),
+        browser_state,
+    )));
     let event_handle = handle.clone();
     collector_manager.set_progress_listener(Arc::new(
         move |snapshot: dailypaper_collector::ProgressSnapshot| {
@@ -382,6 +382,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dailypaper_api::get_runtime_info,
             dailypaper_api::ga_track_events,
+            dailypaper_api::get_browser_publishers,
+            dailypaper_api::browser_extract_page,
             dailypaper_api::open_external_url,
             dailypaper_api::get_bootstrap,
             dailypaper_api::get_pool_page,
@@ -503,6 +505,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(TrayController::default());
             app.manage(dailypaper_api::GaRuntimeState::from_env());
+            app.manage(Arc::new(dailypaper_api::BrowserRuntimeState::from_env()));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match initialize_backend(&handle).await {

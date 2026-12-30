@@ -43,12 +43,11 @@ pub async fn trigger_collect(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
     if let Some(source) = &source
-        && !matches!(
-            source.as_str(),
-            "europepmc" | "pubmed" | "biorxiv" | "arxiv"
-        )
+        && !dailypaper_collector::is_known_source(source)
     {
-        return Err("source 只能是 europepmc、pubmed、biorxiv 或 arxiv".to_owned());
+        return Err(
+            "source 只能是 europepmc、pubmed、biorxiv、arxiv、frontiers 或 mdpi".to_owned(),
+        );
     }
     let result = manager
         .trigger_with_range(apply.unwrap_or(true), source, None, range)

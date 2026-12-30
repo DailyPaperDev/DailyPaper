@@ -5,6 +5,7 @@
 
 mod agent;
 mod ai;
+mod browser;
 mod collector;
 mod config;
 mod favorite_pdf;
@@ -33,6 +34,10 @@ pub use ai::{
     AiOperationLocks, create_ai_provider, delete_ai_provider, get_ai_features, get_ai_providers,
     interpret_paper, save_ai_features, save_ai_settings, set_default_ai_provider, test_ai_provider,
     translate_paper, update_ai_provider,
+};
+pub use browser::{
+    BrowserPageBridge, BrowserPageResponse, BrowserPageSource, BrowserPublisherInfo,
+    BrowserRuntimeState, browser_extract_page, get_browser_publishers,
 };
 pub use collector::{
     get_collector_arxiv_categories, get_collector_biorxiv_categories, get_collector_journals,

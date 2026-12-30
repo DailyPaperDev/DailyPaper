@@ -3,7 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::{models::TagRule, time::parse_schedule_minutes};
+use crate::{
+    browser::{DEFAULT_BROWSER_PAGES, MAX_BROWSER_PAGES},
+    models::TagRule,
+    time::parse_schedule_minutes,
+};
 
 const DEFAULT_EUROPEPMC_URL: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const DEFAULT_PUBMED_URL: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
@@ -46,6 +50,10 @@ fn default_min_abstract_chars() -> usize {
 
 fn default_user_agent() -> String {
     DEFAULT_USER_AGENT.to_owned()
+}
+
+fn default_browser_max_pages() -> u32 {
+    DEFAULT_BROWSER_PAGES
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -194,6 +202,10 @@ pub struct SourceConfig {
     pub base_url: String,
     #[serde(default)]
     pub categories: Vec<String>,
+    #[serde(default)]
+    pub journal_urls: BTreeMap<String, String>,
+    #[serde(default = "default_browser_max_pages")]
+    pub max_pages: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -295,6 +307,18 @@ impl CollectorConfig {
         self.backoff_seconds = self.backoff_seconds.max(0.0);
         self.rate_limit_seconds = self.rate_limit_seconds.max(0.0);
         self.schedule = self.schedule.resolved();
+        for source in self.sources.values_mut() {
+            source.base_url = source.base_url.trim().to_owned();
+            source.max_pages = source.max_pages.clamp(1, MAX_BROWSER_PAGES);
+            source.journal_urls = std::mem::take(&mut source.journal_urls)
+                .into_iter()
+                .filter_map(|(journal, url)| {
+                    let journal = journal.trim().to_owned();
+                    let url = url.trim().to_owned();
+                    (!journal.is_empty() && !url.is_empty()).then_some((journal, url))
+                })
+                .collect();
+        }
     }
 
     pub fn schedule_times(&self) -> Vec<String> {

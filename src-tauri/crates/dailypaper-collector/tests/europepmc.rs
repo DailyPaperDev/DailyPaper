@@ -44,6 +44,7 @@ fn config(base_url: &str, issn: &[(&str, &str)]) -> CollectorConfig {
                 enabled: true,
                 base_url: base_url.to_owned(),
                 categories: Vec::new(),
+                ..Default::default()
             },
         )]),
         schedule: Default::default(),
@@ -430,6 +431,7 @@ async fn partitions_large_queries_across_concurrent_workers_with_progress() {
             enabled: true,
             base_url: format!("{}/search", server.base_url),
             categories: Vec::new(),
+            ..Default::default()
         },
     );
     let progress = Arc::new(CollectionProgress::with_sources(["europepmc".to_owned()]));

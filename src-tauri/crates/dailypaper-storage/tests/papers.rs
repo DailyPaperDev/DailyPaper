@@ -163,6 +163,14 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
         .execute(&pool)
         .await
         .unwrap();
+    for (name, position) in [("Frontiers in Plant Science", 3), ("Sensors", 4)] {
+        sqlx::query("INSERT INTO journals (name, tier, position) VALUES (?, 'extended', ?)")
+            .bind(name)
+            .bind(position)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     sqlx::query(
         "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
          title, short_title, doi, abstract, method, contribution, data_code, availability, \
@@ -173,12 +181,34 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-6', '2026-12-20', 6, '2026-12-13', 'Frontiers in Plant Science', 'extended', \
+         'Frontiers Paper', 'Frontiers Paper', '10.3389/fpls.2026.1', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-7', '2026-12-20', 7, '2026-12-12', 'Sensors', 'extended', \
+         'MDPI Paper', 'MDPI Paper', '10.3390/s26010001', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     for (paper_id, source) in [
         ("paper-2", "crossref"),
         ("paper-3", "pdf"),
         ("paper-4", "crossref"),
         ("paper-4", "biorxiv"),
         ("paper-5", "arxiv"),
+        ("paper-6", "frontiers"),
+        ("paper-7", "mdpi"),
     ] {
         sqlx::query(
             "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) VALUES (?, ?, ?, '2026-12-20T00:00:00Z')",
@@ -201,9 +231,15 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
             .iter()
             .map(|paper| (paper.id.as_str(), paper.library_member))
             .collect::<Vec<_>>(),
-        vec![("paper-1", true), ("paper-4", true), ("paper-5", true)]
+        vec![
+            ("paper-1", true),
+            ("paper-4", true),
+            ("paper-5", true),
+            ("paper-6", true),
+            ("paper-7", true),
+        ]
     );
-    assert_eq!(storage.list_papers().await.unwrap().len(), 5);
+    assert_eq!(storage.list_papers().await.unwrap().len(), 7);
 }
 
 #[tokio::test]

@@ -26,6 +26,7 @@ fn config() -> CollectorConfig {
                 enabled: true,
                 base_url: String::new(),
                 categories: Vec::new(),
+                ..Default::default()
             },
         )]),
         schedule: Default::default(),
