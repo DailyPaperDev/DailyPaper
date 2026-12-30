@@ -14,12 +14,45 @@ import type {
 } from "@dailypaper/agent-ui-core";
 
 const wrappers: VueWrapper[] = [];
+const cleanups: Array<() => void> = [];
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 function mountTracked(component: Parameters<typeof mount>[0], options: Parameters<typeof mount>[1] = {}): VueWrapper {
   const wrapper = mount(component as never, options as never) as VueWrapper;
   wrappers.push(wrapper);
   return wrapper;
+}
+
+function stubClipboard(writeText: (text: string) => Promise<void>): ReturnType<typeof vi.fn> {
+  const mock = vi.fn(writeText);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: mock },
+  });
+  return mock;
+}
+
+function stubLegacyCopyResult(result: boolean): ReturnType<typeof vi.fn> {
+  const original = Object.getOwnPropertyDescriptor(document, "execCommand");
+  const mock = vi.fn(() => result);
+  Object.defineProperty(document, "execCommand", {
+    configurable: true,
+    value: mock,
+  });
+  cleanups.push(() => {
+    if (original) Object.defineProperty(document, "execCommand", original);
+    else delete (document as unknown as Record<string, unknown>).execCommand;
+  });
+  return mock;
+}
+
+async function flushAsync(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await nextTick();
+  await nextTick();
 }
 
 afterEach(() => {
@@ -31,7 +64,20 @@ afterEach(() => {
       void 0;
     }
   }
+  while (cleanups.length) {
+    try {
+      cleanups.pop()?.();
+    } catch {
+      void 0;
+    }
+  }
+  vi.useRealTimers();
   vi.restoreAllMocks();
+  if (originalClipboardDescriptor) {
+    Object.defineProperty(navigator, "clipboard", originalClipboardDescriptor);
+  } else {
+    delete (navigator as unknown as Record<string, unknown>).clipboard;
+  }
   document.body.innerHTML = "";
 });
 
@@ -363,6 +409,9 @@ describe("AgentMessage Markdown label forwarding", () => {
       },
     ]);
     const wrapper = mountTracked(AgentMessage, { props: { message, labels } });
+    const messageCopy = wrapper.find(".agent-message__copy");
+    expect(messageCopy.attributes("aria-label")).toBe(labels.copy);
+    expect(messageCopy.attributes("data-tooltip")).toBe(labels.copy);
     const markdowns = wrapper.findAllComponents(AgentMarkdown);
 
     expect(markdowns).toHaveLength(2);
@@ -397,6 +446,158 @@ describe("AgentMessage Markdown label forwarding", () => {
         labels.htmlSource,
       ]);
     }
+  });
+});
+
+describe("AgentMessage copy actions", () => {
+  it("copies user input unchanged and resets copied feedback", async () => {
+    vi.useFakeTimers();
+    const writeText = stubClipboard(() => Promise.resolve());
+    const text = "  第一行\n第二行  ";
+    const wrapper = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "user-copy",
+          role: "user",
+          parts: [{ type: "text", text }],
+        },
+      },
+    });
+    const button = wrapper.find(".agent-message__copy");
+
+    expect(button.exists()).toBe(true);
+    expect(button.attributes("type")).toBe("button");
+    expect(button.attributes("aria-label")).toBe("Copy");
+    expect(button.attributes("data-tooltip")).toBe("Copy");
+    expect(button.attributes("data-copy-status")).toBe("idle");
+
+    await button.trigger("click");
+    await flushAsync();
+
+    expect(writeText).toHaveBeenCalledWith(text);
+    expect(button.attributes("data-copy-status")).toBe("copied");
+    expect(button.attributes("aria-label")).toBe("Copied");
+    expect(button.attributes("data-tooltip")).toBe("Copied");
+    expect(button.classes()).toContain("is-copied");
+    expect(button.find("svg path").attributes("d")).toContain("m3.25 8.5");
+
+    vi.advanceTimersByTime(1500);
+    await nextTick();
+
+    expect(button.attributes("data-copy-status")).toBe("idle");
+    expect(button.attributes("aria-label")).toBe("Copy");
+    expect(button.attributes("data-tooltip")).toBe("Copy");
+    expect(button.find("rect").exists()).toBe(true);
+  });
+
+  it("copies assistant text parts without reasoning or tool payloads", async () => {
+    const writeText = stubClipboard(() => Promise.resolve());
+    const wrapper = mountTracked(AgentMessage, {
+      props: {
+        message: assistantWith([
+          { type: "reasoning", state: "done", text: "Private reasoning" },
+          { type: "text", state: "done", text: "First answer" },
+          toolPart({ output: { text: "Tool payload" } }),
+          { type: "text", state: "done", text: "Second answer" },
+        ]),
+      },
+    });
+
+    await wrapper.find(".agent-message__copy").trigger("click");
+    await flushAsync();
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith("First answer\n\nSecond answer");
+  });
+
+  it("hides copy actions when no user or assistant text is present", () => {
+    const toolOnly = mountTracked(AgentMessage, {
+      props: {
+        message: assistantWith([
+          { type: "reasoning", state: "done", text: "Only reasoning" },
+          toolPart(),
+        ]),
+      },
+    });
+    expect(toolOnly.find(".agent-message__copy").exists()).toBe(false);
+    expect(toolOnly.find(".agent-message__footer").exists()).toBe(false);
+
+    const system = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "system-copy",
+          role: "system",
+          parts: [{ type: "text", text: "System instructions" }],
+        },
+      },
+    });
+    expect(system.find(".agent-message__copy").exists()).toBe(false);
+
+    const blank = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "blank-copy",
+          role: "user",
+          parts: [{ type: "text", text: " \n\t " }],
+        },
+      },
+    });
+    expect(blank.find(".agent-message__copy").exists()).toBe(false);
+  });
+
+  it("shows failure feedback when the clipboard and fallback both fail", async () => {
+    stubClipboard(() => Promise.reject(new Error("clipboard denied")));
+    stubLegacyCopyResult(false);
+    const wrapper = mountTracked(AgentMessage, {
+      props: {
+        message: {
+          id: "user-copy-failed",
+          role: "user",
+          parts: [{ type: "text", text: "Copy me" }],
+        },
+      },
+    });
+    const button = wrapper.find(".agent-message__copy");
+
+    await button.trigger("click");
+    await flushAsync();
+
+    expect(button.attributes("data-copy-status")).toBe("failed");
+    expect(button.attributes("aria-label")).toBe("Copy failed");
+    expect(button.attributes("data-tooltip")).toBe("Copy failed");
+    expect(button.classes()).toContain("is-failed");
+  });
+
+  it("keeps copy actions in a stable hover and focus slot", () => {
+    const messageSource = readFileSync(
+      resolve(rootDir, "packages/agent-ui-vue/src/components/AgentMessage.vue"),
+      "utf8",
+    );
+    const footerRule = componentRule(messageSource, ".agent-message__footer");
+    expect(footerRule).toContain("display: flex;");
+    expect(footerRule).toContain("width: 100%;");
+
+    const userFooterRule = componentRule(messageSource, ".agent-message.is-user .agent-message__footer");
+    expect(userFooterRule).toContain("justify-content: flex-end;");
+
+    const assistantActionsRule = componentRule(messageSource, ".agent-message.is-assistant .agent-message__actions");
+    expect(assistantActionsRule).toContain("order: -1;");
+
+    const copyRule = componentRule(messageSource, ".agent-message__copy");
+    expect(copyRule).toContain("width: 28px;");
+    expect(copyRule).toContain("height: 28px;");
+    expect(copyRule).toContain("background: transparent;");
+    expect(copyRule).toContain("color: var(--agent-muted, #657083);");
+
+    const hoverMedia = messageSource.slice(messageSource.indexOf("@media (hover: hover)"));
+    expect(hoverMedia).toContain("opacity: 0;");
+    expect(hoverMedia).toContain(".agent-message:hover .agent-message__actions");
+    expect(hoverMedia).toContain(".agent-message:focus-within .agent-message__actions");
+    expect(hoverMedia).toContain("opacity: 1;");
+
+    const reducedMotion = messageSource.slice(messageSource.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reducedMotion).toContain(".agent-message__actions");
+    expect(reducedMotion).toContain(".agent-message__copy");
   });
 });
 

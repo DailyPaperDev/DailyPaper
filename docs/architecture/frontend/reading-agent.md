@@ -4,16 +4,16 @@
 
 ## UI Kit 与面板
 
-- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels 与 custom renderer；`agent-ui-tools` 提供 17 个工具的描述、分类/图标/摘要/审批元数据（含 `search` 检索与 URL 保存摘要、`readHtml` 按 `fileId` 分段读取行数/字符数摘要、`list_annotations`/`update_annotation`/`delete_annotation` 标注摘要），工具摘要展示页码、quote、图号/图注、检索计数与标注状态而不展示坐标；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
+- 四个内部 package：`agent-ui-core` 提供无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化、chunk reducer 与工具状态；`agent-ui-vue` 提供 `AgentConversation`/`AgentMessage`/`AgentToolPart`/`AgentComposer`/`AgentHistoryPanel`/`AgentSidebar`/Markdown 组件、labels、custom renderer 与 `clipboard.ts` 共享剪贴板回退；`agent-ui-tools` 提供 17 个工具的描述、分类/图标/摘要/审批元数据（含 `search` 检索与 URL 保存摘要、`readHtml` 按 `fileId` 分段读取行数/字符数摘要、`list_annotations`/`update_annotation`/`delete_annotation` 标注摘要），工具摘要展示页码、quote、图号/图注、检索计数与标注状态而不展示坐标；`agent-ui-tauri` 封装 Tauri Channel/invoke transport、取消、快照提交、会话与标注命令。
 - `AgentPanel.vue` 组合 UI Kit：当前会话/新对话/续问、仅当前论文的历史抽屉、220ms 防抖跨对话搜索（limit 30，透传 `paperId`）、消息定位高亮、历史重命名/删除、模型与思考强度菜单、当前页/选区 chip、流式文本/reasoning/工具卡片、页面快照采集与错误提示、pending 标注保留/丢弃、`focus-pdf` 与 `annotations-changed`、产物保存对话框；`highlight_passage`、`update_annotation` 与 `delete_annotation` 的工具输出会去重后触发 `annotations-changed`，`list_annotations` 不触发刷新。
 - 同一论文多 PDF 共用历史并携带当前 `attachmentId` 续问；跨论文历史只读提示并禁用 composer，后端同样拒绝跨论文续问；`stores/agent.ts` 按 `conversationsPaperId` 清空与忽略过期响应。
 - 流式更新将连续 `text-delta`/`reasoning-delta`/`tool-input-delta` 按 32ms 合并，非 delta 与停止/收尾前强制 flush；消息列表使用 `shallowRef` 并交由 `AgentMessageFeed.vue` 渲染，隔离高频更新与面板壳层。缺省 `AgentPanel` 传当前 locale 到 `AgentRunContext.language`。
 - `services/agent.ts` 封装 9 个 typed IPC 与 `saveAgentArtifactWithDialog`：调用系统 `save()` 选择路径，取消不写 IPC，确认后调用 `save_agent_artifact`，缺少扩展名时补 `.svg`/`.html`；成功/失败 toast。
-- **长对话分页与消息遥测**：`getAgentConversationApi` 支持 `beforeMessageId`/`limit`，`stores/agent.ts` 暴露 `loadConversationWindow` 并读取 `hasMore`；`AgentPanel` 打开会话时默认只请求最近 40 条，顶部通过 `AgentConversation` 的“加载更早”按钮或滚到顶部触发前向翻页，prepend 旧页后按 `scrollHeight` 差值恢复滚动位置；搜索命中未加载消息时循环分页直到目标进入列表。`packages/agent-ui-core` 归一化 snake_case/camelCase usage、duration 与消息元数据；`agent-ui-vue` 的 labels 与 `AgentMessage` 在消息底部渲染完成时间、耗时和 token 摘要，hover title 展示输入/输出/reasoning/缓存 token 与模型。
+- **长对话分页与消息遥测**：`getAgentConversationApi` 支持 `beforeMessageId`/`limit`，`stores/agent.ts` 暴露 `loadConversationWindow` 并读取 `hasMore`；`AgentPanel` 打开会话时默认只请求最近 40 条，顶部通过 `AgentConversation` 的“加载更早”按钮或滚到顶部触发前向翻页，prepend 旧页后按 `scrollHeight` 差值恢复滚动位置；搜索命中未加载消息时循环分页直到目标进入列表。`packages/agent-ui-core` 归一化 snake_case/camelCase usage、duration 与消息元数据；`agent-ui-vue` 的 labels 与 `AgentMessage` 在消息底部渲染完成时间、耗时和 token 摘要，hover title 展示输入/输出/reasoning/缓存 token 与模型；用户输入与 assistant 正文另提供 28px 图标复制操作，经 `clipboard.ts` 写入剪贴板并显示 copied/copy failed 状态，操作条在 hover/focus-within 显示、`hover: none` 常驻并保留布局槽位。
 
 ## Markdown、SVG/HTML 产物与引用
 
-- `IncrementalAgentMarkdownParser` 对 append-only 流仅规范化新增片段并缓存稳定 frozen 快照；`AgentMarkdown` 对 block 使用 `v-memo`（含 SVG/HTML 模式/折叠/复制/流式占位依赖），长对话消息用 `v-memo`、`content-visibility: auto` 与 rAF 合并滚动。
+- `IncrementalAgentMarkdownParser` 对 append-only 流仅规范化新增片段并缓存稳定 frozen 快照；`AgentMarkdown` 对 block 使用 `v-memo`（含 SVG/HTML 模式/折叠/复制/流式占位依赖），长对话消息用 `v-memo`、`content-visibility: auto` 与 rAF 合并滚动；block 复制与消息级复制共用 `clipboard.ts` 的 clipboard API + `execCommand` 回退及反馈时长常量。
 - 表格容器横向滚动、`width: max-content; min-width: 100%`、单元格最小/最大宽度；reasoning/工具卡片 header sticky，最终正文出现后自动折叠已完成中间过程，pending/待审批保持可见。
 - 正文引用渲染为基线对齐的柔和下划线按钮，支持页/段落/图表、多目标 `|`/`;`、URL 编码回退与原文 tooltip；点击解析为单/多目标 focus payload，多目标去重后传给 PDF。
 - 图片、SVG 与 file 预览共用 lightbox：25%–400% 缩放、按钮/快捷键/Ctrl/⌘+滚轮、拖拽平移、Escape 关闭并恢复焦点，capture 阶段阻断 PDF 快捷键与滚轮冒泡；SVG 代码块可切 `Image`/`Source`；SVG block 工具栏新增全屏按钮复用 lightbox。

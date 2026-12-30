@@ -36,6 +36,11 @@ import type {
 import type { MarkdownCitationNode, MarkdownCitationTarget } from "../markdown";
 import { isSvgMediaType, safeSvgImageSrc } from "../svg";
 import { reasoningPreview, reasoningText } from "../reasoning";
+import {
+  CLIPBOARD_FEEDBACK_DURATION_MS,
+  writeClipboardText,
+  type ClipboardCopyStatus,
+} from "../clipboard";
 import AgentMarkdown from "./AgentMarkdown.vue";
 import AgentToolPart from "./AgentToolPart.vue";
 
@@ -80,6 +85,9 @@ const lightboxStageSize = ref({ width: 0, height: 0 });
 const imagePannable = ref(false);
 const imagePanning = ref(false);
 let previousFocus: HTMLElement | null = null;
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+let copyRequestId = 0;
+let disposed = false;
 
 interface ImagePanState {
   pointerId: number | undefined;
@@ -389,6 +397,9 @@ watch(zoomedImage, (image) => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
+  copyRequestId += 1;
+  clearCopyResetTimer();
   stopImagePan();
   window.removeEventListener("keydown", onZoomImageKeydown, true);
   window.removeEventListener("resize", updateLightboxStageSize);
@@ -439,10 +450,59 @@ const hasMessageMeta = computed(() => Boolean(
   messageClock.value || messageDuration.value || messageUsage.value?.summary,
 ));
 
+const copyableText = computed(() => {
+  if (props.message.role !== "user" && props.message.role !== "assistant") return "";
+  const chunks: string[] = [];
+  for (const part of props.message.parts) {
+    if (part.type === "text" && part.text.trim()) chunks.push(part.text);
+  }
+  return chunks.join("\n\n");
+});
+
+const canCopyMessage = computed(() => Boolean(copyableText.value));
+const copyStatus = ref<ClipboardCopyStatus>("idle");
+const copyActionLabel = computed(() => {
+  const labels = resolvedLabels.value;
+  if (copyStatus.value === "copied") return labels.copied;
+  if (copyStatus.value === "failed") return labels.copyFailed;
+  return labels.copy;
+});
+
+function clearCopyResetTimer(): void {
+  if (copyResetTimer === null) return;
+  clearTimeout(copyResetTimer);
+  copyResetTimer = null;
+}
+
+function resetCopyFeedback(): void {
+  clearCopyResetTimer();
+  copyStatus.value = "idle";
+}
+
+async function copyMessageText(): Promise<void> {
+  const text = copyableText.value;
+  if (!text) return;
+  const requestId = ++copyRequestId;
+  clearCopyResetTimer();
+  const succeeded = await writeClipboardText(text);
+  if (disposed || requestId !== copyRequestId) return;
+  if (!succeeded) {
+    copyStatus.value = "failed";
+    return;
+  }
+  copyStatus.value = "copied";
+  copyResetTimer = setTimeout(() => {
+    copyResetTimer = null;
+    if (copyStatus.value === "copied") copyStatus.value = "idle";
+  }, CLIPBOARD_FEEDBACK_DURATION_MS);
+}
+
 const processOpenOverride = ref<boolean | null>(null);
 
 watch(() => props.message.id, () => {
   processOpenOverride.value = null;
+  copyRequestId += 1;
+  resetCopyFeedback();
 });
 
 function hasActivePart(parts: readonly AgentMessagePart[]): boolean {
@@ -1569,19 +1629,43 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
       </div>
     </section>
 
-    <footer v-if="hasMessageMeta" class="agent-message__meta">
-      <time
-        v-if="messageClock"
-        class="agent-message__meta-item"
-        :datetime="message.createdAt"
-      >{{ messageClock }}</time>
-      <span v-if="messageDuration" class="agent-message__meta-item">{{ messageDuration }}</span>
-      <span
-        v-if="messageUsage?.summary"
-        class="agent-message__meta-item agent-message__usage"
-        :title="messageUsage.title"
-      >{{ messageUsage.summary }}</span>
-    </footer>
+    <div v-if="hasMessageMeta || canCopyMessage" class="agent-message__footer">
+      <footer v-if="hasMessageMeta" class="agent-message__meta">
+        <time
+          v-if="messageClock"
+          class="agent-message__meta-item"
+          :datetime="message.createdAt"
+        >{{ messageClock }}</time>
+        <span v-if="messageDuration" class="agent-message__meta-item">{{ messageDuration }}</span>
+        <span
+          v-if="messageUsage?.summary"
+          class="agent-message__meta-item agent-message__usage"
+          :title="messageUsage.title"
+        >{{ messageUsage.summary }}</span>
+      </footer>
+      <div v-if="canCopyMessage" class="agent-message__actions">
+        <button
+          type="button"
+          class="agent-message__copy"
+          :class="{
+            'is-copied': copyStatus === 'copied',
+            'is-failed': copyStatus === 'failed',
+          }"
+          :aria-label="copyActionLabel"
+          :data-tooltip="copyActionLabel"
+          :data-copy-status="copyStatus"
+          @click="copyMessageText"
+        >
+          <svg v-if="copyStatus === 'copied'" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m3.25 8.5 3.1 3.1 6.4-6.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="5.25" y="5.25" width="7.5" height="8.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+            <path d="M10.75 5.25V4a1.5 1.5 0 0 0-1.5-1.5h-5A1.5 1.5 0 0 0 2.75 4v5.5A1.5 1.5 0 0 0 4.25 11h1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
   </article>
 
   <Teleport to="body">
@@ -2275,13 +2359,75 @@ a.agent-message__card-title:hover {
   white-space: nowrap;
 }
 
+.agent-message__footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.agent-message.is-user .agent-message__footer {
+  justify-content: flex-end;
+}
+
+.agent-message.is-assistant .agent-message__actions {
+  order: -1;
+}
+
+.agent-message__actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 28px;
+}
+
+.agent-message__copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--agent-radius-sm, 6px);
+  background: transparent;
+  color: var(--agent-muted, #657083);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.agent-message__copy svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.agent-message__copy:hover {
+  background: var(--agent-surface-hover, #eef1f5);
+  color: var(--agent-text, #1c2430);
+}
+
+.agent-message__copy:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.agent-message__copy.is-copied {
+  color: var(--agent-success, #15803d);
+}
+
+.agent-message__copy.is-failed {
+  color: var(--agent-danger, #dc2626);
+}
+
 .agent-message__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 6px;
   min-width: 0;
-  margin-top: 4px;
   color: var(--agent-muted, #657083);
   font-size: 11px;
   line-height: 16px;
@@ -2304,6 +2450,18 @@ a.agent-message__card-title:hover {
 
 .agent-message__usage {
   cursor: help;
+}
+
+@media (hover: hover) {
+  .agent-message__actions {
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .agent-message:hover .agent-message__actions,
+  .agent-message:focus-within .agent-message__actions {
+    opacity: 1;
+  }
 }
 
 .agent-image-lightbox {
@@ -2597,7 +2755,9 @@ a.agent-message__card-title:hover {
   .agent-reasoning__summary,
   .agent-reasoning__chevron,
   .agent-message__process-toggle,
-  .agent-message__process-toggle svg {
+  .agent-message__process-toggle svg,
+  .agent-message__actions,
+  .agent-message__copy {
     transition: none;
   }
 
