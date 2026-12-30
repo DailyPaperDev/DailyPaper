@@ -2,6 +2,7 @@
 //! tools, JSONL conversation persistence, snapshots and pending annotations.
 
 mod artifacts;
+mod compact;
 mod conversation;
 mod error;
 mod pdf_context;

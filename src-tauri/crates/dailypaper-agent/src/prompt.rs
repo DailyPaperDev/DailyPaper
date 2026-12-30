@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use rig::{
     completion::Message,
     message::{
@@ -7,18 +5,18 @@ use rig::{
         ToolFunction, ToolName, ToolResultContent, UserContent,
     },
 };
-use rig_memory::{
-    HeuristicTokenCounter,
-    recent::{TokenBudget, view as recent_view},
-};
+use rig_memory::HeuristicTokenCounter;
 use serde_json::{Value, json};
 
 use crate::{
-    conversation::{AgentConversationDetail, AgentStoredMessage, message_text},
+    conversation::{AgentConversationDetail, AgentStoredMessage, latest_compaction, message_text},
     pdf_context::IndexedPdf,
     protocol::AgentRunContext,
     util::truncate_chars,
 };
+
+#[cfg(test)]
+use crate::compact::CompactPolicy;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentPromptImage {
@@ -27,6 +25,7 @@ pub(crate) struct AgentPromptImage {
     pub label: Option<String>,
 }
 
+#[allow(dead_code)]
 pub const DEFAULT_HISTORY_TOKEN_BUDGET: usize = 32_000;
 
 fn image_media_type(value: &str) -> Option<ImageMediaType> {
@@ -825,10 +824,7 @@ fn zh_annotation_clause_matches(clause: &str, action: AnnotationAction) -> bool 
     let looks_like_question = ZH_ANNOTATION_QUESTION_MARKERS
         .iter()
         .any(|marker| clause.contains(marker));
-    if looks_like_question && !has_request_cue {
-        return false;
-    }
-    true
+    !(looks_like_question && !has_request_cue)
 }
 
 fn en_annotation_clause_matches(clause: &str, action: AnnotationAction) -> bool {
@@ -869,10 +865,7 @@ fn en_annotation_clause_matches(clause: &str, action: AnnotationAction) -> bool 
     let looks_like_question = EN_ANNOTATION_QUESTION_WORDS
         .iter()
         .any(|word| contains_ascii_phrase(clause, word));
-    if looks_like_question && !has_request_cue {
-        return false;
-    }
-    true
+    !(looks_like_question && !has_request_cue)
 }
 
 fn clause_requests_highlight(clause: &str) -> bool {
@@ -1575,26 +1568,7 @@ pub(crate) fn estimate_stored_messages_tokens(messages: &[AgentStoredMessage]) -
         .fold(0u64, u64::saturating_add)
 }
 
-fn latest_safe_history_start(messages: &[Arc<Message>]) -> usize {
-    let Some(last) = messages.last() else {
-        return 0;
-    };
-    let ends_with_tool_result = matches!(
-        last.as_ref(),
-        Message::User { content }
-            if content
-                .iter()
-                .any(|item| matches!(item, UserContent::ToolResult(_)))
-    );
-    if !ends_with_tool_result {
-        return messages.len().saturating_sub(1);
-    }
-    messages
-        .iter()
-        .rposition(|message| matches!(message.as_ref(), Message::Assistant(_)))
-        .unwrap_or_else(|| messages.len().saturating_sub(1))
-}
-
+#[allow(dead_code)]
 pub fn history_messages(
     detail: &AgentConversationDetail,
     exclude_message_id: Option<&str>,
@@ -1602,70 +1576,139 @@ pub fn history_messages(
     history_messages_with_budget(detail, exclude_message_id, DEFAULT_HISTORY_TOKEN_BUDGET)
 }
 
+#[cfg(test)]
+pub(crate) fn history_messages_with_policy(
+    detail: &AgentConversationDetail,
+    exclude_message_id: Option<&str>,
+    policy: &CompactPolicy,
+) -> Vec<Message> {
+    history_messages_with_budget(detail, exclude_message_id, policy.history_budget_usize())
+}
+
+pub(crate) fn estimate_request_overhead_tokens(
+    preamble: &str,
+    prompt: &Message,
+    tool_tokens: u64,
+) -> u64 {
+    let counter = HeuristicTokenCounter::default();
+    let system_tokens = counter.count(&Message::System {
+        content: preamble.to_owned(),
+    }) as u64;
+    let prompt_tokens = counter.count(prompt) as u64;
+    system_tokens
+        .saturating_add(prompt_tokens)
+        .saturating_add(tool_tokens)
+}
+
 pub fn history_messages_with_budget(
     detail: &AgentConversationDetail,
     exclude_message_id: Option<&str>,
     token_budget: usize,
 ) -> Vec<Message> {
-    let compaction = detail.compactions.last();
+    let compaction = latest_compaction(detail);
     let start = compaction
         .map(|item| item.up_to_index.min(detail.messages.len()))
         .unwrap_or(0);
-    let summary_message = compaction.map(|compaction| {
-        Message::user(format!(
-            "[Summary of earlier conversation; original turns remain stored in history]\n{}",
-            compaction.summary
-        ))
-    });
-    let mut recent_messages = Vec::new();
-    for message in detail.messages.iter().skip(start) {
+    let counter = HeuristicTokenCounter::default();
+
+    let mut kept_groups = Vec::new();
+    let mut kept_tokens = 0usize;
+    for message in detail.messages.iter().skip(start).rev() {
         if exclude_message_id.is_some_and(|id| id == message.id) {
             continue;
         }
-        match message.role.as_str() {
-            "user" => {
-                let text = user_history_text(message);
-                if !text.trim().is_empty() {
-                    recent_messages.push(Message::user(text));
-                }
-            }
-            "assistant" => {
-                recent_messages.extend(assistant_messages(message));
-            }
-            _ => {}
+        let group = stored_history_messages(message);
+        if group.is_empty() {
+            continue;
+        }
+        let group_tokens = group
+            .iter()
+            .map(|item| counter.count(item))
+            .fold(0usize, usize::saturating_add);
+        let is_latest = kept_groups.is_empty();
+        if !is_latest && kept_tokens.saturating_add(group_tokens) > token_budget {
+            break;
+        }
+        kept_tokens = kept_tokens.saturating_add(group_tokens);
+        kept_groups.push(group);
+        if is_latest && kept_tokens > token_budget {
+            break;
         }
     }
 
-    if recent_messages.is_empty() {
-        return summary_message.into_iter().collect();
-    }
-
-    let counter = HeuristicTokenCounter::default();
-    let summary_tokens = summary_message
-        .as_ref()
-        .map(|message| counter.count(message))
-        .unwrap_or(0);
-    let recent_budget = token_budget.saturating_sub(summary_tokens);
-    let messages = recent_messages
-        .into_iter()
-        .map(Arc::new)
-        .collect::<Vec<_>>();
-    let newest_cost = messages
-        .last()
-        .map(|message| counter.count(message))
-        .unwrap_or(0);
-    let effective_budget = recent_budget.max(newest_cost);
-    let mut kept = recent_view(&messages, &TokenBudget::new(effective_budget));
-    if kept.is_empty() {
-        kept = &messages[latest_safe_history_start(&messages)..];
-    }
-
+    let remaining_budget = token_budget.saturating_sub(kept_tokens);
+    let summary_message = compaction.and_then(|compaction| {
+        compaction_summary_message_within_budget(&compaction.summary, remaining_budget, &counter)
+    });
     let mut history = Vec::new();
     if let Some(summary) = summary_message {
         history.push(summary);
     }
-    history.extend(kept.iter().map(|message| (**message).clone()));
+    for group in kept_groups.into_iter().rev() {
+        history.extend(group);
+    }
     history
+}
+
+pub(crate) fn compaction_summary_message(summary: &str) -> Message {
+    Message::user(format!(
+        "[Summary of earlier conversation; original turns remain stored in history]\n{summary}"
+    ))
+}
+
+fn compaction_summary_message_within_budget(
+    summary: &str,
+    token_budget: usize,
+    counter: &HeuristicTokenCounter,
+) -> Option<Message> {
+    let full = compaction_summary_message(summary);
+    if counter.count(&full) <= token_budget {
+        return Some(full);
+    }
+    if counter.count(&compaction_summary_message("")) > token_budget {
+        return None;
+    }
+    let total_chars = summary.chars().count();
+    if total_chars == 0 {
+        return None;
+    }
+    let fits = |chars: usize| {
+        counter.count(&compaction_summary_message(&truncate_chars(summary, chars))) <= token_budget
+    };
+    if !fits(1) {
+        return None;
+    }
+    let mut low = 1usize;
+    let mut high = total_chars;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Some(compaction_summary_message(&truncate_chars(summary, low)))
+}
+
+pub(crate) fn estimate_compaction_summary_tokens(summary: &str) -> u64 {
+    let counter = HeuristicTokenCounter::default();
+    u64::try_from(counter.count(&compaction_summary_message(summary))).unwrap_or(u64::MAX)
+}
+
+fn stored_history_messages(message: &AgentStoredMessage) -> Vec<Message> {
+    match message.role.as_str() {
+        "user" => {
+            let text = user_history_text(message);
+            if text.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![Message::user(text)]
+            }
+        }
+        "assistant" => assistant_messages(message),
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -2010,6 +2053,49 @@ mod tests {
     }
 
     #[test]
+    fn history_uses_highest_compaction_cutoff_and_counts_request_overhead() {
+        let messages = (0..4)
+            .map(|index| {
+                budget_test_message(
+                    index,
+                    if index % 2 == 0 { "user" } else { "assistant" },
+                    &format!("message-{index}"),
+                )
+            })
+            .collect();
+        let detail = budget_test_detail(
+            messages,
+            vec![
+                crate::conversation::AgentCompaction {
+                    id: "c-high".to_owned(),
+                    summary: "newest-summary".to_owned(),
+                    up_to_index: 3,
+                    created_at: "2026-01-01T00:00:02Z".to_owned(),
+                    model: None,
+                },
+                crate::conversation::AgentCompaction {
+                    id: "c-low".to_owned(),
+                    summary: "stale-summary".to_owned(),
+                    up_to_index: 1,
+                    created_at: "2026-01-01T00:00:03Z".to_owned(),
+                    model: None,
+                },
+            ],
+        );
+
+        let history = history_messages_with_budget(&detail, None, 32_000);
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("newest-summary"));
+        assert!(!serialized.contains("stale-summary"));
+        assert!(serialized.contains("message-3"));
+        assert!(!serialized.contains("message-1"));
+
+        let prompt = Message::user("current question");
+        let overhead = estimate_request_overhead_tokens("system prompt", &prompt, 1_000);
+        assert!(overhead > 1_000);
+    }
+
+    #[test]
     fn history_token_budget_keeps_summary_and_newest_messages() {
         let messages = (0..8)
             .map(|index| {
@@ -2049,10 +2135,82 @@ mod tests {
         let history = history_messages_with_budget(&detail, None, budget);
         assert_eq!(history.len(), 3);
         rig::conversation::pairing::validate(&history).expect("valid windowed history");
+        let total_tokens = history
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
         let serialized = serde_json::to_string(&history).expect("serialize history");
         assert!(serialized.contains("Earlier decisions and tool results"));
         assert!(serialized.contains("message 7"));
         assert!(!serialized.contains("message 2"));
+    }
+
+    #[test]
+    fn history_token_budget_trims_summary_to_remaining_budget() {
+        let summary = format!("checkpoint {}", "detail ".repeat(200));
+        let detail = budget_test_detail(
+            vec![budget_test_message(0, "user", "latest question")],
+            vec![crate::conversation::AgentCompaction {
+                id: "compact-1".to_owned(),
+                summary: summary.clone(),
+                up_to_index: 0,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                model: None,
+            }],
+        );
+        let counter = HeuristicTokenCounter::default();
+        let latest_tokens = counter.count(&Message::user("latest question"));
+        let summary_prefix_tokens = counter.count(&compaction_summary_message(""));
+        let budget = latest_tokens + summary_prefix_tokens + 10;
+
+        let history = history_messages_with_budget(&detail, None, budget);
+        assert_eq!(history.len(), 2);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let total_tokens = history
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
+        assert!(history.first().is_some_and(|message| {
+            serde_json::to_string(message)
+                .is_ok_and(|value| value.contains("Summary of earlier conversation"))
+        }));
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("checkpoint"));
+        assert!(!serialized.contains(&summary));
+        assert!(serialized.contains('…'));
+        assert!(serialized.contains("latest question"));
+    }
+
+    #[test]
+    fn history_token_budget_omits_summary_when_remaining_is_too_small() {
+        let detail = budget_test_detail(
+            vec![budget_test_message(0, "user", "latest question")],
+            vec![crate::conversation::AgentCompaction {
+                id: "compact-1".to_owned(),
+                summary: "Checkpoint facts".to_owned(),
+                up_to_index: 0,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                model: None,
+            }],
+        );
+        let counter = HeuristicTokenCounter::default();
+        let latest_tokens = counter.count(&Message::user("latest question"));
+        let budget = latest_tokens + 4;
+
+        let history = history_messages_with_budget(&detail, None, budget);
+        assert_eq!(history.len(), 1);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let total_tokens = history
+            .iter()
+            .map(|message| counter.count(message))
+            .sum::<usize>();
+        assert!(total_tokens <= budget);
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("latest question"));
+        assert!(!serialized.contains("Checkpoint facts"));
+        assert!(!serialized.contains("Summary of earlier conversation"));
     }
 
     #[test]
@@ -2114,6 +2272,133 @@ mod tests {
         let serialized = serde_json::to_string(&history).expect("serialize history");
         assert!(serialized.contains("latest latest"));
         assert!(!serialized.contains("old message"));
+    }
+
+    #[test]
+    fn history_policy_keeps_checkpoint_and_recent_window_without_current_input() {
+        let messages = (0..30)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                budget_test_message(
+                    index,
+                    role,
+                    &format!("message {index} {}", "detail ".repeat(120)),
+                )
+            })
+            .chain(std::iter::once(budget_test_message(
+                30,
+                "user",
+                &format!("current question {}", "detail ".repeat(120)),
+            )))
+            .collect::<Vec<_>>();
+        let detail = budget_test_detail(
+            messages,
+            vec![crate::conversation::AgentCompaction {
+                id: "compact-1".to_owned(),
+                summary: "Earlier decisions".to_owned(),
+                up_to_index: 5,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                model: None,
+            }],
+        );
+        let policy = CompactPolicy::from_limits(Some(4_096), None);
+        assert!(estimate_stored_messages_tokens(&detail.messages[5..]) > policy.history_budget);
+
+        let history = history_messages_with_policy(&detail, Some("m30"), &policy);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("Earlier decisions"));
+        assert!(serialized.contains("message 29"));
+        assert!(serialized.contains("message 28"));
+        assert!(!serialized.contains("message 5 "));
+        assert!(!serialized.contains("current question"));
+        assert!(history.first().is_some_and(|message| {
+            serde_json::to_string(message)
+                .is_ok_and(|value| value.contains("Summary of earlier conversation"))
+        }));
+    }
+
+    #[test]
+    fn history_without_compaction_is_trimmed_by_policy_budget() {
+        let messages = (0..40)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                budget_test_message(
+                    index,
+                    role,
+                    &format!("message {index} {}", "detail ".repeat(120)),
+                )
+            })
+            .collect::<Vec<_>>();
+        let detail = budget_test_detail(messages, Vec::new());
+        let policy = CompactPolicy::from_limits(Some(4_096), None);
+
+        let history = history_messages_with_policy(&detail, None, &policy);
+        assert!(!history.is_empty());
+        assert!(history.len() < 40);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("message 39"));
+        assert!(!serialized.contains("message 0 "));
+    }
+
+    #[test]
+    fn history_latest_message_wins_when_budget_is_exhausted() {
+        let detail = budget_test_detail(
+            vec![
+                budget_test_message(0, "user", &"old ".repeat(400)),
+                budget_test_message(1, "assistant", "newest answer"),
+            ],
+            vec![crate::conversation::AgentCompaction {
+                id: "compact-1".to_owned(),
+                summary: "Checkpoint facts".to_owned(),
+                up_to_index: 1,
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                model: None,
+            }],
+        );
+        let history = history_messages_with_budget(&detail, None, 1);
+        assert_eq!(history.len(), 1);
+        rig::conversation::pairing::validate(&history).expect("valid history");
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(!serialized.contains("Checkpoint facts"));
+        assert!(serialized.contains("newest answer"));
+    }
+
+    #[test]
+    fn history_policy_never_splits_tool_call_and_result() {
+        let tool_message = AgentStoredMessage {
+            id: "m-tool".to_owned(),
+            role: "assistant".to_owned(),
+            parts: vec![
+                json!({"type": "step-start"}),
+                json!({
+                    "type": "dynamic-tool",
+                    "toolName": "read_page",
+                    "toolCallId": "call-1",
+                    "state": "output-available",
+                    "input": {"pageIndex": 0},
+                    "output": {"markdown": "page text ".repeat(2000)}
+                }),
+            ],
+            metadata: None,
+            created_at: None,
+        };
+        let detail = budget_test_detail(
+            vec![
+                tool_message,
+                budget_test_message(1, "assistant", "newest answer"),
+            ],
+            Vec::new(),
+        );
+        let policy = CompactPolicy::from_limits(Some(2_048), None);
+
+        let history = history_messages_with_policy(&detail, None, &policy);
+        rig::conversation::pairing::validate(&history).expect("valid paired history");
+        let serialized = serde_json::to_string(&history).expect("serialize history");
+        assert!(serialized.contains("newest answer"));
+        assert!(!serialized.contains("call-1"));
+        assert!(!serialized.contains("page text"));
     }
 
     #[test]

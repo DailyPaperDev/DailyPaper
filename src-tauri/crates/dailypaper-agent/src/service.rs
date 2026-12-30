@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Instant,
 };
 
@@ -14,21 +14,25 @@ use tokio::sync::{Mutex as TokioMutex, watch};
 
 use crate::{
     artifacts::ArtifactStore,
+    compact::{
+        CompactPolicy, compaction_cutoff, llm_compaction_summary_with_cancel,
+        merge_compaction_summary, range_has_assistant,
+    },
     conversation::{
         AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
         AgentConversationWindow, AgentStoredMessage, ConversationStore, ensure_search_index_ready,
-        paginate_conversation, sanitize_parts, sync_conversation_index,
+        latest_compaction, paginate_conversation, sanitize_parts, sync_conversation_index,
     },
     error::AgentError,
     pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
         AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
-        estimate_stored_message_tokens, estimate_stored_messages_tokens, history_messages,
-        summary_text, user_requests_annotation_delete, user_requests_annotation_update,
-        user_requests_highlight,
+        estimate_compaction_summary_tokens, estimate_request_overhead_tokens,
+        estimate_stored_messages_tokens, history_messages_with_budget, summary_text,
+        user_requests_annotation_delete, user_requests_annotation_update, user_requests_highlight,
     },
     protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
-    runner::{AgentCache, RunEventSink, execute_agent_run_with_context},
+    runner::{AgentCache, RunContextBudget, RunEventSink, execute_agent_run_with_context},
     search::LiteratureSearch,
     tools::{SnapshotHub, ToolRuntime, build_tools, prewarm_read_cache},
     util::{
@@ -38,11 +42,7 @@ use crate::{
 };
 
 const MAX_SEARCH_LIMIT: usize = 100;
-const AUTOMATIC_COMPACT_AFTER: usize = 24;
-const AUTOMATIC_COMPACT_TOKENS: u64 = 48_000;
-const COMPACT_KEEP_RECENT: usize = 8;
-const COMPACT_KEEP_RECENT_TOKENS: u64 = 12_000;
-const COMPACT_MIN_NEW_MESSAGES: usize = 16;
+const FALLBACK_SUMMARY_MAX_CHARS: usize = 6_000;
 
 struct ActiveRun {
     conversation_id: String,
@@ -57,6 +57,7 @@ pub struct AgentService {
     literature_search: Option<Arc<dyn LiteratureSearch>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
     conversation_writes: TokioMutex<()>,
+    conversation_run_locks: Mutex<HashMap<String, Weak<TokioMutex<()>>>>,
 }
 
 struct RunGuard<'a> {
@@ -85,7 +86,22 @@ impl AgentService {
             literature_search: None,
             runs: Mutex::new(HashMap::new()),
             conversation_writes: TokioMutex::new(()),
+            conversation_run_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn conversation_run_lock(&self, conversation_id: &str) -> Arc<TokioMutex<()>> {
+        let mut locks = self
+            .conversation_run_locks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(conversation_id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(TokioMutex::new(()));
+        locks.insert(conversation_id.to_owned(), Arc::downgrade(&lock));
+        lock
     }
 
     pub fn with_literature_search(mut self, literature_search: Arc<dyn LiteratureSearch>) -> Self {
@@ -416,6 +432,19 @@ impl AgentService {
         });
     }
 
+    fn emit_cancelled(emit: &Arc<dyn Fn(AgentStreamChunk) + Send + Sync>) {
+        emit(AgentStreamChunk::Finish {
+            message_id: None,
+            finish_reason: Some("cancelled".to_owned()),
+            usage: None,
+            created_at: None,
+            duration_ms: None,
+            model: None,
+            step_count: None,
+            tool_call_count: None,
+        });
+    }
+
     async fn active_provider(
         &self,
         provider_id: Option<&str>,
@@ -460,7 +489,14 @@ impl AgentService {
         };
         let provider_type = AiProviderType::parse(&secret.provider_type)
             .map_err(|error| AgentError::validation(error.message))?;
-        let config = AiProviderConfig::new(provider_type, secret.base_url, model, secret.api_key);
+        let (context_window, max_output_tokens) = secret
+            .model_specs
+            .iter()
+            .find(|spec| spec.id.trim() == model)
+            .map(|spec| (spec.context_window, spec.max_output_tokens))
+            .unwrap_or((None, None));
+        let config = AiProviderConfig::new(provider_type, secret.base_url, model, secret.api_key)
+            .with_limits(context_window, max_output_tokens);
         config.validate()?;
         Ok(config)
     }
@@ -605,53 +641,107 @@ impl AgentService {
         Ok(images)
     }
 
+    #[cfg(test)]
     async fn maybe_compact(
         &self,
         store: &ConversationStore,
         detail: &mut AgentConversationDetail,
-        model: &str,
+        config: &AiProviderConfig,
     ) -> Result<(), AgentError> {
-        let last_compaction = detail.compactions.last().cloned();
+        self.maybe_compact_with_cancel(store, detail, config, 0, None)
+            .await
+    }
+
+    async fn maybe_compact_with_cancel(
+        &self,
+        store: &ConversationStore,
+        detail: &mut AgentConversationDetail,
+        config: &AiProviderConfig,
+        overhead_tokens: u64,
+        cancel: Option<&watch::Receiver<bool>>,
+    ) -> Result<(), AgentError> {
+        let policy = CompactPolicy::from_config(config);
+        let last_compaction = latest_compaction(detail).cloned();
         let already_covered = last_compaction
             .as_ref()
-            .map(|compaction| compaction.up_to_index)
+            .map(|compaction| compaction.up_to_index.min(detail.messages.len()))
             .unwrap_or(0);
-        let uncovered_count = detail.messages.len().saturating_sub(already_covered);
+        let summary_tokens = last_compaction
+            .as_ref()
+            .map(|compaction| estimate_compaction_summary_tokens(&compaction.summary))
+            .unwrap_or(0);
         let uncovered_tokens = detail
             .messages
             .get(already_covered..)
             .map(estimate_stored_messages_tokens)
             .unwrap_or(0);
-        let message_trigger = detail.messages.len() >= AUTOMATIC_COMPACT_AFTER
-            && uncovered_count >= COMPACT_MIN_NEW_MESSAGES;
-        let token_trigger = uncovered_tokens > AUTOMATIC_COMPACT_TOKENS;
-        if !message_trigger && !token_trigger {
+        let used_tokens = summary_tokens.saturating_add(uncovered_tokens);
+        let should_compact = if policy.context_window.is_some() {
+            let history_budget = u64::try_from(policy.history_budget_for_overhead(overhead_tokens))
+                .unwrap_or(u64::MAX);
+            used_tokens > history_budget
+        } else {
+            used_tokens >= policy.threshold_tokens
+        };
+        if !should_compact {
             return Ok(());
         }
-        let cutoff = compaction_cutoff(&detail.messages, already_covered);
-        if cutoff <= already_covered {
+        let cutoff = compaction_cutoff(&detail.messages, already_covered, policy.retain_tail);
+        if cutoff <= already_covered
+            || !range_has_assistant(&detail.messages, already_covered, cutoff)
+        {
             return Ok(());
         }
-        let mut summary = last_compaction
+        let previous_summary = last_compaction
             .as_ref()
-            .map(|compaction| truncate_chars(&compaction.summary, 3000))
-            .unwrap_or_default();
-        let fresh = summarize_messages(&detail.messages[already_covered..cutoff]);
-        if !summary.is_empty() && !fresh.is_empty() {
-            summary.push('\n');
-        }
-        summary.push_str(&fresh);
+            .map(|compaction| compaction.summary.as_str());
+        let compacted = &detail.messages[already_covered..cutoff];
+        let summary = match llm_compaction_summary_with_cancel(
+            config,
+            previous_summary,
+            compacted,
+            cancel.cloned(),
+        )
+        .await
+        {
+            Some(summary) => summary,
+            None => {
+                if cancel.is_some_and(|receiver| *receiver.borrow()) {
+                    return Ok(());
+                }
+                tracing::warn!(
+                    conversation_id = %detail.meta.conversation_id,
+                    model = %config.model,
+                    "agent compaction LLM summary unavailable; using deterministic fallback"
+                );
+                let fresh = summarize_messages(compacted);
+                if fresh.trim().is_empty() {
+                    return Ok(());
+                }
+                merge_compaction_summary(previous_summary, &fresh)
+            }
+        };
         if summary.trim().is_empty() {
             return Ok(());
         }
         let now = utc_now_rfc3339();
         let compaction = AgentCompaction {
             id: unique_id("compact"),
-            summary: truncate_chars(&summary, 8000),
+            summary,
             up_to_index: cutoff,
             created_at: now.clone(),
-            model: Some(model.to_owned()),
+            model: Some(config.model.clone()),
         };
+        let _write_guard = self.conversation_writes.lock().await;
+        if !store.exists(&detail.meta.conversation_id).await? {
+            return Ok(());
+        }
+        let latest_covered = latest_compaction(detail)
+            .map(|item| item.up_to_index)
+            .unwrap_or(0);
+        if cutoff <= latest_covered {
+            return Ok(());
+        }
         store
             .append_compaction(&detail.meta.conversation_id, &compaction)
             .await?;
@@ -696,22 +786,17 @@ impl AgentService {
 
         let store = self.conversation_store();
         let artifacts = self.artifact_store();
-        let existing_detail = if let Some(conversation_id) = request
+        let requested_conversation_id = request
             .conversation_id
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
-        {
-            Some(store.load(conversation_id).await?)
-        } else {
-            None
-        };
-        let conversation_id = existing_detail
-            .as_ref()
-            .map(|detail| detail.meta.conversation_id.clone())
+            .map(str::to_owned);
+        let conversation_id = requested_conversation_id
+            .clone()
             .unwrap_or_else(|| unique_id("conversation"));
         let run_id = unique_id("run");
-        let (cancel_sender, cancel_receiver) = watch::channel(false);
+        let (cancel_sender, mut cancel_receiver) = watch::channel(false);
         self.runs
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -726,6 +811,40 @@ impl AgentService {
             runs: &self.runs,
             snapshots: &self.snapshots,
             run_id: run_id.clone(),
+        };
+        let conversation_run_lock = self.conversation_run_lock(&conversation_id);
+        let mut acquire_run_lock = Box::pin(conversation_run_lock.lock_owned());
+        let _conversation_run_guard = loop {
+            if *cancel_receiver.borrow() {
+                Self::emit_cancelled(&emit);
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                changed = cancel_receiver.changed() => {
+                    if changed.is_err() || *cancel_receiver.borrow() {
+                        Self::emit_cancelled(&emit);
+                        return Ok(());
+                    }
+                }
+                guard = &mut acquire_run_lock => break guard,
+            }
+        };
+        if *cancel_receiver.borrow() {
+            Self::emit_cancelled(&emit);
+            return Ok(());
+        }
+        let existing_detail = if requested_conversation_id.is_some() {
+            match store.load(&conversation_id).await {
+                Ok(detail) => Some(detail),
+                Err(_) if *cancel_receiver.borrow() => {
+                    Self::emit_cancelled(&emit);
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
         };
 
         emit(AgentStreamChunk::RunStart {
@@ -807,6 +926,10 @@ impl AgentService {
             &prompt_images,
             references.len(),
         );
+        let prompt = build_prompt_message(&user_prompt, &prompt_images);
+        let compact_policy = CompactPolicy::from_config(&config);
+        let tool_tokens = self.agent_cache.tool_token_estimate();
+        let request_overhead = estimate_request_overhead_tokens(&preamble, &prompt, tool_tokens);
         let default_page_index = request
             .context
             .page_index
@@ -841,6 +964,25 @@ impl AgentService {
         if detail.meta.title.trim().is_empty() {
             detail.meta.title = truncate_chars(question.trim(), 48);
         }
+        let run_started = Instant::now();
+        if !is_new_conversation {
+            if let Err(error) = self
+                .maybe_compact_with_cancel(
+                    &store,
+                    &mut detail,
+                    &config,
+                    request_overhead,
+                    Some(&cancel_receiver),
+                )
+                .await
+            {
+                tracing::warn!("agent conversation compaction failed: {error}");
+            }
+            if *cancel_receiver.borrow() {
+                Self::emit_cancelled(&emit);
+                return Ok(());
+            }
+        }
         let mut conversation_persisted = true;
         {
             let _write_guard = self.conversation_writes.lock().await;
@@ -868,24 +1010,16 @@ impl AgentService {
             }
         }
         if !conversation_persisted {
-            emit(AgentStreamChunk::Finish {
-                message_id: None,
-                finish_reason: Some("cancelled".to_owned()),
-                usage: None,
-                created_at: None,
-                duration_ms: None,
-                model: None,
-                step_count: None,
-                tool_call_count: None,
-            });
+            Self::emit_cancelled(&emit);
             return Ok(());
         }
         detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
         detail.meta.updated_at = utc_now_rfc3339();
 
-        let prompt = build_prompt_message(&user_prompt, &prompt_images);
-        let history = history_messages(&detail, Some(&user_message.id));
+        let history_budget = compact_policy.history_budget_for_overhead(request_overhead);
+        let history = history_messages_with_budget(&detail, Some(&user_message.id), history_budget);
         let reasoning = request.reasoning;
+        let max_tokens = effective_max_tokens(&config, compact_policy);
         let sink = Arc::new(RunEventSink::new(Arc::clone(&emit)));
         let runtime = Arc::new(ToolRuntime {
             storage: Arc::clone(&self.storage),
@@ -908,14 +1042,18 @@ impl AgentService {
             read_cache,
         });
         let tool_context = ToolContext::new().with_scope(runtime);
-        let run_started = Instant::now();
         let mut output = execute_agent_run_with_context(
             agent,
             tool_context,
             &preamble,
+            RunContextBudget {
+                policy: compact_policy,
+                tool_tokens,
+            },
             history,
             prompt,
             reasoning,
+            max_tokens,
             &conversation_id,
             &run_id,
             Arc::clone(&sink),
@@ -953,9 +1091,6 @@ impl AgentService {
                 detail.meta.message_count =
                     u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
                 detail.meta.updated_at = utc_now_rfc3339();
-                if let Err(error) = self.maybe_compact(&store, &mut detail, &config.model).await {
-                    tracing::warn!("agent conversation compaction failed: {error}");
-                }
                 if let Err(error) = store.append_meta(&detail.meta).await {
                     Self::emit_error(&emit, &error);
                     return Ok(());
@@ -1028,25 +1163,7 @@ impl AgentService {
     }
 }
 
-fn compaction_cutoff(messages: &[AgentStoredMessage], already_covered: usize) -> usize {
-    let mut cutoff = messages.len();
-    let mut kept_messages = 0usize;
-    let mut kept_tokens = 0u64;
-    for (index, message) in messages.iter().enumerate().rev() {
-        if index < already_covered || kept_messages >= COMPACT_KEEP_RECENT {
-            break;
-        }
-        let cost = estimate_stored_message_tokens(message);
-        if kept_messages > 0 && kept_tokens.saturating_add(cost) > COMPACT_KEEP_RECENT_TOKENS {
-            break;
-        }
-        kept_messages += 1;
-        kept_tokens = kept_tokens.saturating_add(cost);
-        cutoff = index;
-    }
-    cutoff.max(already_covered)
-}
-
+#[allow(clippy::too_many_arguments)]
 fn apply_run_telemetry(
     message: &mut Option<AgentStoredMessage>,
     usage: &Value,
@@ -1207,25 +1324,96 @@ fn user_question_text(message: &AgentStoredMessage) -> String {
         .to_owned()
 }
 
+fn effective_max_tokens(config: &AiProviderConfig, policy: CompactPolicy) -> Option<u64> {
+    config
+        .max_output_tokens
+        .or(policy.max_output_tokens)
+        .filter(|value| *value > 0)
+        .map(u64::from)
+}
+
 fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
-    let mut lines = Vec::new();
-    for message in messages {
-        let text = summary_text(message);
-        let text = text.trim();
-        if text.is_empty() {
-            continue;
-        }
-        let role = if message.role == "user" {
-            "User"
-        } else {
-            "Assistant"
-        };
-        lines.push(format!("{role}: {}", truncate_chars(text, 1200)));
-        if lines.len() >= 24 {
-            break;
-        }
+    let entries = messages
+        .iter()
+        .filter_map(|message| {
+            let text = summary_text(message);
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let role = if message.role == "user" {
+                "User"
+            } else {
+                "Assistant"
+            };
+            Some((role, text.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        return String::new();
     }
-    lines.join("\n")
+    let fixed_chars = entries
+        .iter()
+        .map(|(role, _)| role.chars().count() + 2)
+        .fold(0usize, usize::saturating_add)
+        .saturating_add(entries.len().saturating_sub(1));
+    let content_budget = FALLBACK_SUMMARY_MAX_CHARS.saturating_sub(fixed_chars);
+    let base_chars = content_budget / entries.len();
+    let extra_chars = content_budget % entries.len();
+    let summary = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, (role, text))| {
+            let limit = base_chars + usize::from(index < extra_chars);
+            format!("{role}: {}", truncate_summary_text(&text, limit))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if summary.chars().count() > FALLBACK_SUMMARY_MAX_CHARS {
+        truncate_chars(&summary, FALLBACK_SUMMARY_MAX_CHARS - 1)
+    } else {
+        summary
+    }
+}
+
+fn truncate_summary_text(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let tool_markers = text
+        .lines()
+        .filter(|line| line.starts_with("[tool "))
+        .filter_map(|line| line.find(']').map(|end| line[..=end].to_owned()))
+        .collect::<Vec<_>>();
+    if tool_markers.is_empty() {
+        return truncate_chars(text, max_chars - 1);
+    }
+    let tool_markers = tool_markers.join(" ");
+    let marker_chars = tool_markers.chars().count();
+    if marker_chars >= max_chars {
+        return truncate_chars(&tool_markers, max_chars - 1);
+    }
+    let prefix_text = text
+        .lines()
+        .take_while(|line| !line.starts_with("[tool "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text_budget = max_chars.saturating_sub(marker_chars.saturating_add(1));
+    let prefix = if text_budget == 0 {
+        String::new()
+    } else if prefix_text.chars().count() <= text_budget {
+        prefix_text
+    } else {
+        truncate_chars(&prefix_text, text_budget - 1)
+    };
+    if prefix.is_empty() {
+        tool_markers
+    } else {
+        format!("{prefix} {tool_markers}")
+    }
 }
 
 #[cfg(test)]
@@ -1234,7 +1422,7 @@ mod tests {
     use crate::{
         pdf_context::IndexedPdf, protocol::AgentContextSnapshot, tools::build_tools_with_runtime,
     };
-    use dailypaper_storage::AiProviderPatch;
+    use dailypaper_storage::{AiProviderModelSpec, AiProviderPatch};
 
     async fn test_service() -> (tempfile::TempDir, AgentService) {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -1250,6 +1438,117 @@ mod tests {
         (temp, AgentService::new(storage, pdf))
     }
 
+    #[tokio::test]
+    async fn conversation_run_locks_are_scoped_per_conversation_and_serialize() {
+        let (_temp, service) = test_service().await;
+        let first = service.conversation_run_lock("conv-a");
+        let second = service.conversation_run_lock("conv-a");
+        let other = service.conversation_run_lock("conv-b");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+
+        let guard = first.lock().await;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), second.lock())
+                .await
+                .is_err()
+        );
+        drop(guard);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), second.lock())
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn conversation_run_locks_prune_dropped_entries() {
+        let (_temp, service) = test_service().await;
+        let dropped = service.conversation_run_lock("conv-pruned");
+        assert_eq!(service.conversation_run_locks.lock().unwrap().len(), 1);
+        drop(dropped);
+
+        let retained = service.conversation_run_lock("conv-retained");
+        {
+            let locks = service.conversation_run_locks.lock().unwrap();
+            assert_eq!(locks.len(), 1);
+            assert!(!locks.contains_key("conv-pruned"));
+            assert!(
+                locks
+                    .get("conv-retained")
+                    .is_some_and(|lock| lock.strong_count() > 0)
+            );
+        }
+        drop(retained);
+
+        let _next = service.conversation_run_lock("conv-next");
+        let locks = service.conversation_run_locks.lock().unwrap();
+        assert_eq!(locks.len(), 1);
+        assert!(!locks.contains_key("conv-retained"));
+        assert!(locks.contains_key("conv-next"));
+    }
+
+    #[tokio::test]
+    async fn run_cancels_while_waiting_for_conversation_lock() {
+        let (_temp, service) = test_service().await;
+        let service = Arc::new(service);
+        let held_lock = service.conversation_run_lock("conv-lock-cancel");
+        let _held_guard = held_lock.lock().await;
+
+        let chunks = Arc::new(Mutex::new(Vec::new()));
+        let chunk_sink = Arc::clone(&chunks);
+        let emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync> = Arc::new(move |chunk| {
+            chunk_sink
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(chunk);
+        });
+        let request = AgentRunRequest {
+            conversation_id: Some("conv-lock-cancel".to_owned()),
+            message: Some(stored_message("user-1", "user", "hello")),
+            messages: Vec::new(),
+            reasoning: Default::default(),
+            provider_id: None,
+            model: None,
+            context: AgentRunContext::default(),
+        };
+        let run_service = Arc::clone(&service);
+        let run_task = tokio::spawn(async move { run_service.run(request, emit).await });
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                let cancel_result = {
+                    let runs = service
+                        .runs
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    runs.values().next().map(|run| run.cancel.send(true))
+                };
+                if let Some(result) = cancel_result {
+                    result.expect("send cancellation");
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("active run registered");
+
+        let result = tokio::time::timeout(std::time::Duration::from_millis(500), run_task)
+            .await
+            .expect("run returns promptly after cancellation")
+            .expect("join run task");
+        assert!(result.is_ok());
+        assert!(chunks.lock().unwrap().iter().any(|chunk| matches!(
+            chunk,
+            AgentStreamChunk::Finish {
+                finish_reason: Some(reason),
+                ..
+            } if reason == "cancelled"
+        )));
+        assert!(service.runs.lock().unwrap().is_empty());
+    }
+
     fn stored_message(id: &str, role: &str, text: &str) -> AgentStoredMessage {
         AgentStoredMessage {
             id: id.to_owned(),
@@ -1257,6 +1556,39 @@ mod tests {
             parts: vec![json!({"type": "text", "text": text})],
             metadata: None,
             created_at: Some("2026-01-01T00:00:00.000Z".to_owned()),
+        }
+    }
+
+    fn compact_config(
+        context_window: Option<u32>,
+        max_output_tokens: Option<u32>,
+    ) -> AiProviderConfig {
+        AiProviderConfig::new(
+            AiProviderType::OpenAiCompatible,
+            "https://api.example.org/v1",
+            "test-model",
+            "",
+        )
+        .with_limits(context_window, max_output_tokens)
+    }
+
+    fn compact_detail(
+        conversation_id: &str,
+        messages: Vec<AgentStoredMessage>,
+    ) -> AgentConversationDetail {
+        AgentConversationDetail {
+            meta: AgentConversationMeta {
+                conversation_id: conversation_id.to_owned(),
+                paper_id: Some("paper-1".to_owned()),
+                attachment_id: None,
+                title: "Compaction".to_owned(),
+                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                message_count: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+                compacted_at: None,
+            },
+            messages,
+            compactions: Vec::new(),
         }
     }
 
@@ -1406,28 +1738,67 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn maybe_compact_appends_compaction_and_advances_updated_at() {
+    async fn maybe_compact_ignores_message_count_without_token_pressure() {
         let (temp, service) = test_service().await;
         let store = ConversationStore::new(temp.path().join("conversations"));
-        let mut detail = AgentConversationDetail {
-            meta: AgentConversationMeta {
-                conversation_id: "conv-compact".to_owned(),
-                paper_id: Some("paper-1".to_owned()),
-                attachment_id: None,
-                title: "Compaction".to_owned(),
-                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                message_count: 24,
-                compacted_at: None,
-            },
-            messages: (0..24)
+        let mut detail = compact_detail(
+            "conv-many-small",
+            (0..120)
                 .map(|index| {
                     let role = if index % 2 == 0 { "user" } else { "assistant" };
                     stored_message(&format!("m{index}"), role, &format!("message {index}"))
                 })
                 .collect(),
-            compactions: Vec::new(),
-        };
+        );
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-many-small", message)
+                .await
+                .expect("append message");
+        }
+        let config = compact_config(None, None);
+        assert!(
+            estimate_stored_messages_tokens(&detail.messages)
+                < CompactPolicy::from_config(&config).threshold_tokens
+        );
+
+        service
+            .maybe_compact(&store, &mut detail, &config)
+            .await
+            .expect("small history compaction check");
+        assert!(detail.compactions.is_empty());
+        assert_eq!(detail.meta.updated_at, "2026-01-01T00:00:00.000Z");
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_appends_one_compaction_and_advances_updated_at() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = compact_detail(
+            "conv-compact",
+            (0..24)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(
+                        &format!("m{index}"),
+                        role,
+                        &format!("message {index} {}", "detail ".repeat(140)),
+                    )
+                })
+                .collect(),
+        );
+        detail.messages[5].parts.push(json!({
+            "type": "dynamic-tool",
+            "toolName": "read_page",
+            "toolCallId": "call-5",
+            "state": "output-available",
+            "input": {"pageIndex": 2},
+            "output": {"markdown": "cached page"}
+        }));
         store
             .create(&detail.meta)
             .await
@@ -1438,21 +1809,18 @@ mod tests {
                 .await
                 .expect("append message");
         }
-        detail.messages[5].parts.push(json!({
-            "type": "dynamic-tool",
-            "toolName": "read_page",
-            "toolCallId": "call-5",
-            "state": "output-available",
-            "input": {"pageIndex": 2},
-            "output": {"markdown": "cached page"}
-        }));
+        let config = compact_config(Some(4_096), None);
+        let policy = CompactPolicy::from_config(&config);
+        assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
+        let expected_cutoff = compaction_cutoff(&detail.messages, 0, policy.retain_tail);
+        assert!(expected_cutoff > 0 && expected_cutoff < detail.messages.len());
 
         service
-            .maybe_compact(&store, &mut detail, "test-model")
+            .maybe_compact(&store, &mut detail, &config)
             .await
             .expect("compact");
         assert_eq!(detail.compactions.len(), 1);
-        assert_eq!(detail.compactions[0].up_to_index, 16);
+        assert_eq!(detail.compactions[0].up_to_index, expected_cutoff);
         assert_eq!(detail.compactions[0].model.as_deref(), Some("test-model"));
         let compacted_at = detail.meta.compacted_at.clone().expect("compacted_at");
         assert_eq!(detail.meta.updated_at, compacted_at);
@@ -1461,50 +1829,42 @@ mod tests {
         let loaded = store.load("conv-compact").await.expect("load");
         assert_eq!(loaded.compactions.len(), 1);
         assert!(loaded.compactions[0].summary.contains("message 0"));
-        assert!(loaded.compactions[0].summary.contains("message 15"));
+        assert!(loaded.compactions[0].summary.contains("message 5"));
         assert!(loaded.compactions[0].summary.contains("[tool read_page]"));
-        assert!(!loaded.compactions[0].summary.contains("message 16"));
+        assert!(!loaded.compactions[0].summary.contains("message 23"));
 
         service
-            .maybe_compact(&store, &mut detail, "test-model")
+            .maybe_compact(&store, &mut detail, &config)
             .await
             .expect("no-op compaction");
         assert_eq!(detail.compactions.len(), 1);
 
-        for index in 24..32 {
+        for index in 24..36 {
             let role = if index % 2 == 0 { "user" } else { "assistant" };
             detail.messages.push(stored_message(
                 &format!("m{index}"),
                 role,
-                &format!("message {index}"),
+                &format!("message {index} {}", "detail ".repeat(140)),
             ));
         }
+        detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
         service
-            .maybe_compact(&store, &mut detail, "test-model")
+            .maybe_compact(&store, &mut detail, &config)
             .await
             .expect("second compaction");
         assert_eq!(detail.compactions.len(), 2);
-        assert_eq!(detail.compactions[1].up_to_index, 24);
-        assert!(detail.compactions[1].summary.contains("message 16"));
-        assert!(detail.compactions[1].summary.contains("message 23"));
+        assert!(detail.compactions[1].up_to_index > detail.compactions[0].up_to_index);
+        assert!(detail.compactions[1].summary.contains("message 0"));
+        assert!(detail.compactions[1].summary.contains("message 24"));
     }
 
     #[tokio::test]
     async fn maybe_compact_triggers_for_oversized_token_history() {
         let (temp, service) = test_service().await;
         let store = ConversationStore::new(temp.path().join("conversations"));
-        let mut detail = AgentConversationDetail {
-            meta: AgentConversationMeta {
-                conversation_id: "conv-compact-tokens".to_owned(),
-                paper_id: Some("paper-1".to_owned()),
-                attachment_id: None,
-                title: "Token compaction".to_owned(),
-                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
-                message_count: 16,
-                compacted_at: None,
-            },
-            messages: (0..16)
+        let mut detail = compact_detail(
+            "conv-compact-tokens",
+            (0..16)
                 .map(|index| {
                     let role = if index % 2 == 0 { "user" } else { "assistant" };
                     stored_message(
@@ -1514,9 +1874,10 @@ mod tests {
                     )
                 })
                 .collect(),
-            compactions: Vec::new(),
-        };
-        assert!(estimate_stored_messages_tokens(&detail.messages) > AUTOMATIC_COMPACT_TOKENS);
+        );
+        let config = compact_config(None, None);
+        let policy = CompactPolicy::from_config(&config);
+        assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
         store
             .create(&detail.meta)
             .await
@@ -1529,7 +1890,7 @@ mod tests {
         }
 
         service
-            .maybe_compact(&store, &mut detail, "test-model")
+            .maybe_compact(&store, &mut detail, &config)
             .await
             .expect("token compaction");
         assert_eq!(detail.compactions.len(), 1);
@@ -1539,10 +1900,193 @@ mod tests {
         assert!(!detail.compactions[0].summary.contains("message 13"));
 
         service
-            .maybe_compact(&store, &mut detail, "test-model")
+            .maybe_compact(&store, &mut detail, &config)
             .await
             .expect("no duplicate compaction");
         assert_eq!(detail.compactions.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_requires_an_assistant_message_in_the_compacted_range() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = compact_detail(
+            "conv-user-only",
+            (0..12)
+                .map(|index| {
+                    stored_message(
+                        &format!("user-{index}"),
+                        "user",
+                        &format!("message {index} {}", "detail ".repeat(2400)),
+                    )
+                })
+                .collect(),
+        );
+        let config = compact_config(None, None);
+        let policy = CompactPolicy::from_config(&config);
+        assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+
+        service
+            .maybe_compact(&store, &mut detail, &config)
+            .await
+            .expect("assistant check");
+        assert!(detail.compactions.is_empty());
+    }
+
+    #[test]
+    fn summarize_messages_covers_all_messages_within_budget() {
+        let messages = (0..40)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                stored_message(
+                    &format!("m{index}"),
+                    role,
+                    &format!("marker-{index:02} {}", "detail ".repeat(200)),
+                )
+            })
+            .collect::<Vec<_>>();
+        let summary = summarize_messages(&messages);
+
+        assert!(summary.chars().count() <= FALLBACK_SUMMARY_MAX_CHARS);
+        assert_eq!(summary.lines().count(), messages.len());
+        for index in 0..messages.len() {
+            assert!(
+                summary.contains(&format!("marker-{index:02}")),
+                "message {index} missing from summary"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_fallback_covers_more_than_24_compacted_messages() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut messages = (0..40)
+            .map(|index| {
+                let role = if index % 2 == 0 { "user" } else { "assistant" };
+                stored_message(
+                    &format!("m{index}"),
+                    role,
+                    &format!("message-{index:02} {}", "detail ".repeat(140)),
+                )
+            })
+            .collect::<Vec<_>>();
+        messages.push(stored_message(
+            "retained",
+            "user",
+            &format!("message-40 {}", "detail ".repeat(3_000)),
+        ));
+        let mut detail = compact_detail("conv-wide-fallback", messages);
+        let config = compact_config(Some(4_096), Some(512));
+        let policy = CompactPolicy::from_config(&config);
+        let expected_cutoff = compaction_cutoff(&detail.messages, 0, policy.retain_tail);
+        assert_eq!(expected_cutoff, 40);
+
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-wide-fallback", message)
+                .await
+                .expect("append message");
+        }
+        service
+            .maybe_compact(&store, &mut detail, &config)
+            .await
+            .expect("wide fallback compaction");
+
+        assert_eq!(detail.compactions.len(), 1);
+        let compaction = &detail.compactions[0];
+        assert_eq!(compaction.up_to_index, 40);
+        assert!(compaction.summary.chars().count() <= FALLBACK_SUMMARY_MAX_CHARS);
+        for index in [0, 19, 39] {
+            assert!(
+                compaction.summary.contains(&format!("message-{index:02}")),
+                "message {index} missing from fallback summary"
+            );
+        }
+        assert!(!compaction.summary.contains("message-40"));
+    }
+
+    #[tokio::test]
+    async fn maybe_compact_triggers_when_request_overhead_exceeds_history_budget() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = compact_detail(
+            "conv-overhead",
+            (0..12)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(
+                        &format!("m{index}"),
+                        role,
+                        &format!("message {index} {}", "detail ".repeat(70)),
+                    )
+                })
+                .collect(),
+        );
+        let config = compact_config(Some(4_096), Some(512));
+        let policy = CompactPolicy::from_config(&config);
+        let used_tokens = estimate_stored_messages_tokens(&detail.messages);
+        assert!(
+            used_tokens < u64::try_from(policy.history_budget_for_overhead(0)).unwrap_or(u64::MAX)
+        );
+        let request_overhead = policy.input_budget.saturating_sub(used_tokens);
+        assert!(request_overhead > 0);
+        assert!(
+            used_tokens
+                > u64::try_from(policy.history_budget_for_overhead(request_overhead))
+                    .unwrap_or(u64::MAX)
+        );
+
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-overhead", message)
+                .await
+                .expect("append message");
+        }
+        service
+            .maybe_compact(&store, &mut detail, &config)
+            .await
+            .expect("message-only compaction check");
+        assert!(detail.compactions.is_empty());
+
+        service
+            .maybe_compact_with_cancel(&store, &mut detail, &config, request_overhead, None)
+            .await
+            .expect("overhead compaction");
+        assert_eq!(detail.compactions.len(), 1);
+    }
+
+    #[test]
+    fn effective_max_tokens_filters_zero_values() {
+        let zero_config = compact_config(Some(32_000), Some(0));
+        let zero_policy = CompactPolicy::from_config(&zero_config);
+        assert_eq!(effective_max_tokens(&zero_config, zero_policy), None);
+
+        let valid_config = compact_config(Some(32_000), Some(1_024));
+        let valid_policy = CompactPolicy::from_config(&valid_config);
+        assert_eq!(
+            effective_max_tokens(&valid_config, valid_policy),
+            Some(1_024)
+        );
+
+        let fallback_config = compact_config(Some(32_000), None);
+        let fallback_policy = CompactPolicy::from_config(&fallback_config);
+        assert_eq!(
+            effective_max_tokens(&fallback_config, fallback_policy),
+            fallback_policy.max_output_tokens.map(u64::from)
+        );
     }
 
     #[tokio::test]
@@ -1616,6 +2160,18 @@ mod tests {
                 base_url: Some("https://api.example.com/v1".to_owned()),
                 model: Some("model-x".to_owned()),
                 models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+                model_specs: Some(vec![
+                    AiProviderModelSpec {
+                        id: "model-x".to_owned(),
+                        context_window: Some(128_000),
+                        max_output_tokens: Some(8_192),
+                    },
+                    AiProviderModelSpec {
+                        id: "model-b".to_owned(),
+                        context_window: Some(64_000),
+                        max_output_tokens: None,
+                    },
+                ]),
                 api_key: Some("sk-test".to_owned()),
                 is_default: Some(true),
                 clear_api_key: None,
@@ -1628,11 +2184,21 @@ mod tests {
             .await
             .expect("default model");
         assert_eq!(default_config.model, "model-x");
+        assert_eq!(default_config.context_window, Some(128_000));
+        assert_eq!(default_config.max_output_tokens, Some(8_192));
         let selected = service
             .active_provider(None, Some("  model-b  "))
             .await
             .expect("selected model");
         assert_eq!(selected.model, "model-b");
+        assert_eq!(selected.context_window, Some(64_000));
+        assert_eq!(selected.max_output_tokens, None);
+        let unspecced = service
+            .active_provider(None, Some("model-a"))
+            .await
+            .expect("model without limits");
+        assert_eq!(unspecced.context_window, None);
+        assert_eq!(unspecced.max_output_tokens, None);
 
         let error = service
             .active_provider(None, Some("missing-model"))
@@ -1652,6 +2218,7 @@ mod tests {
                 base_url: Some("https://default.example.com/v1".to_owned()),
                 model: Some("default-model".to_owned()),
                 models: Some(vec!["default-alt".to_owned()]),
+                model_specs: None,
                 api_key: Some("sk-default".to_owned()),
                 is_default: Some(true),
                 clear_api_key: None,
@@ -1666,6 +2233,7 @@ mod tests {
                 base_url: Some("https://api.anthropic.com".to_owned()),
                 model: Some("claude-default".to_owned()),
                 models: Some(vec!["claude-alt".to_owned()]),
+                model_specs: None,
                 api_key: Some("sk-ant-test".to_owned()),
                 is_default: Some(false),
                 clear_api_key: None,
@@ -1701,6 +2269,7 @@ mod tests {
                 base_url: Some("https://default.example.com/v1".to_owned()),
                 model: Some("default-model".to_owned()),
                 models: None,
+                model_specs: None,
                 api_key: Some("sk-default".to_owned()),
                 is_default: Some(true),
                 clear_api_key: None,
@@ -1715,6 +2284,7 @@ mod tests {
                 base_url: Some("https://secondary.example.com/v1".to_owned()),
                 model: Some("secondary-model".to_owned()),
                 models: None,
+                model_specs: None,
                 api_key: Some("sk-secondary".to_owned()),
                 is_default: Some(false),
                 clear_api_key: None,
@@ -1743,6 +2313,7 @@ mod tests {
                 base_url: Some("https://default.example.com/v1".to_owned()),
                 model: Some("default-model".to_owned()),
                 models: None,
+                model_specs: None,
                 api_key: Some("sk-default".to_owned()),
                 is_default: Some(true),
                 clear_api_key: None,
@@ -1769,6 +2340,7 @@ mod tests {
                 base_url: Some("https://default.example.com/v1".to_owned()),
                 model: Some("default-model".to_owned()),
                 models: None,
+                model_specs: None,
                 api_key: Some("sk-default".to_owned()),
                 is_default: Some(true),
                 clear_api_key: None,
@@ -1783,6 +2355,7 @@ mod tests {
                 base_url: Some("https://secondary.example.com/v1".to_owned()),
                 model: Some("secondary-model".to_owned()),
                 models: Some(vec!["secondary-alt".to_owned()]),
+                model_specs: None,
                 api_key: Some("sk-secondary".to_owned()),
                 is_default: Some(false),
                 clear_api_key: None,
