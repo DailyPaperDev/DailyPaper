@@ -3,8 +3,8 @@ mod support;
 use tempfile::tempdir;
 
 use dailypaper_storage::{
-    AiProviderPatch, DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, LEGACY_AI_PROVIDER_NAME, Storage,
-    StorageError,
+    AiProviderModelSpec, AiProviderPatch, DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL,
+    LEGACY_AI_PROVIDER_NAME, Storage, StorageError,
 };
 
 async fn new_storage() -> (tempfile::TempDir, Storage, sqlx::SqlitePool) {
@@ -32,6 +32,19 @@ fn create_patch(name: &str, key: &str, is_default: bool) -> AiProviderPatch {
         api_key: Some(key.to_owned()),
         is_default: Some(is_default),
         clear_api_key: None,
+        model_specs: None,
+    }
+}
+
+fn model_spec(
+    id: &str,
+    context_window: Option<u32>,
+    max_output_tokens: Option<u32>,
+) -> AiProviderModelSpec {
+    AiProviderModelSpec {
+        id: id.to_owned(),
+        context_window,
+        max_output_tokens,
     }
 }
 
@@ -398,6 +411,7 @@ async fn normalizes_multiple_models_and_keeps_the_primary_model_in_sync() {
             api_key: Some("sk-multi".to_owned()),
             is_default: Some(true),
             clear_api_key: None,
+            model_specs: None,
         })
         .await
         .unwrap();
@@ -573,4 +587,626 @@ async fn migration_0014_preserves_provider_rows_and_allows_completions() {
         .await
         .unwrap();
     assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn migration_0015_adds_model_specs_json_with_empty_default() {
+    let temp = tempdir().unwrap();
+    let database = temp.path().join("legacy-0014.db");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=rwc", database.display()))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE ai_providers (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            provider_type TEXT NOT NULL DEFAULT 'openai-compatible'
+                CHECK (provider_type IN ('openai-compatible', 'openai-completions', 'anthropic', 'gemini')),
+            base_url TEXT NOT NULL,
+            model TEXT NOT NULL,
+            api_key TEXT NOT NULL DEFAULT '',
+            is_default BOOLEAN NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            models_json TEXT NOT NULL DEFAULT '[]'
+        );
+        INSERT INTO ai_providers (
+            id, name, provider_type, base_url, model, api_key, is_default,
+            created_at, updated_at, models_json
+        ) VALUES (
+            'legacy', 'Legacy', 'openai-compatible', 'https://api.example.com/v1',
+            'legacy-model', 'sk-legacy', 1, '2026-01-01T00:00:00Z',
+            '2026-01-01T00:00:00Z', '[\"legacy-model\"]'
+        );",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(include_str!(
+        "../migrations/0015_ai_provider_model_specs.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let column: (String, i64) = sqlx::query_as(
+        "SELECT name, \"notnull\" FROM pragma_table_info('ai_providers') \
+         WHERE name = 'model_specs_json'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(column.0, "model_specs_json");
+    assert_eq!(column.1, 1);
+
+    let preserved: (String, String, String, String) = sqlx::query_as(
+        "SELECT model, api_key, models_json, model_specs_json FROM ai_providers WHERE id = 'legacy'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(preserved.0, "legacy-model");
+    assert_eq!(preserved.1, "sk-legacy");
+    assert_eq!(preserved.2, "[\"legacy-model\"]");
+    assert_eq!(preserved.3, "[]");
+
+    sqlx::query(
+        "INSERT INTO ai_providers (
+            id, name, provider_type, base_url, model, api_key, is_default,
+            created_at, updated_at, models_json
+        ) VALUES (
+            'fresh', 'Fresh', 'openai-compatible', 'https://api.example.com/v1',
+            'fresh-model', '', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '[]'
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let default_specs: String =
+        sqlx::query_scalar("SELECT model_specs_json FROM ai_providers WHERE id = 'fresh'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(default_specs, "[]");
+}
+
+#[tokio::test]
+async fn migration_0015_failure_preserves_existing_provider_row() {
+    let temp = tempdir().unwrap();
+    let database = temp.path().join("duplicate-model-specs.db");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=rwc", database.display()))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE ai_providers (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            provider_type TEXT NOT NULL DEFAULT 'openai-compatible'
+                CHECK (provider_type IN ('openai-compatible', 'openai-completions', 'anthropic', 'gemini')),
+            base_url TEXT NOT NULL,
+            model TEXT NOT NULL,
+            api_key TEXT NOT NULL DEFAULT '',
+            is_default BOOLEAN NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            models_json TEXT NOT NULL DEFAULT '[]'
+        );
+        INSERT INTO ai_providers (
+            id, name, provider_type, base_url, model, api_key, is_default,
+            created_at, updated_at, models_json
+        ) VALUES (
+            'legacy', 'Legacy', 'openai-compatible', 'https://api.example.com/v1',
+            'legacy-model', 'sk-legacy', 1, '2026-01-01T00:00:00Z',
+            '2026-01-01T00:00:00Z', '[\"legacy-model\"]'
+        );",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE ai_providers ADD COLUMN model_specs_json TEXT NOT NULL DEFAULT '[]'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let result = sqlx::raw_sql(include_str!(
+        "../migrations/0015_ai_provider_model_specs.sql"
+    ))
+    .execute(&pool)
+    .await;
+    assert!(result.is_err());
+
+    use sqlx::Row;
+    let preserved = sqlx::query(
+        "SELECT id, name, provider_type, base_url, model, api_key, is_default, \
+         created_at, updated_at, models_json FROM ai_providers WHERE id = 'legacy'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(preserved.get::<String, _>("id"), "legacy");
+    assert_eq!(preserved.get::<String, _>("name"), "Legacy");
+    assert_eq!(
+        preserved.get::<String, _>("provider_type"),
+        "openai-compatible"
+    );
+    assert_eq!(
+        preserved.get::<String, _>("base_url"),
+        "https://api.example.com/v1"
+    );
+    assert_eq!(preserved.get::<String, _>("model"), "legacy-model");
+    assert_eq!(preserved.get::<String, _>("api_key"), "sk-legacy");
+    assert!(preserved.get::<bool, _>("is_default"));
+    assert_eq!(
+        preserved.get::<String, _>("created_at"),
+        "2026-01-01T00:00:00Z"
+    );
+    assert_eq!(
+        preserved.get::<String, _>("updated_at"),
+        "2026-01-01T00:00:00Z"
+    );
+    assert_eq!(
+        preserved.get::<String, _>("models_json"),
+        "[\"legacy-model\"]"
+    );
+}
+
+#[tokio::test]
+async fn persists_model_specs_through_create_list_and_secret_reads() {
+    let (_temp, storage, pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Specs".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+            model_specs: Some(vec![
+                model_spec(" model-x ", Some(128_000), Some(8_192)),
+                model_spec("model-a", Some(64_000), None),
+            ]),
+            api_key: Some("sk-specs-1234".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(created.models, vec!["model-x", "model-a", "model-b"]);
+    assert_eq!(
+        created.model_specs,
+        vec![
+            model_spec("model-x", Some(128_000), Some(8_192)),
+            model_spec("model-a", Some(64_000), None),
+        ]
+    );
+
+    let stored_json: String =
+        sqlx::query_scalar("SELECT model_specs_json FROM ai_providers WHERE id = ?")
+            .bind(&created.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&stored_json).unwrap();
+    assert_eq!(
+        stored,
+        serde_json::json!([
+            {"id": "model-x", "contextWindow": 128000, "maxOutputTokens": 8192},
+            {"id": "model-a", "contextWindow": 64000}
+        ])
+    );
+
+    let state = storage.list_ai_providers().await.unwrap();
+    let listed = state
+        .providers
+        .iter()
+        .find(|provider| provider.id == created.id)
+        .unwrap();
+    assert_eq!(listed.model_specs, created.model_specs);
+
+    let secret = storage.get_private_ai_provider(&created.id).await.unwrap();
+    assert_eq!(secret.model_specs, created.model_specs);
+    assert_eq!(secret.models, created.models);
+
+    let active = storage.get_active_ai_provider().await.unwrap().unwrap();
+    assert_eq!(active.model_specs, created.model_specs);
+
+    let debug = format!("{secret:?}");
+    assert!(!debug.contains("sk-specs-1234"));
+    assert!(debug.contains("<redacted>"));
+    assert!(debug.contains("model_specs"));
+}
+
+#[tokio::test]
+async fn validates_model_spec_limits_and_rejects_unknown_models() {
+    let (_temp, storage, _pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Validation".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+            api_key: Some("sk-validation".to_owned()),
+            is_default: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(created.model_specs.is_empty());
+
+    async fn update_specs(
+        storage: &Storage,
+        provider_id: &str,
+        specs: Vec<AiProviderModelSpec>,
+    ) -> Result<dailypaper_storage::AiProviderPublic, StorageError> {
+        storage
+            .update_ai_provider(
+                provider_id,
+                AiProviderPatch {
+                    model_specs: Some(specs),
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+
+    let error = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Empty Spec Id".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            model_specs: Some(vec![model_spec("  ", Some(1_024), None)]),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::InvalidValue(message) if message == "模型配置的模型 ID 不能为空")
+    );
+
+    let error = update_specs(
+        &storage,
+        &created.id,
+        vec![model_spec("model-gone", Some(1_024), None)],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, StorageError::InvalidValue(message) if message.contains("未知模型") && message.contains("model-gone"))
+    );
+
+    let error = update_specs(
+        &storage,
+        &created.id,
+        vec![model_spec("model-x", Some(0), None)],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, StorageError::InvalidValue(message) if message.contains("上下文长度必须大于 0"))
+    );
+
+    let error = update_specs(
+        &storage,
+        &created.id,
+        vec![model_spec("model-x", None, Some(0))],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(error, StorageError::InvalidValue(message) if message.contains("最大输出长度必须大于 0"))
+    );
+
+    for (context_window, max_output_tokens) in [(4_096, 4_096), (4_096, 8_192)] {
+        let error = update_specs(
+            &storage,
+            &created.id,
+            vec![model_spec(
+                "model-x",
+                Some(context_window),
+                Some(max_output_tokens),
+            )],
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, StorageError::InvalidValue(message) if message.contains("最大输出长度必须小于上下文长度"))
+        );
+    }
+
+    let too_many = (0..33)
+        .map(|_| model_spec("model-x", Some(1_024), None))
+        .collect::<Vec<_>>();
+    let error = update_specs(&storage, &created.id, too_many)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::InvalidValue(message) if message.contains("32")));
+
+    let deduped = update_specs(
+        &storage,
+        &created.id,
+        vec![
+            model_spec("model-a", Some(64_000), None),
+            model_spec(" model-a ", Some(128_000), Some(8_192)),
+            model_spec("model-b", None, Some(2_048)),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deduped.model_specs,
+        vec![
+            model_spec("model-a", Some(64_000), None),
+            model_spec("model-b", None, Some(2_048)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn updates_model_specs_when_models_are_removed_or_renamed() {
+    let (_temp, storage, _pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Rename".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+            model_specs: Some(vec![
+                model_spec("model-x", Some(128_000), Some(8_192)),
+                model_spec("model-a", Some(64_000), None),
+                model_spec("model-b", None, Some(2_048)),
+            ]),
+            api_key: Some("sk-rename".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .unwrap();
+
+    let updated = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                name: Some("Renamed".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.model_specs, created.model_specs);
+
+    let removed = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                models: Some(vec!["model-x".to_owned(), "model-a".to_owned()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed.models, vec!["model-x", "model-a"]);
+    assert_eq!(
+        removed.model_specs,
+        vec![
+            model_spec("model-x", Some(128_000), Some(8_192)),
+            model_spec("model-a", Some(64_000), None),
+        ]
+    );
+
+    let renamed = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model: Some("model-y".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.models, vec!["model-y", "model-a"]);
+    assert_eq!(
+        renamed.model_specs,
+        vec![
+            model_spec("model-y", Some(128_000), Some(8_192)),
+            model_spec("model-a", Some(64_000), None),
+        ]
+    );
+    let stored = storage.get_private_ai_provider(&created.id).await.unwrap();
+    assert_eq!(stored.model_specs, renamed.model_specs);
+
+    let error = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model_specs: Some(vec![model_spec("model-z", Some(128_000), None)]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::InvalidValue(message) if message.contains("未知模型")));
+    let unchanged = storage.get_private_ai_provider(&created.id).await.unwrap();
+    assert_eq!(unchanged.model_specs, renamed.model_specs);
+
+    let replaced = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model_specs: Some(vec![model_spec("model-a", Some(32_000), Some(4_096))]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        replaced.model_specs,
+        vec![model_spec("model-a", Some(32_000), Some(4_096))]
+    );
+
+    let cleared = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model_specs: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(cleared.model_specs.is_empty());
+}
+
+#[tokio::test]
+async fn transfers_primary_model_spec_when_model_and_models_update_together() {
+    let (_temp, storage, _pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Combined Update".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+            model_specs: Some(vec![
+                model_spec("model-x", Some(128_000), Some(8_192)),
+                model_spec("model-a", Some(64_000), None),
+                model_spec("model-b", None, Some(2_048)),
+            ]),
+            api_key: Some("sk-combined".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .unwrap();
+
+    let updated = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model: Some("model-y".to_owned()),
+                models: Some(vec!["model-y".to_owned(), "model-a".to_owned()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(updated.model, "model-y");
+    assert_eq!(updated.models, vec!["model-y", "model-a"]);
+    assert_eq!(
+        updated.model_specs,
+        vec![
+            model_spec("model-y", Some(128_000), Some(8_192)),
+            model_spec("model-a", Some(64_000), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn preserves_existing_specs_when_switching_to_a_model_with_a_spec() {
+    let (_temp, storage, _pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Existing Spec".to_owned()),
+            provider_type: Some("openai-compatible".to_owned()),
+            base_url: Some("https://api.example.com/v1".to_owned()),
+            model: Some("model-x".to_owned()),
+            models: Some(vec!["model-a".to_owned(), "model-b".to_owned()]),
+            model_specs: Some(vec![
+                model_spec("model-x", Some(128_000), Some(8_192)),
+                model_spec("model-a", Some(64_000), Some(4_096)),
+                model_spec("model-b", None, Some(2_048)),
+            ]),
+            api_key: Some("sk-existing".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .unwrap();
+
+    let kept_previous = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model: Some("model-a".to_owned()),
+                models: Some(vec![
+                    "model-x".to_owned(),
+                    "model-a".to_owned(),
+                    "model-b".to_owned(),
+                ]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept_previous.model, "model-a");
+    assert_eq!(kept_previous.models, vec!["model-x", "model-a", "model-b"]);
+    assert_eq!(kept_previous.model_specs, created.model_specs);
+
+    let removed_previous = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                model: Some("model-b".to_owned()),
+                models: Some(vec!["model-b".to_owned()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed_previous.model, "model-b");
+    assert_eq!(removed_previous.models, vec!["model-b"]);
+    assert_eq!(
+        removed_previous.model_specs,
+        vec![model_spec("model-b", None, Some(2_048))]
+    );
+}
+
+#[tokio::test]
+async fn falls_back_to_empty_specs_for_corrupt_or_stale_json() {
+    let (_temp, storage, pool) = new_storage().await;
+    let created = storage
+        .create_ai_provider(create_patch("Corrupt", "sk-corrupt", true))
+        .await
+        .unwrap();
+
+    sqlx::query("UPDATE ai_providers SET model_specs_json = ? WHERE id = ?")
+        .bind("not-json")
+        .bind(&created.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = storage.list_ai_providers().await.unwrap();
+    let listed = state
+        .providers
+        .iter()
+        .find(|provider| provider.id == created.id)
+        .unwrap();
+    assert!(listed.model_specs.is_empty());
+    let secret = storage.get_private_ai_provider(&created.id).await.unwrap();
+    assert!(secret.model_specs.is_empty());
+
+    sqlx::query("UPDATE ai_providers SET model_specs_json = ? WHERE id = ?")
+        .bind(
+            r#"[{"id":"model-x","contextWindow":128000,"maxOutputTokens":8192},{"id":"gone","contextWindow":4096},{"id":"model-x","contextWindow":0}]"#,
+        )
+        .bind(&created.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = storage.list_ai_providers().await.unwrap();
+    let listed = state
+        .providers
+        .iter()
+        .find(|provider| provider.id == created.id)
+        .unwrap();
+    assert_eq!(
+        listed.model_specs,
+        vec![model_spec("model-x", Some(128_000), Some(8_192))]
+    );
 }

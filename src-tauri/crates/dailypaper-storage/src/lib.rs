@@ -36,10 +36,10 @@ mod sql;
 
 pub use agent::{AgentConversationIndexRow, AgentMessageIndexEntry, AgentSearchHit};
 pub use ai::{
-    AiFeaturesUpdateError, AiProviderPatch, AiProviderPublic, AiProviderSecret, AiProvidersState,
-    DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, GeneratedInsightRecord, LEGACY_AI_PROVIDER_NAME,
-    LegacyAiSettings, PaperAbstractSource, PaperInsightSource, PaperTitleSource,
-    PaperTitleTranslationRecord, PaperTranslationRecord,
+    AiFeaturesUpdateError, AiProviderModelSpec, AiProviderPatch, AiProviderPublic,
+    AiProviderSecret, AiProvidersState, DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL,
+    GeneratedInsightRecord, LEGACY_AI_PROVIDER_NAME, LegacyAiSettings, PaperAbstractSource,
+    PaperInsightSource, PaperTitleSource, PaperTitleTranslationRecord, PaperTranslationRecord,
 };
 pub use annotations::{AgentAnnotationInput, AnnotationError, AnnotationPage, PdfAnnotation};
 pub use collection::normalize_keyword;
