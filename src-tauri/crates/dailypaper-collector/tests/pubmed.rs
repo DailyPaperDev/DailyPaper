@@ -34,7 +34,7 @@ fn config(base_url: &str) -> CollectorConfig {
                 enabled: true,
                 base_url: base_url.to_owned(),
                 categories: Vec::new(),
-                journals: Vec::new(),
+                ..Default::default()
             },
         )]),
         schedule: Default::default(),

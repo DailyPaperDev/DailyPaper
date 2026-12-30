@@ -194,6 +194,8 @@ describe("settings/sources", () => {
       { id: "biorxiv", label: "bioRxiv" },
       { id: "arxiv", label: "arXiv" },
       { id: "openalex", label: "OpenAlex" },
+      { id: "frontiers", label: "Frontiers" },
+      { id: "mdpi", label: "MDPI" },
     ]);
   });
 });

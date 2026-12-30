@@ -84,6 +84,8 @@ fn parses_bundled_default_config() {
     assert!(config.source_enabled("pubmed"));
     assert!(config.source_enabled("biorxiv"));
     assert!(config.source_enabled("arxiv"));
+    assert!(config.source_enabled("frontiers"));
+    assert!(config.source_enabled("mdpi"));
     assert_eq!(
         config.biorxiv_base_url(),
         "https://api.biorxiv.org/details/biorxiv"
@@ -108,6 +110,18 @@ fn parses_bundled_default_config() {
     );
     assert_eq!(config.max_per_source, 25);
     assert_eq!(config.window_days, 7);
+    assert_eq!(
+        config.sources["frontiers"]
+            .journal_urls
+            .get("Frontiers in Plant Science"),
+        Some(&"https://www.frontiersin.org/journals/plant-science/articles".to_owned())
+    );
+    assert_eq!(config.sources["frontiers"].max_pages, 3);
+    assert_eq!(
+        config.sources["mdpi"].journal_urls.get("Remote Sensing"),
+        Some(&"https://www.mdpi.com/journal/remotesensing/most-recent".to_owned())
+    );
+    assert_eq!(config.sources["mdpi"].max_pages, 2);
 }
 
 #[test]

@@ -24,9 +24,9 @@ DailyPaper 的“2026 IF”指 2026 年发布的 JCR 最新影响因子，数据
 
 ## 配置迁移
 
-`config/collector.json` 当前为 `version: 6`。v3 迁移把 `journals.extended` 追加 20 本，并在 `journalIssns` 追加它们的 ISSN（同一期刊的 print/electronic ISSN 均列入，供 Europe PMC 分批查询与 ISSN→刊名匹配）；v4 补齐 arXiv/bioRxiv 来源与默认分区；v5 合并新增的 96 本扩展期刊及 ISSN；v6 补齐 OpenAlex 补充来源/32 本补充期刊并修复 11 本期刊的 ISSN。`config_store.rs` 的 `CURRENT_CONFIG_VERSION = 6` 保留 v2→v3、v4 与 v5 的合并逻辑，再执行 v6 的 OpenAlex 与 ISSN 修复；用户已有的 `keywords`、`sources`、计划时间、已有期刊、显式期刊/分区选择与未知字段均保留。旧 `version < 2` 的 bioRxiv 来源补齐逻辑保留。
+`config/collector.json` 当前为 `version: 7`。v3 迁移把 `journals.extended` 追加 20 本，并在 `journalIssns` 追加它们的 ISSN（同一期刊的 print/electronic ISSN 均列入，供 Europe PMC 分批查询与 ISSN→刊名匹配）；v4 补齐 arXiv/bioRxiv 来源与默认分区；v5 合并新增的 96 本扩展期刊及 ISSN；v7 合并两个并行 v6 分支的能力：补齐 OpenAlex 补充来源/32 本补充期刊、Frontiers/MDPI 来源与 `journalUrls`/`maxPages`，并修复 11 本期刊的 ISSN。`config_store.rs` 的 `CURRENT_CONFIG_VERSION = 7` 保留 v2→v3、v4 与 v5 的合并逻辑，再执行 v7 的来源补齐与 ISSN 修复，兼容从 DP-068 或 DP-069 的 v6 配置直接升级；用户已有的 `keywords`、`sources`、计划时间、已有期刊、显式期刊/分区选择与未知字段均保留。旧 `version < 2` 的 bioRxiv 来源补齐逻辑保留。
 
 ## 验证
 
 - `tests/unit/journal-impact-factors.test.ts`：精确 193 个键与 `collector.json` 一致；96 个正数、eLife 为 null/N/A、96 本待核验期刊为 `unverified`/null；验证 Nature 56.1、Plant Phenomics 8.2、Sensors 4.0、IJRR 7.7、The Plant Phenome Journal 4.3、Physical Review Letters 为 `N/A`；bioRxiv 返回 null。
-- `dailypaper-collector::tests::config_store` 的 v1/v2/v3/v4/v5 升级测试：升级至当前 v6 时补齐 193 本期刊、ISSN、arXiv/bioRxiv/OpenAlex 来源与默认分区，并保留用户设置与自定义字段。
+- `dailypaper-collector::tests::config_store` 的 v1/v2/v3/v4/v5/v6 升级测试：升级至当前 v7 时补齐 193 本期刊、ISSN、arXiv/bioRxiv/OpenAlex/Frontiers/MDPI 来源与默认分区，并保留用户设置与自定义字段。

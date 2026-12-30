@@ -49,6 +49,8 @@ const SOURCE_LABELS: Record<string, string> = {
   biorxiv: "bioRxiv",
   arxiv: "arXiv",
   openalex: "OpenAlex",
+  frontiers: "Frontiers",
+  mdpi: "MDPI",
 };
 
 export function sourceLabel(source: string): string {

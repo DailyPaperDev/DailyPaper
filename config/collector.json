@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "concurrency": 16,
   "contactEmail": "",
   "userAgent": "DailyPaper-collector/0.5.0",
@@ -1243,6 +1243,24 @@
         "Journal of Financial Economics",
         "Management Science"
       ]
+    },
+    "frontiers": {
+      "enabled": true,
+      "baseUrl": "https://www.frontiersin.org",
+      "maxPages": 3,
+      "journalUrls": {
+        "Frontiers in Plant Science": "https://www.frontiersin.org/journals/plant-science/articles"
+      }
+    },
+    "mdpi": {
+      "enabled": true,
+      "baseUrl": "https://www.mdpi.com",
+      "maxPages": 2,
+      "journalUrls": {
+        "Remote Sensing": "https://www.mdpi.com/journal/remotesensing/most-recent",
+        "Robotics": "https://www.mdpi.com/journal/robotics/most-recent",
+        "Sensors": "https://www.mdpi.com/journal/sensors/most-recent"
+      }
     }
   }
 }

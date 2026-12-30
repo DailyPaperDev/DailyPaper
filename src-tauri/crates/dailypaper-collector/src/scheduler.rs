@@ -24,11 +24,14 @@ use crate::{
         BiorxivCategorySelectionError, CollectorBiorxivCategories, get_biorxiv_categories,
         save_biorxiv_categories as save_biorxiv_category_selection,
     },
+    browser::BrowserPageFetcher,
     config::{CollectorConfig, ConfigError, SourceConfig},
     config_store,
     journal_selection::{CollectorJournals, JournalSelectionError, get_journals, save_journals},
     progress::{CollectionProgress, ProgressListener, ProgressSnapshot},
-    service::{CollectOptions, CollectRange, ResolvedCollectRange, collect_with_progress},
+    service::{
+        CollectOptions, CollectRange, ResolvedCollectRange, collect_with_progress_and_browser,
+    },
     state, time,
 };
 
@@ -167,6 +170,7 @@ pub struct CollectorManager {
     last_error: RwLock<Option<String>>,
     progress: RwLock<Option<Arc<CollectionProgress>>>,
     progress_listener: RwLock<Option<ProgressListener>>,
+    browser_fetcher: RwLock<Option<Arc<dyn BrowserPageFetcher>>>,
     last_scheduled_slot: Mutex<Option<(String, u32)>>,
 }
 
@@ -180,6 +184,7 @@ impl CollectorManager {
             last_error: RwLock::new(None),
             progress: RwLock::new(None),
             progress_listener: RwLock::new(None),
+            browser_fetcher: RwLock::new(None),
             last_scheduled_slot: Mutex::new(None),
         }
     }
@@ -213,6 +218,14 @@ impl CollectorManager {
         if let Some(progress) = active_progress.filter(|progress| progress.is_active()) {
             progress.set_listener(listener);
         }
+    }
+
+    /// Register the browser-backed page fetcher used by publisher providers.
+    pub fn set_browser_fetcher(&self, fetcher: Arc<dyn BrowserPageFetcher>) {
+        *self
+            .browser_fetcher
+            .write()
+            .expect("browser fetcher lock should not be poisoned") = Some(fetcher);
     }
 
     pub fn is_running(&self) -> bool {
@@ -332,18 +345,10 @@ impl CollectorManager {
                 .sources
                 .entry(name.clone())
                 .and_modify(|source: &mut SourceConfig| source.enabled = *enabled)
-                .or_insert_with(|| SourceConfig {
-                    enabled: *enabled,
-                    base_url: String::new(),
-                    categories: match name.as_str() {
-                        "arxiv" => crate::arxiv_categories::default_arxiv_categories(),
-                        "biorxiv" => crate::biorxiv_categories::default_biorxiv_categories(),
-                        _ => Vec::new(),
-                    },
-                    journals: match name.as_str() {
-                        "openalex" => crate::config::default_openalex_journals(),
-                        _ => Vec::new(),
-                    },
+                .or_insert_with(|| {
+                    let mut source = config_store::default_source_config(name).unwrap_or_default();
+                    source.enabled = *enabled;
+                    source
                 });
         }
         config.concurrency = concurrency;
@@ -535,9 +540,21 @@ async fn run_trigger(
         apply,
         ..Default::default()
     };
-    let report = collect_with_progress(&config, &manager.storage, &options, Some(progress))
-        .await
-        .map_err(|error| error.to_string())?;
+    let browser_fetcher = manager
+        .browser_fetcher
+        .read()
+        .expect("browser fetcher lock should not be poisoned")
+        .as_ref()
+        .cloned();
+    let report = collect_with_progress_and_browser(
+        &config,
+        &manager.storage,
+        &options,
+        Some(progress),
+        browser_fetcher,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     *manager
         .last_report
         .write()

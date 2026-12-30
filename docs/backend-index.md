@@ -14,6 +14,7 @@
 | [architecture/backend/storage.md](architecture/backend/storage.md) | 存储模块、读模型、迁移与私有文件职责 |
 | [architecture/backend/recommendations.md](architecture/backend/recommendations.md) | 推荐引擎、论文池、偏好与每日推荐读模型 |
 | [architecture/backend/collector.md](architecture/backend/collector.md) | 公开来源采集、去重、并发编排、进度与调度 |
+| [architecture/backend/browser.md](architecture/backend/browser.md) | Tauri 隐藏 WebView 多出版社采集、发布商策略/默认强制与授权白名单、限速缓存、挑战检测与页面提取 |
 | [architecture/backend/ai.md](architecture/backend/ai.md) | AI provider、Rig 模型与单轮任务 |
 | [architecture/backend/pdf.md](architecture/backend/pdf.md) | PDF 来源发现、下载、元信息/全文与预解析索引 |
 | [architecture/backend/agent.md](architecture/backend/agent.md) | 阅读 Agent、JSONL 对话、工具与产物/标注 |
@@ -34,7 +35,7 @@
 
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
-| `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex 来源、补充期刊清单与 arXiv/bioRxiv 默认分区） | [collector](architecture/backend/collector.md) |
+| `config/collector.json` | 公开采集默认配置（七来源、OpenAlex 补充期刊清单、arXiv/bioRxiv 默认分区、Frontiers/MDPI 期刊列表 URL 与翻页上限） | [collector](architecture/backend/collector.md) |
 | `.github/workflows/release.yml` | 发布 CI：版本校验、三平台构建、updater 签名与 GitHub Release | [verification](workflows/verification.md) |
 | `.editorconfig`, `.gitattributes`, `.gitignore` | 编辑器与 Git 基础配置 | — |
 | `runtime/` | 本地默认运行时数据目录（不提交 Git） | [directories](architecture/data/directories.md) |
@@ -56,6 +57,7 @@
 | `crates/dailypaper-storage/` | SQLx SQLite、读模型、迁移与私有文件 | [storage](architecture/backend/storage.md)、[sqlite](architecture/data/sqlite.md) |
 | `crates/dailypaper-recommend/` | 推荐引擎、论文池与偏好读模型 | [recommendations](architecture/backend/recommendations.md) |
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
+| `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测与页面提取 | [browser](architecture/backend/browser.md) |
 | `crates/dailypaper-ai/` | AI provider、Rig 模型与单轮任务 | [ai](architecture/backend/ai.md) |
 | `crates/dailypaper-pdf/` | PDF 来源发现、下载、解析、元信息与预解析索引 | [pdf](architecture/backend/pdf.md) |
 | `crates/dailypaper-ga/` | GA4 回环 WebView 隔离传输、事件速率限制、协议校验与 `client_id` 持久化 | [ga](architecture/backend/ga.md) |
@@ -73,6 +75,8 @@
 | `biorxiv_selection.rs` | bioRxiv 分区选择 IPC 模型与私有文件持久化 | [collector](architecture/backend/collector.md) |
 | `providers/arxiv.rs` | arXiv Atom API 查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
 | `providers/biorxiv.rs` | bioRxiv API 分区查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
+| `browser.rs` | `BrowserPageFetcher` trait、请求/结果模型与浏览器翻页上限 | [collector](architecture/backend/collector.md) |
+| `providers/browser.rs` | Frontiers/MDPI 浏览器 provider：目标校验、字段映射、过滤与候选采集 | [collector](architecture/backend/collector.md) |
 | `providers/openalex.rs` | OpenAlex 补充期刊 ISSN 查询、截断后低产期刊补查、摘要还原、期刊轮询与候选元数据 | [collector](architecture/backend/collector.md) |
 
 ## Rust 集成测试（`src-tauri/crates/*/tests/`）
@@ -82,7 +86,8 @@
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
 | `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
-| `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
+| `dailypaper-browser` | `cache.rs`, `challenge.rs`, `extract.rs`, `publishers.rs`, `rate_limit.rs` |
+| `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `browser_provider.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
 | `dailypaper-ga` | `client_id.rs`, `protocol.rs`, `server.rs`, `transport.rs` |
 | `dailypaper-net` | `proxy.rs` |
 | `dailypaper-paths` | `paths.rs` |

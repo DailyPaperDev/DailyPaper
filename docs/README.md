@@ -10,7 +10,7 @@
    - [testing.md](workflows/testing.md)：测试分层、文件放置、mock/隔离边界、断言规范与按变更类型的最低测试要求。
 2. **架构层 `docs/architecture/`**：跨功能系统结构与约束，细节按模块继续分层：
    - [overview.md](architecture/overview.md)：Tauri 桌面总体架构、边界与数据流。
-   - [backend.md](architecture/backend.md)：Rust workspace 分层与 crate 边界；细节位于 `architecture/backend/`（`workspace-ipc`、`runtime-config`、`net`、`storage`、`recommendations`、`collector`、`ai`、`pdf`、`agent`、`ga`）。
+   - [backend.md](architecture/backend.md)：Rust workspace 分层与 crate 边界；细节位于 `architecture/backend/`（`workspace-ipc`、`runtime-config`、`net`、`storage`、`recommendations`、`collector`、`browser`、`ai`、`pdf`、`agent`、`ga`）。
    - [frontend.md](architecture/frontend.md)：前端分层、页面/组件/store/service/domain 规则、路由与 URL 状态；细节位于 `architecture/frontend/`（`desktop-shell`、`analytics`、`onboarding-settings`、`collection`、`recommendations`、`journal-metrics`、`data-management`、`paper-reading`、`library`、`reading-agent`）。
    - [data.md](architecture/data.md)：SQLite 模型、数据目录/路径解析、迁移与私有文件安全；细节位于 `architecture/data/`（`sqlite`、`directories`、`migration`、`security`）。
 3. **UI 规范层 `docs/ui/`**：
@@ -21,7 +21,7 @@
    - [journal-metrics.md](features/journal-metrics.md)：193 本追踪期刊的 2026 年 JCR 影响因子（2025 JIF）数据与显示（96 本已核验，其余显示 N/A）。
    - [reading-agent.md](features/reading-agent.md)：PDF 预解析索引、本地阅读 Agent、JSONL 对话、SVG/HTML 产物与 Agent UI Kit。
    - [library.md](features/library.md)：Zotero 风格 Library：分组/标签、多 PDF 附件、导入/DOI 添加与阅读器适配。
-   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex 公开来源采集、专业预设与可读学科分区、并发重试、去重、进度与调度。
+   - [collection.md](features/collection.md)：Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex 公开来源与 Frontiers/MDPI 浏览器来源采集、专业预设与可读学科分区、并发重试、去重、进度、调度与发布商策略。
    - [onboarding-settings.md](features/onboarding-settings.md)：首次启动引导、设置页、配置中心、AI provider 与数据目录迁移。
    - [desktop-shell.md](features/desktop-shell.md)：自绘标题栏、侧栏、更新/托盘、国际化、主题/UI Kit、全局滚动条与发布保护。
    - [analytics.md](features/analytics.md)：GA4 无侵入自动埋点（页面/交互/业务白名单）、Loopback 隔离、限流与防循环保护、环境变量开关与隐私边界。

@@ -1461,6 +1461,7 @@ version = "0.5.4"
 dependencies = [
  "dailypaper-agent",
  "dailypaper-ai",
+ "dailypaper-browser",
  "dailypaper-collector",
  "dailypaper-core",
  "dailypaper-ga",
@@ -1479,9 +1480,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dailypaper-browser"
+version = "0.5.4"
+dependencies = [
+ "dailypaper-paths",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "url",
+]
+
+[[package]]
 name = "dailypaper-collector"
 version = "0.5.4"
 dependencies = [
+ "dailypaper-browser",
  "dailypaper-net",
  "dailypaper-storage",
  "reqwest 0.13.5",

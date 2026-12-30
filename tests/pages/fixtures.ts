@@ -98,7 +98,15 @@ export function appConfigFixture(overrides: Partial<AppConfig> = {}): AppConfig 
     collector: {
       concurrency: 16,
       maxPerSource: 25,
-      sources: { europepmc: true, pubmed: true, biorxiv: true, arxiv: true, openalex: true },
+      sources: {
+        europepmc: true,
+        pubmed: true,
+        biorxiv: true,
+        arxiv: true,
+        openalex: true,
+        frontiers: true,
+        mdpi: true,
+      },
     },
     ...overrides,
   };

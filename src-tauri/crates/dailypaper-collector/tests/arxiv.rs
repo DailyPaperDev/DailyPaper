@@ -31,7 +31,7 @@ fn config(base_url: &str, categories: &[&str], keywords: &[&str]) -> CollectorCo
                 enabled: true,
                 base_url: base_url.to_owned(),
                 categories: categories.iter().map(|value| (*value).to_owned()).collect(),
-                journals: Vec::new(),
+                ..Default::default()
             },
         )]),
         schedule: Default::default(),

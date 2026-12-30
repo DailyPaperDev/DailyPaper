@@ -47,6 +47,7 @@ fn config(base_url: &str, journals: &[(&str, &str)], supplemental: &[&str]) -> C
                 base_url: base_url.to_owned(),
                 categories: Vec::new(),
                 journals: supplemental.iter().map(|name| (*name).to_owned()).collect(),
+                ..Default::default()
             },
         )]),
         schedule: Default::default(),

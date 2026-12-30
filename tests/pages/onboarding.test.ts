@@ -295,7 +295,7 @@ describe("OnboardingPage step 2 AI provider", () => {
 });
 
 describe("OnboardingPage step 3 collection sources", () => {
-  it("shows all five sources and advances to preset selection", async () => {
+  it("shows all seven sources and advances to preset selection", async () => {
     const { wrapper, pinia } = await mountPage(OnboardingPage, {
       route: { name: "recommend" },
       settleRounds: 6,
@@ -308,8 +308,10 @@ describe("OnboardingPage step 3 collection sources", () => {
     expect(sourcesStep.find(".onboarding-step-preset").exists()).toBe(false);
     expect(sourcesStep.find(".onboarding-journals").exists()).toBe(false);
     const sourceItems = sourcesStep.findAll(".onboarding-source-item");
-    expect(sourceItems).toHaveLength(5);
+    expect(sourceItems).toHaveLength(7);
     expect(sourceItems.map((item) => item.find("input").element.checked)).toEqual([
+      true,
+      true,
       true,
       true,
       true,
@@ -322,6 +324,8 @@ describe("OnboardingPage step 3 collection sources", () => {
       "bioRxiv",
       "arXiv",
       "OpenAlex",
+      "Frontiers",
+      "MDPI",
     ]);
     expect(wrapper.findAll(".onboarding-footer button").map((button) => button.text())).toEqual([
       t("onboarding.previous"),
@@ -341,7 +345,7 @@ describe("OnboardingPage step 3 collection sources", () => {
       beforeMount: () => prepareOnboardingStep(3),
     });
 
-    for (let index = 0; index < 5; index += 1) {
+    for (let index = 0; index < 7; index += 1) {
       await wrapper.findAll(".onboarding-source-item input")[index].setValue(false);
       await settle(6);
     }
@@ -352,6 +356,8 @@ describe("OnboardingPage step 3 collection sources", () => {
       biorxiv: false,
       arxiv: false,
       openalex: false,
+      frontiers: false,
+      mdpi: false,
     });
     expect(wrapper.find('.onboarding-step-sources .onboarding-error[role="alert"]').text()).toBe(
       t("onboarding.errors.needSource"),

@@ -18,6 +18,7 @@ members = [
   "crates/dailypaper-api",
   "crates/dailypaper-agent",
   "crates/dailypaper-ai",
+  "crates/dailypaper-browser",
   "crates/dailypaper-collector",
   "crates/dailypaper-pdf",
   "crates/dailypaper-recommend",
@@ -28,6 +29,7 @@ resolver = "3"
 dailypaper-ai = { path = "crates/dailypaper-ai" }
 dailypaper-agent = { path = "crates/dailypaper-agent" }
 dailypaper-api = { path = "crates/dailypaper-api" }
+dailypaper-browser = { path = "crates/dailypaper-browser" }
 dailypaper-collector = { path = "crates/dailypaper-collector" }
 dailypaper-core = { path = "crates/dailypaper-core" }
 dailypaper-ga = { path = "crates/dailypaper-ga" }

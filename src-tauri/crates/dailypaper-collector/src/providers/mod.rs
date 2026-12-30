@@ -13,12 +13,14 @@ use crate::{
 
 mod arxiv;
 mod biorxiv;
+mod browser;
 mod europepmc;
 mod openalex;
 mod pubmed;
 
 pub use arxiv::ArxivProvider;
 pub use biorxiv::BioRxivProvider;
+pub use browser::BrowserProvider;
 pub use europepmc::EuropePmcProvider;
 pub use openalex::OpenAlexProvider;
 pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};

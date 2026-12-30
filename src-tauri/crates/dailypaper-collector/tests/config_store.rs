@@ -229,7 +229,7 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["version"], json!(7));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(
@@ -296,7 +296,7 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["version"], json!(7));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
@@ -353,7 +353,7 @@ async fn upgrades_v3_config_with_arxiv_and_biorxiv_sources_and_preserves_existin
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["version"], json!(7));
     assert_eq!(raw["sources"]["arxiv"]["enabled"], json!(false));
     assert_eq!(
         raw["sources"]["arxiv"]["baseUrl"],
@@ -417,7 +417,7 @@ async fn upgrades_v4_config_with_professional_preset_journals_and_issns() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["version"], json!(7));
     assert_eq!(raw["extraField"], json!("keep-me"));
     assert_eq!(
         raw["journals"]["extended"]
@@ -537,7 +537,7 @@ async fn upgrades_v5_config_repairs_issns_and_adds_openalex_source() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["version"], json!(7));
     assert_eq!(raw["extraField"], json!("keep-me"));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(
@@ -608,6 +608,8 @@ async fn saves_preferences_with_default_categories_for_new_sources() {
     enabled_sources.insert("arxiv".to_owned(), true);
     enabled_sources.insert("biorxiv".to_owned(), false);
     enabled_sources.insert("openalex".to_owned(), true);
+    enabled_sources.insert("frontiers".to_owned(), true);
+    enabled_sources.insert("mdpi".to_owned(), true);
 
     save_collector_preferences_config(&storage, 8, 40, &enabled_sources)
         .await
@@ -633,4 +635,141 @@ async fn saves_preferences_with_default_categories_for_new_sources() {
         raw["sources"]["openalex"]["journals"],
         json!(DEFAULT_OPENALEX_JOURNALS)
     );
+    assert_eq!(raw["sources"]["frontiers"]["maxPages"], json!(3));
+    assert_eq!(
+        raw["sources"]["frontiers"]["journalUrls"]["Frontiers in Plant Science"],
+        json!("https://www.frontiersin.org/journals/plant-science/articles")
+    );
+    assert_eq!(raw["sources"]["mdpi"]["maxPages"], json!(2));
+    assert_eq!(
+        raw["sources"]["mdpi"]["journalUrls"]["Sensors"],
+        json!("https://www.mdpi.com/journal/sensors/most-recent")
+    );
+}
+
+#[tokio::test]
+async fn upgrades_v5_config_with_browser_sources_and_preserves_existing_overrides() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 5,
+                "keywords": ["custom"],
+                "sources": {
+                    "pubmed": {"enabled": false},
+                    "frontiers": {
+                        "enabled": false,
+                        "baseUrl": "https://www.frontiersin.org",
+                        "journalUrls": {
+                            "Frontiers in Plant Science": "https://www.frontiersin.org/journals/plant-science/articles"
+                        },
+                        "maxPages": 5
+                    }
+                }
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert!(!loaded.source_enabled("pubmed"));
+    assert!(!loaded.source_enabled("frontiers"));
+    assert!(loaded.source_enabled("openalex"));
+    assert_eq!(loaded.sources["frontiers"].max_pages, 5);
+    assert!(loaded.source_enabled("mdpi"));
+    assert_eq!(
+        loaded.sources["mdpi"].journal_urls.get("Sensors"),
+        Some(&"https://www.mdpi.com/journal/sensors/most-recent".to_owned())
+    );
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(7));
+    assert_eq!(raw["sources"]["frontiers"]["enabled"], json!(false));
+    assert_eq!(raw["sources"]["frontiers"]["maxPages"], json!(5));
+    assert_eq!(
+        raw["sources"]["mdpi"]["journalUrls"]["Remote Sensing"],
+        json!("https://www.mdpi.com/journal/remotesensing/most-recent")
+    );
+    assert_eq!(
+        raw["sources"]["openalex"]["journals"],
+        json!(DEFAULT_OPENALEX_JOURNALS)
+    );
+}
+
+#[tokio::test]
+async fn upgrades_v6_browser_config_with_openalex_and_issn_repairs() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 6,
+                "keywords": ["custom"],
+                "journals": {
+                    "core": ["Nature"],
+                    "extended": ["Nature Neuroscience", "Physical Review D"]
+                },
+                "journalIssns": {
+                    "Nature": ["0028-0836"],
+                    "Nature Neuroscience": ["1097-6256", "1546-1728"],
+                    "Physical Review D": ["2470-0010", "2470-0029"]
+                },
+                "sources": {
+                    "pubmed": {"enabled": false},
+                    "frontiers": {
+                        "enabled": false,
+                        "baseUrl": "https://www.frontiersin.org",
+                        "journalUrls": {
+                            "Frontiers in Plant Science": "https://www.frontiersin.org/journals/plant-science/articles"
+                        },
+                        "maxPages": 5
+                    }
+                },
+                "extraField": "keep-me"
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    assert!(!loaded.source_enabled("pubmed"));
+    assert!(!loaded.source_enabled("frontiers"));
+    assert!(loaded.source_enabled("openalex"));
+    assert!(loaded.source_enabled("mdpi"));
+    assert_eq!(loaded.sources["frontiers"].max_pages, 5);
+    assert_eq!(
+        loaded.journal_issns.get("Nature Neuroscience"),
+        Some(&vec!["1097-6256".to_owned(), "1546-1726".to_owned()])
+    );
+    assert_eq!(
+        loaded.openalex_journals(),
+        vec!["Physical Review D".to_owned()]
+    );
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(7));
+    assert_eq!(raw["extraField"], json!("keep-me"));
+    assert_eq!(raw["keywords"], json!(["custom"]));
+    assert_eq!(
+        raw["journalIssns"]["Nature Neuroscience"],
+        json!(["1097-6256", "1546-1726"])
+    );
+    assert_eq!(raw["sources"]["frontiers"]["enabled"], json!(false));
+    assert_eq!(raw["sources"]["frontiers"]["maxPages"], json!(5));
+    assert_eq!(
+        raw["sources"]["openalex"]["journals"],
+        json!(DEFAULT_OPENALEX_JOURNALS)
+    );
+    assert_eq!(raw["sources"]["mdpi"]["maxPages"], json!(2));
 }

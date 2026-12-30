@@ -197,7 +197,9 @@ impl Storage {
              ) OR EXISTS ( \
              SELECT 1 FROM paper_sources ps \
              WHERE ps.paper_id = p.id \
-             AND lower(ps.source) IN ('europepmc', 'pubmed', 'biorxiv', 'arxiv', 'openalex') \
+             AND lower(ps.source) IN ( \
+               'europepmc', 'pubmed', 'biorxiv', 'arxiv', 'openalex', 'frontiers', 'mdpi' \
+             ) \
              )"
         ))
         .await

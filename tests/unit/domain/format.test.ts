@@ -101,6 +101,8 @@ describe("sourceLabel", () => {
     expect(sourceLabel("biorxiv")).toBe("bioRxiv");
     expect(sourceLabel("arxiv")).toBe("arXiv");
     expect(sourceLabel("openalex")).toBe("OpenAlex");
+    expect(sourceLabel("frontiers")).toBe("Frontiers");
+    expect(sourceLabel("mdpi")).toBe("MDPI");
   });
 
   it("falls back to the raw source identifier", () => {

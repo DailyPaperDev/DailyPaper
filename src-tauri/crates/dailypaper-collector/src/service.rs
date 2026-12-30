@@ -13,20 +13,34 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    browser::BrowserPageFetcher,
     config::CollectorConfig,
     http::{CollectorHttpError, HttpFetcher},
     models::{CollectedPaper, ProviderReport},
     normalize::dedup_keys,
     progress::CollectionProgress,
     providers::{
-        ArxivProvider, BioRxivProvider, CollectRequest, EuropePmcProvider, OpenAlexProvider,
-        PubMedProvider,
+        ArxivProvider, BioRxivProvider, BrowserProvider, CollectRequest, EuropePmcProvider,
+        OpenAlexProvider, PubMedProvider,
     },
     state, time,
 };
 
-pub const KNOWN_SOURCE_IDS: [&str; 5] = ["europepmc", "pubmed", "biorxiv", "arxiv", "openalex"];
+pub const KNOWN_SOURCE_IDS: [&str; 7] = [
+    "europepmc",
+    "pubmed",
+    "biorxiv",
+    "arxiv",
+    "openalex",
+    "frontiers",
+    "mdpi",
+];
+pub const KNOWN_SOURCES: [&str; 7] = KNOWN_SOURCE_IDS;
 pub const MAX_COLLECT_RANGE_DAYS: u32 = 3650;
+
+pub fn is_known_source(source: &str) -> bool {
+    KNOWN_SOURCE_IDS.contains(&source)
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -126,7 +140,9 @@ pub struct CollectionWindow {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError {
-    #[error("未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv、arxiv、openalex）")]
+    #[error(
+        "未知采集来源：{0:?}（可选：europepmc、pubmed、biorxiv、arxiv、openalex、frontiers、mdpi）"
+    )]
     UnknownSource(String),
     #[error("采集窗口 start 晚于 end")]
     InvalidWindow,
@@ -300,10 +316,20 @@ pub async fn collect_with_progress(
     options: &CollectOptions,
     progress: Option<Arc<CollectionProgress>>,
 ) -> Result<RunReport, CollectError> {
+    collect_with_progress_and_browser(config, storage, options, progress, None).await
+}
+
+pub async fn collect_with_progress_and_browser(
+    config: &CollectorConfig,
+    storage: &Storage,
+    options: &CollectOptions,
+    progress: Option<Arc<CollectionProgress>>,
+    browser_fetcher: Option<Arc<dyn BrowserPageFetcher>>,
+) -> Result<RunReport, CollectError> {
     let started_at = time::utc_now();
     let requested_source = non_empty(options.source.as_deref());
     if let Some(source) = requested_source
-        && !KNOWN_SOURCE_IDS.contains(&source)
+        && !is_known_source(source)
     {
         return Err(CollectError::UnknownSource(source.to_owned()));
     }
@@ -400,6 +426,7 @@ pub async fn collect_with_progress(
         let request = request.clone();
         let progress = progress.clone();
         let known_keys = Arc::clone(&known_keys);
+        let browser_fetcher = browser_fetcher.clone();
         tasks.spawn(async move {
             let report = match name.as_str() {
                 "europepmc" => {
@@ -442,6 +469,36 @@ pub async fn collect_with_progress(
                     }
                     provider.collect(&request).await
                 }
+                "frontiers" => match browser_fetcher {
+                    Some(browser_fetcher) => {
+                        let mut provider = BrowserProvider::frontiers(config, browser_fetcher)
+                            .with_known_keys(known_keys);
+                        if let Some(progress) = progress {
+                            provider = provider.with_progress(progress);
+                        }
+                        provider.collect(&request).await
+                    }
+                    None => ProviderReport {
+                        source: name,
+                        error: Some("浏览器采集运行时未初始化".to_owned()),
+                        ..Default::default()
+                    },
+                },
+                "mdpi" => match browser_fetcher {
+                    Some(browser_fetcher) => {
+                        let mut provider = BrowserProvider::mdpi(config, browser_fetcher)
+                            .with_known_keys(known_keys);
+                        if let Some(progress) = progress {
+                            provider = provider.with_progress(progress);
+                        }
+                        provider.collect(&request).await
+                    }
+                    None => ProviderReport {
+                        source: name,
+                        error: Some("浏览器采集运行时未初始化".to_owned()),
+                        ..Default::default()
+                    },
+                },
                 other => ProviderReport {
                     source: other.to_owned(),
                     error: Some("未知采集来源".to_owned()),
