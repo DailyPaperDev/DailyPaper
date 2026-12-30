@@ -7,7 +7,7 @@
 - `AppConfig` 分为 `general`、`appearance`、`collector` 三组，均由 `normalized()` 校验并拒绝非法值：
   - `general`：`language`（`zh-CN`/`en-US`）、`minimizeToTray`、`launchAtStartup`。
   - `appearance`：`theme`（`system`/`light`/`dark`）、`fontFamily`（`system`/`sans`/`serif`/`mono`）、`fontSize`（12–20，默认 15）、`sidebarCollapsedByDefault`。
-  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv`/`arxiv` 至少启用一个）。
+  - `collector`：`concurrency`（1–32，默认 16）、`maxPerSource`（1–200，默认 25）、`sources`（`europepmc`/`pubmed`/`biorxiv`/`arxiv`/`openalex` 至少启用一个）。
 - `ConfigCenter` 以 `RwLock<AppConfig>` 提供线程安全快照/更新；校验失败不覆盖旧快照。
 - 配置中心持久化在数据目录私有文件 `config/app.json`，经 `dailypaper-api::config` 的 `get_app_config`/`save_app_config` 读写；保存时同步采集偏好到 `CollectorManager::apply_preferences` 并写入 `config/collector.json`，同步失败则不提交配置中心。
 - 启动时先加载配置中心并应用到采集配置，再创建前端窗口；独立 PDF 窗口同样应用 `appearance`/`general` 配置。

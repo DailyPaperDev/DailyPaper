@@ -14,11 +14,13 @@ use crate::{
 mod arxiv;
 mod biorxiv;
 mod europepmc;
+mod openalex;
 mod pubmed;
 
 pub use arxiv::ArxivProvider;
 pub use biorxiv::BioRxivProvider;
 pub use europepmc::EuropePmcProvider;
+pub use openalex::OpenAlexProvider;
 pub use pubmed::{PubMedProvider, parse_pubmed_date_parts};
 
 pub const MAX_SINGLE_QUERY_URL: usize = 1100;
@@ -70,7 +72,7 @@ pub fn build_candidate(
     input: CandidateInput,
     collected_date: &str,
 ) -> Option<CollectedPaper> {
-    build_candidate_inner(config, source, input, collected_date, None)
+    build_candidate_inner(config, source, input, collected_date, None, false)
 }
 
 pub(crate) fn build_preprint_candidate(
@@ -80,7 +82,23 @@ pub(crate) fn build_preprint_candidate(
     collected_date: &str,
     journal_group: &str,
 ) -> Option<CollectedPaper> {
-    build_candidate_inner(config, source, input, collected_date, Some(journal_group))
+    build_candidate_inner(
+        config,
+        source,
+        input,
+        collected_date,
+        Some(journal_group),
+        false,
+    )
+}
+
+pub fn build_supplemental_candidate(
+    config: &CollectorConfig,
+    source: &str,
+    input: CandidateInput,
+    collected_date: &str,
+) -> Option<CollectedPaper> {
+    build_candidate_inner(config, source, input, collected_date, None, true)
 }
 
 fn build_candidate_inner(
@@ -89,17 +107,25 @@ fn build_candidate_inner(
     input: CandidateInput,
     collected_date: &str,
     forced_group: Option<&str>,
+    allow_missing_abstract: bool,
 ) -> Option<CollectedPaper> {
     let title = html_to_text(&input.title);
     let doi = normalize_doi(&input.doi);
     let journal = html_to_text(&input.journal);
     let published = parse_date(&input.published);
-    let abstract_text = require_abstract(&input.abstract_text, config.min_abstract_chars);
+    let abstract_text = if allow_missing_abstract {
+        html_to_text(&input.abstract_text)
+    } else {
+        require_abstract(&input.abstract_text, config.min_abstract_chars)
+    };
     let group = match forced_group {
         Some(group) => group.to_owned(),
         None => config.tracked_journals().get(&journal).copied()?.to_owned(),
     };
-    if title.is_empty() || doi.is_empty() || published.is_empty() || abstract_text.is_empty() {
+    if title.is_empty() || doi.is_empty() || published.is_empty() {
+        return None;
+    }
+    if abstract_text.is_empty() && !allow_missing_abstract {
         return None;
     }
     let mut tags = auto_tags(

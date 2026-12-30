@@ -340,6 +340,10 @@ impl CollectorManager {
                         "biorxiv" => crate::biorxiv_categories::default_biorxiv_categories(),
                         _ => Vec::new(),
                     },
+                    journals: match name.as_str() {
+                        "openalex" => crate::config::default_openalex_journals(),
+                        _ => Vec::new(),
+                    },
                 });
         }
         config.concurrency = concurrency;

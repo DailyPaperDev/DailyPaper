@@ -4,8 +4,8 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use dailypaper_collector::{
-    USER_CONFIG_PATH, ensure_user_config, load_config, save_collector_preferences_config,
-    save_schedule_config,
+    DEFAULT_OPENALEX_JOURNALS, USER_CONFIG_PATH, ensure_user_config, load_config,
+    save_collector_preferences_config, save_schedule_config,
 };
 use dailypaper_storage::Storage;
 
@@ -32,6 +32,12 @@ async fn loads_bundled_defaults_and_ensures_user_config_once() {
     assert!(config.source_enabled("pubmed"));
     assert!(config.source_enabled("biorxiv"));
     assert!(config.source_enabled("arxiv"));
+    assert!(config.source_enabled("openalex"));
+    assert_eq!(config.openalex_base_url(), "https://api.openalex.org/works");
+    assert_eq!(
+        config.openalex_journals().len(),
+        DEFAULT_OPENALEX_JOURNALS.len()
+    );
     assert_eq!(config.schedule.times, vec!["06:00"]);
     assert!(config.schedule.enabled);
     assert!(config.schedule.hour == 6);
@@ -223,7 +229,7 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(5));
+    assert_eq!(raw["version"], json!(6));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(
@@ -241,6 +247,10 @@ async fn upgrades_v1_user_config_with_new_default_sources() {
     assert_eq!(
         raw["sources"]["arxiv"]["categories"],
         json!(["q-bio.GN", "q-bio.QM", "q-bio.BM", "cs.LG", "stat.ML"])
+    );
+    assert_eq!(
+        raw["sources"]["openalex"]["journals"],
+        json!(DEFAULT_OPENALEX_JOURNALS)
     );
     assert_eq!(raw["schedule"]["times"], json!(["05:30"]));
 }
@@ -286,7 +296,7 @@ async fn upgrades_v2_user_config_with_new_tracked_journals_and_issn() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(5));
+    assert_eq!(raw["version"], json!(6));
     assert_eq!(raw["keywords"], json!(["custom"]));
     assert_eq!(raw["sources"]["pubmed"]["enabled"], json!(false));
     assert_eq!(loaded.biorxiv_categories(), DEFAULT_BIORXIV_CATEGORIES);
@@ -343,7 +353,7 @@ async fn upgrades_v3_config_with_arxiv_and_biorxiv_sources_and_preserves_existin
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(5));
+    assert_eq!(raw["version"], json!(6));
     assert_eq!(raw["sources"]["arxiv"]["enabled"], json!(false));
     assert_eq!(
         raw["sources"]["arxiv"]["baseUrl"],
@@ -407,7 +417,7 @@ async fn upgrades_v4_config_with_professional_preset_journals_and_issns() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(raw["version"], json!(5));
+    assert_eq!(raw["version"], json!(6));
     assert_eq!(raw["extraField"], json!("keep-me"));
     assert_eq!(
         raw["journals"]["extended"]
@@ -428,6 +438,116 @@ async fn upgrades_v4_config_with_professional_preset_journals_and_issns() {
         json!(["0031-9007", "1079-7114"])
     );
     assert_eq!(raw["journalIssns"]["Nature"], json!(["0028-0836"]));
+}
+
+#[tokio::test]
+async fn upgrades_v5_config_repairs_issns_and_adds_openalex_source() {
+    let (_temp, storage) = new_storage().await;
+    storage
+        .write_private_json(
+            USER_CONFIG_PATH,
+            &json!({
+                "version": 5,
+                "keywords": ["custom"],
+                "journals": {
+                    "core": ["Nature"],
+                    "extended": [
+                        "Nature Neuroscience",
+                        "Nature Immunology",
+                        "Nature Plants",
+                        "Nature Protocols",
+                        "Immunity",
+                        "Neuron",
+                        "Plant Cell",
+                        "Annual Review of Genetics",
+                        "Annual Review of Genomics and Human Genetics",
+                        "Nature Structural & Molecular Biology",
+                        "Science Signaling",
+                        "Physical Review D"
+                    ]
+                },
+                "journalIssns": {
+                    "Nature": ["0028-0836"],
+                    "Nature Neuroscience": ["1097-6256", "1546-1728"],
+                    "Nature Immunology": ["1529-2908", "1546-170X"],
+                    "Nature Plants": ["2055-026X"],
+                    "Nature Protocols": ["1754-2189", "1754-2189"],
+                    "Immunity": ["1074-7613", "1097-4181"],
+                    "Neuron": ["0896-6273", "1097-4197"],
+                    "Plant Cell": ["1040-4651", "1532-0987"],
+                    "Annual Review of Genetics": ["0066-4162", "1545-4495"],
+                    "Annual Review of Genomics and Human Genetics": ["1527-8204", "1545-4496"],
+                    "Nature Structural & Molecular Biology": ["1545-9993", "1545-9942"],
+                    "Science Signaling": ["1937-9145"],
+                    "Physical Review D": ["2470-0010", "2470-0029"]
+                },
+                "sources": {
+                    "pubmed": {"enabled": false, "baseUrl": "https://pubmed.example"}
+                },
+                "schedule": {"enabled": true, "times": ["05:30"], "hour": 5},
+                "extraField": "keep-me"
+            }),
+        )
+        .await
+        .unwrap();
+
+    let loaded = load_config(&storage).await.unwrap();
+    for (name, expected) in [
+        ("Nature Neuroscience", vec!["1097-6256", "1546-1726"]),
+        ("Nature Immunology", vec!["1529-2908", "1529-2916"]),
+        ("Nature Plants", vec!["2055-026X", "2055-0278"]),
+        ("Nature Protocols", vec!["1750-2799", "1754-2189"]),
+        ("Immunity", vec!["1074-7613", "1097-4180"]),
+        ("Neuron", vec!["0896-6273", "1097-4199"]),
+        ("Plant Cell", vec!["1040-4651", "1532-298X"]),
+        ("Annual Review of Genetics", vec!["0066-4197", "1545-2948"]),
+        (
+            "Annual Review of Genomics and Human Genetics",
+            vec!["1527-8204", "1545-293X"],
+        ),
+        (
+            "Nature Structural & Molecular Biology",
+            vec!["1545-9993", "1545-9985"],
+        ),
+        ("Science Signaling", vec!["1937-9145", "1945-0877"]),
+    ] {
+        assert_eq!(
+            loaded.journal_issns.get(name),
+            Some(&expected.into_iter().map(str::to_owned).collect::<Vec<_>>())
+        );
+    }
+    assert!(loaded.source_enabled("openalex"));
+    assert_eq!(
+        loaded
+            .sources
+            .get("openalex")
+            .map(|source| source.journals.len()),
+        Some(DEFAULT_OPENALEX_JOURNALS.len())
+    );
+    assert_eq!(
+        loaded.openalex_journals(),
+        vec!["Physical Review D".to_owned()]
+    );
+    assert!(!loaded.source_enabled("pubmed"));
+    assert_eq!(loaded.pubmed_base_url(), "https://pubmed.example");
+
+    ensure_user_config(&storage).await.unwrap();
+    let raw = storage
+        .read_private_json(USER_CONFIG_PATH)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw["version"], json!(6));
+    assert_eq!(raw["extraField"], json!("keep-me"));
+    assert_eq!(raw["keywords"], json!(["custom"]));
+    assert_eq!(
+        raw["journalIssns"]["Plant Cell"],
+        json!(["1040-4651", "1532-298X"])
+    );
+    assert_eq!(
+        raw["sources"]["openalex"]["journals"],
+        json!(DEFAULT_OPENALEX_JOURNALS)
+    );
 }
 
 #[tokio::test]
@@ -487,6 +607,7 @@ async fn saves_preferences_with_default_categories_for_new_sources() {
     enabled_sources.insert("pubmed".to_owned(), false);
     enabled_sources.insert("arxiv".to_owned(), true);
     enabled_sources.insert("biorxiv".to_owned(), false);
+    enabled_sources.insert("openalex".to_owned(), true);
 
     save_collector_preferences_config(&storage, 8, 40, &enabled_sources)
         .await
@@ -507,5 +628,9 @@ async fn saves_preferences_with_default_categories_for_new_sources() {
     assert_eq!(
         raw["sources"]["biorxiv"]["categories"],
         json!(DEFAULT_BIORXIV_CATEGORIES)
+    );
+    assert_eq!(
+        raw["sources"]["openalex"]["journals"],
+        json!(DEFAULT_OPENALEX_JOURNALS)
     );
 }

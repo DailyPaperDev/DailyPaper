@@ -1,6 +1,6 @@
 //! Public paper-source collection domain: validated models, normalization
-//! helpers and async Europe PMC / PubMed / bioRxiv / arXiv providers built on
-//! `reqwest`.
+//! helpers and async Europe PMC / PubMed / bioRxiv / arXiv / OpenAlex providers
+//! built on `reqwest`.
 //!
 //! Pure metadata normalization and de-duplication stay in `normalize`/`text`;
 //! network I/O is isolated in `http` and `providers`.
@@ -44,8 +44,8 @@ pub use biorxiv_selection::{
 };
 pub use category_selection::{CollectorCategoryGroup, CollectorCategorySelection};
 pub use config::{
-    CollectorConfig, CollectorSchedule, ConfigError, JournalGroups, MAX_SCHEDULE_TIMES,
-    SourceConfig, normalize_schedule_times,
+    CollectorConfig, CollectorSchedule, ConfigError, DEFAULT_OPENALEX_JOURNALS, JournalGroups,
+    MAX_SCHEDULE_TIMES, SourceConfig, default_openalex_journals, normalize_schedule_times,
 };
 pub use config_store::{
     BUNDLED_COLLECTOR_CONFIG, USER_CONFIG_PATH, ensure_user_config, load_config,
@@ -67,16 +67,17 @@ pub use progress::{
 };
 pub use providers::{
     ArxivProvider, BioRxivProvider, CandidateInput, CollectRequest, EuropePmcProvider,
-    PubMedProvider, build_candidate, extra_object, parse_pubmed_date_parts, resolve_journal,
+    OpenAlexProvider, PubMedProvider, build_candidate, build_supplemental_candidate, extra_object,
+    parse_pubmed_date_parts, resolve_journal,
 };
 pub use scheduler::{
     CollectorManager, CollectorScheduleResponse, CollectorScheduleStatus, CollectorStatus,
     SchedulerError, TriggerResult, is_due, latest_due_slot, next_run_at, schedule_state,
 };
 pub use service::{
-    CollectError, CollectOptions, CollectRange, CollectionWindow, MAX_COLLECT_RANGE_DAYS,
-    ResolvedCollectRange, RunReport, collect, collect_with_progress, resolve_window,
-    resolve_window_at,
+    CollectError, CollectOptions, CollectRange, CollectionWindow, KNOWN_SOURCE_IDS,
+    MAX_COLLECT_RANGE_DAYS, ResolvedCollectRange, RunReport, collect, collect_with_progress,
+    resolve_window, resolve_window_at,
 };
 pub use state::{
     ARXIV_CATEGORIES_PATH, BIORXIV_CATEGORIES_PATH, CollectorState, JOURNALS_PATH, STAGING_PATH,

@@ -34,7 +34,7 @@
 
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
-| `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv/arXiv 来源与 arXiv/bioRxiv 默认分区） | [collector](architecture/backend/collector.md) |
+| `config/collector.json` | 公开采集默认配置（Europe PMC/PubMed/bioRxiv/arXiv/OpenAlex 来源、补充期刊清单与 arXiv/bioRxiv 默认分区） | [collector](architecture/backend/collector.md) |
 | `.github/workflows/release.yml` | 发布 CI：版本校验、三平台构建、updater 签名与 GitHub Release | [verification](workflows/verification.md) |
 | `.editorconfig`, `.gitattributes`, `.gitignore` | 编辑器与 Git 基础配置 | — |
 | `runtime/` | 本地默认运行时数据目录（不提交 Git） | [directories](architecture/data/directories.md) |
@@ -73,6 +73,7 @@
 | `biorxiv_selection.rs` | bioRxiv 分区选择 IPC 模型与私有文件持久化 | [collector](architecture/backend/collector.md) |
 | `providers/arxiv.rs` | arXiv Atom API 查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
 | `providers/biorxiv.rs` | bioRxiv API 分区查询、分页、关键词过滤与候选元数据 | [collector](architecture/backend/collector.md) |
+| `providers/openalex.rs` | OpenAlex 补充期刊 ISSN 查询、截断后低产期刊补查、摘要还原、期刊轮询与候选元数据 | [collector](architecture/backend/collector.md) |
 
 ## Rust 集成测试（`src-tauri/crates/*/tests/`）
 
@@ -81,7 +82,7 @@
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
 | `dailypaper-ai` | `client.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
 | `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
-| `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
+| `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
 | `dailypaper-ga` | `client_id.rs`, `protocol.rs`, `server.rs`, `transport.rs` |
 | `dailypaper-net` | `proxy.rs` |
 | `dailypaper-paths` | `paths.rs` |

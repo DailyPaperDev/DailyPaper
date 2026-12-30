@@ -100,6 +100,7 @@ describe("sourceLabel", () => {
     expect(sourceLabel("pubmed")).toBe("PubMed");
     expect(sourceLabel("biorxiv")).toBe("bioRxiv");
     expect(sourceLabel("arxiv")).toBe("arXiv");
+    expect(sourceLabel("openalex")).toBe("OpenAlex");
   });
 
   it("falls back to the raw source identifier", () => {

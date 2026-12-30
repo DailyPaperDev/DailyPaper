@@ -153,6 +153,16 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
         "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
          title, short_title, doi, abstract, method, contribution, data_code, availability, \
          links_json, tags_json, pool_only, pool_added_at) \
+         VALUES ('paper-6', '2026-12-20', 6, '2026-12-13', 'Nature', 'core', \
+         'OpenAlex Paper', 'OpenAlex Paper', '10.1000/six', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO papers (id, run_date, position, published, journal, journal_group, \
+         title, short_title, doi, abstract, method, contribution, data_code, availability, \
+         links_json, tags_json, pool_only, pool_added_at) \
          VALUES ('paper-4', '2026-12-20', 4, '2026-12-15', 'Nature', 'core', \
          'Collected and Linked', 'Collected Linked', '10.1000/four', '', '', '', '', 'verified', '[]', '[]', 1, '2026-12-20T00:00:00Z')",
     )
@@ -179,6 +189,7 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
         ("paper-4", "crossref"),
         ("paper-4", "biorxiv"),
         ("paper-5", "arxiv"),
+        ("paper-6", "openalex"),
     ] {
         sqlx::query(
             "INSERT INTO paper_sources (paper_id, source, source_id, fetched_at) VALUES (?, ?, ?, '2026-12-20T00:00:00Z')",
@@ -201,9 +212,14 @@ async fn list_pool_papers_only_keeps_collector_and_untyped_legacy_papers() {
             .iter()
             .map(|paper| (paper.id.as_str(), paper.library_member))
             .collect::<Vec<_>>(),
-        vec![("paper-1", true), ("paper-4", true), ("paper-5", true)]
+        vec![
+            ("paper-1", true),
+            ("paper-4", true),
+            ("paper-5", true),
+            ("paper-6", true),
+        ]
     );
-    assert_eq!(storage.list_papers().await.unwrap().len(), 5);
+    assert_eq!(storage.list_papers().await.unwrap().len(), 6);
 }
 
 #[tokio::test]

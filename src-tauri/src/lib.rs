@@ -75,6 +75,10 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
                         "biorxiv" => dailypaper_collector::default_biorxiv_categories(),
                         _ => Vec::new(),
                     },
+                    journals: match name.as_str() {
+                        "openalex" => dailypaper_collector::default_openalex_journals(),
+                        _ => Vec::new(),
+                    },
                 },
             );
         }
