@@ -143,8 +143,13 @@ pub(crate) fn compaction_cutoff(
         return messages.len();
     }
 
+    let latest_tokens = estimate_message_tokens(&messages[latest_index]);
+    if latest_tokens > retain_tail_tokens {
+        return messages.len();
+    }
+
     let mut cutoff = latest_index;
-    let mut kept_tokens = estimate_message_tokens(&messages[cutoff]);
+    let mut kept_tokens = latest_tokens;
     while cutoff > covered {
         let candidate = cutoff - 1;
         let cost = estimate_message_tokens(&messages[candidate]);
@@ -614,11 +619,24 @@ mod tests {
         assert!(range_has_assistant(&messages, 0, cutoff));
 
         let only_latest = compaction_cutoff(&messages, 0, 0);
-        assert_eq!(only_latest, messages.len() - 1);
+        assert_eq!(only_latest, messages.len());
         assert!(range_has_assistant(&messages, 0, only_latest));
 
         let no_new_messages = compaction_cutoff(&messages, messages.len(), retain);
         assert_eq!(no_new_messages, messages.len());
+    }
+
+    #[test]
+    fn cutoff_includes_an_oversized_latest_assistant_message() {
+        let messages = vec![
+            message(0, "user", "earlier request"),
+            message(1, "assistant", &format!("latest {}", "detail ".repeat(200))),
+        ];
+        let latest_tokens = estimate_message_tokens(&messages[1]);
+        let cutoff = compaction_cutoff(&messages, 0, latest_tokens - 1);
+
+        assert_eq!(cutoff, messages.len());
+        assert!(range_has_assistant(&messages, 0, cutoff));
     }
 
     #[test]

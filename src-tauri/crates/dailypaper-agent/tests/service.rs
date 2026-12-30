@@ -253,10 +253,9 @@ async fn run_compacts_existing_history_once_before_starting_the_turn() {
         .expect("load conversation");
     assert_eq!(detail.compactions.len(), 1);
     let compaction = &detail.compactions[0];
-    assert!(compaction.up_to_index > 0);
-    assert!(compaction.up_to_index < 20);
+    assert_eq!(compaction.up_to_index, 20);
     assert!(compaction.summary.contains("message 0"));
-    assert!(!compaction.summary.contains("message 19"));
+    assert!(compaction.summary.contains("message 19"));
 
     let chunks = chunks.lock().unwrap();
     assert!(matches!(

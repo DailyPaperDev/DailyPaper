@@ -138,6 +138,14 @@ impl AgentService {
         Ok(())
     }
 
+    #[cfg(test)]
+    fn active_run_count(&self) -> usize {
+        self.runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
+    }
+
     pub async fn submit_snapshot(
         &self,
         submission: AgentSnapshotSubmission,
@@ -733,6 +741,9 @@ impl AgentService {
             model: Some(config.model.clone()),
         };
         let _write_guard = self.conversation_writes.lock().await;
+        if cancel.is_some_and(|receiver| *receiver.borrow()) {
+            return Ok(());
+        }
         if !store.exists(&detail.meta.conversation_id).await? {
             return Ok(());
         }
@@ -740,6 +751,9 @@ impl AgentService {
             .map(|item| item.up_to_index)
             .unwrap_or(0);
         if cutoff <= latest_covered {
+            return Ok(());
+        }
+        if cancel.is_some_and(|receiver| *receiver.borrow()) {
             return Ok(());
         }
         store
@@ -812,6 +826,10 @@ impl AgentService {
             snapshots: &self.snapshots,
             run_id: run_id.clone(),
         };
+        emit(AgentStreamChunk::RunStart {
+            run_id: run_id.clone(),
+            conversation_id: conversation_id.clone(),
+        });
         let conversation_run_lock = self.conversation_run_lock(&conversation_id);
         let mut acquire_run_lock = Box::pin(conversation_run_lock.lock_owned());
         let _conversation_run_guard = loop {
@@ -846,11 +864,6 @@ impl AgentService {
         } else {
             None
         };
-
-        emit(AgentStreamChunk::RunStart {
-            run_id: run_id.clone(),
-            conversation_id: conversation_id.clone(),
-        });
 
         let active_pdf = match resolve_active_pdf(&self.pdf, &self.storage, &request.context).await
         {
@@ -1515,38 +1528,49 @@ mod tests {
         let run_service = Arc::clone(&service);
         let run_task = tokio::spawn(async move { run_service.run(request, emit).await });
 
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        let run_id = tokio::time::timeout(std::time::Duration::from_secs(1), async {
             loop {
-                let cancel_result = {
-                    let runs = service
-                        .runs
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    runs.values().next().map(|run| run.cancel.send(true))
-                };
-                if let Some(result) = cancel_result {
-                    result.expect("send cancellation");
-                    break;
+                let run_id = chunks
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .iter()
+                    .find_map(|chunk| match chunk {
+                        AgentStreamChunk::RunStart { run_id, .. } => Some(run_id.clone()),
+                        _ => None,
+                    });
+                if let Some(run_id) = run_id {
+                    break run_id;
                 }
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("active run registered");
+        .expect("run start emitted");
+        service.cancel_run(&run_id).expect("cancel waiting run");
 
         let result = tokio::time::timeout(std::time::Duration::from_millis(500), run_task)
             .await
             .expect("run returns promptly after cancellation")
             .expect("join run task");
         assert!(result.is_ok());
-        assert!(chunks.lock().unwrap().iter().any(|chunk| matches!(
-            chunk,
-            AgentStreamChunk::Finish {
-                finish_reason: Some(reason),
-                ..
-            } if reason == "cancelled"
-        )));
-        assert!(service.runs.lock().unwrap().is_empty());
+        {
+            let chunks = chunks.lock().unwrap_or_else(|error| error.into_inner());
+            assert_eq!(
+                chunks
+                    .iter()
+                    .filter(|chunk| matches!(chunk, AgentStreamChunk::RunStart { .. }))
+                    .count(),
+                1
+            );
+            assert!(chunks.iter().any(|chunk| matches!(
+                chunk,
+                AgentStreamChunk::Finish {
+                    finish_reason: Some(reason),
+                    ..
+                } if reason == "cancelled"
+            )));
+        }
+        assert_eq!(service.active_run_count(), 0);
     }
 
     fn stored_message(id: &str, role: &str, text: &str) -> AgentStoredMessage {
@@ -1859,6 +1883,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn maybe_compact_skips_fallback_write_when_cancelled_while_waiting_for_write_lock() {
+        let (temp, service) = test_service().await;
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let mut detail = compact_detail(
+            "conv-compact-cancel",
+            (0..24)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(
+                        &format!("m{index}"),
+                        role,
+                        &format!("message {index} {}", "detail ".repeat(140)),
+                    )
+                })
+                .collect(),
+        );
+        let config = compact_config(Some(4_096), None);
+        let policy = CompactPolicy::from_config(&config);
+        assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message("conv-compact-cancel", message)
+                .await
+                .expect("append message");
+        }
+
+        let original_detail = detail.clone();
+        let write_guard = service.conversation_writes.lock().await;
+        let (cancel_sender, cancel_receiver) = watch::channel(false);
+        let mut compact = Box::pin(service.maybe_compact_with_cancel(
+            &store,
+            &mut detail,
+            &config,
+            0,
+            Some(&cancel_receiver),
+        ));
+        assert!(futures::poll!(&mut compact).is_pending());
+        cancel_sender.send(true).expect("send cancellation");
+        drop(write_guard);
+
+        compact.await.expect("cancelled compaction returns ok");
+        assert_eq!(detail, original_detail);
+        let loaded = store
+            .load("conv-compact-cancel")
+            .await
+            .expect("load conversation");
+        assert!(loaded.compactions.is_empty());
+    }
+
+    #[tokio::test]
     async fn maybe_compact_triggers_for_oversized_token_history() {
         let (temp, service) = test_service().await;
         let store = ConversationStore::new(temp.path().join("conversations"));
@@ -1984,7 +2062,7 @@ mod tests {
         let config = compact_config(Some(4_096), Some(512));
         let policy = CompactPolicy::from_config(&config);
         let expected_cutoff = compaction_cutoff(&detail.messages, 0, policy.retain_tail);
-        assert_eq!(expected_cutoff, 40);
+        assert_eq!(expected_cutoff, 41);
 
         store
             .create(&detail.meta)
@@ -2003,15 +2081,14 @@ mod tests {
 
         assert_eq!(detail.compactions.len(), 1);
         let compaction = &detail.compactions[0];
-        assert_eq!(compaction.up_to_index, 40);
+        assert_eq!(compaction.up_to_index, 41);
         assert!(compaction.summary.chars().count() <= FALLBACK_SUMMARY_MAX_CHARS);
-        for index in [0, 19, 39] {
+        for index in [0, 19, 39, 40] {
             assert!(
                 compaction.summary.contains(&format!("message-{index:02}")),
                 "message {index} missing from fallback summary"
             );
         }
-        assert!(!compaction.summary.contains("message-40"));
     }
 
     #[tokio::test]
