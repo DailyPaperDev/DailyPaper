@@ -1,7 +1,7 @@
 ---
 id: DP-072
 title: AI Provider 设置 UI 对齐 DeepSeek Harness
-status: in_progress
+status: done
 priority: P1
 area: settings
 created: 2026-12-31
@@ -43,4 +43,9 @@ claimed_at: 2026-12-31
 
 ## 验证
 
-- 待实现后补充。
+- `npx vitest run --testTimeout=15000`：86 个测试文件、1270 项测试全部通过。
+- `npm run typecheck`：通过。
+- `npm run build`：通过。
+- `git diff --check`：通过。
+- AI Provider 相关组件源码检索不含 `--dsw-*`、十六进制颜色与 `rgb/rgba/hsl/hsla` 硬编码，颜色全部使用 DailyPaper 主题令牌；引导窗口模型列表使用 `--ob-*`。
+- 验证覆盖：Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要与展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、筛选全选/取消、32 上限、保留已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗，以及主窗口/引导窗口主题令牌 CSS 契约。
