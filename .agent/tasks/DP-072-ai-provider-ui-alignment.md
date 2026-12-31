@@ -31,12 +31,14 @@ claimed_at: 2026-12-31
 4. 模型发现：改为模态选择器，支持搜索、当前筛选结果全选/全不选、保留未发现的已配置模型、截断提示、应用空选择与过期响应丢弃；不设模型数量上限。
 5. 首次引导：复用同一模型列表/发现交互，保留 onboarding 的提交流程与视觉变量。
 6. 文档与测试：更新 `docs/features/onboarding-settings.md`、`docs/architecture/frontend/onboarding-settings.md`、`docs/ui/design.md`（如视觉规范变化）以及组件/页面/CSS 测试。
+7. 补充修复：Agent 对自定义 OpenAI-compatible/completions 端点不再发送 `prompt_cache_retention`，保留会话级 `prompt_cache_key`，修复 OpenCode 等 portable Responses 网关的 400 `invalid_request_error`。
 
 ## 验收标准
 
 - Provider 编辑一次只展开一张卡，Save/Apply 同时提交配置与 API Key，Cancel 不落盘。
 - 模型列表默认折叠为摘要行，标题右侧只显示实际非空数量（空列表显示 `0`，不设固定上限），可展开编辑、添加、删除、设为默认和拖拽排序；校验与模型 spec 重命名规则不回退。
 - Fetch Models 使用模态弹窗，支持搜索、筛选结果全选/全不选、保留未发现的已配置模型，并允许应用空选择。
+- Agent 通过 `AiProviderConfig::supports_prompt_cache_retention` 仅在原生 OpenAI、Anthropic、Gemini 上启用 retention；OpenAI-compatible/completions 自定义端点省略该字段且仍发送会话级缓存 key。
 - 删除 Provider 有明确确认，失败信息可见。
 - 所有新增样式只使用 DailyPaper 主题 token（`--paper`、`--surface-subtle`、`--ink`、`--muted`、`--line-*`、`--blue`、`--red`、`--green` 等），并兼容 light/dark、960px 最小宽度与 `prefers-reduced-motion`。
 - 相关 Vitest、typecheck、build 与 `git diff --check` 通过。
@@ -47,7 +49,9 @@ claimed_at: 2026-12-31
 - `npm run typecheck`：通过。
 - `npm run build`：通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-storage --offline --locked`：通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-ai --offline --locked`：23 项测试通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-agent --offline --locked`：146 项测试通过。
 - `cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check`：通过。
 - `git diff --check`：通过。
 - AI Provider 相关组件源码检索不含 `--dsw-*`、十六进制颜色与 `rgb/rgba/hsl/hsla` 硬编码，颜色全部使用 DailyPaper 主题令牌；引导窗口模型列表使用 `--ob-*`。
-- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗，以及主窗口/引导窗口主题令牌 CSS 契约。
+- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗、主窗口/引导窗口主题令牌 CSS 契约，以及非原生 OpenAI-compatible Responses 请求省略 `prompt_cache_retention` 且保留会话 `prompt_cache_key`。

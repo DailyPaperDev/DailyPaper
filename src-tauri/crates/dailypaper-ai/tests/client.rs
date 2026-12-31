@@ -111,6 +111,35 @@ fn redacts_api_keys_in_debug_and_validates_config() {
     valid_limits.validate().expect("valid limits");
 }
 
+#[test]
+fn limits_prompt_cache_retention_to_native_provider_targets() {
+    assert!(provider_config("https://api.openai.com/v1", "key").supports_prompt_cache_retention());
+    assert!(
+        !provider_config("https://opencode.ai/zen/go/v1", "key").supports_prompt_cache_retention()
+    );
+    assert!(
+        !provider_config("https://api.example.org/v1", "key").supports_prompt_cache_retention()
+    );
+    assert!(
+        AiProviderConfig::new(
+            AiProviderType::Anthropic,
+            "https://api.anthropic.com",
+            "claude",
+            "key",
+        )
+        .supports_prompt_cache_retention()
+    );
+    assert!(
+        AiProviderConfig::new(
+            AiProviderType::Gemini,
+            "https://generativelanguage.googleapis.com",
+            "gemini",
+            "key",
+        )
+        .supports_prompt_cache_retention()
+    );
+}
+
 #[tokio::test]
 async fn forwards_max_output_tokens_to_responses_and_chat_completions() {
     let responses = MockServer::start(vec![MockResponse::json(200, responses_body("ok"))]).await;

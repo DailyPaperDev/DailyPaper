@@ -1032,6 +1032,7 @@ impl AgentService {
         let history_budget = compact_policy.history_budget_for_overhead(request_overhead);
         let history = history_messages_with_budget(&detail, Some(&user_message.id), history_budget);
         let reasoning = request.reasoning;
+        let use_cache_retention = config.supports_prompt_cache_retention();
         let max_tokens = effective_max_tokens(&config, compact_policy);
         let sink = Arc::new(RunEventSink::new(Arc::clone(&emit)));
         let runtime = Arc::new(ToolRuntime {
@@ -1066,6 +1067,7 @@ impl AgentService {
             history,
             prompt,
             reasoning,
+            use_cache_retention,
             max_tokens,
             &conversation_id,
             &run_id,
