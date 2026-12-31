@@ -5,7 +5,6 @@ import { errorMessage } from "../../domain";
 import type { ProviderType } from "../../domain/providers";
 import {
   MAX_PROVIDER_MODEL_LIMIT,
-  MAX_PROVIDER_MODELS,
   normalizeProviderModelSpecs,
 } from "../../composables/useProviderForm";
 import { discoverModelsApi } from "../../services/aiproviders";
@@ -147,10 +146,6 @@ const filteredCandidates = computed(() => {
     || (model.name ?? "").toLocaleLowerCase().includes(term)
   ));
 });
-const allFilteredSelected = computed(() => (
-  filteredCandidates.value.length > 0
-  && filteredCandidates.value.every((model) => selectedSet.value.has(model.id))
-));
 const hasSavedCredential = computed(() => Boolean(
   props.providerId.trim() && props.configured && !props.stagedClear,
 ));
@@ -162,14 +157,11 @@ const canFetch = computed(() => (
   && Boolean(props.baseUrl.trim())
   && hasCredential.value
 ));
-const remainingSlots = computed(() => Math.max(0, MAX_PROVIDER_MODELS - selectedCount.value));
-const atModelLimit = computed(() => selectedCount.value >= MAX_PROVIDER_MODELS);
-const canToggleVisible = computed(() => {
-  if (props.disabled || !filteredCandidates.value.length) return false;
-  if (allFilteredSelected.value) return true;
-  return remainingSlots.value > 0
-    && filteredCandidates.value.some((model) => !selectedSet.value.has(model.id));
-});
+const canSelectAllVisible = computed(() => (
+  !props.disabled
+  && filteredCandidates.value.some((model) => !selectedSet.value.has(model.id))
+));
+const canClearAll = computed(() => !props.disabled && selectedIds.value.length > 0);
 const showTruncated = computed(() => truncated.value || total.value > candidates.value.length);
 const totalCount = computed(() => Math.max(total.value, candidates.value.length));
 const fetchHint = computed(() => {
@@ -179,11 +171,7 @@ const fetchHint = computed(() => {
   if (isBusy.value) return t("settingsPage.ai.discoverModelsLoading");
   return t("settingsPage.ai.discoverModelsHint");
 });
-const applyDisabled = computed(() => (
-  props.disabled
-  || selectedCount.value <= 0
-  || selectedCount.value > MAX_PROVIDER_MODELS
-));
+const applyDisabled = computed(() => props.disabled);
 
 function resetDiscovery(): void {
   requestSequence += 1;
@@ -202,14 +190,12 @@ function initializeSelection(nextCandidates: AiDiscoveredModel[]): void {
   const existingSet = new Set(existing);
   const nextCandidateIds = new Set(nextCandidates.map((model) => model.id));
   const preserved = existing.filter((model) => !nextCandidateIds.has(model));
-  const room = Math.max(0, MAX_PROVIDER_MODELS - preserved.length);
   if (existing.length === 0) {
-    selectedIds.value = nextCandidates.slice(0, room).map((model) => model.id);
+    selectedIds.value = nextCandidates.map((model) => model.id);
     return;
   }
   selectedIds.value = nextCandidates
     .filter((model) => existingSet.has(model.id))
-    .slice(0, room)
     .map((model) => model.id);
 }
 
@@ -260,25 +246,24 @@ function onCandidateChange(id: string, event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
   if (props.disabled) return;
   if (event.target.checked) {
-    if (selectedSet.value.has(id) || selectedCount.value >= MAX_PROVIDER_MODELS) return;
+    if (selectedSet.value.has(id)) return;
     selectedIds.value = [...selectedIds.value, id];
     return;
   }
   selectedIds.value = selectedIds.value.filter((model) => model !== id);
 }
 
-function toggleVisibleSelection(): void {
-  if (!canToggleVisible.value) return;
-  const visibleIds = filteredCandidates.value.map((model) => model.id);
-  if (allFilteredSelected.value) {
-    const visible = new Set(visibleIds);
-    selectedIds.value = selectedIds.value.filter((id) => !visible.has(id));
-    return;
-  }
-  const additions = visibleIds
-    .filter((id) => !selectedSet.value.has(id))
-    .slice(0, remainingSlots.value);
+function selectAllVisible(): void {
+  if (!canSelectAllVisible.value) return;
+  const additions = filteredCandidates.value
+    .map((model) => model.id)
+    .filter((id) => !selectedSet.value.has(id));
   if (additions.length) selectedIds.value = [...selectedIds.value, ...additions];
+}
+
+function clearAllSelection(): void {
+  if (!canClearAll.value) return;
+  selectedIds.value = [];
 }
 
 function applySelection(): void {
@@ -291,9 +276,10 @@ function applySelection(): void {
     ...currentModels.value.filter((model) => selectedAll.has(model)),
     ...selectedDiscovered,
   ]);
-  if (!ordered.length) return;
   const existingDefault = props.defaultModel.trim();
-  const defaultModel = existingDefault && ordered.includes(existingDefault) ? existingDefault : ordered[0];
+  const defaultModel = ordered.length === 0
+    ? ""
+    : (existingDefault && ordered.includes(existingDefault) ? existingDefault : ordered[0]);
   const models = ordered.filter((model) => model !== defaultModel);
   const modelSpecs = mergeSelectedModelSpecs(ordered);
   emit("apply", { defaultModel, models, modelSpecs });
@@ -357,7 +343,7 @@ onBeforeUnmount(() => {
 
         <template v-else-if="status === 'success'">
           <p v-if="showTruncated" class="provider-model-discovery__notice" role="status">
-            {{ t("settingsPage.ai.discoverModelsTruncated", { total: totalCount, max: MAX_PROVIDER_MODELS }) }}
+            {{ t("settingsPage.ai.discoverModelsTruncated", { total: totalCount }) }}
           </p>
 
           <div class="provider-model-discovery__toolbar">
@@ -374,15 +360,22 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="provider-model-discovery__text-btn"
-              :data-action="allFilteredSelected ? 'clear-all' : 'select-all'"
-              :disabled="!canToggleVisible"
-              @click="toggleVisibleSelection"
-            >{{ allFilteredSelected ? t("settingsPage.ai.discoverModelsClearAll") : t("settingsPage.ai.discoverModelsSelectAll") }}</button>
+              data-action="select-all"
+              :disabled="!canSelectAllVisible"
+              @click="selectAllVisible"
+            >{{ t("settingsPage.ai.discoverModelsSelectAll") }}</button>
+            <button
+              type="button"
+              class="provider-model-discovery__text-btn"
+              data-action="clear-all"
+              :disabled="!canClearAll"
+              @click="clearAllSelection"
+            >{{ t("settingsPage.ai.discoverModelsClearAll") }}</button>
           </div>
 
           <div class="provider-model-discovery__meta">
             <span>{{ t("settingsPage.ai.discoverModelsTotal", { count: totalCount }) }}</span>
-            <span>{{ t("settingsPage.ai.discoverModelsSelected", { selected: selectedCount, max: MAX_PROVIDER_MODELS }) }}</span>
+            <span>{{ t("settingsPage.ai.discoverModelsSelected", { selected: selectedCount }) }}</span>
           </div>
 
           <div v-if="preservedModels.length" class="provider-model-discovery__preserved">
@@ -409,7 +402,7 @@ onBeforeUnmount(() => {
                 <input
                   type="checkbox"
                   :checked="selectedSet.has(model.id)"
-                  :disabled="disabled || (atModelLimit && !selectedSet.has(model.id))"
+                  :disabled="disabled"
                   @change="onCandidateChange(model.id, $event)"
                 >
                 <span class="ai-model-candidate__text">
@@ -420,9 +413,6 @@ onBeforeUnmount(() => {
             </li>
           </ul>
 
-          <p v-if="atModelLimit" class="provider-model-discovery__notice" role="status">
-            {{ t("settingsPage.ai.discoverModelsLimitReached", { max: MAX_PROVIDER_MODELS }) }}
-          </p>
         </template>
       </div>
 
@@ -439,7 +429,6 @@ onBeforeUnmount(() => {
           class="provider-model-discovery__button is-primary"
           data-action="apply-models"
           :disabled="applyDisabled"
-          :title="selectedCount <= 0 ? t('settingsPage.ai.discoverModelsKeepOne') : undefined"
           @click="applySelection"
         >{{ t("settingsPage.ai.discoverModelsApply", { count: selectedCount }) }}</button>
       </template>

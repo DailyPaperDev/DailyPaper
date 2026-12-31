@@ -7,7 +7,6 @@ import { useI18n } from "vue-i18n";
 import { copyTextToClipboard, errorMessage, formatDataDir, type IconName } from "../domain";
 import { APP_CHANGELOG, changelogText } from "../domain/changelog";
 import {
-  MAX_PROVIDER_MODELS,
   providerModelSpecsForModels,
   useProviderForm,
   validateProviderModelSpecs,
@@ -264,9 +263,6 @@ watch(() => route.fullPath, () => {
 
 function selectSection(section: SettingsSection): void {
   activeSection.value = section;
-  if (section === "ai" && !settings.activeProvider?.configured && !showProviderForm.value) {
-    startCreate();
-  }
 }
 
 onMounted(async () => {
@@ -279,7 +275,9 @@ onMounted(async () => {
     pdf.refresh(),
   ]);
   applyUrlState();
-  if (activeSection.value === "ai" && !settings.activeProvider?.configured && !showProviderForm.value) {
+  if ((reading.pendingTranslationPaperId || reading.pendingTitleTranslationPaperId)
+    && activeSection.value === "ai"
+    && !showProviderForm.value) {
     startCreate();
   }
   urlHydrated = true;
@@ -427,11 +425,9 @@ async function saveProvider(clearKey: boolean): Promise<void> {
   }
   const modelError = validateProviderModels(form.value.model, form.value.models);
   if (modelError) {
-    const message = modelError === "max"
-      ? t("settingsPage.ai.modelLimitError", { count: MAX_PROVIDER_MODELS })
-      : modelError === "duplicate"
-        ? t("settingsPage.ai.modelDuplicateError", { model: form.value.model.trim() })
-        : t("settingsPage.ai.modelEmptyError");
+    const message = modelError === "duplicate"
+      ? t("settingsPage.ai.modelDuplicateError", { model: form.value.model.trim() })
+      : t("settingsPage.ai.modelEmptyError");
     ui.showToast(message, true);
     return;
   }

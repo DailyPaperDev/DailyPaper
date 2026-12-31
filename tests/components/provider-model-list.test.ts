@@ -169,6 +169,22 @@ describe("ProviderModelList model limit synchronization", () => {
 });
 
 describe("ProviderModelList disclosure and ordering", () => {
+  it("shows the actual non-empty model count without a fixed limit", async () => {
+    const empty = mountModelList({ defaultModel: "", models: [], modelSpecs: [] });
+    expect(empty.wrapper.find(".ai-model-list__count").text()).toBe("0");
+
+    await empty.wrapper.find(".ai-model-row__input").setValue("gpt-4o");
+    expect(empty.wrapper.find(".ai-model-list__count").text()).toBe("1");
+    const many = Array.from({ length: 40 }, (_, index) => `model-${index}`);
+    const full = mountModelList({
+      defaultModel: "default-model",
+      models: many,
+      modelSpecs: [],
+    });
+    expect(full.wrapper.find(".ai-model-list__count").text()).toBe("41");
+    expect(full.wrapper.find(".ai-model-add-btn").attributes("disabled")).toBeUndefined();
+  });
+
   it("starts with collapsed model summaries and expands a row on demand", async () => {
     const { wrapper } = mountModelList({
       defaultModel: "gpt-4o-mini",

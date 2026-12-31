@@ -826,6 +826,35 @@ describe("SettingsPage collector section", () => {
 });
 
 describe("SettingsPage AI and data sections", () => {
+  it("keeps the add AI service card collapsed by default until requested", async () => {
+    setInvokeHandler("get_ai_providers", () => ({
+      ok: true,
+      providers: [],
+      defaultId: null,
+      configured: false,
+    }));
+    const { wrapper, router } = await mountPage(SettingsPage, {
+      route: { name: "settings", query: { section: "ai" } },
+      settleRounds: 8,
+      beforeMount: () => {
+        useContentStore().applyBootstrap(bootstrapFixture({ aiConfigured: false }));
+      },
+    });
+
+    expect(wrapper.find('.ai-provider-card[data-provider-id="new"]').exists()).toBe(false);
+    expect(wrapper.find("form#provider-form").exists()).toBe(false);
+    expect(router.currentRoute.value.query.provider).toBeUndefined();
+    const add = wrapper.find(".ai-providers__add");
+    expect(add.exists()).toBe(true);
+    expect(add.text()).toBe(t("settingsPage.ai.add"));
+
+    await add.trigger("click");
+    await settle(6);
+    expect(wrapper.find('.ai-provider-card[data-provider-id="new"]').exists()).toBe(true);
+    expect(wrapper.find("form#provider-form").exists()).toBe(true);
+    expect(router.currentRoute.value.query.provider).toBe("new");
+  });
+
   it("renders AI features and provider cards, then opens the inline editor", async () => {
     setInvokeHandler("get_ai_features", () => ({ ok: true, features: aiFeatures({ insights: false }) }));
     const { wrapper, pinia, router } = await mountPage(SettingsPage, {

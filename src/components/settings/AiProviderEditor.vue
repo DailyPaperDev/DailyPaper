@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import { AI_PROVIDER_PRESETS } from "../../domain/aiProviderPresets";
 import { providerTypeOption, providerTypeOptions } from "../../domain/providers";
 import {
-  MAX_PROVIDER_MODELS,
   providerModelSpecsForModels,
   validateProviderModelSpecs,
   validateProviderModels,
@@ -69,9 +68,6 @@ watch(() => [props.form.name, props.form.providerType, props.form.baseUrl], () =
 const baseUrlPlaceholder = computed(() => providerTypeOption(props.form.providerType).baseUrl);
 const modelError = computed(() => {
   const error = validateProviderModels(props.form.model, props.form.models);
-  if (error === "max") {
-    return t("settingsPage.ai.modelLimitError", { count: MAX_PROVIDER_MODELS });
-  }
   if (error === "duplicate") {
     const seen = new Set<string>();
     const duplicate = [props.form.model, ...props.form.models]

@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import {
   advanceProviderModelSpecRename,
   MAX_PROVIDER_MODEL_LIMIT,
-  MAX_PROVIDER_MODELS,
   resolveProviderModelSpecRenames,
   validateProviderModels,
   validateProviderModelSpecs,
@@ -53,6 +52,7 @@ const expandedIndexes = ref(new Set<number>(
   rows.value.flatMap((row, index) => (row.model.trim() ? [] : [index])),
 ));
 const validationError = computed(() => validateProviderModels(props.defaultModel, props.models));
+const modelCount = computed(() => rows.value.filter((row) => row.model.trim()).length);
 const visibleSpecs = computed(() => {
   const specs = new Set<AiProviderModelSpec>();
   rows.value.forEach((_, index) => {
@@ -62,11 +62,8 @@ const visibleSpecs = computed(() => {
   return [...specs];
 });
 const specValidationError = computed(() => validateProviderModelSpecs(visibleSpecs.value));
-const canAdd = computed(() => !props.disabled && rows.value.length < MAX_PROVIDER_MODELS);
+const canAdd = computed(() => !props.disabled);
 const validationMessage = computed(() => {
-  if (validationError.value === "max") {
-    return t("settingsPage.ai.modelLimitError", { count: MAX_PROVIDER_MODELS });
-  }
   if (validationError.value === "duplicate") {
     const seen = new Set<string>();
     const duplicate = rows.value
@@ -472,10 +469,7 @@ function moveRowByKeyboard(index: number, delta: -1 | 1): void {
     @toggle="listOpen = $event"
   >
     <template #status>
-      <span
-        class="ai-model-list__count"
-        :class="{ 'is-limit': rows.length >= MAX_PROVIDER_MODELS }"
-      >{{ rows.length }} / {{ MAX_PROVIDER_MODELS }}</span>
+      <span class="ai-model-list__count">{{ modelCount }}</span>
     </template>
     <template v-if="$slots.actions" #actions>
       <slot name="actions" />
@@ -664,10 +658,6 @@ function moveRowByKeyboard(index: number, delta: -1 | 1): void {
   font-size: 11px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
-}
-
-.ai-model-list__count.is-limit {
-  color: var(--red);
 }
 
 .ai-model-rows {

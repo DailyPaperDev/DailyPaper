@@ -136,7 +136,7 @@ describe("ProviderModelDiscovery", () => {
       .map((input) => input.checked)).toEqual([true, true]);
 
     await modalClick("clear-all");
-    expect(modalQuery<HTMLButtonElement>('[data-action="apply-models"]')?.disabled).toBe(true);
+    expect(modalQuery<HTMLButtonElement>('[data-action="apply-models"]')?.disabled).toBe(false);
     await modalSetChecked('.ai-model-candidate[data-model-id="model-a"] input', true);
     await modalClick("apply-models");
 
@@ -285,7 +285,7 @@ describe("ProviderModelDiscovery", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("caps selection at the model limit and reports truncated discovery", async () => {
+  it("selects all discovered models without a fixed limit and reports truncated discovery", async () => {
     hoisted.discoverModels.mockResolvedValueOnce(response(discoveredModels(35), {
       truncated: true,
       total: 100,
@@ -293,24 +293,42 @@ describe("ProviderModelDiscovery", () => {
     const wrapper = mountDiscovery();
     await fetchModels(wrapper);
 
-    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsTruncated", {
-      total: 100,
-      max: 32,
-    }));
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsTruncated", { total: 100 }));
     const checkboxes = modalQueryAll<HTMLInputElement>('.ai-model-candidate input[type="checkbox"]');
     expect(checkboxes).toHaveLength(35);
-    expect(checkboxes.filter((input) => input.checked)).toHaveLength(32);
-    expect(checkboxes.filter((input) => input.disabled)).toHaveLength(3);
-    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsLimitReached", { max: 32 }));
+    expect(checkboxes.filter((input) => input.checked)).toHaveLength(35);
+    expect(checkboxes.filter((input) => input.disabled)).toHaveLength(0);
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsSelected", { selected: 35 }));
 
     await modalClick("apply-models");
     const payload = (wrapper.emitted("apply")?.[0]?.[0] as { defaultModel: string; models: string[] });
     expect(payload.defaultModel).toBe("model-01");
-    expect(payload.models).toHaveLength(31);
+    expect(payload.models).toHaveLength(34);
   });
 
-  it("does not allow replacing an existing full model list with discovered models", async () => {
-    const existingExtras = Array.from({ length: 31 }, (_, index) => `existing-${index + 1}`);
+  it("supports clearing all selection and applying an empty model list", async () => {
+    hoisted.discoverModels.mockResolvedValueOnce(response(discoveredModels(3)));
+    const wrapper = mountDiscovery();
+    await fetchModels(wrapper);
+
+    await modalSetChecked('.ai-model-candidate[data-model-id="model-01"] input', false);
+    await modalClick("clear-all");
+    const checkboxes = modalQueryAll<HTMLInputElement>('.ai-model-candidate input[type="checkbox"]');
+    expect(checkboxes.filter((input) => input.checked)).toHaveLength(0);
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsSelected", { selected: 0 }));
+    expect(modalQuery<HTMLButtonElement>('[data-action="apply-models"]')?.disabled).toBe(false);
+
+    await modalClick("select-all");
+    expect(checkboxes.filter((input) => input.checked)).toHaveLength(3);
+
+    await modalClick("clear-all");
+    await modalClick("apply-models");
+    expect(wrapper.emitted("apply")).toEqual([[{ defaultModel: "", models: [], modelSpecs: [] }]]);
+    expect(document.body.querySelector(".provider-model-discovery__dialog")).toBeNull();
+  });
+
+  it("does not block discovery selection when the existing model list is large", async () => {
+    const existingExtras = Array.from({ length: 40 }, (_, index) => `existing-${index + 1}`);
     hoisted.discoverModels.mockResolvedValueOnce(response([{ id: "new-model" }]));
     const wrapper = mountDiscovery({
       defaultModel: "existing-default",
@@ -319,11 +337,12 @@ describe("ProviderModelDiscovery", () => {
     await fetchModels(wrapper);
 
     const checkbox = modalQuery<HTMLInputElement>('.ai-model-candidate[data-model-id="new-model"] input');
-    expect(checkbox?.disabled).toBe(true);
+    expect(checkbox?.disabled).toBe(false);
+    await modalSetChecked('.ai-model-candidate[data-model-id="new-model"] input', true);
     await modalClick("apply-models");
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "existing-default",
-      models: existingExtras,
+      models: [...existingExtras, "new-model"],
       modelSpecs: [],
     }]]);
   });
