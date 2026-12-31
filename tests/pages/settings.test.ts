@@ -1,6 +1,6 @@
 import "./setup-mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enableAutoUnmount } from "@vue/test-utils";
+import { enableAutoUnmount, type DOMWrapper } from "@vue/test-utils";
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { joinList, translate as t } from "../../src/i18n";
 import { useConfigStore } from "../../src/stores/config";
@@ -43,6 +43,55 @@ const JOURNALS = {
 
 const ARXIV_CATEGORIES = makeCollectorArxivCategories();
 const BIORXIV_CATEGORIES = makeCollectorBiorxivCategories();
+
+function modelValues(form: DOMWrapper<Element>): string[] {
+  return form.findAll(".ai-model-row").map((row) => {
+    const input = row.find<HTMLInputElement>(".ai-model-row__input");
+    return input.exists()
+      ? input.element.value
+      : row.find(".ai-model-row__summary-id").text();
+  });
+}
+
+async function expandAllModelRows(form: DOMWrapper<Element>): Promise<void> {
+  for (const toggle of form.findAll(".ai-model-row__toggle")) {
+    if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click");
+  }
+}
+
+function modalQuery<T extends Element>(selector: string): T | null {
+  return document.body.querySelector<T>(selector);
+}
+
+function modalQueryAll<T extends Element>(selector: string): T[] {
+  return [...document.body.querySelectorAll<T>(selector)];
+}
+
+async function modalClick(action: string): Promise<void> {
+  const button = modalQuery<HTMLButtonElement>(`[data-action="${action}"]`);
+  expect(button).not.toBeNull();
+  button!.click();
+  await settle();
+}
+
+async function modalSetSearch(value: string): Promise<void> {
+  const input = modalQuery<HTMLInputElement>(".provider-model-discovery__search");
+  expect(input).not.toBeNull();
+  input!.value = value;
+  input!.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
+}
+
+async function modalSetCandidate(id: string, checked: boolean): Promise<void> {
+  const input = modalQuery<HTMLInputElement>(
+    `.ai-model-candidate[data-model-id="${id}"] input[type="checkbox"]`,
+  );
+  expect(input).not.toBeNull();
+  if (input!.checked !== checked) {
+    input!.click();
+    await settle();
+  }
+}
 
 function setupSettingsHandlers(): void {
   setInvokeHandlers({
@@ -830,7 +879,9 @@ describe("SettingsPage AI and data sections", () => {
     expect(router.currentRoute.value.query.provider).toBe("provider-1");
     expect(form.find(".ai-key-display__value").text()).toBe("sk-...abcd");
     expect(form.find("#ai-api-key-input").exists()).toBe(false);
-    expect(form.find(".ai-model-row__input[aria-label]").exists()).toBe(true);
+    expect(form.findAll(".ai-model-row__summary-id").map((node) => node.text()))
+      .toEqual(["gpt-4o-mini"]);
+    expect(form.find(".ai-model-row__input").exists()).toBe(false);
 
     const cancel = form.find(".ai-provider-editor__cancel");
     await cancel.trigger("click");
@@ -944,12 +995,13 @@ describe("SettingsPage AI and data sections", () => {
       .find((button) => button.text() === t("settingsPage.ai.edit"))!.trigger("click");
     await settle(6);
     let form = wrapper.find("form#provider-form.ai-provider-editor");
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+    await expandAllModelRows(form);
+    expect(modelValues(form))
       .toEqual(["gpt-4o-mini", "gpt-4o", "gpt-4.1"]);
 
     await form.find(".ai-model-add-btn").trigger("click");
     await settle();
-    expect(form.findAll(".ai-model-row__input")).toHaveLength(4);
+    expect(modelValues(form)).toEqual(["gpt-4o-mini", "gpt-4o", "gpt-4.1", ""]);
     expect(form.find(".ai-model-error").text()).toBe(t("settingsPage.ai.modelEmptyError"));
     expect(form.find(".ai-provider-editor__save").attributes("disabled")).toBeDefined();
     await form.findAll(".ai-model-row__input").at(-1)!.setValue("gpt-4.5");
@@ -959,11 +1011,11 @@ describe("SettingsPage AI and data sections", () => {
 
     await form.findAll(".ai-model-default-btn")[1].trigger("click");
     await settle();
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+    expect(modelValues(form))
       .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.5"]);
     await form.findAll(".ai-model-remove-btn")[2].trigger("click");
     await settle();
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+    expect(modelValues(form))
       .toEqual(["gpt-4o", "gpt-4o-mini", "gpt-4.5"]);
     await form.trigger("submit");
     await settle(6);
@@ -1027,6 +1079,7 @@ describe("SettingsPage AI and data sections", () => {
     });
 
     const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await expandAllModelRows(form);
     const limitValue = (row: ReturnType<typeof form.findAll>[number], field: string) => (
       row.find<HTMLInputElement>(`[data-limit-field="${field}"]`).element.value
     );
@@ -1093,6 +1146,7 @@ describe("SettingsPage AI and data sections", () => {
     });
 
     const form = wrapper.find("form#provider-form.ai-provider-editor");
+    await expandAllModelRows(form);
     const contextInput = form.find('[data-limit-field="contextWindow"]');
     const maxOutputInput = form.find('[data-limit-field="maxOutputTokens"]');
     await maxOutputInput.setValue("8192");
@@ -1127,9 +1181,9 @@ describe("SettingsPage AI and data sections", () => {
 
     const form = wrapper.find("form#provider-form.ai-provider-editor");
     expect(form.exists()).toBe(true);
-    const foldBody = form.find(".ai-provider-editor__fold-body");
+    const foldBody = form.find(".ai-provider-editor__advanced .settings-fold__body");
     expect(foldBody.attributes("hidden")).toBeUndefined();
-    const baseUrl = foldBody.find('input[type="text"]:not(.ai-model-row__input)');
+    const baseUrl = form.find(".ai-provider-editor__advanced input.ai-input");
     expect((baseUrl.element as HTMLInputElement).value).toBe("https://api.openai.com/v1");
     await baseUrl.setValue("https://proxy.example/v1");
     await form.trigger("submit");
@@ -1161,10 +1215,9 @@ describe("SettingsPage AI and data sections", () => {
     await form.find("#ai-api-key-input").setValue("sk-preset");
     await form.find('[data-action="discover-models"]').trigger("click");
     await settle(6);
-    expect(form.find(".provider-model-discovery__panel").exists()).toBe(true);
-    await form.find('[data-action="apply-models"]').trigger("click");
-    await settle(4);
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
+    expect(modalQuery(".provider-model-discovery__dialog")).not.toBeNull();
+    await modalClick("apply-models");
+    expect(modelValues(form))
       .toEqual(["model-a", "model-b"]);
 
     await form.find("#ai-provider-preset").trigger("click");
@@ -1177,13 +1230,13 @@ describe("SettingsPage AI and data sections", () => {
     presetOption!.click();
     await settle(4);
 
-    expect((form.find('input[type="text"]').element as HTMLInputElement).value).toBe(preset!.name);
+    expect((form.find(".ai-provider-editor__pair input.ai-input").element as HTMLInputElement).value)
+      .toBe(preset!.name);
     expect(form.find("#ai-provider-type").text()).toContain(t("settingsPage.ai.providerTypeCompletions"));
-    const baseUrl = form.find('.ai-provider-editor__fold-body input[type="text"]');
+    const baseUrl = form.find(".ai-provider-editor__advanced input.ai-input");
     expect((baseUrl.element as HTMLInputElement).value).toBe(preset!.baseUrl);
-    expect(form.find(".provider-model-discovery__panel").exists()).toBe(false);
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
-      .toEqual([""]);
+    expect(modalQuery(".provider-model-discovery__dialog")).toBeNull();
+    expect(modelValues(form)).toEqual([""]);
 
     await form.find("#ai-provider-preset").trigger("click");
     await settle(2);
@@ -1193,7 +1246,8 @@ describe("SettingsPage AI and data sections", () => {
     customOption!.click();
     await settle(4);
     expect(form.find("#ai-provider-preset").text()).toContain(t("settingsPage.ai.customProviderPreset"));
-    expect((form.find('input[type="text"]').element as HTMLInputElement).value).toBe(preset!.name);
+    expect((form.find(".ai-provider-editor__pair input.ai-input").element as HTMLInputElement).value)
+      .toBe(preset!.name);
     expect((baseUrl.element as HTMLInputElement).value).toBe(preset!.baseUrl);
   });
 
@@ -1232,16 +1286,14 @@ describe("SettingsPage AI and data sections", () => {
         apiKey: "sk-create",
       },
     });
-    expect(form.findAll(".ai-model-candidate")).toHaveLength(3);
-    await form.find('[data-action="clear-all"]').trigger("click");
-    await form.find(".provider-model-discovery__search").setValue("MODEL-B");
-    expect(form.findAll(".ai-model-candidate")).toHaveLength(1);
-    await form.find('.ai-model-candidate[data-model-id="model-b"] input').setValue(true);
-    await form.find('[data-action="apply-models"]').trigger("click");
-    await settle(4);
+    expect(modalQueryAll(".ai-model-candidate")).toHaveLength(3);
+    await modalClick("clear-all");
+    await modalSetSearch("MODEL-B");
+    expect(modalQueryAll(".ai-model-candidate")).toHaveLength(1);
+    await modalSetCandidate("model-b", true);
+    await modalClick("apply-models");
 
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
-      .toEqual(["model-b"]);
+    expect(modelValues(form)).toEqual(["model-b"]);
     await form.trigger("submit");
     await settle(6);
     expect(invocationsOf("create_ai_provider").at(-1)?.args).toMatchObject({
@@ -1290,13 +1342,11 @@ describe("SettingsPage AI and data sections", () => {
         baseUrl: "https://api.openai.com/v1",
       },
     });
-    expect(form.find(".provider-model-discovery__preserved").text()).toContain("gpt-4o-mini");
+    expect(modalQuery(".provider-model-discovery__preserved")?.textContent).toContain("gpt-4o-mini");
 
-    await form.find('.ai-model-candidate[data-model-id="gpt-4o"] input').setValue(true);
-    await form.find('[data-action="apply-models"]').trigger("click");
-    await settle(4);
-    expect(form.findAll(".ai-model-row__input").map((input) => (input.element as HTMLInputElement).value))
-      .toEqual(["gpt-4o-mini", "gpt-4o"]);
+    await modalSetCandidate("gpt-4o", true);
+    await modalClick("apply-models");
+    expect(modelValues(form)).toEqual(["gpt-4o-mini", "gpt-4o"]);
 
     await form.trigger("submit");
     await settle(6);
@@ -1328,10 +1378,13 @@ describe("SettingsPage AI and data sections", () => {
     const form = wrapper.find("form#provider-form.ai-provider-editor");
     await form.find('[data-action="discover-models"]').trigger("click");
     await settle(6);
-    expect(form.text()).toContain(t("settingsPage.ai.discoverModelsFailed", {
+    expect(modalQuery(".provider-model-discovery__dialog")?.textContent).toContain(t("settingsPage.ai.discoverModelsFailed", {
       error: "provider unavailable",
     }));
+    await modalClick("close-discovery");
+    expect(modalQuery(".provider-model-discovery__dialog")).toBeNull();
 
+    await expandAllModelRows(form);
     const modelInput = form.find(".ai-model-row__input");
     await modelInput.setValue("manual-model");
     await form.trigger("submit");

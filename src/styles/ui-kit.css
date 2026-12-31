@@ -2228,7 +2228,8 @@ html:not(.onboarding-window-mode) .context-menu {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
 }
 
-html:not(.onboarding-window-mode) .app-modal-overlay {
+html:not(.onboarding-window-mode) .app-modal-overlay,
+html.onboarding-window-mode .app-modal-overlay {
   position: fixed;
   inset: 0;
   z-index: 200;
@@ -2239,7 +2240,8 @@ html:not(.onboarding-window-mode) .app-modal-overlay {
   background: rgba(0, 0, 0, 0.42);
 }
 
-html:not(.onboarding-window-mode) .app-modal-dialog {
+html:not(.onboarding-window-mode) .app-modal-dialog,
+html.onboarding-window-mode .app-modal-dialog {
   box-sizing: border-box;
   width: min(420px, 100%);
   max-width: calc(100vw - 48px);
@@ -2251,7 +2253,8 @@ html:not(.onboarding-window-mode) .app-modal-dialog {
   color: var(--body);
 }
 
-html:not(.onboarding-window-mode) .app-modal-head {
+html:not(.onboarding-window-mode) .app-modal-head,
+html.onboarding-window-mode .app-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2259,7 +2262,8 @@ html:not(.onboarding-window-mode) .app-modal-head {
   margin-bottom: 8px;
 }
 
-html:not(.onboarding-window-mode) .app-modal-head h2 {
+html:not(.onboarding-window-mode) .app-modal-head h2,
+html.onboarding-window-mode .app-modal-head h2 {
   margin: 0;
   color: var(--ink);
   font-size: 15px;
@@ -2267,14 +2271,16 @@ html:not(.onboarding-window-mode) .app-modal-head h2 {
   line-height: 1.4;
 }
 
-html:not(.onboarding-window-mode) .app-modal-close {
+html:not(.onboarding-window-mode) .app-modal-close,
+html.onboarding-window-mode .app-modal-close {
   flex: none;
   width: 28px;
   height: 28px;
   border-radius: 6px;
 }
 
-html:not(.onboarding-window-mode) .app-modal-close .icon-svg {
+html:not(.onboarding-window-mode) .app-modal-close .icon-svg,
+html.onboarding-window-mode .app-modal-close .icon-svg {
   width: 15px;
   height: 15px;
 }
@@ -2290,7 +2296,8 @@ html:not(.onboarding-window-mode) .confirm-dialog-message {
   -webkit-user-select: text;
 }
 
-html:not(.onboarding-window-mode) .app-modal-actions {
+html:not(.onboarding-window-mode) .app-modal-actions,
+html.onboarding-window-mode .app-modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;

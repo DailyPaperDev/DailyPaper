@@ -277,7 +277,7 @@ describe("OnboardingPage step 2 AI provider", () => {
 
     const form = wrapper.find("#onboarding-provider-form");
     await form.find("#onboarding-api-key-input").setValue("sk-onboarding-key");
-    const modelInput = form.findAll(".provider-grid > label")[1].find("input");
+    const modelInput = form.find(".ai-model-row__input");
     await modelInput.setValue("gpt-4o");
     await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
     await settle(8);
@@ -303,10 +303,10 @@ describe("OnboardingPage step 2 AI provider", () => {
     });
     const form = wrapper.find("#onboarding-provider-form");
     await form.find("#onboarding-api-key-input").setValue("sk-onboarding-key");
-    const modelInput = form.findAll(".provider-grid > label")[1].find("input");
+    const modelInput = form.find(".ai-model-row__input");
     await modelInput.setValue("gpt-4o");
-    const contextInput = form.find('[data-model-limit="contextWindow"]');
-    const outputInput = form.find('[data-model-limit="maxOutputTokens"]');
+    const contextInput = form.find('[data-limit-field="contextWindow"]');
+    const outputInput = form.find('[data-limit-field="maxOutputTokens"]');
 
     await contextInput.setValue("8192");
     await outputInput.setValue("8192");
@@ -384,12 +384,20 @@ describe("OnboardingPage step 2 AI provider", () => {
         apiKey: "sk-onboarding",
       },
     });
-    expect(form.findAll('.ai-model-candidate input[type="checkbox"]')
-      .map((input) => (input.element as HTMLInputElement).checked)).toEqual([true, true]);
-    await form.find('[data-action="apply-models"]').trigger("click");
+    const candidates = [...document.body.querySelectorAll<HTMLInputElement>(
+      '.ai-model-candidate input[type="checkbox"]',
+    )];
+    expect(candidates.map((input) => input.checked)).toEqual([true, true]);
+    const applyButton = document.body.querySelector<HTMLButtonElement>('[data-action="apply-models"]');
+    expect(applyButton).not.toBeNull();
+    applyButton!.click();
     await settle(4);
 
-    const modelInput = form.findAll('.provider-grid > label')[1].find("input");
+    const modelRow = form.findAll(".ai-model-row")[0];
+    if (modelRow.find(".ai-model-row__toggle").attributes("aria-expanded") === "false") {
+      await modelRow.find(".ai-model-row__toggle").trigger("click");
+    }
+    const modelInput = modelRow.find(".ai-model-row__input");
     expect((modelInput.element as HTMLInputElement).value).toBe("deepseek-chat");
     await wrapper.find(".onboarding-footer .primary-btn").trigger("click");
     await settle(8);

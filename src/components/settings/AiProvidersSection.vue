@@ -194,7 +194,7 @@ function isOpen(id: string): boolean {
 }
 
 .ai-provider-card__dot.is-configured {
-  background: #16a34a;
+  background: var(--green);
 }
 
 .ai-provider-card__dot.is-missing {

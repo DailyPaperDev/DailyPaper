@@ -1,6 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, nextTick } from "vue";
 import ProviderModelDiscovery from "../../src/components/settings/ProviderModelDiscovery.vue";
 import { translate as t } from "../../src/i18n";
 import type { AiDiscoveredModel, AiModelDiscoveryResponse } from "../../src/types/api";
@@ -51,6 +51,44 @@ async function fetchModels(wrapper: ReturnType<typeof mountDiscovery>): Promise<
   await flushPromises();
 }
 
+function modalDialog(): HTMLElement {
+  const dialog = document.body.querySelector<HTMLElement>(".provider-model-discovery__dialog");
+  if (!dialog) throw new Error("discovery modal is not open");
+  return dialog;
+}
+
+function modalQuery<T extends Element>(selector: string): T | null {
+  return modalDialog().querySelector<T>(selector);
+}
+
+function modalQueryAll<T extends Element>(selector: string): T[] {
+  return [...modalDialog().querySelectorAll<T>(selector)];
+}
+
+async function modalClick(action: string): Promise<void> {
+  const button = modalQuery<HTMLButtonElement>(`[data-action="${action}"]`);
+  if (!button) throw new Error(`missing modal action: ${action}`);
+  button.click();
+  await nextTick();
+}
+
+async function modalSetSearch(value: string): Promise<void> {
+  const input = modalQuery<HTMLInputElement>(".provider-model-discovery__search");
+  if (!input) throw new Error("missing discovery search");
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
+
+async function modalSetChecked(selector: string, checked: boolean): Promise<void> {
+  const input = modalQuery<HTMLInputElement>(selector);
+  if (!input) throw new Error(`missing discovery checkbox: ${selector}`);
+  if (input.checked !== checked) {
+    input.click();
+    await nextTick();
+  }
+}
+
 beforeEach(() => {
   hoisted.discoverModels = vi.fn().mockResolvedValue(response([]));
 });
@@ -60,7 +98,7 @@ describe("ProviderModelDiscovery", () => {
     const missing = mountDiscovery({ apiKey: "" });
     const disabledButton = missing.find('[data-action="discover-models"]');
     expect(disabledButton.attributes("disabled")).toBeDefined();
-    expect(missing.text()).toContain(t("settingsPage.ai.discoverModelsNeedKey"));
+    expect(disabledButton.attributes("title")).toBe(t("settingsPage.ai.discoverModelsNeedKey"));
 
     hoisted.discoverModels.mockResolvedValueOnce(response(discoveredModels(1)));
     const saved = mountDiscovery({
@@ -93,22 +131,21 @@ describe("ProviderModelDiscovery", () => {
       baseUrl: "https://api.example/v1",
       apiKey: "sk-test",
     });
-    expect(wrapper.findAll(".ai-model-candidate")).toHaveLength(2);
-    expect(wrapper.findAll('.ai-model-candidate input[type="checkbox"]')
-      .map((input) => (input.element as HTMLInputElement).checked)).toEqual([true, true]);
+    expect(modalQueryAll(".ai-model-candidate")).toHaveLength(2);
+    expect(modalQueryAll<HTMLInputElement>('.ai-model-candidate input[type="checkbox"]')
+      .map((input) => input.checked)).toEqual([true, true]);
 
-    await wrapper.find('[data-action="clear-all"]').trigger("click");
-    expect(wrapper.find('[data-action="apply-models"]').attributes("disabled")).toBeDefined();
-    const modelA = wrapper.find('.ai-model-candidate[data-model-id="model-a"] input');
-    await modelA.setValue(true);
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    await modalClick("clear-all");
+    expect(modalQuery<HTMLButtonElement>('[data-action="apply-models"]')?.disabled).toBe(true);
+    await modalSetChecked('.ai-model-candidate[data-model-id="model-a"] input', true);
+    await modalClick("apply-models");
 
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "model-a",
       models: [],
       modelSpecs: [],
     }]]);
-    expect(wrapper.find(".provider-model-discovery__panel").exists()).toBe(false);
+    expect(document.body.querySelector(".provider-model-discovery__dialog")).toBeNull();
   });
 
   it("filters candidates by id or name without case sensitivity", async () => {
@@ -119,17 +156,16 @@ describe("ProviderModelDiscovery", () => {
     const wrapper = mountDiscovery();
     await fetchModels(wrapper);
 
-    const search = wrapper.find(".provider-model-discovery__search");
-    await search.setValue("SONNET");
-    expect(wrapper.findAll(".ai-model-candidate")).toHaveLength(1);
-    expect(wrapper.find(".ai-model-candidate").attributes("data-model-id")).toBe("claude-sonnet");
+    await modalSetSearch("SONNET");
+    expect(modalQueryAll(".ai-model-candidate")).toHaveLength(1);
+    expect(modalQuery(".ai-model-candidate")?.getAttribute("data-model-id")).toBe("claude-sonnet");
 
-    await search.setValue("gpt-4o");
-    expect(wrapper.findAll(".ai-model-candidate")).toHaveLength(1);
-    expect(wrapper.find(".ai-model-candidate").attributes("data-model-id")).toBe("gpt-4o");
+    await modalSetSearch("gpt-4o");
+    expect(modalQueryAll(".ai-model-candidate")).toHaveLength(1);
+    expect(modalQuery(".ai-model-candidate")?.getAttribute("data-model-id")).toBe("gpt-4o");
 
-    await search.setValue("missing");
-    expect(wrapper.text()).toContain(t("settingsPage.ai.discoverModelsNoMatches"));
+    await modalSetSearch("missing");
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsNoMatches"));
   });
 
   it("keeps configured models that are absent from discovery", async () => {
@@ -143,15 +179,15 @@ describe("ProviderModelDiscovery", () => {
     });
     await fetchModels(wrapper);
 
-    expect(wrapper.find(".provider-model-discovery__preserved").text())
+    expect(modalQuery(".provider-model-discovery__preserved")?.textContent)
       .toContain("legacy-default");
-    expect(wrapper.find(".provider-model-discovery__preserved").text())
+    expect(modalQuery(".provider-model-discovery__preserved")?.textContent)
       .toContain("legacy-extra");
-    expect(wrapper.findAll('.ai-model-candidate input[type="checkbox"]')
-      .map((input) => (input.element as HTMLInputElement).checked)).toEqual([false, false]);
+    expect(modalQueryAll<HTMLInputElement>('.ai-model-candidate input[type="checkbox"]')
+      .map((input) => input.checked)).toEqual([false, false]);
 
-    await wrapper.find('.ai-model-candidate[data-model-id="model-b"] input').setValue(true);
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    await modalSetChecked('.ai-model-candidate[data-model-id="model-b"] input', true);
+    await modalClick("apply-models");
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "legacy-default",
       models: ["legacy-extra", "model-b"],
@@ -175,7 +211,7 @@ describe("ProviderModelDiscovery", () => {
       ],
     });
     await fetchModels(wrapper);
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    await modalClick("apply-models");
 
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "legacy-default",
@@ -203,7 +239,7 @@ describe("ProviderModelDiscovery", () => {
       ],
     });
     await fetchModels(wrapper);
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    await modalClick("apply-models");
 
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "model-a",
@@ -221,10 +257,9 @@ describe("ProviderModelDiscovery", () => {
     await fetchModels(wrapper);
     await wrapper.setProps({ disabled: true });
 
-    expect(wrapper.find('[data-action="select-all"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.find('[data-action="clear-all"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.find('[data-action="apply-models"]').attributes("disabled")).toBeDefined();
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    expect(modalQuery<HTMLButtonElement>('[data-action="clear-all"]')?.disabled).toBe(true);
+    expect(modalQuery<HTMLButtonElement>('[data-action="apply-models"]')?.disabled).toBe(true);
+    await modalClick("apply-models");
     expect(wrapper.emitted("apply")).toBeUndefined();
   });
 
@@ -246,7 +281,7 @@ describe("ProviderModelDiscovery", () => {
     await flushPromises();
 
     const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-    wrapper.find(".provider-model-discovery__search").element.dispatchEvent(event);
+    modalQuery(".provider-model-discovery__search")!.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
   });
 
@@ -258,17 +293,17 @@ describe("ProviderModelDiscovery", () => {
     const wrapper = mountDiscovery();
     await fetchModels(wrapper);
 
-    expect(wrapper.text()).toContain(t("settingsPage.ai.discoverModelsTruncated", {
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsTruncated", {
       total: 100,
       max: 32,
     }));
-    const checkboxes = wrapper.findAll('.ai-model-candidate input[type="checkbox"]');
+    const checkboxes = modalQueryAll<HTMLInputElement>('.ai-model-candidate input[type="checkbox"]');
     expect(checkboxes).toHaveLength(35);
-    expect(checkboxes.filter((input) => (input.element as HTMLInputElement).checked)).toHaveLength(32);
-    expect(checkboxes.filter((input) => (input.element as HTMLInputElement).disabled)).toHaveLength(3);
-    expect(wrapper.text()).toContain(t("settingsPage.ai.discoverModelsLimitReached", { max: 32 }));
+    expect(checkboxes.filter((input) => input.checked)).toHaveLength(32);
+    expect(checkboxes.filter((input) => input.disabled)).toHaveLength(3);
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsLimitReached", { max: 32 }));
 
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    await modalClick("apply-models");
     const payload = (wrapper.emitted("apply")?.[0]?.[0] as { defaultModel: string; models: string[] });
     expect(payload.defaultModel).toBe("model-01");
     expect(payload.models).toHaveLength(31);
@@ -283,9 +318,9 @@ describe("ProviderModelDiscovery", () => {
     });
     await fetchModels(wrapper);
 
-    const checkbox = wrapper.find('.ai-model-candidate[data-model-id="new-model"] input');
-    expect(checkbox.attributes("disabled")).toBeDefined();
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    const checkbox = modalQuery<HTMLInputElement>('.ai-model-candidate[data-model-id="new-model"] input');
+    expect(checkbox?.disabled).toBe(true);
+    await modalClick("apply-models");
     expect(wrapper.emitted("apply")).toEqual([[{
       defaultModel: "existing-default",
       models: existingExtras,
@@ -297,14 +332,16 @@ describe("ProviderModelDiscovery", () => {
     hoisted.discoverModels.mockResolvedValueOnce(response([]));
     const empty = mountDiscovery();
     await fetchModels(empty);
-    expect(empty.text()).toContain(t("settingsPage.ai.discoverModelsEmpty"));
-    expect(empty.find('[data-action="apply-models"]').exists()).toBe(false);
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsEmpty"));
+    expect(modalQuery('[data-action="apply-models"]')).toBeNull();
     expect(empty.find('[data-action="discover-models"]').attributes("disabled")).toBeUndefined();
+    await modalClick("close-discovery");
+    expect(document.body.querySelector(".provider-model-discovery__dialog")).toBeNull();
 
     hoisted.discoverModels.mockRejectedValueOnce(new Error("upstream unavailable"));
     const failed = mountDiscovery();
     await fetchModels(failed);
-    expect(failed.text()).toContain(t("settingsPage.ai.discoverModelsFailed", {
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsFailed", {
       error: "upstream unavailable",
     }));
     expect(failed.find('[data-action="discover-models"]').attributes("disabled")).toBeUndefined();
@@ -323,34 +360,33 @@ describe("ProviderModelDiscovery", () => {
     await wrapper.find('[data-action="discover-models"]').trigger("click");
     expect(hoisted.discoverModels).toHaveBeenCalledTimes(1);
     expect(wrapper.find('[data-action="discover-models"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.text()).toContain(t("settingsPage.ai.discoverModelsLoading"));
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsLoading"));
 
     await wrapper.find('[data-action="discover-models"]').trigger("click");
     expect(hoisted.discoverModels).toHaveBeenCalledTimes(1);
 
-    await wrapper.find('[data-action="cancel-discovery"]').trigger("click");
+    await modalClick("close-discovery");
     await wrapper.find('[data-action="discover-models"]').trigger("click");
     expect(hoisted.discoverModels).toHaveBeenCalledTimes(2);
 
     resolveFirst(response([{ id: "stale-model" }]));
     await flushPromises();
-    expect(wrapper.find('[data-model-id="stale-model"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain(t("settingsPage.ai.discoverModelsLoading"));
+    expect(modalQuery('[data-model-id="stale-model"]')).toBeNull();
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsLoading"));
 
     resolveSecond(response([{ id: "fresh-model" }]));
     await flushPromises();
-    expect(wrapper.find('[data-model-id="fresh-model"]').exists()).toBe(true);
-    expect(wrapper.find('[data-model-id="stale-model"]').exists()).toBe(false);
+    expect(modalQuery('[data-model-id="fresh-model"]')).not.toBeNull();
+    expect(modalQuery('[data-model-id="stale-model"]')).toBeNull();
   });
 
   it("clears candidates when the reset key changes", async () => {
     hoisted.discoverModels.mockResolvedValueOnce(response([{ id: "model-a" }]));
     const wrapper = mountDiscovery();
     await fetchModels(wrapper);
-    expect(wrapper.find(".provider-model-discovery__panel").exists()).toBe(true);
+    expect(modalDialog().textContent).toContain(t("settingsPage.ai.discoverModelsDescription"));
 
     await wrapper.setProps({ resetKey: 1 });
-    expect(wrapper.find(".provider-model-discovery__panel").exists()).toBe(false);
-    expect(wrapper.find('[data-action="apply-models"]').exists()).toBe(false);
+    expect(document.body.querySelector(".provider-model-discovery__dialog")).toBeNull();
   });
 });
