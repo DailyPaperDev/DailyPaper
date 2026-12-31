@@ -35,6 +35,10 @@ use crate::{
     search::{
         LiteratureSearch, LiteratureSearchRequest, LiteratureSearchResponse, LiteratureSearchSource,
     },
+    sections::{
+        PaperSection, detect_paper_sections, find_paper_section, section_full_text,
+        slice_section_text,
+    },
     util::{decode_base64_image, encode_base64, truncate_chars, unique_id},
 };
 
@@ -43,11 +47,14 @@ const DEFAULT_SEARCH_LIMIT: usize = 8;
 const MAX_SEARCH_LIMIT: usize = 20;
 const DEFAULT_ATTACHMENT_SEARCH_LIMIT: usize = 8;
 const MAX_ATTACHMENT_SEARCH_LIMIT: usize = 30;
-const DEFAULT_SEARCH_READ_LINES: usize = 80;
-const MAX_SEARCH_READ_LINES: usize = 500;
-const DEFAULT_SEARCH_READ_CHARS: usize = 16_000;
-const MIN_SEARCH_READ_CHARS: usize = 500;
-const MAX_SEARCH_READ_CHARS: usize = 40_000;
+const DEFAULT_TEXT_READ_LINES: usize = 80;
+const MAX_TEXT_READ_LINES: usize = 500;
+const DEFAULT_TEXT_READ_CHARS: usize = 16_000;
+const MIN_TEXT_READ_CHARS: usize = 500;
+const MAX_TEXT_READ_CHARS: usize = 40_000;
+const DEFAULT_SECTION_READ_CHARS: usize = 16_000;
+const MIN_SECTION_READ_CHARS: usize = 500;
+const MAX_SECTION_READ_CHARS: usize = 40_000;
 
 struct PendingSnapshot {
     run_id: String,
@@ -142,6 +149,7 @@ pub struct ToolRuntime {
     pub cancel: watch::Receiver<bool>,
     pub read_cache: Arc<Mutex<HashMap<String, Value>>>,
     pub figure_locations: Arc<Mutex<Option<Vec<Value>>>>,
+    pub sections_cache: Arc<Mutex<Option<Vec<PaperSection>>>>,
 }
 
 fn tool_error(error: AgentError) -> ToolExecutionError {
@@ -299,20 +307,97 @@ fn search_cache_key(args: &Value) -> Option<String> {
     ))
 }
 
-fn read_html_cache_key(args: &Value) -> Option<String> {
-    let file_id = string_arg(args, &["fileId"])?;
+fn text_read_cache_key(args: &Value) -> Option<String> {
+    let file_id = string_arg(args, &["fileId", "file_id"])?;
     let start_line = integer_arg(args, &["startLine"]).unwrap_or(1).max(1);
     let start_column = integer_arg(args, &["startColumn"]).unwrap_or(1).max(1);
     let max_lines = integer_arg(args, &["maxLines"])
-        .unwrap_or(DEFAULT_SEARCH_READ_LINES as i64)
-        .clamp(1, MAX_SEARCH_READ_LINES as i64);
+        .unwrap_or(DEFAULT_TEXT_READ_LINES as i64)
+        .clamp(1, MAX_TEXT_READ_LINES as i64);
     let max_chars = integer_arg(args, &["maxChars"])
-        .unwrap_or(DEFAULT_SEARCH_READ_CHARS as i64)
-        .clamp(MIN_SEARCH_READ_CHARS as i64, MAX_SEARCH_READ_CHARS as i64);
+        .unwrap_or(DEFAULT_TEXT_READ_CHARS as i64)
+        .clamp(MIN_TEXT_READ_CHARS as i64, MAX_TEXT_READ_CHARS as i64);
     Some(format!(
-        "readHtml:{start_line}:{start_column}:{max_lines}:{max_chars}:{}",
+        "Read:{start_line}:{start_column}:{max_lines}:{max_chars}:{}",
         serde_json::to_string(&file_id).ok()?
     ))
+}
+
+fn section_selection_args(args: &Value) -> Result<Vec<String>, ToolExecutionError> {
+    let mut selections = Vec::new();
+    if let Some(key) = ["section", "sectionId", "section_id"]
+        .iter()
+        .find(|key| args.get(**key).is_some())
+    {
+        let Some(value) = args.get(*key).and_then(Value::as_str).map(str::trim) else {
+            return Err(ToolExecutionError::invalid_args(format!(
+                "{key} 必须是非空字符串"
+            )));
+        };
+        if value.is_empty() {
+            return Err(ToolExecutionError::invalid_args(format!(
+                "{key} 必须是非空字符串"
+            )));
+        }
+        selections.push(value.to_owned());
+    }
+    if let Some(value) = args.get("sections") {
+        let Some(items) = value.as_array() else {
+            return Err(ToolExecutionError::invalid_args(
+                "sections 必须是字符串数组",
+            ));
+        };
+        for item in items {
+            let Some(text) = item.as_str().map(str::trim).filter(|text| !text.is_empty()) else {
+                return Err(ToolExecutionError::invalid_args(
+                    "sections 不能包含空值或非字符串",
+                ));
+            };
+            selections.push(text.to_owned());
+        }
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for item in selections {
+        if !unique
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&item))
+        {
+            unique.push(item);
+        }
+    }
+    Ok(unique)
+}
+
+fn section_read_cache_key(args: &Value) -> Option<String> {
+    let selections = section_selection_args(args).ok().unwrap_or_default();
+    let max_chars = integer_arg(args, &["maxChars"])
+        .unwrap_or(DEFAULT_SECTION_READ_CHARS as i64)
+        .clamp(MIN_SECTION_READ_CHARS as i64, MAX_SECTION_READ_CHARS as i64);
+    if selections.is_empty() {
+        return Some("read_paper_sections:list".to_owned());
+    }
+    let start_offset = integer_arg(args, &["startOffset"]).unwrap_or(0).max(0) as usize;
+    Some(format!(
+        "read_paper_sections:read:{max_chars}:{start_offset}:{}",
+        serde_json::to_string(&selections).ok()?
+    ))
+}
+
+fn detected_sections(runtime: &ToolRuntime) -> Result<Vec<PaperSection>, ToolExecutionError> {
+    if let Some(sections) = runtime
+        .sections_cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+    {
+        return Ok(sections);
+    }
+    let sections = detect_paper_sections(&runtime.active_pdf).map_err(tool_error)?;
+    *runtime
+        .sections_cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(sections.clone());
+    Ok(sections)
 }
 
 fn attachment_page_index(args: &Value) -> Option<usize> {
@@ -433,7 +518,8 @@ pub(crate) fn prewarm_read_cache(
                 "search_paper" => search_paper_cache_key(input),
                 "analyze_paper_attachments" => analyze_paper_attachments_cache_key(input),
                 "search" => search_cache_key(input),
-                "readHtml" => read_html_cache_key(input),
+                "Read" => text_read_cache_key(input),
+                "read_paper_sections" => section_read_cache_key(input),
                 _ => None,
             };
             let Some(key) = key else {
@@ -1507,7 +1593,7 @@ async fn tool_search(
     }
     if has_argument(&args, &["fileId", "filePath", "path"]) {
         return Err(ToolExecutionError::invalid_args(
-            "search 仅用于检索或抓取页面；读取临时 HTML 请调用 readHtml 并传入 fileId",
+            "search 仅用于检索或抓取页面；读取临时文本请调用 Read 并传入 fileId",
         ));
     }
     let url = string_arg(&args, &["url"]);
@@ -1536,7 +1622,7 @@ async fn tool_search(
             .ok_or_else(|| ToolExecutionError::other("浏览器未返回渲染后的 HTML"))?;
         let saved = runtime
             .artifacts
-            .save_search_html(&runtime.conversation_id, &url, &html)
+            .save_text(&runtime.conversation_id, &html)
             .await
             .map_err(tool_error)?;
         json!({
@@ -1551,7 +1637,7 @@ async fn tool_search(
             "lineCount": saved.line_count,
             "sizeBytes": saved.size_bytes,
             "total": response.total,
-            "readHint": "Call readHtml with this fileId and optional startLine, startColumn (when continuing a long line), maxLines, and maxChars to read the rendered HTML you need. Never pass a filesystem path.",
+            "readHint": "Call Read with this fileId and optional startLine, startColumn (when continuing a long line), maxLines, and maxChars to read the rendered text you need. Never pass a filesystem path.",
         })
     } else {
         let query =
@@ -1643,24 +1729,24 @@ async fn tool_search(
     Ok(ToolOutput::json(output))
 }
 
-async fn tool_read_html(
+async fn tool_read(
     runtime: Arc<ToolRuntime>,
     args: Value,
 ) -> Result<ToolOutput, ToolExecutionError> {
     if is_cancelled(&runtime.cancel) {
         return Err(ToolExecutionError::cancelled("已取消生成"));
     }
-    if has_argument(&args, &["filePath", "path"]) {
+    if has_argument(&args, &["filePath", "file_path", "path"]) {
         return Err(ToolExecutionError::invalid_args(
-            "readHtml 仅接受 fileId，不允许传递 filePath 或 path",
+            "Read 仅接受 fileId，不允许传递 filePath 或 path",
         ));
     }
-    let Some(file_id) = string_arg(&args, &["fileId"]) else {
+    let Some(file_id) = string_arg(&args, &["fileId", "file_id"]) else {
         return Err(ToolExecutionError::invalid_args(
-            "缺少参数：fileId（由 search 的 url 模式返回）",
+            "缺少参数：fileId（由 search 的 url 模式或其他临时文本工具返回）",
         ));
     };
-    let Some(cache_key) = read_html_cache_key(&args) else {
+    let Some(cache_key) = text_read_cache_key(&args) else {
         return Err(ToolExecutionError::invalid_args("缺少参数：fileId"));
     };
     if let Some(cached) = cached_read_output(&runtime, &cache_key) {
@@ -1669,15 +1755,14 @@ async fn tool_read_html(
     let start_line = integer_arg(&args, &["startLine"]).unwrap_or(1).max(1) as usize;
     let start_column = integer_arg(&args, &["startColumn"]).unwrap_or(1).max(1) as usize;
     let max_lines = integer_arg(&args, &["maxLines"])
-        .unwrap_or(DEFAULT_SEARCH_READ_LINES as i64)
-        .clamp(1, MAX_SEARCH_READ_LINES as i64) as usize;
+        .unwrap_or(DEFAULT_TEXT_READ_LINES as i64)
+        .clamp(1, MAX_TEXT_READ_LINES as i64) as usize;
     let max_chars = integer_arg(&args, &["maxChars"])
-        .unwrap_or(DEFAULT_SEARCH_READ_CHARS as i64)
-        .clamp(MIN_SEARCH_READ_CHARS as i64, MAX_SEARCH_READ_CHARS as i64)
-        as usize;
+        .unwrap_or(DEFAULT_TEXT_READ_CHARS as i64)
+        .clamp(MIN_TEXT_READ_CHARS as i64, MAX_TEXT_READ_CHARS as i64) as usize;
     let slice = runtime
         .artifacts
-        .read_search_html(
+        .read_text(
             &runtime.conversation_id,
             &file_id,
             start_line,
@@ -1705,6 +1790,146 @@ async fn tool_read_html(
         "nextStartLine": slice.next_start_line,
         "nextStartColumn": slice.next_start_column,
     });
+    remember_read_output(&runtime, cache_key, &output);
+    Ok(ToolOutput::json(output))
+}
+
+async fn tool_read_paper_sections(
+    runtime: Arc<ToolRuntime>,
+    args: Value,
+) -> Result<ToolOutput, ToolExecutionError> {
+    if is_cancelled(&runtime.cancel) {
+        return Err(ToolExecutionError::cancelled("已取消生成"));
+    }
+    let selections = section_selection_args(&args)?;
+    let Some(cache_key) = section_read_cache_key(&args) else {
+        return Err(ToolExecutionError::invalid_args("章节读取参数无效"));
+    };
+    if let Some(mut cached) = cached_read_output(&runtime, &cache_key) {
+        if cached.get("mode").and_then(Value::as_str) == Some("read") {
+            attach_figure_locations(&runtime, &mut cached);
+        }
+        return Ok(ToolOutput::json(cached));
+    }
+
+    let sections = detected_sections(&runtime)?;
+    if selections.is_empty() {
+        let items = sections
+            .iter()
+            .map(|section| {
+                json!({
+                    "id": section.id,
+                    "name": section.name,
+                    "startPage": section.start_page_index + 1,
+                    "endPage": section.end_page_index + 1,
+                    "pageCount": section.end_page_index.saturating_sub(section.start_page_index) + 1,
+                    "characterCount": section.character_count,
+                })
+            })
+            .collect::<Vec<_>>();
+        let output = json!({
+            "status": "ok",
+            "mode": "list",
+            "pageCount": runtime.active_pdf.page_count(),
+            "count": items.len(),
+            "sections": items,
+            "hint": "Call read_paper_sections again with sectionId, section, or sections (array) to batch-read complete sections. Reuse cached results instead of reading the same section range twice.",
+        });
+        remember_read_output(&runtime, cache_key, &output);
+        return Ok(ToolOutput::json(output));
+    }
+
+    let mut resolved: Vec<PaperSection> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for requested in &selections {
+        match find_paper_section(&sections, requested) {
+            Some(section) => {
+                if !resolved.iter().any(|existing| existing.id == section.id) {
+                    resolved.push(section.clone());
+                }
+            }
+            None => missing.push(requested.clone()),
+        }
+    }
+    if resolved.is_empty() {
+        let available = sections
+            .iter()
+            .map(|section| format!("{} ({})", section.name, section.id))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ToolExecutionError::invalid_args(format!(
+            "未找到章节：{}；可用章节：{}",
+            missing.join(", "),
+            available
+        )));
+    }
+
+    let max_chars = integer_arg(&args, &["maxChars"])
+        .unwrap_or(DEFAULT_SECTION_READ_CHARS as i64)
+        .clamp(MIN_SECTION_READ_CHARS as i64, MAX_SECTION_READ_CHARS as i64)
+        as usize;
+    let start_offset = integer_arg(&args, &["startOffset"]).unwrap_or(0).max(0) as usize;
+
+    let mut remaining = max_chars;
+    let mut truncated = false;
+    let mut returned_total = 0usize;
+    let mut next_section: Option<(String, String, usize)> = None;
+    let mut entries = Vec::new();
+    for (index, section) in resolved.iter().enumerate() {
+        let full_text = section_full_text(&runtime.active_pdf, section).map_err(tool_error)?;
+        let total_chars = full_text.chars().count();
+        let offset = if index == 0 {
+            start_offset.min(total_chars)
+        } else {
+            0
+        };
+        if remaining == 0 {
+            truncated = true;
+            next_section = Some((section.id.clone(), section.name.clone(), offset));
+            break;
+        }
+        let (content, section_truncated) = slice_section_text(&full_text, offset, remaining);
+        let returned_chars = content.chars().count();
+        remaining -= returned_chars;
+        returned_total += returned_chars;
+        entries.push(json!({
+            "id": section.id,
+            "name": section.name,
+            "startPage": section.start_page_index + 1,
+            "endPage": section.end_page_index + 1,
+            "pageCount": section.end_page_index.saturating_sub(section.start_page_index) + 1,
+            "characterCount": total_chars,
+            "startOffset": offset,
+            "returnedCharacterCount": returned_chars,
+            "truncated": section_truncated,
+            "content": content,
+        }));
+        if section_truncated {
+            truncated = true;
+            next_section = Some((
+                section.id.clone(),
+                section.name.clone(),
+                offset.saturating_add(returned_chars),
+            ));
+            break;
+        }
+    }
+
+    let mut output = json!({
+        "status": "ok",
+        "mode": "read",
+        "returnedCharacterCount": returned_total,
+        "truncated": truncated,
+        "nextSectionId": next_section.as_ref().map(|(id, _, _)| id),
+        "nextSectionName": next_section.as_ref().map(|(_, name, _)| name),
+        "nextOffset": next_section.as_ref().map(|(_, _, offset)| offset),
+        "sections": entries,
+        "missingSections": missing,
+        "continuationHint": truncated.then_some(
+            "Call read_paper_sections with nextSectionId and startOffset=nextOffset to continue."
+        ),
+    });
+    attach_figure_locations(&runtime, &mut output);
     remember_read_output(&runtime, cache_key, &output);
     Ok(ToolOutput::json(output))
 }
@@ -2971,7 +3196,7 @@ fn build_tools_inner(runtime: Option<Arc<ToolRuntime>>) -> Vec<DynamicTool> {
         make_tool(
             &runtime,
             "search",
-            "Search external literature or fetch a rendered scholarly page through DailyPaper's built-in hidden browser. Query mode: provide query and optional source; auto tries PubMed, Crossref, then Nature official site, with limit 1-20. URL mode: provide a public scholarly or journal URL (including aggregator or official journal search pages such as Nature); the browser renders it, saves the rendered HTML to a conversation-scoped temporary file, and returns fileId, characterCount, and lineCount without dumping the entire HTML into context. This tool does not read saved HTML; call readHtml with the returned fileId for that. Prefer aggregators first, reuse cached results, and never repeat an identical search or URL fetch. External web content is not evidence from the current paper and must not be cited with dailypaper-cite unless independently verified in the PDF.",
+            "Search external literature or fetch a rendered scholarly page through DailyPaper's built-in hidden browser. Query mode: provide query and optional source; auto tries PubMed, Crossref, then Nature official site, with limit 1-20. URL mode: provide a public scholarly or journal URL (including aggregator or official journal search pages such as Nature); the browser renders it, saves the rendered text to a conversation-scoped temporary file, and returns fileId, characterCount, and lineCount without dumping the entire page into context. This tool does not read saved text; call Read with the returned fileId for that. Prefer aggregators first, reuse cached results, and never repeat an identical search or URL fetch. External web content is not evidence from the current paper and must not be cited with dailypaper-cite unless independently verified in the PDF.",
             object_schema(
                 json!({
                     "query": { "type": "string", "description": "Literature search query." },
@@ -2985,8 +3210,8 @@ fn build_tools_inner(runtime: Option<Arc<ToolRuntime>>) -> Vec<DynamicTool> {
         ),
         make_tool(
             &runtime,
-            "readHtml",
-            "Read a temporary rendered HTML file returned by search URL mode. Provide only fileId; filesystem paths are not accepted. Optional startLine and startColumn are 1-based; maxLines is 1-500 (default 80), and maxChars is 500-40000 (default 16000). Use the reported lineCount and characterCount to choose a focused slice. When lineTruncated=true, continue from nextStartLine/nextStartColumn. Reuse cached reads and never repeat an identical read.",
+            "Read",
+            "Read a temporary text file returned by search URL mode or another temporary text artifact. Provide only fileId; filesystem paths are not accepted. Optional startLine and startColumn are 1-based; maxLines is 1-500 (default 80), and maxChars is 500-40000 (default 16000). Use the reported lineCount and characterCount to choose a focused slice. When lineTruncated=true, continue from nextStartLine/nextStartColumn. Reuse cached reads and never repeat an identical read.",
             object_schema(
                 json!({
                     "fileId": { "type": "string", "description": "fileId returned by search URL mode." },
@@ -2997,7 +3222,23 @@ fn build_tools_inner(runtime: Option<Arc<ToolRuntime>>) -> Vec<DynamicTool> {
                 }),
                 &["fileId"],
             ),
-            tool_read_html,
+            tool_read,
+        ),
+        make_tool(
+            &runtime,
+            "read_paper_sections",
+            "List the detected sections of the current paper or batch-read whole sections (Abstract, Introduction, Methods, Results, Discussion, References, and other headings). Call with no section selectors to list sections with id, name, 1-based startPage/endPage and characterCount. Provide sectionId, section, or sections (string array) to read one or more complete sections in original order; maxChars is 500-40000 (default 16000). When truncated=true, continue with nextSectionId and startOffset=nextOffset. This returns only original paper text, page ranges and counts; no coordinates, bboxes, element IDs or image IDs are exposed. Prefer this over repeated read_page calls when reading complete standard sections.",
+            object_schema(
+                json!({
+                    "section": { "type": "string", "description": "Section name or id to read, e.g. Introduction or methods. Omit to list sections." },
+                    "sectionId": { "type": "string", "description": "Section id returned by listing sections." },
+                    "sections": { "type": "array", "items": { "type": "string" }, "description": "Multiple section names or ids to read in order." },
+                    "maxChars": { "type": "integer", "description": "Maximum total section characters to return (500-40000, default 16000)." },
+                    "startOffset": { "type": "integer", "description": "0-based character offset within the first selected section when continuing a truncated read." },
+                }),
+                &[],
+            ),
+            tool_read_paper_sections,
         ),
         make_tool(
             &runtime,
@@ -3524,6 +3765,7 @@ mod tests {
             cancel,
             read_cache,
             figure_locations: Arc::new(Mutex::new(None)),
+            sections_cache: Arc::new(Mutex::new(None)),
         });
         (runtime, cancel_sender)
     }
@@ -3692,21 +3934,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_html_cache_hits_and_prewarms_from_history() {
+    async fn text_read_cache_hits_and_prewarms_from_history() {
         let file_id = "a".repeat(40);
         let history = vec![AgentStoredMessage {
             id: "assistant-read-html".to_owned(),
             role: "assistant".to_owned(),
             parts: vec![json!({
                 "type": "dynamic-tool",
-                "toolName": "readHtml",
+                "toolName": "Read",
                 "toolCallId": "call-read-html",
                 "state": "output-available",
                 "input": {"fileId": file_id.clone(), "startLine": 1, "maxLines": 20, "maxChars": 500},
                 "output": {
                     "status": "ok",
                     "fileId": file_id.clone(),
-                    "content": "Cached HTML slice",
+                    "content": "Cached text slice",
                     "returnedLineCount": 1,
                     "contentCharacterCount": 17,
                     "truncated": false,
@@ -3720,7 +3962,7 @@ mod tests {
         let (runtime, _cancel) = test_runtime(&temp, false, prewarmed).await;
         let tools = build_tools_with_runtime(runtime);
 
-        let cached = tool(&tools, "readHtml")
+        let cached = tool(&tools, "Read")
             .run(json!({
                 "fileId": file_id,
                 "startLine": 1,
@@ -3728,12 +3970,12 @@ mod tests {
                 "maxChars": 500,
             }))
             .await
-            .expect("cached readHtml")
+            .expect("cached Read")
             .as_json()
             .expect("json")
             .clone();
         assert_eq!(cached["cacheHit"], true);
-        assert_eq!(cached["content"], "Cached HTML slice");
+        assert_eq!(cached["content"], "Cached text slice");
     }
 
     #[tokio::test]
@@ -4140,7 +4382,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_url_saves_html_and_read_html_reads_long_lines_by_column() {
+    async fn search_url_saves_text_and_read_reads_long_lines_by_column() {
         let temp = tempfile::tempdir().expect("tempdir");
         let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -4178,7 +4420,7 @@ mod tests {
             saved["readHint"]
                 .as_str()
                 .expect("read hint")
-                .contains("readHtml")
+                .contains("Read")
         );
         let file_id = saved["fileId"].as_str().expect("file id").to_owned();
         assert_eq!(file_id.len(), 40);
@@ -4187,15 +4429,15 @@ mod tests {
             .run(json!({"fileId": file_id.clone()}))
             .await
             .expect_err("search must not read html");
-        assert!(search_read_error.to_string().contains("readHtml"));
+        assert!(search_read_error.to_string().contains("Read"));
 
-        let path_error = tool(&tools, "readHtml")
+        let path_error = tool(&tools, "Read")
             .run(json!({"filePath": "/tmp/rendered.html"}))
             .await
-            .expect_err("readHtml must reject paths");
+            .expect_err("Read must reject paths");
         assert!(path_error.to_string().contains("仅接受 fileId"));
 
-        let first = tool(&tools, "readHtml")
+        let first = tool(&tools, "Read")
             .run(json!({
                 "fileId": file_id.clone(),
                 "startLine": 1,
@@ -4216,7 +4458,7 @@ mod tests {
         assert_eq!(first["nextStartLine"], 1);
         assert_eq!(first["nextStartColumn"], 501);
 
-        let second = tool(&tools, "readHtml")
+        let second = tool(&tools, "Read")
             .run(json!({
                 "fileId": file_id.clone(),
                 "startLine": 1,
@@ -4233,7 +4475,7 @@ mod tests {
         assert_eq!(second["endColumn"], 1000);
         assert_eq!(second["nextStartColumn"], 1001);
 
-        let last = tool(&tools, "readHtml")
+        let last = tool(&tools, "Read")
             .run(json!({
                 "fileId": file_id.clone(),
                 "startLine": 1,
@@ -4254,7 +4496,7 @@ mod tests {
         assert!(last.get("nextStartLine").is_some_and(Value::is_null));
         assert_eq!(calls.lock().unwrap().len(), 1);
 
-        let cached_read = tool(&tools, "readHtml")
+        let cached_read = tool(&tools, "Read")
             .run(json!({
                 "fileId": file_id,
                 "startLine": 1,
@@ -4263,7 +4505,7 @@ mod tests {
                 "maxChars": 500,
             }))
             .await
-            .expect("cached readHtml")
+            .expect("cached Read")
             .as_json()
             .expect("json")
             .clone();
@@ -4661,5 +4903,200 @@ mod tests {
             .cloned()
             .expect("attachment analysis cache key");
         assert_no_geometry_keys(&entry);
+    }
+
+    fn write_sectioned_pdf_index(index_dir: &Path) -> PdfIndexStore {
+        let cache_dir = index_dir.join("paper-sections").join(TEST_PDF_SHA1);
+        fs::create_dir_all(cache_dir.join("pages")).expect("pages dir");
+        fs::create_dir_all(cache_dir.join("markdown")).expect("markdown dir");
+        fs::create_dir_all(cache_dir.join("images")).expect("images dir");
+        fs::write(
+            cache_dir.join("manifest.json"),
+            json!({
+                "schemaVersion": 1,
+                "parser": "pdf_oxide",
+                "parserVersion": "0.3.82",
+                "configHash": TEST_INDEX_CONFIG_HASH,
+                "sourceId": "paper-sections",
+                "pdfSha1": TEST_PDF_SHA1,
+                "pageCount": 3,
+                "width": 612.0,
+                "height": 792.0,
+                "createdAt": "2026-01-01T00:00:00Z",
+            })
+            .to_string(),
+        )
+        .expect("manifest");
+        let long_results = "Results paragraph. ".repeat(50);
+        let markdown_pages = [
+            "# Abstract\nAbstract text.\n# 1 Introduction\nIntro paragraph one.".to_owned(),
+            "Intro continuation.\n# 2 Methods\nMethods paragraph.".to_owned(),
+            format!(
+                "# Results\n{long_results}\n# Discussion\nDiscussion paragraph.\n# References\n[1] Ref."
+            ),
+        ];
+        for (index, markdown) in markdown_pages.iter().enumerate() {
+            fs::write(
+                cache_dir.join(format!("pages/page-{:04}.json", index + 1)),
+                json!({
+                    "pageIndex": index,
+                    "width": 612.0,
+                    "height": 792.0,
+                    "rotation": 0,
+                    "visibleBox": [0.0, 0.0, 612.0, 792.0],
+                    "mediaBox": [0.0, 0.0, 612.0, 792.0],
+                    "spans": [],
+                    "images": [],
+                    "readingOrder": [],
+                    "markdownFile": format!("markdown/page-{:04}.md", index + 1),
+                })
+                .to_string(),
+            )
+            .expect("page");
+            fs::write(
+                cache_dir.join(format!("markdown/page-{:04}.md", index + 1)),
+                markdown,
+            )
+            .expect("markdown");
+        }
+        PdfIndexStore::new(index_dir.to_path_buf())
+    }
+
+    #[tokio::test]
+    async fn read_paper_sections_lists_and_batches_sections_without_geometry() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (runtime, _cancel) = test_runtime(&temp, false, empty_read_cache()).await;
+        let index_store = write_sectioned_pdf_index(&temp.path().join("section-index"));
+        let manifest = index_store
+            .load_manifest("paper-sections", TEST_PDF_SHA1)
+            .expect("manifest");
+        let mut inner = runtime.as_ref().clone();
+        inner.active_pdf = IndexedPdf {
+            source_id: "paper-sections".to_owned(),
+            pdf_sha1: TEST_PDF_SHA1.to_owned(),
+            manifest,
+            index_store,
+            ..runtime.active_pdf.clone()
+        };
+        inner.sections_cache = Arc::new(Mutex::new(None));
+        let tools = build_tools_with_runtime(Arc::new(inner));
+
+        let list = tool(&tools, "read_paper_sections")
+            .run(json!({}))
+            .await
+            .expect("list sections")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(list["mode"], "list");
+        assert_eq!(list["count"], 6);
+        let names = list["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .map(|section| section["name"].as_str().expect("name").to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec![
+                "Abstract",
+                "Introduction",
+                "Methods",
+                "Results",
+                "Discussion",
+                "References"
+            ]
+        );
+        let introduction = &list["sections"][1];
+        assert_eq!(introduction["startPage"], 1);
+        assert_eq!(introduction["endPage"], 2);
+        assert_eq!(introduction["pageCount"], 2);
+        assert_no_geometry_keys(&list);
+
+        let read = tool(&tools, "read_paper_sections")
+            .run(json!({"sections": ["Introduction", "methods"]}))
+            .await
+            .expect("read sections")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(read["mode"], "read");
+        assert_eq!(read["truncated"], false);
+        let sections = read["sections"].as_array().expect("sections");
+        assert_eq!(sections.len(), 2);
+        let intro_content = sections[0]["content"].as_str().expect("intro content");
+        assert!(intro_content.contains("# 1 Introduction"));
+        assert!(intro_content.contains("Intro paragraph one."));
+        assert!(intro_content.contains("Intro continuation."));
+        assert!(
+            sections[1]["content"]
+                .as_str()
+                .expect("methods content")
+                .contains("Methods paragraph.")
+        );
+        assert_no_geometry_keys(&read);
+
+        let cached = tool(&tools, "read_paper_sections")
+            .run(json!({"sections": ["Introduction", "methods"]}))
+            .await
+            .expect("cached sections")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(cached["cacheHit"], true);
+
+        let truncated = tool(&tools, "read_paper_sections")
+            .run(json!({"sectionId": "results", "maxChars": 500}))
+            .await
+            .expect("truncated results")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(truncated["truncated"], true);
+        assert_eq!(truncated["nextSectionId"], "results");
+        assert_eq!(truncated["nextOffset"], 500);
+        assert_no_geometry_keys(&truncated);
+
+        let full_results = tool(&tools, "read_paper_sections")
+            .run(json!({"sectionId": "results"}))
+            .await
+            .expect("full results")
+            .as_json()
+            .expect("json")
+            .clone();
+
+        let continued = tool(&tools, "read_paper_sections")
+            .run(json!({
+                "sectionId": truncated["nextSectionId"],
+                "startOffset": truncated["nextOffset"],
+                "maxChars": 500,
+            }))
+            .await
+            .expect("continued results")
+            .as_json()
+            .expect("json")
+            .clone();
+        assert_eq!(continued["truncated"], false);
+        assert_eq!(
+            format!(
+                "{}{}",
+                truncated["sections"][0]["content"]
+                    .as_str()
+                    .expect("first content"),
+                continued["sections"][0]["content"]
+                    .as_str()
+                    .expect("continued content"),
+            ),
+            full_results["sections"][0]["content"]
+                .as_str()
+                .expect("full content"),
+        );
+        assert_no_geometry_keys(&continued);
+
+        let missing = tool(&tools, "read_paper_sections")
+            .run(json!({"section": "missing"}))
+            .await
+            .expect_err("missing section");
+        assert_eq!(missing.kind(), ToolErrorKind::InvalidArgs);
     }
 }

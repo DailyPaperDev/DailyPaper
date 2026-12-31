@@ -438,6 +438,7 @@ pub fn run() {
             dailypaper_api::submit_agent_snapshot,
             dailypaper_api::list_agent_conversations,
             dailypaper_api::get_agent_conversation,
+            dailypaper_api::list_agent_conversation_user_messages,
             dailypaper_api::rename_agent_conversation,
             dailypaper_api::delete_agent_conversation,
             dailypaper_api::search_agent_conversations,

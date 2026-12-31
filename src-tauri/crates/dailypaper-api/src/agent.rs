@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use dailypaper_agent::{
-    AgentConversationDetail, AgentConversationSummary, AgentRunRequest, AgentService,
-    AgentSnapshotSubmission, AgentStreamChunk,
+    AgentConversationDetail, AgentConversationSummary, AgentConversationUserMessage,
+    AgentRunRequest, AgentService, AgentSnapshotSubmission, AgentStreamChunk,
 };
 use dailypaper_storage::{AgentSearchHit, PdfAnnotation};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,13 @@ use crate::validation::clean_paper_id;
 pub struct AgentConversationsResponse {
     pub ok: bool,
     pub conversations: Vec<AgentConversationSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationUserMessagesResponse {
+    pub ok: bool,
+    pub messages: Vec<AgentConversationUserMessage>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -133,6 +140,23 @@ pub async fn get_agent_conversation(
         conversation: window.conversation,
         has_more: window.has_more,
     })
+}
+
+#[tauri::command]
+pub async fn list_agent_conversation_user_messages(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+) -> Result<AgentConversationUserMessagesResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let messages = service
+        .inner()
+        .list_conversation_user_messages(conversation_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentConversationUserMessagesResponse { ok: true, messages })
 }
 
 #[tauri::command]

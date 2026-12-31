@@ -20,7 +20,8 @@ use crate::{
     },
     conversation::{
         AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
-        AgentConversationWindow, AgentStoredMessage, ConversationStore, ensure_search_index_ready,
+        AgentConversationUserMessage, AgentConversationWindow, AgentStoredMessage,
+        ConversationStore, conversation_user_messages, ensure_search_index_ready,
         latest_compaction, paginate_conversation, sanitize_parts, sync_conversation_index,
     },
     error::AgentError,
@@ -192,6 +193,18 @@ impl AgentService {
     ) -> Result<AgentConversationWindow, AgentError> {
         let detail = self.get_conversation(conversation_id).await?;
         paginate_conversation(detail, before_message_id, limit)
+    }
+
+    pub async fn list_conversation_user_messages(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<AgentConversationUserMessage>, AgentError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Err(AgentError::validation("conversationId 不能为空"));
+        }
+        let detail = self.conversation_store().load(conversation_id).await?;
+        Ok(conversation_user_messages(&detail))
     }
 
     pub async fn rename_conversation(
@@ -1055,6 +1068,7 @@ impl AgentService {
             cancel: cancel_receiver.clone(),
             read_cache,
             figure_locations: Arc::new(Mutex::new(None)),
+            sections_cache: Arc::new(Mutex::new(None)),
         });
         let tool_context = ToolContext::new().with_scope(runtime);
         let mut output = execute_agent_run_with_context(
@@ -2558,6 +2572,7 @@ mod tests {
             cancel,
             read_cache: prewarm_read_cache(&[], 0, 1),
             figure_locations: Arc::new(Mutex::new(None)),
+            sections_cache: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -2794,5 +2809,65 @@ mod tests {
             .await
             .expect_err("missing conversation");
         assert_eq!(error.kind(), rig::tool::ToolErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn lists_conversation_user_messages_for_outline() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        store
+            .create(&conversation_meta(
+                "conv-outline",
+                "paper-1",
+                "Outline",
+                "2026-01-04T00:00:00.000Z",
+            ))
+            .await
+            .expect("create");
+        for (id, role, parts) in [
+            (
+                "u1",
+                "user",
+                json!([{"type": "text", "text": "First question"}]),
+            ),
+            (
+                "a1",
+                "assistant",
+                json!([{"type": "text", "text": "Answer"}]),
+            ),
+            (
+                "u2",
+                "user",
+                json!([{"type": "file", "filename": "figure.png"}]),
+            ),
+        ] {
+            store
+                .append_message(
+                    "conv-outline",
+                    &AgentStoredMessage {
+                        id: id.to_owned(),
+                        role: role.to_owned(),
+                        parts: parts.as_array().cloned().unwrap_or_default(),
+                        metadata: None,
+                        created_at: None,
+                    },
+                )
+                .await
+                .expect("append");
+        }
+
+        let messages = service
+            .list_conversation_user_messages(" conv-outline ")
+            .await
+            .expect("outline");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].id, "u1");
+        assert_eq!(messages[0].text, "First question");
+        assert_eq!(messages[1].text, "[图片] figure.png");
+
+        assert!(matches!(
+            service.list_conversation_user_messages("  ").await,
+            Err(AgentError::Validation(_))
+        ));
     }
 }
