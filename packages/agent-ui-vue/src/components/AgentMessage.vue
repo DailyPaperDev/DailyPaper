@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } f
 import {
   formatAgentToolName,
   isToolPart,
-  normalizeAgentCount,
   normalizeAgentModel,
   normalizeAgentTokenUsage,
 } from "@dailypaper/agent-ui-core";
@@ -14,13 +13,10 @@ import type {
   AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
 import {
-  formatAgentCacheHitRate,
   formatAgentDuration,
-  formatAgentExactTokenCount,
   formatAgentMessageClock,
   formatAgentUiLabel,
   formatAgentUsageSummary,
-  formatAgentUsageTitle,
   resolveAgentUiLabels,
   type AgentUiLabels,
 } from "../labels";
@@ -43,6 +39,7 @@ import {
 } from "../clipboard";
 import AgentMarkdown from "./AgentMarkdown.vue";
 import AgentToolPart from "./AgentToolPart.vue";
+import AgentUsagePanel from "./AgentUsagePanel.vue";
 
 const props = defineProps<{
   message: AgentUIMessage;
@@ -424,6 +421,9 @@ const messageClock = computed(() => {
 });
 
 const messageDuration = computed(() => {
+  if (props.message.role === "assistant" && hasActivePart(props.message.parts)) {
+    return undefined;
+  }
   const durationMs = props.message.metadata?.durationMs;
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
     return undefined;
@@ -432,23 +432,19 @@ const messageDuration = computed(() => {
 });
 
 const messageUsage = computed(() => {
+  if (props.message.role !== "assistant") return undefined;
+  if (hasActivePart(props.message.parts)) return undefined;
   const usage = normalizeAgentTokenUsage(props.message.metadata?.usage);
   if (!usage) return undefined;
   const labels = resolvedLabels.value;
+  if (!formatAgentUsageSummary(usage, labels)) return undefined;
   const model = props.message.metadata?.model;
+  const normalizedModel = normalizeAgentModel(model);
   return {
-    summary: formatAgentUsageSummary(usage, labels),
-    title: formatAgentUsageTitle(
-      usage,
-      labels,
-      typeof model === "string" ? model : undefined,
-    ),
+    usage,
+    ...(normalizedModel ? { model: normalizedModel } : {}),
   };
 });
-
-const hasMessageMeta = computed(() => Boolean(
-  messageClock.value || messageDuration.value || messageUsage.value?.summary,
-));
 
 const copyableText = computed(() => {
   if (props.message.role !== "user" && props.message.role !== "assistant") return "";
@@ -460,6 +456,9 @@ const copyableText = computed(() => {
 });
 
 const canCopyMessage = computed(() => Boolean(copyableText.value));
+const hasMessageFooter = computed(() => Boolean(
+  messageClock.value || messageDuration.value || messageUsage.value || canCopyMessage.value,
+));
 const copyStatus = ref<ClipboardCopyStatus>("idle");
 const copyActionLabel = computed(() => {
   const labels = resolvedLabels.value;
@@ -516,130 +515,6 @@ function hasActivePart(parts: readonly AgentMessagePart[]): boolean {
     return false;
   });
 }
-
-type RunSummaryStatus = "completed" | "cancelled" | "failed";
-
-interface RunSummaryMetric {
-  key: string;
-  text: string;
-}
-
-interface RunSummary {
-  status?: RunSummaryStatus;
-  statusLabel?: string;
-  items: RunSummaryMetric[];
-}
-
-function finiteNonNegativeNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function tokenMetricText(labels: AgentUiLabels, template: string, value: number): string {
-  return formatAgentUiLabel(template, {
-    tokens: formatAgentUiLabel(labels.tokenCount, { count: formatAgentExactTokenCount(value) }),
-  });
-}
-
-const runSummary = computed<RunSummary | undefined>(() => {
-  if (props.message.role !== "assistant") return undefined;
-  if (hasActivePart(props.message.parts)) return undefined;
-
-  const labels = resolvedLabels.value;
-  const metadata = props.message.metadata ?? {};
-  const errorText = messageError.value;
-  const finishReason = typeof metadata.finishReason === "string"
-    ? metadata.finishReason.trim()
-    : "";
-  const durationMs = finiteNonNegativeNumber(metadata.durationMs);
-  const usage = normalizeAgentTokenUsage(metadata.usage);
-  const model = normalizeAgentModel(metadata.model);
-  const stepCount = normalizeAgentCount(metadata.stepCount);
-  const toolCallCount = normalizeAgentCount(metadata.toolCallCount);
-
-  if (
-    !errorText
-    && !finishReason
-    && durationMs === undefined
-    && !usage
-    && !model
-    && stepCount === undefined
-    && toolCallCount === undefined
-  ) {
-    return undefined;
-  }
-
-  const normalizedFinishReason = finishReason.toLowerCase();
-  let status: RunSummaryStatus | undefined;
-  if (
-    errorText
-    || normalizedFinishReason === "error"
-    || normalizedFinishReason === "failed"
-    || normalizedFinishReason === "failure"
-  ) {
-    status = "failed";
-  } else if (
-    normalizedFinishReason === "cancelled"
-    || normalizedFinishReason === "canceled"
-    || normalizedFinishReason.includes("cancel")
-    || normalizedFinishReason.includes("abort")
-  ) {
-    status = "cancelled";
-  } else if (finishReason) {
-    status = "completed";
-  }
-
-  const statusLabel = status === "failed"
-    ? labels.runSummaryFailed
-    : status === "cancelled"
-      ? labels.runSummaryCancelled
-      : status === "completed"
-        ? labels.runSummaryCompleted
-        : undefined;
-
-  const items: RunSummaryMetric[] = [];
-  const pushMetric = (key: string, text: string | undefined) => {
-    if (text) items.push({ key, text });
-  };
-
-  if (durationMs !== undefined) {
-    pushMetric("duration", formatAgentDuration(durationMs, labels));
-  }
-  if (usage) {
-    pushMetric("total", formatAgentUsageSummary(usage, labels));
-    const input = finiteNonNegativeNumber(usage.inputTokens);
-    if (input !== undefined) pushMetric("input", tokenMetricText(labels, labels.usageInput, input));
-    const output = finiteNonNegativeNumber(usage.outputTokens);
-    if (output !== undefined) pushMetric("output", tokenMetricText(labels, labels.usageOutput, output));
-    const reasoning = finiteNonNegativeNumber(usage.reasoningTokens);
-    if (reasoning !== undefined) {
-      pushMetric("reasoning", tokenMetricText(labels, labels.usageReasoning, reasoning));
-    }
-    pushMetric("cacheHit", formatAgentCacheHitRate(usage, labels));
-    const cacheRead = finiteNonNegativeNumber(usage.cachedInputTokens);
-    if (cacheRead !== undefined) {
-      pushMetric("cacheRead", tokenMetricText(labels, labels.usageCacheRead, cacheRead));
-    }
-    const cacheWrite = finiteNonNegativeNumber(usage.cacheCreationInputTokens);
-    if (cacheWrite !== undefined) {
-      pushMetric("cacheWrite", tokenMetricText(labels, labels.usageCacheWrite, cacheWrite));
-    }
-  }
-  if (model) {
-    pushMetric("model", formatAgentUiLabel(labels.usageModel, { model }));
-  }
-  if (stepCount !== undefined) {
-    pushMetric("steps", formatAgentUiLabel(labels.runSummarySteps, { count: stepCount }));
-  }
-  if (toolCallCount !== undefined) {
-    pushMetric("toolCalls", formatAgentUiLabel(labels.runSummaryToolCalls, { count: toolCallCount }));
-  }
-
-  return {
-    ...(status ? { status } : {}),
-    ...(statusLabel ? { statusLabel } : {}),
-    items,
-  };
-});
 
 function isPendingHighlightPart(part: AgentMessagePart): boolean {
   if (part.type !== "dynamic-tool" || part.toolName !== "highlight_passage") return false;
@@ -816,13 +691,13 @@ function formatCitationEntryLabel(
   const sourcePage = source?.pageIndex !== undefined && Number.isFinite(source.pageIndex)
     ? Math.floor(source.pageIndex) + 1
     : undefined;
-  const page = targetPage ?? sourcePage;
+  const page = target.kind === "figure" ? (sourcePage ?? targetPage) : (targetPage ?? sourcePage);
   const validPage = page !== undefined && page >= 1;
   if (target.kind === "figure") {
     const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
     if (figure) {
-      return targetPage !== undefined
-        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page: targetPage })
+      return validPage
+        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page })
         : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure });
     }
   }
@@ -1608,41 +1483,19 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
     <p v-if="messageError" class="agent-message__error" role="alert">{{ messageError }}</p>
 
-    <section
-      v-if="runSummary"
-      class="agent-message__summary"
-      :class="runSummary.status ? `is-${runSummary.status}` : undefined"
-      :aria-label="resolvedLabels.runSummaryTitle"
-    >
-      <header class="agent-message__summary-header">
-        <span class="agent-message__summary-title">{{ resolvedLabels.runSummaryTitle }}</span>
-        <span v-if="runSummary.statusLabel" class="agent-message__summary-status">
-          {{ runSummary.statusLabel }}
-        </span>
-      </header>
-      <div v-if="runSummary.items.length" class="agent-message__summary-grid">
-        <span
-          v-for="item in runSummary.items"
-          :key="item.key"
-          class="agent-message__summary-item"
-        >{{ item.text }}</span>
-      </div>
-    </section>
-
-    <div v-if="hasMessageMeta || canCopyMessage" class="agent-message__footer">
-      <footer v-if="hasMessageMeta" class="agent-message__meta">
-        <time
-          v-if="messageClock"
-          class="agent-message__meta-item"
-          :datetime="message.createdAt"
-        >{{ messageClock }}</time>
-        <span v-if="messageDuration" class="agent-message__meta-item">{{ messageDuration }}</span>
-        <span
-          v-if="messageUsage?.summary"
-          class="agent-message__meta-item agent-message__usage"
-          :title="messageUsage.title"
-        >{{ messageUsage.summary }}</span>
-      </footer>
+    <footer v-if="hasMessageFooter" class="agent-message__footer">
+      <time
+        v-if="messageClock"
+        class="agent-message__time"
+        :datetime="message.createdAt"
+      >{{ messageClock }}</time>
+      <span v-if="messageDuration" class="agent-message__duration">{{ messageDuration }}</span>
+      <AgentUsagePanel
+        v-if="messageUsage"
+        :usage="messageUsage.usage"
+        :labels="resolvedLabels"
+        :model="messageUsage.model"
+      />
       <div v-if="canCopyMessage" class="agent-message__actions">
         <button
           type="button"
@@ -1665,7 +1518,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           </svg>
         </button>
       </div>
-    </div>
+    </footer>
   </article>
 
   <Teleport to="body">
@@ -2286,94 +2139,35 @@ a.agent-message__card-title:hover {
   animation: agent-message-enter 240ms ease both;
 }
 
-.agent-message__summary {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--agent-border, #dfe3ea);
-  border-radius: var(--agent-radius, 10px);
-  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 72%, var(--agent-bg, #ffffff));
-}
-
-.agent-message__summary-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.agent-message__summary-title {
-  color: var(--agent-muted, #657083);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.agent-message__summary-status {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  flex: none;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
-  color: var(--agent-accent, #2563eb);
-  font-size: 10px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.agent-message__summary.is-completed .agent-message__summary-status {
-  background: var(--green-soft, rgba(21, 128, 61, 0.12));
-  color: var(--green, #15803d);
-}
-
-.agent-message__summary.is-cancelled .agent-message__summary-status {
-  background: var(--amber-soft, rgba(180, 83, 9, 0.12));
-  color: var(--amber, #b45309);
-}
-
-.agent-message__summary.is-failed .agent-message__summary-status {
-  background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
-  color: var(--agent-danger, #dc2626);
-}
-
-.agent-message__summary-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.agent-message__summary-item {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-bg, #ffffff) 82%, var(--agent-surface, #f7f8fa));
-  color: var(--agent-text, #1c2430);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.55;
-  white-space: nowrap;
-}
-
 .agent-message__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: 100%;
   min-width: 0;
   margin-top: 4px;
+  color: var(--agent-muted, #657083);
+  font-size: 11px;
+  line-height: 16px;
+  user-select: none;
 }
 
 .agent-message.is-user .agent-message__footer {
   justify-content: flex-end;
 }
 
-.agent-message.is-assistant .agent-message__actions {
+.agent-message.is-user .agent-message__actions {
   order: -1;
+}
+
+.agent-message__time,
+.agent-message__duration {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-message__actions {
@@ -2420,36 +2214,6 @@ a.agent-message__card-title:hover {
 
 .agent-message__copy.is-failed {
   color: var(--agent-danger, #dc2626);
-}
-
-.agent-message__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  min-width: 0;
-  color: var(--agent-muted, #657083);
-  font-size: 11px;
-  line-height: 16px;
-  user-select: none;
-}
-
-.agent-message.is-user .agent-message__meta {
-  justify-content: flex-end;
-}
-
-.agent-message__meta-item {
-  white-space: nowrap;
-}
-
-.agent-message__meta-item + .agent-message__meta-item::before {
-  margin-right: 6px;
-  opacity: 0.55;
-  content: "·";
-}
-
-.agent-message__usage {
-  cursor: help;
 }
 
 @media (hover: hover) {

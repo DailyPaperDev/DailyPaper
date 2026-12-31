@@ -1731,6 +1731,8 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 }
 
 .agent-markdown__table-wrap {
+  width: 100%;
+  min-width: 0;
   margin: 16px 0;
   overflow-x: auto;
   border: 0;
@@ -1774,7 +1776,7 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 }
 
 .agent-markdown__table {
-  width: max-content;
+  width: 100%;
   min-width: 100%;
   border-collapse: collapse;
   font-size: 13px;
@@ -1783,7 +1785,6 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 
 .agent-markdown__table-cell {
   min-width: 96px;
-  max-width: 280px;
   overflow-wrap: break-word;
   word-break: normal;
 }
@@ -1880,7 +1881,6 @@ function forwardZoomImage(payload: AgentImageZoomPayload): void {
 
 .agent-markdown.is-compact .agent-markdown__table-cell {
   min-width: 72px;
-  max-width: 220px;
 }
 
 .agent-markdown.is-compact .agent-markdown__table th,

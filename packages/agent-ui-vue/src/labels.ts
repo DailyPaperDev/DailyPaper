@@ -9,6 +9,8 @@ export interface AgentUiLabels {
   emptyTitle: string;
   emptyDescription: string;
   streaming: string;
+  running: string;
+  runningWithDuration: string;
   roleUser: string;
   roleAssistant: string;
   roleSystem: string;
@@ -26,13 +28,15 @@ export interface AgentUiLabels {
   usageCacheRead: string;
   usageCacheWrite: string;
   usageModel: string;
-  runSummaryTitle: string;
-  runSummaryCompleted: string;
-  runSummaryCancelled: string;
-  runSummaryFailed: string;
-  runSummarySteps: string;
-  runSummaryToolCalls: string;
-  runSummaryCacheHit: string;
+  usageDialogTitle: string;
+  usageModelLabel: string;
+  usageCacheHitLabel: string;
+  usageCacheHitRate: string;
+  usageUncachedInputLabel: string;
+  usageCachedInputLabel: string;
+  usageCacheWriteLabel: string;
+  usageOutputLabel: string;
+  usageReasoningInline: string;
   reasoningTitle: string;
   reasoningStreamingTitle: string;
   fileLabel: string;
@@ -146,6 +150,8 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   emptyTitle: "Start a conversation",
   emptyDescription: "Ask about the current page, a figure, or a cited method.",
   streaming: "Responding…",
+  running: "Deep diving",
+  runningWithDuration: "Deep diving for {duration} ···",
   roleUser: "You",
   roleAssistant: "Agent",
   roleSystem: "System",
@@ -163,13 +169,15 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   usageCacheRead: "Cached input {tokens}",
   usageCacheWrite: "Cache write {tokens}",
   usageModel: "Model {model}",
-  runSummaryTitle: "Run summary",
-  runSummaryCompleted: "Completed",
-  runSummaryCancelled: "Cancelled",
-  runSummaryFailed: "Failed",
-  runSummarySteps: "{count} steps",
-  runSummaryToolCalls: "{count} tool calls",
-  runSummaryCacheHit: "Cache hit {percent}%",
+  usageDialogTitle: "Turn usage",
+  usageModelLabel: "Model",
+  usageCacheHitLabel: "Cache hit",
+  usageCacheHitRate: "Cache hit {percent}%",
+  usageUncachedInputLabel: "Uncached input",
+  usageCachedInputLabel: "Cached input",
+  usageCacheWriteLabel: "Cache write",
+  usageOutputLabel: "Output",
+  usageReasoningInline: "({tokens} reasoning)",
   reasoningTitle: "Reasoning",
   reasoningStreamingTitle: "Reasoning…",
   fileLabel: "Attachment",
@@ -350,21 +358,29 @@ export function agentUsageTotal(usage: AgentTokenUsage): number | undefined {
   return (input ?? 0) + (output ?? 0);
 }
 
-export function formatAgentDuration(durationMs: number, labels: AgentUiLabels): string | undefined {
+export function formatAgentElapsedDuration(
+  durationMs: number,
+  labels: AgentUiLabels,
+): string | undefined {
   if (!Number.isFinite(durationMs)) return undefined;
   const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor(totalSeconds / 60) % 60;
   const seconds = totalSeconds % 60;
-  let duration: string;
   if (hours > 0) {
-    duration = formatAgentUiLabel(labels.durationHours, { hours, minutes, seconds });
-  } else if (totalSeconds >= 60) {
-    duration = formatAgentUiLabel(labels.durationMinutes, { minutes, seconds });
-  } else {
-    duration = formatAgentUiLabel(labels.durationSeconds, { seconds });
+    return formatAgentUiLabel(labels.durationHours, { hours, minutes, seconds });
   }
-  return formatAgentUiLabel(labels.durationLabel, { duration });
+  if (totalSeconds >= 60) {
+    return formatAgentUiLabel(labels.durationMinutes, { minutes, seconds });
+  }
+  return formatAgentUiLabel(labels.durationSeconds, { seconds });
+}
+
+export function formatAgentDuration(durationMs: number, labels: AgentUiLabels): string | undefined {
+  const duration = formatAgentElapsedDuration(Math.max(1_000, durationMs), labels);
+  return duration === undefined
+    ? undefined
+    : formatAgentUiLabel(labels.durationLabel, { duration });
 }
 
 export function formatAgentMessageClock(
@@ -465,9 +481,14 @@ export function formatAgentCacheHitRate(
   usage: AgentTokenUsage,
   labels: AgentUiLabels,
 ): string | undefined {
+  const percent = agentUsageCacheHitPercent(usage);
+  if (percent === undefined) return undefined;
+  return formatAgentUiLabel(labels.usageCacheHitRate, { percent });
+}
+
+export function agentUsageCacheHitPercent(usage: AgentTokenUsage): number | undefined {
   const input = nonNegativeNumber(usage.inputTokens);
   const cachedInput = nonNegativeNumber(usage.cachedInputTokens);
   if (input === undefined || cachedInput === undefined || input <= 0) return undefined;
-  const percent = Math.min(100, Math.max(0, Math.round((cachedInput / input) * 100)));
-  return formatAgentUiLabel(labels.runSummaryCacheHit, { percent });
+  return Math.min(100, Math.max(0, Math.round((cachedInput / input) * 100)));
 }

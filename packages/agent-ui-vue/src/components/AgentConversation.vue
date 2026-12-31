@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
-import { resolveAgentUiLabels, type AgentUiLabels } from "../labels";
+import {
+  formatAgentElapsedDuration,
+  formatAgentUiLabel,
+  resolveAgentUiLabels,
+  type AgentUiLabels,
+} from "../labels";
 import type {
   AgentArtifactSaveHandler,
   AgentHighlightActionPayload,
@@ -51,12 +56,15 @@ const composerRef = ref<HTMLElement | null>(null);
 const composerHeight = ref(0);
 const scrollerWidth = ref(0);
 const atBottom = ref(true);
+const runningStartTime = ref<number | null>(null);
+const runningNow = ref(Date.now());
 let pinnedToBottom = true;
 let composerObserver: ResizeObserver | null = null;
 let scrollerObserver: ResizeObserver | null = null;
 let columnResize: ColumnResizeState | null = null;
 let columnResizeFrame: number | null = null;
 let scrollFrame: number | null = null;
+let runningClockTimer: ReturnType<typeof setInterval> | null = null;
 let autoLoadOlderAllowed = false;
 let olderRequestInFlight = false;
 
@@ -139,6 +147,43 @@ const viewportStyle = computed<Record<string, string>>(() => {
   }
   return style;
 });
+
+const runningLabel = computed(() => {
+  const labels = resolvedLabels.value;
+  const startedAt = runningStartTime.value;
+  if (startedAt === null) return labels.running;
+  const duration = formatAgentElapsedDuration(
+    Math.max(1_000, runningNow.value - startedAt),
+    labels,
+  );
+  return duration
+    ? formatAgentUiLabel(labels.runningWithDuration, { duration })
+    : labels.running;
+});
+
+const showRunningDivider = computed(() => (
+  props.messages[props.messages.length - 1]?.role === "assistant"
+));
+
+function clearRunningClockTimer(): void {
+  if (runningClockTimer === null) return;
+  clearInterval(runningClockTimer);
+  runningClockTimer = null;
+}
+
+function syncRunningClock(running: boolean): void {
+  clearRunningClockTimer();
+  if (!running) {
+    runningStartTime.value = null;
+    return;
+  }
+  const startedAt = Date.now();
+  runningStartTime.value = startedAt;
+  runningNow.value = startedAt;
+  runningClockTimer = setInterval(() => {
+    runningNow.value = Date.now();
+  }, 1_000);
+}
 
 function applyColumnWidthStyles(width: number | null): void {
   const viewport = viewportRef.value;
@@ -416,8 +461,9 @@ watch(() => props.messages, (nextMessages, previousMessages) => {
 }, { flush: "pre" });
 
 watch(() => props.busy, (busy) => {
+  syncRunningClock(busy);
   if (busy) void nextTick(() => scrollToBottom());
-});
+}, { immediate: true });
 
 watch(() => props.loadingOlder, (loading) => {
   if (loading) autoLoadOlderAllowed = false;
@@ -449,6 +495,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelScheduledScroll();
+  clearRunningClockTimer();
   composerObserver?.disconnect();
   composerObserver = null;
   scrollerObserver?.disconnect();
@@ -593,9 +640,54 @@ defineExpose({ scrollToBottom, updatePinnedState });
             </template>
           </div>
 
-          <div v-if="busy" class="agent-conversation__busy" role="status" aria-live="polite">
-            <span class="agent-conversation__dots" aria-hidden="true"><i /><i /><i /></span>
-            <span class="agent-conversation__busy-text">{{ resolvedLabels.streaming }}</span>
+          <div v-if="busy" class="agent-conversation__running">
+            <span
+              class="agent-conversation__visually-hidden"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >{{ resolvedLabels.running }}</span>
+            <span
+              v-if="showRunningDivider"
+              class="agent-conversation__running-divider"
+              aria-hidden="true"
+            />
+            <span class="agent-conversation__running-content" aria-hidden="true">
+              <span class="agent-conversation__running-icon">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    class="agent-conversation__running-page-back"
+                    d="M5.1 2.2h5.7l2.3 2.3v7.2H5.1z"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    class="agent-conversation__running-page-front"
+                    d="M2.9 4.5h5.7l2.3 2.3v6.8H2.9z"
+                    fill="var(--agent-bg, #ffffff)"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    class="agent-conversation__running-page-lines"
+                    d="M4.8 8.1h4.1M4.8 10.2h3.1"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </span>
+              <span class="agent-conversation__running-text">
+                <span class="agent-conversation__running-text-content">{{ runningLabel }}</span>
+                <span class="agent-conversation__running-text-decoration">
+                  <span class="agent-conversation__running-text-sweep">
+                    <span class="agent-conversation__running-text-content agent-conversation__running-text-highlight">{{ runningLabel }}</span>
+                  </span>
+                </span>
+              </span>
+            </span>
           </div>
 
           <footer
@@ -885,49 +977,127 @@ defineExpose({ scrollToBottom, updatePinnedState });
   animation: agent-empty-copy-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
 }
 
-.agent-conversation__busy {
+.agent-conversation__visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.agent-conversation__running {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 0 4px;
-  color: var(--agent-muted, #657083);
-  font-size: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 0;
+  color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-muted, #657083));
+  font-size: 13px;
+  line-height: 22px;
+  user-select: none;
   animation: agent-busy-in 220ms ease both;
 }
 
-.agent-conversation__busy-text {
-  background: linear-gradient(
-    90deg,
-    var(--agent-muted, #657083),
-    color-mix(in srgb, var(--agent-accent, #2563eb) 72%, var(--agent-muted, #657083)),
-    var(--agent-muted, #657083)
-  );
-  background-size: 200% 100%;
-  color: transparent;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: agent-busy-shimmer 1.8s linear infinite;
+.agent-conversation__running-divider {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--agent-border, #dfe3ea) 78%, transparent);
+  pointer-events: none;
 }
 
-.agent-conversation__dots {
+.agent-conversation__running-content {
   display: inline-flex;
-  gap: 3px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  margin-top: 4px;
 }
 
-.agent-conversation__dots i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: agent-conversation-pulse 1.15s ease-in-out infinite;
+.agent-conversation__running-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+  contain: strict;
 }
 
-.agent-conversation__dots i:nth-child(2) {
-  animation-delay: 0.15s;
+.agent-conversation__running-icon svg {
+  width: 14px;
+  height: 14px;
+  overflow: visible;
 }
 
-.agent-conversation__dots i:nth-child(3) {
-  animation-delay: 0.3s;
+.agent-conversation__running-page-back,
+.agent-conversation__running-page-front {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.agent-conversation__running-page-back {
+  animation: agent-running-page-back 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-page-front {
+  animation: agent-running-page-front 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-page-lines {
+  animation: agent-running-page-lines 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-text {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+}
+
+.agent-conversation__running-text-content {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-conversation__running-text-decoration {
+  position: relative;
+  grid-area: 1 / 1;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+.agent-conversation__running-text-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--agent-accent, #2563eb);
+  -webkit-mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  transform: translateX(-100%);
+  animation: agent-running-shimmer-sweep 1.5s steps(48, end) 0.3s infinite;
+}
+
+.agent-conversation__running-text-highlight {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translateX(100%);
+  animation: agent-running-shimmer-highlight 1.5s steps(48, end) 0.3s infinite;
 }
 
 .agent-conversation__composer {
@@ -1004,14 +1174,32 @@ defineExpose({ scrollToBottom, updatePinnedState });
   transform: translateX(-50%) translateY(8px) scale(0.86);
 }
 
-@keyframes agent-conversation-pulse {
-  0%, 80%, 100% {
-    opacity: 0.35;
+@keyframes agent-running-page-back {
+  0%, 100% {
+    opacity: 0.58;
+    transform: translateY(0.7px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-0.6px);
+  }
+}
+
+@keyframes agent-running-page-front {
+  0%, 100% {
     transform: translateY(0);
   }
-  40% {
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes agent-running-page-lines {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
     opacity: 1;
-    transform: translateY(-2px);
   }
 }
 
@@ -1046,23 +1234,39 @@ defineExpose({ scrollToBottom, updatePinnedState });
   }
 }
 
-@keyframes agent-busy-shimmer {
-  from {
-    background-position: 200% 0;
+@keyframes agent-running-shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
   }
-  to {
-    background-position: -200% 0;
+  66.6667%, 100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes agent-running-shimmer-highlight {
+  0% {
+    transform: translateX(100%);
+  }
+  66.6667%, 100% {
+    transform: translateX(-100%);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-conversation__dots i,
   .agent-conversation__empty-icon,
   .agent-conversation__empty-title,
   .agent-conversation__empty-description,
-  .agent-conversation__busy,
-  .agent-conversation__busy-text {
+  .agent-conversation__running,
+  .agent-conversation__running-page-back,
+  .agent-conversation__running-page-front,
+  .agent-conversation__running-page-lines,
+  .agent-conversation__running-text-sweep,
+  .agent-conversation__running-text-highlight {
     animation: none;
+  }
+
+  .agent-conversation__running-text-decoration {
+    display: none;
   }
 
   .agent-conversation__scroll-bottom,

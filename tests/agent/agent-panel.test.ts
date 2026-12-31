@@ -2053,7 +2053,7 @@ describe("AgentPanel", () => {
     expect(ui.toast.visible).toBe(false);
   });
 
-  it("renders a run summary with token, timing, model, step and tool telemetry", async () => {
+  it("renders completed timing and usage telemetry in the message footer", async () => {
     configureProvider();
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
@@ -2084,22 +2084,31 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Summarize this run");
     await settle();
 
-    const summary = wrapper.find(".agent-message.is-assistant .agent-message__summary");
-    expect(summary.exists()).toBe(true);
-    expect(summary.classes()).toContain("is-completed");
-    expect(summary.find(".agent-message__summary-title").text()).toBe("本轮总结");
-    expect(summary.find(".agent-message__summary-status").text()).toBe("已完成");
-    const items = summary.findAll(".agent-message__summary-item").map((item) => item.text());
-    expect(items).toContain("用时 1分5秒");
-    expect(items).toContain("用量 2.4K tok");
-    expect(items).toContain("输入 2,000 tok");
-    expect(items).toContain("输出 400 tok");
-    expect(items).toContain("推理 80 tok");
-    expect(items).toContain("缓存命中 75%");
-    expect(items).toContain("缓存读取 1,500 tok");
-    expect(items).toContain("缓存写入 100 tok");
-    expect(items).toContain("模型 gpt-4o");
-    expect(items).toContain("3 个步骤");
-    expect(items).toContain("2 次工具调用");
+    expect(wrapper.find(".agent-message.is-assistant .agent-message__summary").exists()).toBe(false);
+    const footer = wrapper.find(".agent-message.is-assistant .agent-message__footer");
+    expect(footer.exists()).toBe(true);
+    expect(footer.find(".agent-message__duration").text()).toBe("用时 1分5秒");
+    const usage = footer.find(".agent-message__usage-trigger");
+    expect(usage.text()).toBe("用量 2.4K tok");
+
+    await usage.trigger("click");
+    await settle();
+    const panel = document.body.querySelector<HTMLElement>(".agent-message__usage-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".agent-message__usage-panel-title")?.textContent?.trim())
+      .toBe("本轮用量");
+    expect(panel?.querySelector(".agent-message__usage-panel-total")?.textContent?.trim())
+      .toBe("2,400 tok");
+    const rows = new Map(Array.from(panel?.querySelectorAll("dt") ?? []).map((term) => [
+      term.textContent?.trim() ?? "",
+      term.nextElementSibling?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+    ]));
+    expect(rows.get("模型")).toBe("gpt-4o");
+    expect(rows.get("缓存命中")).toBe("75%");
+    expect(rows.get("未缓存输入")).toBe("500 tok");
+    expect(rows.get("缓存读取")).toBe("1,500 tok");
+    expect(rows.get("缓存写入")).toBe("100 tok");
+    expect(rows.get("输出")).toContain("400 tok");
+    expect(rows.get("输出")).toContain("其中推理 80 tok");
   });
 });
