@@ -11,6 +11,7 @@ describe("agent-ui-tools descriptors", () => {
     expect(AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.name)).toEqual([
       "read_page",
       "search_paper",
+      "analyze_paper_attachments",
       "search",
       "readHtml",
       "get_figure",
@@ -27,11 +28,11 @@ describe("agent-ui-tools descriptors", () => {
       "list_paper_conversations",
       "read_paper_conversation",
     ]);
-    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(17);
+    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(18);
     const labelKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.labelKey);
     const descriptionKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.descriptionKey);
-    expect(new Set(labelKeys).size).toBe(17);
-    expect(new Set(descriptionKeys).size).toBe(17);
+    expect(new Set(labelKeys).size).toBe(18);
+    expect(new Set(descriptionKeys).size).toBe(18);
 
     const categories = Object.fromEntries(
       AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, descriptor.category]),
@@ -39,6 +40,7 @@ describe("agent-ui-tools descriptors", () => {
     expect(categories).toEqual({
       read_page: "read",
       search_paper: "search",
+      analyze_paper_attachments: "read",
       search: "search",
       readHtml: "read",
       get_figure: "vision",
@@ -76,6 +78,31 @@ describe("agent-ui-tools summaries", () => {
     expect(summarizeAgentToolCall("read_page", { pageNumber: 5 })).toBe("Page 5");
     expect(summarizeAgentToolCall("search_paper", { query: "transformer attention" }, { matches: [1, 2, 3] }))
       .toBe("“transformer attention” → 3 matches");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {}, {
+      mode: "list",
+      attachments: [{}, {}],
+    })).toBe("2 attachments");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      query: "appendix result",
+    }, {
+      mode: "search",
+      matches: [{}, {}],
+    })).toBe("“appendix result” → 2 matches");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      attachmentId: "att-2",
+      pageNumber: 2,
+    }, {
+      mode: "read",
+      pageNumber: 2,
+    })).toBe("attachment att-2 · Page 2 → Page 2");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      attachmentId: "att-1",
+      query: "supplement",
+    }, {
+      mode: "search",
+      matches: [{}, {}, {}],
+      truncated: true,
+    })).toBe("attachment att-1 · “supplement” → 3 matches · truncated");
     expect(summarizeAgentToolCall("search", {
       query: "CRISPR delivery",
       source: "pubmed",

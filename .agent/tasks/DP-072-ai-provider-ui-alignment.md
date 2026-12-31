@@ -32,6 +32,10 @@ claimed_at: 2026-12-31
 5. 首次引导：复用同一模型列表/发现交互，保留 onboarding 的提交流程与视觉变量。
 6. 文档与测试：更新 `docs/features/onboarding-settings.md`、`docs/architecture/frontend/onboarding-settings.md`、`docs/ui/design.md`（如视觉规范变化）以及组件/页面/CSS 测试。
 7. 补充修复：Agent 对自定义 OpenAI-compatible/completions 端点不再发送 `prompt_cache_retention`，保留会话级 `prompt_cache_key`，修复 OpenCode 等 portable Responses 网关的 400 `invalid_request_error`。
+8. 补充修复：Agent 图表定位输出全局 `figureLocations` 并在旧缓存命中时补全，修复跨页图注导致图表引用页码偏大一页；消息尾栏删除重复“本轮总结”并对齐用时/用量/操作布局；运行态增加实时耗时、页面图标与 shimmer；Markdown 表格随容器铺满且不设最大宽度。
+9. 严格论文依据：系统提示要求回答严格且仅依据论文原文、图注与当前论文附件，每一句话都必须有直接依据；无直接证据时明确说明，不得推测、补全或引入论文外知识。
+10. 附件分析工具：新增 `analyze_paper_attachments`，支持列出当前论文全部 PDF 附件、跨附件或单附件搜索、按页读取；单附件索引失败隔离，跨论文附件拒绝访问，指定附件的读取/搜索复用会话缓存。
+11. 文档与测试：同步 Agent 功能/架构/索引/README、中英文工具文案与 18 个工具 descriptor，覆盖附件隔离/缓存/无几何输出与严格提示词断言。
 
 ## 验收标准
 
@@ -39,19 +43,22 @@ claimed_at: 2026-12-31
 - 模型列表默认折叠为摘要行，标题右侧只显示实际非空数量（空列表显示 `0`，不设固定上限），可展开编辑、添加、删除、设为默认和拖拽排序；校验与模型 spec 重命名规则不回退。
 - Fetch Models 使用模态弹窗，支持搜索、筛选结果全选/全不选、保留未发现的已配置模型，并允许应用空选择。
 - Agent 通过 `AiProviderConfig::supports_prompt_cache_retention` 仅在原生 OpenAI、Anthropic、Gemini 上启用 retention；OpenAI-compatible/completions 自定义端点省略该字段且仍发送会话级缓存 key。
+- 图表页码来自 `figureLocations` 的图片所在页而非续页图注；消息尾栏、用量弹层、运行动画和表格宽度符合 DailyPaper UI 规范。
+- 系统提示强制每句话有论文依据；`analyze_paper_attachments` 仅访问当前论文附件，支持列表/跨附件搜索/按页读取且模型输出无几何字段。
 - 删除 Provider 有明确确认，失败信息可见。
 - 所有新增样式只使用 DailyPaper 主题 token（`--paper`、`--surface-subtle`、`--ink`、`--muted`、`--line-*`、`--blue`、`--red`、`--green` 等），并兼容 light/dark、960px 最小宽度与 `prefers-reduced-motion`。
 - 相关 Vitest、typecheck、build 与 `git diff --check` 通过。
 
 ## 验证
 
-- `npx vitest run --testTimeout=15000`：86 个测试文件、1273 项测试全部通过。
+- `npm test`：86 个测试文件、1276 项测试全部通过。
 - `npm run typecheck`：通过。
 - `npm run build`：通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-storage --offline --locked`：通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-ai --offline --locked`：23 项测试通过。
-- `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-agent --offline --locked`：146 项测试通过。
+- `cargo test -p dailypaper-agent`：124 个单元测试、6 个 conversation 测试、3 个 pdf_context 测试、16 个 service 测试全部通过。
+- `cargo clippy -p dailypaper-agent --all-targets -- -D warnings`：通过。
 - `cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check`：通过。
 - `git diff --check`：通过。
 - AI Provider 相关组件源码检索不含 `--dsw-*`、十六进制颜色与 `rgb/rgba/hsl/hsla` 硬编码，颜色全部使用 DailyPaper 主题令牌；引导窗口模型列表使用 `--ob-*`。
-- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗、主窗口/引导窗口主题令牌 CSS 契约，以及非原生 OpenAI-compatible Responses 请求省略 `prompt_cache_retention` 且保留会话 `prompt_cache_key`。
+- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗、主窗口/引导窗口主题令牌 CSS 契约，以及非原生 OpenAI-compatible Responses 请求省略 `prompt_cache_retention` 且保留会话 `prompt_cache_key`；图表跨页图注页码、单行消息尾栏与用量弹层、运行态计时/shimmer、表格宽度、严格原文依据提示词、`analyze_paper_attachments` 当前论文隔离/单附件错误隔离/缓存预热/跨附件检索与指定附件读取、18 个工具 descriptor 摘要均通过自动化测试。

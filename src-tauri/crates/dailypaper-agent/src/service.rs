@@ -1054,6 +1054,7 @@ impl AgentService {
             snapshots: Arc::clone(&self.snapshots),
             cancel: cancel_receiver.clone(),
             read_cache,
+            figure_locations: Arc::new(Mutex::new(None)),
         });
         let tool_context = ToolContext::new().with_scope(runtime);
         let mut output = execute_agent_run_with_context(
@@ -2556,6 +2557,7 @@ mod tests {
             snapshots: Arc::new(SnapshotHub::new()),
             cancel,
             read_cache: prewarm_read_cache(&[], 0, 1),
+            figure_locations: Arc::new(Mutex::new(None)),
         })
     }
 

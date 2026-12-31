@@ -139,6 +139,34 @@ function readHtmlOutputSummary(output: unknown): string | undefined {
   return parts.length > 0 ? parts.join(" · ") : genericSummary(output);
 }
 
+function attachmentAnalysisInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return pageFromInput(input);
+  const attachmentId = asString(input.attachmentId) ?? asString(input.attachment_id);
+  const query = asString(input.query) ?? asString(input.text);
+  const page = pageFromInput(input);
+  const parts: string[] = [];
+  if (attachmentId) parts.push(`attachment ${truncate(attachmentId, 28)}`);
+  if (query) parts.push(quoted(query, 40));
+  if (page) parts.push(page);
+  return parts.join(" · ") || undefined;
+}
+
+function attachmentAnalysisOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  const mode = asString(output.mode);
+  if (mode === "list") {
+    const count = countOf(output, ["attachments", "items"]);
+    return count === undefined ? genericSummary(output) : `${count} attachments`;
+  }
+  if (mode === "search") {
+    const count = countOf(output, ["matches", "results", "hits"]);
+    if (count === undefined) return genericSummary(output);
+    return output.truncated === true ? `${count} matches · truncated` : `${count} matches`;
+  }
+  if (mode === "read") return pageFromInput(output) ?? genericSummary(output);
+  return genericSummary(output);
+}
+
 function annotationInputSummary(input: unknown): string | undefined {
   if (!isRecord(input)) return genericSummary(input);
   const id = asString(input.annotationId) ?? asString(input.id);
@@ -230,6 +258,16 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
       const count = countOf(output, ["matches", "results", "hits", "items"]);
       return count === undefined ? genericSummary(output) : `${count} matches`;
     },
+  },
+  {
+    name: "analyze_paper_attachments",
+    labelKey: "agentUi.tools.analyzePaperAttachments.label",
+    descriptionKey: "agentUi.tools.analyzePaperAttachments.description",
+    icon: "paperclip",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: attachmentAnalysisInputSummary,
+    summarizeOutput: attachmentAnalysisOutputSummary,
   },
   {
     name: "search",
