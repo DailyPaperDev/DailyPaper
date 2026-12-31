@@ -443,6 +443,7 @@ pub fn run() {
             dailypaper_api::delete_agent_conversation,
             dailypaper_api::search_agent_conversations,
             dailypaper_api::resolve_agent_annotations,
+            dailypaper_api::generate_agent_follow_up_questions,
             dailypaper_api::save_agent_artifact,
             dailypaper_api::library_get_page,
             dailypaper_api::library_create_collection,

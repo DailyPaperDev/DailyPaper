@@ -25,6 +25,10 @@ use crate::{
         latest_compaction, paginate_conversation, sanitize_parts, sync_conversation_index,
     },
     error::AgentError,
+    followups::{
+        FollowUpPaperContext, MAX_FOLLOW_UP_QUESTIONS, follow_up_questions_from_metadata,
+        generate_follow_up_questions, set_follow_up_questions,
+    },
     pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
         AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
@@ -57,6 +61,7 @@ pub struct AgentService {
     agent_cache: AgentCache,
     literature_search: Option<Arc<dyn LiteratureSearch>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
+    follow_ups: Mutex<HashSet<(String, String)>>,
     conversation_writes: TokioMutex<()>,
     conversation_run_locks: Mutex<HashMap<String, Weak<TokioMutex<()>>>>,
 }
@@ -65,6 +70,20 @@ struct RunGuard<'a> {
     runs: &'a Mutex<HashMap<String, ActiveRun>>,
     snapshots: &'a SnapshotHub,
     run_id: String,
+}
+
+struct FollowUpGuard<'a> {
+    follow_ups: &'a Mutex<HashSet<(String, String)>>,
+    key: (String, String),
+}
+
+impl Drop for FollowUpGuard<'_> {
+    fn drop(&mut self) {
+        self.follow_ups
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.key);
+    }
 }
 
 impl Drop for RunGuard<'_> {
@@ -86,6 +105,7 @@ impl AgentService {
             agent_cache: AgentCache::new(build_tools()),
             literature_search: None,
             runs: Mutex::new(HashMap::new()),
+            follow_ups: Mutex::new(HashSet::new()),
             conversation_writes: TokioMutex::new(()),
             conversation_run_locks: Mutex::new(HashMap::new()),
         }
@@ -205,6 +225,118 @@ impl AgentService {
         }
         let detail = self.conversation_store().load(conversation_id).await?;
         Ok(conversation_user_messages(&detail))
+    }
+
+    pub async fn generate_follow_up_questions(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<Vec<String>, AgentError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Err(AgentError::validation("conversationId 不能为空"));
+        }
+        let message_id = message_id.trim();
+        if message_id.is_empty() {
+            return Err(AgentError::validation("messageId 不能为空"));
+        }
+        let key = (conversation_id.to_owned(), message_id.to_owned());
+        {
+            let mut follow_ups = self
+                .follow_ups
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !follow_ups.insert(key.clone()) {
+                return Ok(Vec::new());
+            }
+        }
+        let _guard = FollowUpGuard {
+            follow_ups: &self.follow_ups,
+            key,
+        };
+        let store = self.conversation_store();
+        let detail = store.load(conversation_id).await?;
+        let target_index = detail
+            .messages
+            .iter()
+            .position(|message| message.id == message_id)
+            .ok_or_else(|| AgentError::not_found("消息不存在"))?;
+        if detail.messages[target_index].role != "assistant" {
+            return Err(AgentError::validation("只能为 Agent 回复生成延伸问题"));
+        }
+        let existing =
+            follow_up_questions_from_metadata(detail.messages[target_index].metadata.as_ref());
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+        if !self.storage.ai_features().await?.agent_follow_ups {
+            return Ok(Vec::new());
+        }
+        let config = self.active_provider(provider_id, model).await?;
+        let paper_info = match detail
+            .meta
+            .paper_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(paper_id) => self.storage.paper_pdf_info(paper_id).await.ok(),
+            None => None,
+        };
+        let title = paper_info
+            .as_ref()
+            .map(|info| info.title.trim())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| detail.meta.title.trim());
+        let context = FollowUpPaperContext {
+            title,
+            doi: paper_info.as_ref().map(|info| info.doi.as_str()),
+            journal: paper_info.as_ref().map(|info| info.journal.as_str()),
+        };
+        let questions =
+            generate_follow_up_questions(&config, &detail, target_index, context, language).await;
+        let questions = questions
+            .into_iter()
+            .take(MAX_FOLLOW_UP_QUESTIONS)
+            .collect::<Vec<_>>();
+        if questions.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.persist_follow_up_questions(conversation_id, message_id, &questions)
+            .await?;
+        Ok(questions)
+    }
+
+    async fn persist_follow_up_questions(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        questions: &[String],
+    ) -> Result<bool, AgentError> {
+        let _guard = self.conversation_writes.lock().await;
+        let store = self.conversation_store();
+        if !store.exists(conversation_id).await? {
+            return Ok(false);
+        }
+        let mut detail = store.load(conversation_id).await?;
+        let Some(message) = detail
+            .messages
+            .iter_mut()
+            .find(|message| message.id == message_id && message.role == "assistant")
+        else {
+            return Ok(false);
+        };
+        if !set_follow_up_questions(message, questions) {
+            return Ok(true);
+        }
+        store.append_message(conversation_id, message).await?;
+        if let Err(error) = store.seal_active(conversation_id).await {
+            tracing::warn!("agent conversation compression failed: {error}");
+        }
+        Ok(true)
     }
 
     pub async fn rename_conversation(
@@ -2869,5 +3001,137 @@ mod tests {
             service.list_conversation_user_messages("  ").await,
             Err(AgentError::Validation(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn follow_up_generation_stays_off_without_a_provider_when_disabled() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        store
+            .create(&conversation_meta(
+                "conv-follow-up-off",
+                "paper-1",
+                "Follow-up disabled",
+                "2026-01-04T00:00:00.000Z",
+            ))
+            .await
+            .expect("create");
+        store
+            .append_message(
+                "conv-follow-up-off",
+                &stored_message("a1", "assistant", "An answer grounded in the paper."),
+            )
+            .await
+            .expect("append");
+
+        let mut updates = serde_json::Map::new();
+        updates.insert("agentFollowUps".to_owned(), json!(false));
+        service
+            .storage
+            .update_ai_features(&updates)
+            .await
+            .expect("disable follow-ups");
+
+        let questions = service
+            .generate_follow_up_questions("conv-follow-up-off", "a1", None, None, Some("zh-CN"))
+            .await
+            .expect("disabled follow-ups are a no-op");
+        assert!(questions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn follow_up_generation_reuses_persisted_metadata_and_validates_targets() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        store
+            .create(&conversation_meta(
+                "conv-follow-up-reuse",
+                "paper-1",
+                "Follow-up reuse",
+                "2026-01-04T00:00:00.000Z",
+            ))
+            .await
+            .expect("create");
+        store
+            .append_message(
+                "conv-follow-up-reuse",
+                &stored_message("u1", "user", "What did the study find?"),
+            )
+            .await
+            .expect("append user");
+        let mut assistant =
+            stored_message("a1", "assistant", "The intervention improved outcomes.");
+        assistant.metadata = Some(json!({
+            "followUpQuestions": ["One?", "Two?", "Three?", "Four?"]
+        }));
+        store
+            .append_message("conv-follow-up-reuse", &assistant)
+            .await
+            .expect("append assistant");
+
+        let questions = service
+            .generate_follow_up_questions("conv-follow-up-reuse", "a1", None, None, None)
+            .await
+            .expect("existing questions");
+        assert_eq!(questions, vec!["One?", "Two?", "Three?"]);
+
+        assert!(matches!(
+            service
+                .generate_follow_up_questions("conv-follow-up-reuse", "u1", None, None, None)
+                .await,
+            Err(AgentError::Validation(_))
+        ));
+        assert!(matches!(
+            service
+                .generate_follow_up_questions("conv-follow-up-reuse", "missing", None, None, None)
+                .await,
+            Err(AgentError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn follow_up_persistence_updates_assistant_metadata_without_duplicating_messages() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        store
+            .create(&conversation_meta(
+                "conv-follow-up-persist",
+                "paper-1",
+                "Follow-up persist",
+                "2026-01-04T00:00:00.000Z",
+            ))
+            .await
+            .expect("create");
+        let mut assistant = stored_message("a1", "assistant", "Grounded answer.");
+        assistant.metadata = Some(json!({"runId": "run-1"}));
+        store
+            .append_message("conv-follow-up-persist", &assistant)
+            .await
+            .expect("append");
+
+        let persisted = service
+            .persist_follow_up_questions(
+                "conv-follow-up-persist",
+                "a1",
+                &[
+                    "One?".to_owned(),
+                    "Two?".to_owned(),
+                    "Three?".to_owned(),
+                    "Four?".to_owned(),
+                ],
+            )
+            .await
+            .expect("persist");
+        assert!(persisted);
+
+        let detail = store.load("conv-follow-up-persist").await.expect("reload");
+        assert_eq!(detail.messages.len(), 1);
+        assert_eq!(detail.messages[0].id, "a1");
+        let metadata = detail.messages[0].metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["runId"], "run-1");
+        assert_eq!(
+            metadata["followUpQuestions"],
+            json!(["One?", "Two?", "Three?"])
+        );
     }
 }

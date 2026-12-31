@@ -25,8 +25,9 @@ mod validation;
 
 pub use agent::{
     AgentConversationResponse, AgentConversationUserMessagesResponse, AgentConversationsResponse,
-    AgentDeleteConversationResponse, AgentResolveAnnotationsResponse, AgentSearchResponse,
-    cancel_agent_run, delete_agent_conversation, get_agent_conversation,
+    AgentDeleteConversationResponse, AgentFollowUpQuestionsResponse,
+    AgentResolveAnnotationsResponse, AgentSearchResponse, cancel_agent_run,
+    delete_agent_conversation, generate_agent_follow_up_questions, get_agent_conversation,
     list_agent_conversation_user_messages, list_agent_conversations, rename_agent_conversation,
     resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
 };

@@ -5,6 +5,7 @@ mod artifacts;
 mod compact;
 mod conversation;
 mod error;
+mod followups;
 mod pdf_context;
 mod prompt;
 mod protocol;
