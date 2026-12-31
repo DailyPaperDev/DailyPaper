@@ -39,6 +39,7 @@ claimed_at: 2026-12-31
 12. 通用临时文本读取：将原临时 HTML 读取工具升级为通用 `Read` 并移除旧工具名，支持 `fileId` 校验、`startLine`/`startColumn`/`maxLines`/`maxChars` 按行与字符切片、旧 `browser-search` 临时文件兼容和会话缓存；`search` URL 模式保存通用临时文本并返回 `Read` 提示。
 13. 论文章节批量读取：新增章节检测与 `read_paper_sections` 工具，支持先列目录、再按 `section`/`sectionId`/`sections` 批量读取完整标准章节并按字符偏移续读；模型输入输出不暴露坐标、bbox、elementId 或 imageId，章节结果复用会话缓存并补全 `figureLocations`。
 14. 前端读取聚合与目录：同一章节的连续读取卡片聚合为“正在读取/已读取章节”可展开卡片；Agent 头部新增目录按钮，列出会话消息摘要与时间，点击后按需分页加载旧消息并定位高亮；样式使用 DailyPaper 主题 token 与 reduced-motion 处理。
+15. 回复后延伸问题：主回复仅在成功 `stop` 且 AI 功能开关 `agentFollowUps` 开启时，由前端异步调用 `generate_agent_follow_up_questions`；后端复用当前对话、论文元数据与 compaction 摘要生成最多 3 个随应用语言变化的去重问题并持久化到 assistant metadata，关闭功能、取消或失败时不请求/不展示；前端在最后一条 assistant 消息下方展示问题，点击只填入输入框并聚焦、不自动发送，历史会话直接复用已保存问题。
 
 ## 验收标准
 
@@ -47,10 +48,20 @@ claimed_at: 2026-12-31
 - Fetch Models 使用模态弹窗，支持搜索、筛选结果全选/全不选、保留未发现的已配置模型，并允许应用空选择。
 - Agent 通过 `AiProviderConfig::supports_prompt_cache_retention` 仅在原生 OpenAI、Anthropic、Gemini 上启用 retention；OpenAI-compatible/completions 自定义端点省略该字段且仍发送会话级缓存 key。
 - 图表页码来自 `figureLocations` 的图片所在页而非续页图注；消息尾栏、用量弹层、运行动画和表格宽度符合 DailyPaper UI 规范。
+- 延伸问题最多 3 个、随系统语言生成、仅在成功回复后异步触发，不进入工具循环或新建会话；关闭 `agentFollowUps` 时前后端均不请求，历史打开不重新生成，点击建议问题只填入并聚焦而不自动发送。
 - 系统提示强制每句话有论文依据；`analyze_paper_attachments` 仅访问当前论文附件，支持列表/跨附件搜索/按页读取且模型输出无几何字段。
 - 删除 Provider 有明确确认，失败信息可见。
 - 所有新增样式只使用 DailyPaper 主题 token（`--paper`、`--surface-subtle`、`--ink`、`--muted`、`--line-*`、`--blue`、`--red`、`--green` 等），并兼容 light/dark、960px 最小宽度与 `prefers-reduced-motion`。
 - 相关 Vitest、typecheck、build 与 `git diff --check` 通过。
+
+## 延伸问题补充验证（2026-12-31）
+
+- Rust 格式化：`cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check` 通过。
+- Rust 静态检查：`cargo clippy --manifest-path src-tauri/Cargo.toml -p dailypaper-agent -p dailypaper-storage -p dailypaper-api --all-targets --no-deps --offline --locked -- -D warnings` 通过；完整 workspace clippy 仍被既有无关告警 `dailypaper-browser/src/search.rs:282`（redundant closure）阻断。
+- Rust 测试：`cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-agent -p dailypaper-storage -p dailypaper-api --offline --locked -- --test-threads=1` 通过；其中 `dailypaper-agent` 143 个单元测试（含 7 个 `followups` 测试）以及 `conversation`/`pdf_context`/`service` 集成测试、`dailypaper-storage` 与 `dailypaper-api` 全部集成测试均通过。
+- 前端测试：`npx vitest run tests/agent-ui tests/agent tests/unit/stores tests/pages/settings.test.ts --testTimeout=15000`（28 文件 / 518 项）、`npm test -- --testTimeout=15000`（86 文件 / 1292 项）、`npm run test:css -- --testTimeout=15000`（8 文件 / 143 项）全部通过。
+- 静态与构建：`npm run typecheck`、`npm run build`、`git diff --check` 通过。
+- 延伸问题覆盖：后端严格 JSON/按行回退解析、去重与 3 题上限、对话/论文/compaction 上下文裁剪、输入输出与超时预算、关闭功能不请求 Provider、metadata 复用与持久化、目标消息校验；前端 `AgentConversation` 问题卡片/加载态/reduced-motion、`AgentPanel` 成功 `stop` 后才请求、关闭/取消/失败不请求、相同消息与历史消息不重复生成、点击只填入并聚焦不发送，以及 service/store 校验与截断。
 
 ## 验证
 

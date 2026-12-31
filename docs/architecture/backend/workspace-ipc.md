@@ -31,9 +31,9 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 | `library.rs` | Library 页面/分组/标签/多附件、导入 PDF 与重复决策、DOI 添加、发送到 Library、PDF 来源列表与手动下载、CrossRef 元信息刷新、回收站与彻底删除 |
 | `collector.rs` | 采集状态、日程、期刊与 arXiv/bioRxiv 分区选择、手动触发（支持可选 `range`）与实时进度结果 |
 | `browser.rs` | 隐藏 WebView 多出版社采集：`get_browser_publishers`/`browser_extract_page`、发布商域名白名单、串行加载与提取、可选 `maxPages` 顺序翻页、域名限速/退避、缓存、挑战检测与 `BrowserRuntimeState` |
-| `ai.rs` | AI 功能开关、provider 设置/连接测试、摘要/标题翻译、全文解读与推荐偏好辅助 |
+| `ai.rs` | AI 功能开关（翻译、解读、推荐偏好与 `agentFollowUps`）、provider 设置/连接测试、摘要/标题翻译、全文解读与推荐偏好辅助 |
 | `setup.rs` / `paths.rs` | 首次引导完成/空库目录切换、当前数据目录读取与显式数据目录迁移状态 |
-| `agent.rs` | 9 个阅读 Agent 命令：启动/取消运行、快照提交、会话列表/读取/重命名/删除/搜索、待确认标注保留/丢弃 |
+| `agent.rs` | 11 个阅读 Agent 命令：启动/取消运行、快照提交、会话列表/读取/重命名/删除/搜索、待确认标注保留/丢弃与回复后延伸问题生成 |
 | `ga.rs` | GA4 `gtag.js` 隐藏 WebView 适配与 `ga_track_events` 命令：进程级事件限流、回环服务、客户端 ID、导航/下载限制与超时清理；Measurement ID 被设为空/`off`/`disabled` 时返回 `disabled` |
 | `validation.rs` | `paper_id`/`annotation_id` 等共享输入 ID 清理与校验 |
 
