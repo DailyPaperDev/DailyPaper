@@ -41,7 +41,9 @@ async fn reads_and_partially_updates_ai_feature_switches() {
             translation: true,
             insights: true,
             recommendation: true,
-            agent_follow_ups: true
+            agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true
         }
     );
 
@@ -55,7 +57,9 @@ async fn reads_and_partially_updates_ai_feature_switches() {
             translation: false,
             insights: true,
             recommendation: true,
-            agent_follow_ups: true
+            agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true
         }
     );
     assert_eq!(storage.ai_features().await.unwrap(), saved);
@@ -73,7 +77,9 @@ async fn reads_and_partially_updates_ai_feature_switches() {
             translation: false,
             insights: false,
             recommendation: true,
-            agent_follow_ups: true
+            agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true
         }
     );
     let raw: String =
@@ -84,7 +90,14 @@ async fn reads_and_partially_updates_ai_feature_switches() {
     let stored: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(
         stored,
-        json!({"translation": false, "insights": false, "recommendation": true, "agentFollowUps": true})
+        json!({
+            "translation": false,
+            "insights": false,
+            "recommendation": true,
+            "agentFollowUps": true,
+            "agentMemory": true,
+            "agentAutoCompact": true
+        })
     );
 
     let noop = storage.update_ai_features(&Map::new()).await.unwrap();
@@ -110,7 +123,9 @@ async fn reads_and_partially_updates_ai_feature_switches() {
             translation: true,
             insights: true,
             recommendation: true,
-            agent_follow_ups: true
+            agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true
         }
     );
     let recovered = storage
