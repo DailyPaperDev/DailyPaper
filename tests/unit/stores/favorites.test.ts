@@ -40,7 +40,14 @@ function setup() {
   const content = useContentStore();
   content.applyBootstrap(makeBootstrap({
     summary: { paperCount: 10, favoriteCount: 2, latestRun: null },
-    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
+    aiFeatures: {
+      translation: true,
+      insights: true,
+      recommendation: true,
+      agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
+    },
   }));
   const ui = useUiStore();
   const favorites = useFavoritesStore();

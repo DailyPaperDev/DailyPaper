@@ -631,6 +631,13 @@ defineExpose({ scrollToBottom, updatePinnedState });
           </div>
 
           <div
+            v-if="$slots['before-messages']"
+            class="agent-conversation__before-messages"
+          >
+            <slot name="before-messages" />
+          </div>
+
+          <div
             v-if="messages.length > 0"
             class="agent-conversation__messages"
             role="log"
@@ -988,6 +995,18 @@ defineExpose({ scrollToBottom, updatePinnedState });
   display: flex;
   justify-content: center;
   padding-top: 12px;
+}
+
+.agent-conversation__before-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 12px;
+}
+
+.agent-conversation__before-messages:empty {
+  display: none;
 }
 
 .agent-conversation__load-older {

@@ -1383,6 +1383,31 @@ describe("AgentConversation", () => {
     expect(wrapper.find(".composer-slot").text()).toBe("Composer");
   });
 
+  it("renders the before-messages slot before the message list", () => {
+    const messages: AgentUIMessage[] = [
+      { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+      { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+    ];
+    const wrapper = mountTracked(AgentConversation, {
+      props: { messages },
+      slots: {
+        "before-messages": '<div class="context-checkpoint">Checkpoint</div>',
+        composer: '<div class="composer-slot">Composer</div>',
+      },
+    });
+
+    const container = wrapper.find(".agent-conversation__before-messages");
+    expect(container.exists()).toBe(true);
+    expect(container.find(".context-checkpoint").text()).toBe("Checkpoint");
+    const column = wrapper.find(".agent-conversation__column").element;
+    const checkpoint = container.element;
+    const list = wrapper.find(".agent-conversation__messages").element;
+    expect(checkpoint.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    expect(column.contains(checkpoint)).toBe(true);
+    expect(wrapper.find(".composer-slot").text()).toBe("Composer");
+  });
+
   it("renders messages, busy indicator and forwards tool keep events", async () => {
     const highlightPart = toolPart({
       toolName: "highlight_passage",

@@ -7,6 +7,10 @@ import {
   createUserMessage,
   extractConversationText,
   formatAgentToolName,
+  isAgentCompactionEndChunk,
+  isAgentCompactionStartChunk,
+  isAgentContextStatusChunk,
+  isAgentNonMessageStreamChunk,
   isToolPart,
   normalizeAgentCount,
   normalizeAgentDurationMs,
@@ -562,5 +566,81 @@ describe("agent-ui-core reducer", () => {
       approval: { id: "approval-1", approved: true },
     });
     expect(message.parts[0]).toMatchObject({ state: "approval-requested" });
+  });
+
+  it("ignores context-status and compaction stream chunks in the message reducer", () => {
+    const messages: AgentUIMessage[] = [
+      createUserMessage("Summarize", [], { id: "u1" }),
+      createAssistantMessage({ id: "a1" }),
+    ];
+    const chunks: AgentStreamChunk[] = [
+      {
+        type: "context-status",
+        status: { conversationId: "conv-1", estimatedInputTokens: 1200 },
+      },
+      {
+        type: "compaction-start",
+        conversationId: "conv-1",
+        mode: "auto",
+        upToIndex: 8,
+        tokenBefore: 42000,
+      },
+      {
+        type: "compaction-end",
+        conversationId: "conv-1",
+        compaction: {
+          id: "cmp-1",
+          summary: "Earlier messages compacted",
+          upToIndex: 8,
+          tokenBefore: 42000,
+          tokenAfter: 8000,
+        },
+      },
+      {
+        type: "compaction-end",
+        conversationId: "conv-1",
+      },
+    ];
+
+    for (const chunk of chunks) {
+      const next = reduceAgentStream(messages, chunk);
+      expect(next).toEqual(messages);
+      expect(next).not.toBe(messages);
+    }
+    expect(reduceAgentStream([], chunks[0]!)).toEqual([]);
+  });
+
+  it("identifies non-message stream chunks with type guards", () => {
+    const status: AgentStreamChunk = {
+      type: "context-status",
+      status: { conversationId: "conv-1" },
+    };
+    const start: AgentStreamChunk = {
+      type: "compaction-start",
+      conversationId: "conv-1",
+      mode: "manual",
+    };
+    const end: AgentStreamChunk = {
+      type: "compaction-end",
+      conversationId: "conv-1",
+      compaction: { id: "cmp-1", summary: "Summary" },
+    };
+    const endWithoutCheckpoint: AgentStreamChunk = {
+      type: "compaction-end",
+      conversationId: "conv-1",
+    };
+    const text: AgentStreamChunk = { type: "text-delta", id: "t1", delta: "Hi" };
+
+    expect(isAgentContextStatusChunk(status)).toBe(true);
+    expect(isAgentCompactionStartChunk(start)).toBe(true);
+    expect(isAgentCompactionEndChunk(end)).toBe(true);
+    expect(isAgentCompactionEndChunk(endWithoutCheckpoint)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(status)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(start)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(end)).toBe(true);
+    expect(isAgentContextStatusChunk(text)).toBe(false);
+    expect(isAgentCompactionStartChunk(text)).toBe(false);
+    expect(isAgentCompactionEndChunk(text)).toBe(false);
+    expect(isAgentNonMessageStreamChunk(text)).toBe(false);
   });
 });

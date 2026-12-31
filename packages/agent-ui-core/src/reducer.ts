@@ -560,6 +560,13 @@ export function reduceAgentStream(
   messages: readonly AgentUIMessage[],
   chunk: AgentStreamChunk,
 ): AgentUIMessage[] {
+  if (
+    chunk.type === "context-status"
+    || chunk.type === "compaction-start"
+    || chunk.type === "compaction-end"
+  ) {
+    return messages.slice();
+  }
   if (chunk.type === "run-start") {
     const existingRunIndex = findLastIndex(
       messages,

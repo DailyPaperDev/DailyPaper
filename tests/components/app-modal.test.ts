@@ -237,4 +237,25 @@ describe("AppModal", () => {
     await settle();
     expect(document.activeElement).toBe(document.body.querySelector("#open-auto"));
   });
+
+  it("restores focus to the trigger when closed", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const wrapper = mountWithI18n(AppModal, {
+      props: { open: false, title: "Focus restore" },
+      attachTo: document.body,
+      slots: { default: "<button id=\"modal-action\">action</button>" },
+    });
+    await wrapper.setProps({ open: true });
+    await settle();
+    expect(dialogEl().contains(document.activeElement)).toBe(true);
+
+    await wrapper.setProps({ open: false });
+    await settle();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });

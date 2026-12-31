@@ -82,7 +82,14 @@ function setup(options: { bootstrap?: boolean } = {}) {
   if (options.bootstrap !== false) {
     content.applyBootstrap(makeBootstrap({
       aiConfigured: true,
-      aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     }));
   }
   const ui = useUiStore();
@@ -144,7 +151,14 @@ describe("usePreferencesStore refresh", () => {
       },
       archives: [archive()],
       aiConfigured: true,
-      aiFeatures: { translation: false, insights: true, recommendation: true, agentFollowUps: true },
+      aiFeatures: {
+        translation: false,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     });
     hoisted.getPreferences.mockResolvedValueOnce(response);
     const { preferences, content } = setup();

@@ -85,7 +85,7 @@ describe("CSS 样式回归约束", () => {
     }
   });
 
-  it("所有 var(--*) 引用都有定义（允许 JS 注入的字体变量）", () => {
+  it("所有 var(--*) 引用都有定义（允许 JS 注入的字体与进度变量）", () => {
     const defined = new Set<string>();
     const used = new Set<string>();
     for (const file of styleFiles) {
@@ -98,7 +98,11 @@ describe("CSS 样式回归约束", () => {
       const text = readFileSync(file, "utf8");
       for (const match of text.matchAll(/var\((--[\w-]+)/g)) used.add(match[1]);
     }
-    const jsInjected = new Set(["--app-font-family", "--app-font-size"]);
+    const jsInjected = new Set([
+      "--app-font-family",
+      "--app-font-size",
+      "--agent-context-percent",
+    ]);
     const undefinedVars = [...used].filter((name) => !defined.has(name) && !jsInjected.has(name));
     expect(undefinedVars).toEqual([]);
   });

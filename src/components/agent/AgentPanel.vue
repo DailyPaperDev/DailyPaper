@@ -49,10 +49,24 @@ import {
   saveAgentArtifactWithDialog,
   type AgentConversationUserMessage,
   type AgentResolveAction,
+  type AgentResetMemoriesParams,
   type AgentSearchHit,
 } from "../../services/agent";
+import {
+  agentContextIsCompressing,
+  agentContextMemoryEnabled,
+  normalizeAgentCompaction,
+  normalizeAgentCompactions,
+  type AgentCompactionCheckpoint,
+  type AgentMemoryRecord,
+  type AgentMemoryScopeFilter,
+  type AgentMemorySearchQuery,
+} from "../../types/agentContext";
 import type { AiProvider } from "../../types/api";
 import IconButton from "../ui/IconButton.vue";
+import AgentCompactionCard from "./AgentCompactionCard.vue";
+import AgentContextMeter from "./AgentContextMeter.vue";
+import AgentContextPanel from "./AgentContextPanel.vue";
 import AgentMessageFeed from "./AgentMessageFeed.vue";
 
 interface AgentPanelSelection {
@@ -190,10 +204,17 @@ const selectionContextDismissed = ref(false);
 const composerRef = ref<{ focusInput: () => void } | null>(null);
 const followUpPendingKey = ref<string | null>(null);
 const followUpRequestedKeys = new Set<string>();
+const contextPanelOpen = ref(false);
+const compactNotice = ref<string | null>(null);
+const memoryResetting = ref(false);
+const compactions = ref<AgentCompactionCheckpoint[]>([]);
+const compactionOpenMap = ref<Record<string, boolean>>({});
+const streamCompacting = ref(false);
 
 let runCounter = 0;
 let activeRunToken = 0;
 let runController: AbortController | null = null;
+let streamCompactionSetStore = false;
 let conversationSeq = 0;
 let searchSeq = 0;
 let outlineSeq = 0;
@@ -689,6 +710,347 @@ const composerDisabled = computed(() => (
   || isForeignConversation.value
 ));
 
+const memoryFeatureEnabled = computed(() => content.aiFeatures.agentMemory);
+const memoryAccessEnabled = computed(() => (
+  memoryFeatureEnabled.value
+  && agentContextMemoryEnabled(agentStore.contextStatus) !== false
+));
+
+const contextCompressing = computed(() => (
+  agentStore.compacting
+  || streamCompacting.value
+  || agentContextIsCompressing(agentStore.contextStatus)
+));
+
+const contextMeterVisible = computed(() => Boolean(
+  activeConversationId.value || agentStore.contextStatus,
+));
+
+const contextMeterDisabled = computed(() => (
+  conversationLoading.value
+  || agentStore.contextStatusLoading
+  || isForeignConversation.value
+  || !activeConversationId.value
+  || contextCompressing.value
+));
+
+const manualCompactDisabled = computed(() => (
+  !activeConversationId.value
+  || busy.value
+  || conversationLoading.value
+  || isForeignConversation.value
+  || contextCompressing.value
+));
+
+const latestCompaction = computed<AgentCompactionCheckpoint | undefined>(() => (
+  compactions.value.length > 0
+    ? compactions.value[compactions.value.length - 1]
+    : undefined
+));
+
+function sortCompactions(items: AgentCompactionCheckpoint[]): AgentCompactionCheckpoint[] {
+  return items.slice().sort((a, b) => {
+    const aIndex = typeof a.upToIndex === "number" ? a.upToIndex : Number.MAX_SAFE_INTEGER;
+    const bIndex = typeof b.upToIndex === "number" ? b.upToIndex : Number.MAX_SAFE_INTEGER;
+    if (aIndex !== bIndex) return aIndex - bIndex;
+    return (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+  });
+}
+
+function mergeCompactions(raw: unknown): void {
+  const incoming = Array.isArray(raw)
+    ? normalizeAgentCompactions(raw)
+    : [normalizeAgentCompaction(raw)].filter(
+      (item): item is AgentCompactionCheckpoint => item !== null,
+    );
+  if (!incoming.length) return;
+  const next = compactions.value.slice();
+  for (const checkpoint of incoming) {
+    const index = next.findIndex((item) => item.id === checkpoint.id);
+    if (index >= 0) next[index] = checkpoint;
+    else next.push(checkpoint);
+  }
+  compactions.value = sortCompactions(next);
+}
+
+function replaceCompactions(raw: unknown): void {
+  compactions.value = sortCompactions(normalizeAgentCompactions(raw));
+  compactionOpenMap.value = {};
+}
+
+function clearCompactions(): void {
+  compactions.value = [];
+  compactionOpenMap.value = {};
+}
+
+function compactionOpenState(id: string): boolean | null {
+  return compactionOpenMap.value[id] ?? null;
+}
+
+function onCompactionToggle(id: string, open: boolean): void {
+  compactionOpenMap.value = { ...compactionOpenMap.value, [id]: open };
+}
+
+function beginStreamCompaction(): void {
+  streamCompacting.value = true;
+  streamCompactionSetStore = true;
+  agentStore.compacting = true;
+}
+
+function endStreamCompaction(): void {
+  streamCompacting.value = false;
+  if (streamCompactionSetStore) {
+    streamCompactionSetStore = false;
+    agentStore.clearCompactionState();
+  }
+}
+
+function clearStreamCompaction(): void {
+  endStreamCompaction();
+}
+
+function handleContextStreamChunk(
+  chunk: AgentStreamChunk,
+  runProviderId: string,
+  runModel: string,
+): void {
+  if (chunk.type === "context-status") {
+    const activeId = activeConversationId.value?.trim() || null;
+    const statusId = typeof chunk.status.conversationId === "string"
+      ? chunk.status.conversationId.trim() || null
+      : null;
+    if (activeId && statusId && statusId !== activeId) return;
+    const boundId = agentStore.contextStatusConversationId?.trim() || null;
+    if (!activeId && boundId && statusId && statusId !== boundId) return;
+    const status = agentStore.applyContextStatus(chunk.status, activeId ?? statusId);
+    if (status && !agentContextIsCompressing(status)) endStreamCompaction();
+    return;
+  }
+  if (chunk.type === "compaction-start") {
+    if (
+      activeConversationId.value
+      && chunk.conversationId
+      && chunk.conversationId !== activeConversationId.value
+    ) {
+      return;
+    }
+    beginStreamCompaction();
+    return;
+  }
+  if (chunk.type === "compaction-end") {
+    if (
+      activeConversationId.value
+      && chunk.conversationId
+      && chunk.conversationId !== activeConversationId.value
+    ) {
+      return;
+    }
+    endStreamCompaction();
+    agentStore.clearCompactionState();
+    if (chunk.compaction) mergeCompactions(chunk.compaction);
+    if (chunk.conversationId) {
+      void agentStore.loadContextStatus(
+        chunk.conversationId,
+        runProviderId || undefined,
+        runModel || undefined,
+      );
+    }
+  }
+}
+
+function loadPanelMemories(conversationId: string | null): void {
+  if (
+    !memoryAccessEnabled.value
+    || !contextPanelOpen.value
+    || agentStore.memoriesLoading
+  ) {
+    return;
+  }
+  void agentStore.loadMemories(props.paperId, conversationId);
+}
+
+function openContextPanel(): void {
+  if (contextMeterDisabled.value) return;
+  contextPanelOpen.value = true;
+  const conversationId = activeConversationId.value?.trim() || null;
+  let statusPromise: Promise<unknown> | null = null;
+  if (
+    conversationId
+    && !(agentStore.contextStatusLoading && agentStore.contextStatusConversationId === conversationId)
+  ) {
+    statusPromise = agentStore.loadContextStatus(
+      conversationId,
+      selectedProviderId.value.trim() || undefined,
+      selectedModel.value.trim() || undefined,
+    );
+  }
+  if (!memoryFeatureEnabled.value) return;
+  if (agentStore.contextStatus || !statusPromise) {
+    loadPanelMemories(conversationId);
+    return;
+  }
+  void statusPromise.then(() => {
+    if ((activeConversationId.value?.trim() || null) !== conversationId) return;
+    loadPanelMemories(conversationId);
+  });
+}
+
+async function onManualCompact(): Promise<void> {
+  const conversationId = activeConversationId.value?.trim();
+  if (!conversationId || manualCompactDisabled.value) return;
+  const sequence = conversationSeq;
+  compactNotice.value = null;
+  const providerId = selectedProviderId.value.trim() || undefined;
+  const model = selectedModel.value.trim() || undefined;
+  const response = await agentStore.compactConversation(conversationId, providerId, model);
+  if (!response || sequence !== conversationSeq || activeConversationId.value !== conversationId) {
+    if (sequence === conversationSeq && activeConversationId.value === conversationId) {
+      const failureDetail = agentStore.contextStatusError;
+      agentStore.contextStatusError = "";
+      compactNotice.value = failureDetail || t("agent.context.compactFailed");
+    }
+    return;
+  }
+  agentStore.contextStatusError = "";
+  if (response.compaction) mergeCompactions(response.compaction);
+  if (!response.ok || response.outcome !== "compacted") {
+    compactNotice.value = compactionOutcomeNotice(response);
+    return;
+  }
+  try {
+    const detail = await agentStore.loadConversation(conversationId);
+    if (sequence !== conversationSeq || activeConversationId.value !== conversationId) return;
+    if (detail.compactions?.length) mergeCompactions(detail.compactions);
+  } catch {
+    // The compaction response already updated local state; reconciliation can retry later.
+  }
+}
+
+function compactionOutcomeNotice(response: {
+  outcome: string;
+  message?: string;
+  reason?: string;
+}): string {
+  const message = response.message?.trim();
+  if (message) return message;
+  const reason = response.reason?.trim().toLowerCase() || "";
+  switch (reason) {
+    case "below_threshold":
+    case "skipped":
+      return t("agent.context.compactSkipped");
+    case "no_eligible_messages":
+    case "noeligiblemessages":
+      return t("agent.context.compactNoEligible");
+    case "busy":
+      return t("agent.context.compactBusy");
+    case "cancelled":
+    case "canceled":
+      return t("agent.context.compactCancelled");
+    case "failed":
+      return t("agent.context.compactFailed");
+  }
+  switch (response.outcome) {
+    case "busy":
+      return t("agent.context.compactBusy");
+    case "skipped":
+      return t("agent.context.compactSkipped");
+    case "noEligibleMessages":
+      return t("agent.context.compactNoEligible");
+    case "cancelled":
+      return t("agent.context.compactCancelled");
+    case "failed":
+      return t("agent.context.compactFailed");
+    default:
+      return reason || t("agent.context.compactFailed");
+  }
+}
+
+function onRetryContextStatus(): void {
+  const conversationId = activeConversationId.value?.trim();
+  if (!conversationId) return;
+  const pending = agentStore.loadContextStatus(
+    conversationId,
+    selectedProviderId.value.trim() || undefined,
+    selectedModel.value.trim() || undefined,
+  );
+  if (!memoryFeatureEnabled.value) return;
+  void pending.then(() => {
+    if ((activeConversationId.value?.trim() || null) !== conversationId) return;
+    loadPanelMemories(conversationId);
+  });
+}
+
+function memoryResetParams(conversationId: string | null): AgentResetMemoriesParams {
+  const paperId = props.paperId.trim();
+  const scope = agentStore.memoryScope;
+  if (scope === "paper") {
+    return { scope, scopeId: paperId, paperId };
+  }
+  if (scope === "conversation" && conversationId) {
+    return { scope, scopeId: conversationId, conversationId };
+  }
+  if (scope === "user") {
+    return { scope };
+  }
+  return {
+    ...(paperId ? { paperId } : {}),
+    ...(conversationId ? { conversationId } : {}),
+  };
+}
+
+async function onResetMemory(): Promise<void> {
+  if (!memoryAccessEnabled.value || memoryResetting.value) return;
+  const conversationId = activeConversationId.value?.trim() || null;
+  const sequence = conversationSeq;
+  const confirmed = await confirmDialog.ask({
+    title: t("agent.context.resetMemoryTitle"),
+    message: t("agent.context.resetMemoryMessage"),
+    confirmLabel: t("agent.context.resetMemoryConfirm"),
+    danger: true,
+  });
+  if (!confirmed || sequence !== conversationSeq) return;
+  memoryResetting.value = true;
+  try {
+    await agentStore.resetMemories(memoryResetParams(conversationId));
+    if (sequence !== conversationSeq) return;
+    if (agentStore.memoriesError) return;
+    await agentStore.loadMemories(props.paperId, conversationId);
+    if (conversationId && activeConversationId.value === conversationId) {
+      await agentStore.loadContextStatus(
+        conversationId,
+        selectedProviderId.value.trim() || undefined,
+        selectedModel.value.trim() || undefined,
+      );
+    }
+  } finally {
+    memoryResetting.value = false;
+  }
+}
+
+function onSearchMemory(query: AgentMemorySearchQuery): void {
+  if (!memoryAccessEnabled.value) return;
+  const scopes = query.scopes ?? (query.scope && query.scope !== "all" ? [query.scope] : []);
+  const rawScope = scopes[0];
+  const nextScope: AgentMemoryScopeFilter = rawScope === "paper"
+    || rawScope === "conversation"
+    || rawScope === "user"
+    ? rawScope
+    : "all";
+  agentStore.memoryScope = nextScope;
+  const queryText = query.query?.trim() ?? "";
+  agentStore.memoryQuery = queryText;
+  if (queryText) {
+    void agentStore.searchMemories(query, props.paperId, activeConversationId.value);
+  } else {
+    void agentStore.loadMemories(props.paperId, activeConversationId.value);
+  }
+}
+
+function onDeleteMemory(memory: AgentMemoryRecord): void {
+  if (!memoryAccessEnabled.value || agentStore.deletingMemoryIds.includes(memory.id)) return;
+  void agentStore.deleteMemory(memory.id);
+}
+
 const historyLoading = computed(() => (
   historySearch.value.trim()
     ? searchLoading.value
@@ -797,6 +1159,14 @@ const latestAssistantMessageId = computed(() => {
   return message ? storedMessageId(message) : "";
 });
 
+watch(
+  () => latestAssistantMessage.value?.metadata,
+  (metadata) => {
+    if (!metadata) return;
+    agentStore.applyMemoryUsageMetadata(metadata);
+  },
+);
+
 const followUpQuestions = computed<string[]>(() => {
   if (!content.aiFeatures.agentFollowUps || busy.value || conversationLoading.value) return [];
   const raw = latestAssistantMessage.value?.metadata?.followUpQuestions;
@@ -835,7 +1205,7 @@ function queueFollowUpGeneration(params: {
   providerId?: string;
   model?: string;
 }): void {
-  if (!content.aiFeatures.agentFollowUps) return;
+  if (!content.aiFeatures.agentFollowUps && !content.aiFeatures.agentMemory) return;
   const conversationId = params.conversationId.trim();
   const messageId = params.messageId.trim();
   if (!conversationId || !messageId) return;
@@ -844,7 +1214,7 @@ function queueFollowUpGeneration(params: {
   followUpRequestedKeys.add(key);
   const requestConversationSeq = conversationSeq;
   const requestLanguage = locale.value;
-  followUpPendingKey.value = key;
+  if (content.aiFeatures.agentFollowUps) followUpPendingKey.value = key;
 
   void agentStore.generateFollowUpQuestions({
     conversationId,
@@ -853,9 +1223,12 @@ function queueFollowUpGeneration(params: {
     ...(params.model ? { model: params.model } : {}),
     language: requestLanguage,
   }).then((questions) => {
-    if (!questions.length || !content.aiFeatures.agentFollowUps) return;
     if (requestConversationSeq !== conversationSeq) return;
     if (activeConversationId.value !== conversationId) return;
+    if (content.aiFeatures.agentMemory && contextPanelOpen.value) {
+      void agentStore.loadMemories(props.paperId, conversationId);
+    }
+    if (!questions.length || !content.aiFeatures.agentFollowUps) return;
     messages.value = messages.value.map((message) => {
       if (message.role !== "assistant" || storedMessageId(message) !== messageId) return message;
       return {
@@ -867,7 +1240,7 @@ function queueFollowUpGeneration(params: {
       };
     });
   }).catch(() => {
-    return;
+    followUpRequestedKeys.delete(key);
   }).finally(() => {
     if (followUpPendingKey.value === key) followUpPendingKey.value = null;
   });
@@ -1206,6 +1579,8 @@ function cancelActiveRun(refreshList = true): void {
   runController = null;
   controller?.abort();
   busy.value = false;
+  clearStreamCompaction();
+  agentStore.clearCompactionState();
   if (wasStarted) finalizeLocalStreaming("cancelled");
   runId.value = null;
   if (refreshList && activeConversationId.value) {
@@ -1348,6 +1723,11 @@ function startNewConversation(): void {
   toolActionError.value = "";
   draft.value = "";
   historyOpen.value = false;
+  contextPanelOpen.value = false;
+  compactNotice.value = null;
+  agentStore.resetConversationContextState();
+  clearCompactions();
+  clearStreamCompaction();
   resetOutline();
   resetHistorySearch();
   clearMessageHighlight();
@@ -1365,6 +1745,11 @@ async function openConversation(conversationId: string, focusMessageId?: string 
   resetOutline();
   snapshotError.value = "";
   toolActionError.value = "";
+  contextPanelOpen.value = false;
+  compactNotice.value = null;
+  agentStore.resetConversationContextState();
+  clearCompactions();
+  clearStreamCompaction();
   try {
     const page = await agentStore.loadConversationWindow(conversationId, {
       limit: AGENT_CONVERSATION_PAGE_SIZE,
@@ -1381,7 +1766,15 @@ async function openConversation(conversationId: string, focusMessageId?: string 
     titleRenameError.value = "";
     historyActionError.value = "";
     messages.value = normalizeAgentMessages(detail.messages);
+    replaceCompactions(detail.compactions);
     conversationHasMore.value = page.hasMore;
+    if (activeConversationId.value) {
+      void agentStore.loadContextStatus(
+        activeConversationId.value,
+        selectedProviderId.value.trim() || undefined,
+        selectedModel.value.trim() || undefined,
+      );
+    }
     clearMessageHighlight();
     historyOpen.value = false;
     resetHistorySearch();
@@ -1676,6 +2069,8 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
   runError.value = "";
   snapshotError.value = "";
   toolActionError.value = "";
+  compactNotice.value = null;
+  agentStore.clearUsedMemories();
   closeOutline();
   clearMessageHighlight();
 
@@ -1725,7 +2120,19 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
           }
           runError.value = "";
         }
-        if (chunk.type === "finish" || chunk.type === "error") terminalReceived = true;
+        if (
+          chunk.type === "context-status"
+          || chunk.type === "compaction-start"
+          || chunk.type === "compaction-end"
+        ) {
+          handleContextStreamChunk(chunk, runProviderId, runModel);
+          return;
+        }
+        if (chunk.type === "finish" || chunk.type === "error") {
+          terminalReceived = true;
+          endStreamCompaction();
+          agentStore.clearCompactionState();
+        }
         if (chunk.type === "finish") {
           completedConversationId = activeConversationId.value;
           completedMessageId = chunk.messageId?.trim() || null;
@@ -1776,6 +2183,16 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
       busy.value = false;
       runId.value = null;
       runController = null;
+      clearStreamCompaction();
+      agentStore.clearCompactionState();
+      const statusConversationId = completedConversationId ?? activeConversationId.value;
+      if (runStarted && statusConversationId) {
+        void agentStore.loadContextStatus(
+          statusConversationId,
+          runProviderId || undefined,
+          runModel || undefined,
+        );
+      }
       if (runStarted || activeConversationId.value) {
         reconcileConversationAfterRun(activeConversationId.value);
       }
@@ -1807,6 +2224,22 @@ watch(() => props.paperId, (paperId, previous) => {
   if (paperId === previous) return;
   startNewConversation();
   void agentStore.ensureConversations(paperId);
+});
+
+watch(memoryAccessEnabled, (enabled, previous) => {
+  if (!enabled || previous || !contextPanelOpen.value) return;
+  loadPanelMemories(activeConversationId.value?.trim() || null);
+});
+
+watch(memoryFeatureEnabled, (enabled, previous) => {
+  if (!enabled || previous || !contextPanelOpen.value) return;
+  const conversationId = activeConversationId.value?.trim();
+  if (!conversationId || agentContextMemoryEnabled(agentStore.contextStatus) !== false) return;
+  void agentStore.loadContextStatus(
+    conversationId,
+    selectedProviderId.value.trim() || undefined,
+    selectedModel.value.trim() || undefined,
+  );
 });
 
 function refreshSettingsProviders(): void {
@@ -1910,6 +2343,15 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="agent-panel__actions">
+        <AgentContextMeter
+          v-if="contextMeterVisible"
+          class="agent-panel__context-meter"
+          :status="agentStore.contextStatus"
+          :loading="agentStore.contextStatusLoading"
+          :compressing="contextCompressing"
+          :disabled="contextMeterDisabled"
+          @open="openContextPanel"
+        />
         <IconButton
           icon="plus"
           class="agent-panel__new"
@@ -1995,6 +2437,15 @@ onBeforeUnmount(() => {
         @load-older="loadOlderMessages"
         @select-follow-up="onSelectFollowUp"
       >
+        <template #before-messages>
+          <AgentCompactionCard
+            v-for="compaction in compactions"
+            :key="compaction.id"
+            :checkpoint="compaction"
+            :open="compactionOpenState(compaction.id)"
+            @update:open="onCompactionToggle(compaction.id, $event)"
+          />
+        </template>
         <template #composer="{ hero }">
           <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">
             <span class="agent-panel__foreign-note-text">
@@ -2117,6 +2568,37 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </div>
+
+    <AgentContextPanel
+      v-if="contextMeterVisible"
+      :open="contextPanelOpen"
+      :status="agentStore.contextStatus"
+      :loading="agentStore.contextStatusLoading"
+      :error="agentStore.contextStatusError || null"
+      :compressing="contextCompressing"
+      :compact-disabled="manualCompactDisabled"
+      :memory-enabled="memoryAccessEnabled"
+      :memories="agentStore.memories"
+      :used-memories="agentStore.usedMemories"
+      :used-memory-ids="agentStore.usedMemoryIds"
+      :memory-loading="agentStore.memoriesLoading"
+      :memory-error="agentStore.memoriesError || null"
+      :memory-query="agentStore.memoryQuery"
+      :memory-scope="agentStore.memoryScope"
+      :memory-total="agentStore.memoriesTotal"
+      :deleting-memory-ids="agentStore.deletingMemoryIds"
+      :memory-resetting="memoryResetting"
+      :paper-id="props.paperId"
+      :conversation-id="activeConversationId"
+      :latest-checkpoint="latestCompaction"
+      :compact-notice="compactNotice"
+      @close="contextPanelOpen = false"
+      @compact="onManualCompact"
+      @retry-status="onRetryContextStatus"
+      @search-memory="onSearchMemory"
+      @delete-memory="onDeleteMemory"
+      @reset-memory="onResetMemory"
+    />
   </section>
 </template>
 
@@ -2316,6 +2798,27 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   flex: none;
+}
+
+.agent-panel__context-meter {
+  margin-right: 4px;
+  max-width: min(220px, 32vw);
+}
+
+@media (max-width: 720px) {
+  .agent-panel__context-meter :deep(.agent-context-meter__tokens) {
+    display: none;
+  }
+
+  .agent-panel__context-meter {
+    max-width: 140px;
+  }
+}
+
+@media (max-width: 520px) {
+  .agent-panel__context-meter :deep(.agent-context-meter__state) {
+    display: none;
+  }
 }
 
 .agent-panel__history-toggle svg {

@@ -26,6 +26,8 @@ describe("useContentStore bootstrap and AI flags", () => {
       insights: true,
       recommendation: true,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     });
     expect(store.summary).toBeNull();
     expect(store.signature).toBe("");
@@ -36,7 +38,14 @@ describe("useContentStore bootstrap and AI flags", () => {
     const store = useContentStore();
     store.applyBootstrap(makeBootstrap({
       aiConfigured: true,
-      aiFeatures: { translation: false, insights: true, recommendation: false, agentFollowUps: true },
+      aiFeatures: {
+        translation: false,
+        insights: true,
+        recommendation: false,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
       summary: { paperCount: 42, favoriteCount: 7, latestRun: "2026-02-01" },
       signature: "sig-42",
     }));
@@ -47,6 +56,8 @@ describe("useContentStore bootstrap and AI flags", () => {
       insights: true,
       recommendation: false,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     });
     expect(store.summary).toEqual({ paperCount: 42, favoriteCount: 7, latestRun: "2026-02-01" });
     expect(store.signature).toBe("sig-42");
@@ -62,7 +73,14 @@ describe("useContentStore bootstrap and AI flags", () => {
 
     store.applyBootstrap(makeBootstrap({
       aiConfigured: false,
-      aiFeatures: { translation: true, insights: false, recommendation: true, agentFollowUps: true },
+      aiFeatures: {
+        translation: true,
+        insights: false,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     }));
     store.setAiFeatures({ translation: false, recommendation: false });
     expect(store.aiFeatures).toEqual({
@@ -70,6 +88,8 @@ describe("useContentStore bootstrap and AI flags", () => {
       insights: false,
       recommendation: false,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     });
     store.setAiConfigured(true);
     expect(store.aiConfigured).toBe(true);
@@ -278,7 +298,14 @@ describe("useContentStore preferences and mutations", () => {
     const store = useContentStore();
     store.applyBootstrap(makeBootstrap({
       aiConfigured: false,
-      aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: false,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     }));
     store.applyPreferences(makePreferencesResponse({
       recommendation: {
@@ -304,7 +331,14 @@ describe("useContentStore preferences and mutations", () => {
         ratings: { p1: 5 },
       }],
       aiConfigured: true,
-      aiFeatures: { translation: false, insights: true, recommendation: false, agentFollowUps: false },
+      aiFeatures: {
+        translation: false,
+        insights: true,
+        recommendation: false,
+        agentFollowUps: false,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     }));
 
     expect(store.recommendationProfile?.keywords).toEqual(["genome"]);
@@ -321,6 +355,8 @@ describe("useContentStore preferences and mutations", () => {
       insights: true,
       recommendation: false,
       agentFollowUps: false,
+      agentMemory: true,
+      agentAutoCompact: true,
     });
   });
 

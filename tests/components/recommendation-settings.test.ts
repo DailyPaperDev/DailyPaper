@@ -19,6 +19,8 @@ function configureAi(
       insights: true,
       recommendation: options.recommendation ?? true,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     },
     summary: { favoriteCount: 0 },
     signature: "",

@@ -37,6 +37,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const generatedId = `app-modal-title-${Math.random().toString(36).slice(2, 9)}`;
 const dialogRef = ref<HTMLElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
 const headingId = computed(() => props.titleId || generatedId);
 const dialogStyle = computed(() => {
   if (props.width === undefined) return undefined;
@@ -87,8 +88,21 @@ function focusInitial(): void {
   target.focus();
 }
 
+function restorePreviousFocus(): void {
+  const target = previouslyFocused;
+  previouslyFocused = null;
+  if (target?.isConnected) target.focus();
+}
+
 watch(() => props.open, (open) => {
-  if (!open) return;
+  if (!open) {
+    restorePreviousFocus();
+    return;
+  }
+  const active = document.activeElement;
+  previouslyFocused = active instanceof HTMLElement && active !== document.body
+    ? active
+    : null;
   void nextTick(focusInitial);
 }, { immediate: true });
 </script>

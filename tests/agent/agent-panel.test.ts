@@ -37,6 +37,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 import AgentPanel from "../../src/components/agent/AgentPanel.vue";
 import { i18n } from "../../src/i18n";
+import { useAgentStore } from "../../src/stores/agent";
 import { useConfirmStore } from "../../src/stores/confirm";
 import { useContentStore } from "../../src/stores/content";
 import { useSettingsStore } from "../../src/stores/settings";
@@ -133,7 +134,14 @@ function configureProviders(
   setHandler("get_ai_providers", () => response);
   setHandler("get_ai_features", () => ({
     ok: true,
-    features: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
+    features: {
+      translation: true,
+      insights: true,
+      recommendation: true,
+      agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
+    },
   }));
   return response.providers;
 }
@@ -146,8 +154,10 @@ function panelProps(overrides: Partial<TestPanelProps> = {}): TestPanelProps {
   return { paperId: "paper-1", pageIndex: 2, ...overrides };
 }
 
-function mountPanel(overrides: Partial<TestPanelProps> = {}): VueWrapper {
-  const pinia = createPinia();
+function mountPanel(
+  overrides: Partial<TestPanelProps> = {},
+  pinia = createPinia(),
+): VueWrapper {
   setActivePinia(pinia);
   const wrapper = mount(AgentPanel, {
     props: panelProps(overrides),
@@ -206,6 +216,35 @@ beforeEach(() => {
   setHandler("delete_agent_conversation", () => ({ ok: true }));
   setHandler("resolve_agent_annotations", () => ({ ok: true, annotations: [] }));
   setHandler("generate_agent_follow_up_questions", () => ({ ok: true, questions: [] }));
+  setHandler("get_agent_context_status", (args) => ({
+    ok: true,
+    status: {
+      conversationId: args.conversationId,
+      contextWindow: 128000,
+      outputReserveTokens: 8192,
+      thresholdTokens: 96000,
+      inputBudgetTokens: 96000,
+      historyBudgetTokens: 86400,
+      safetyMarginTokens: 9600,
+      estimatedInputTokens: 1000,
+      usageRatio: 1000 / 128000,
+      compacting: false,
+      compactionStatus: "idle",
+      memoryEnabled: true,
+      memoryCount: 0,
+      usedMemoryIds: [],
+      layers: [{ kind: "system", tokens: 1000 }],
+    },
+  }));
+  setHandler("compact_agent_conversation", (args) => ({
+    ok: true,
+    outcome: "skipped",
+    status: { conversationId: args.conversationId, contextWindow: 128000 },
+  }));
+  setHandler("list_agent_memories", () => ({ ok: true, memories: [] }));
+  setHandler("search_agent_memories", () => ({ ok: true, hits: [] }));
+  setHandler("delete_agent_memory", () => ({ ok: true, deleted: true }));
+  setHandler("reset_agent_memories", () => ({ ok: true, deleted: 0 }));
   setHandler("start_agent_run", () => undefined);
   setHandler("cancel_agent_run", () => undefined);
   setHandler("submit_agent_snapshot", () => undefined);
@@ -2249,11 +2288,22 @@ describe("AgentPanel", () => {
     expect(focusSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("does not request follow-up questions when the feature is disabled", async () => {
+  it("runs post-turn memory maintenance without showing questions when follow-ups are disabled", async () => {
     configureProvider(["gpt-4o"]);
+    setHandler("generate_agent_follow_up_questions", () => ({
+      ok: true,
+      questions: ["Should not be shown?"],
+    }));
     setHandler("get_ai_features", () => ({
       ok: true,
-      features: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+      features: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: false,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     }));
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
@@ -2268,9 +2318,65 @@ describe("AgentPanel", () => {
     await settle();
     useContentStore().applyBootstrap({
       aiConfigured: true,
-      aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: false,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
       summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
       signature: "sig-follow-off",
+    });
+
+    await submitComposer(wrapper, "Explain");
+    await settle();
+
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
+    expect(callsOf("generate_agent_follow_up_questions")[0]?.args).toMatchObject({
+      conversationId: "conv-off",
+      messageId: "assistant-off",
+    });
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+  });
+
+  it("does not request post-turn maintenance when both follow-ups and memory are disabled", async () => {
+    configureProvider(["gpt-4o"]);
+    setHandler("get_ai_features", () => ({
+      ok: true,
+      features: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: false,
+        agentMemory: false,
+        agentAutoCompact: true,
+      },
+    }));
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-off-both", conversationId: "conv-off-both" });
+      channel.emit({ type: "text-start", id: "text-off-both" });
+      channel.emit({ type: "text-delta", id: "text-off-both", delta: "Answer." });
+      channel.emit({ type: "text-end", id: "text-off-both" });
+      channel.emit({ type: "finish", messageId: "assistant-off-both", finishReason: "stop" });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    useContentStore().applyBootstrap({
+      aiConfigured: true,
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: false,
+        agentMemory: false,
+        agentAutoCompact: true,
+      },
+      summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
+      signature: "sig-follow-off-both",
     });
 
     await submitComposer(wrapper, "Explain");
@@ -2373,5 +2479,1161 @@ describe("AgentPanel", () => {
     expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
       .toEqual(["Persisted one?", "Persisted two?"]);
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+  });
+
+  it("opens the context panel, compacts manually and reconciles compactions and status", async () => {
+    configureProvider();
+    const compactions: unknown[] = [
+      {
+        id: "cmp-old",
+        summary: "Old checkpoint",
+        upToIndex: 2,
+        tokenBefore: 20000,
+        tokenAfter: 8000,
+        createdAt: "2026-12-31T00:00:00Z",
+      },
+    ];
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-compact",
+        paperId: "paper-1",
+        title: "Compact me",
+        messageCount: 6,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-compact",
+          paperId: "paper-1",
+          title: "Compact me",
+          messageCount: 6,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+        compactions,
+      },
+    }));
+    let liveStatus: Record<string, any> = {
+      conversationId: "conv-compact",
+      contextWindow: 128000,
+      outputReserveTokens: 8192,
+      thresholdTokens: 96000,
+      inputBudgetTokens: 96000,
+      historyBudgetTokens: 86400,
+      safetyMarginTokens: 9600,
+      estimatedInputTokens: 102400,
+      usageRatio: 0.8,
+      compacting: false,
+      compactionStatus: "idle",
+      memoryEnabled: true,
+      memoryCount: 2,
+      usedMemoryIds: ["mem-1", "mem-2"],
+      layers: [{ kind: "system", tokens: 2000 }],
+      latestCheckpoint: compactions[0],
+    };
+    setHandler("get_agent_context_status", () => ({ ok: true, status: liveStatus }));
+    const compactDeferred = deferred<any>();
+    setHandler("compact_agent_conversation", () => compactDeferred.promise);
+    setHandler("list_agent_memories", () => ({
+      ok: true,
+      memories: [{
+        id: "mem-1",
+        scope: "paper",
+        scopeId: "paper-1",
+        kind: "fact",
+        text: "Attention scales quadratically.",
+      }],
+    }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+
+    expect(callsOf("get_agent_context_status").at(-1)?.args).toEqual({
+      conversationId: "conv-compact",
+      providerId: "provider-1",
+      model: "gpt-4o",
+    });
+    const meter = wrapper.find(".agent-context-meter");
+    expect(meter.exists()).toBe(true);
+    expect(meter.text()).toContain("80%");
+    expect(wrapper.findAll(".agent-compaction-card")).toHaveLength(1);
+
+    await meter.trigger("click");
+    await settle(3);
+    const panel = document.body.querySelector<HTMLElement>(".agent-context-panel");
+    expect(panel).toBeTruthy();
+    expect(panel!.textContent).toContain("上下文与记忆");
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .toContain("Attention scales quadratically.");
+    expect(callsOf("list_agent_memories").at(-1)?.args).toEqual({
+      includeInactive: false,
+      limit: 50,
+      paperId: "paper-1",
+      conversationId: "conv-compact",
+    });
+
+    const compactButton = document.body.querySelector<HTMLButtonElement>(
+      ".agent-context-panel__compact-btn",
+    );
+    expect(compactButton).toBeTruthy();
+    compactButton!.click();
+    await nextTick();
+    expect(compactButton!.disabled).toBe(true);
+    compactButton!.click();
+    expect(callsOf("compact_agent_conversation")).toHaveLength(1);
+    expect(callsOf("compact_agent_conversation")[0]?.args).toEqual({
+      conversationId: "conv-compact",
+      mode: "manual",
+      providerId: "provider-1",
+      model: "gpt-4o",
+    });
+
+    const newCheckpoint = {
+      id: "cmp-new",
+      summary: "Fresh checkpoint",
+      upToIndex: 5,
+      tokenBefore: 102400,
+      tokenAfter: 32000,
+      createdAt: "2026-12-31T01:00:00Z",
+    };
+    liveStatus = {
+      ...liveStatus,
+      estimatedInputTokens: 32000,
+      usageRatio: 0.25,
+      latestCheckpoint: newCheckpoint,
+    };
+    compactions.push(newCheckpoint);
+    compactDeferred.resolve({
+      ok: true,
+      outcome: "compacted",
+      compaction: newCheckpoint,
+      status: liveStatus,
+    });
+    await settle(4);
+
+    expect(callsOf("get_agent_conversation").at(-1)?.args).toEqual({
+      conversationId: "conv-compact",
+    });
+    expect(wrapper.find(".agent-context-meter").text()).toContain("25%");
+    expect(wrapper.findAll(".agent-compaction-card")).toHaveLength(2);
+  });
+
+  it("disables the context meter while loading status and re-enables it on success", async () => {
+    configureProvider();
+    const statusDeferred = deferred<any>();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-loading",
+        paperId: "paper-1",
+        title: "Loading context",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-loading",
+          paperId: "paper-1",
+          title: "Loading context",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+      },
+    }));
+    setHandler("get_agent_context_status", () => statusDeferred.promise);
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(3);
+
+    const meter = wrapper.find(".agent-context-meter");
+    expect(meter.exists()).toBe(true);
+    expect((meter.element as HTMLButtonElement).disabled).toBe(true);
+    expect(meter.attributes("aria-busy")).toBe("true");
+
+    statusDeferred.resolve({
+      ok: true,
+      status: {
+        conversationId: "conv-loading",
+        contextWindow: 128000,
+        estimatedInputTokens: 32000,
+        usageRatio: 0.25,
+        compacting: false,
+        memoryEnabled: true,
+        memoryCount: 0,
+        usedMemoryIds: [],
+        layers: [],
+      },
+    });
+    await settle();
+
+    expect((meter.element as HTMLButtonElement).disabled).toBe(false);
+    expect(meter.attributes("aria-busy")).toBeUndefined();
+    expect(meter.text()).toContain("25%");
+  });
+
+  it("applies context-status and compaction stream chunks and renders compaction cards", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      return startDeferred.promise;
+    });
+    const liveStatus = {
+      conversationId: "conv-stream",
+      contextWindow: 100000,
+      estimatedInputTokens: 25000,
+      usageRatio: 0.25,
+      compacting: false,
+      memoryEnabled: true,
+      memoryCount: 1,
+      usedMemoryIds: ["mem-9"],
+      layers: [{ kind: "system", tokens: 5000 }],
+    };
+    setHandler("get_agent_context_status", (args) => ({
+      ok: true,
+      status: { ...liveStatus, conversationId: args.conversationId ?? liveStatus.conversationId },
+    }));
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Stream compaction");
+    await settle(1);
+
+    runChannel?.emit({ type: "run-start", runId: "run-stream", conversationId: "conv-stream" });
+    runChannel?.emit({ type: "context-status", status: liveStatus });
+    await nextTick();
+    const meter = wrapper.find(".agent-context-meter");
+    expect(meter.exists()).toBe(true);
+    expect(meter.text()).toContain("25%");
+    expect(meter.text()).toContain("25K/100K");
+
+    runChannel?.emit({
+      type: "compaction-start",
+      conversationId: "conv-stream",
+      mode: "auto",
+      upToIndex: 5,
+      tokenBefore: 25000,
+    });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).toContain("is-compressing");
+
+    runChannel?.emit({
+      type: "compaction-end",
+      conversationId: "conv-stream",
+      compaction: {
+        id: "cmp-stream",
+        summary: "Compacted stream history",
+        upToIndex: 5,
+        tokenBefore: 25000,
+        tokenAfter: 6000,
+        createdAt: "2026-12-31T02:00:00Z",
+      },
+    });
+    await settle(2);
+
+    expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    expect(wrapper.findAll(".agent-compaction-card")).toHaveLength(1);
+    expect(wrapper.find(".agent-compaction-card").text()).toContain("历史上下文已压缩");
+    expect(callsOf("get_agent_context_status").at(-1)?.args).toEqual({
+      conversationId: "conv-stream",
+      providerId: "provider-1",
+      model: "gpt-4o",
+    });
+
+    await wrapper.find(".agent-compaction-card__toggle").trigger("click");
+    expect(wrapper.find(".agent-compaction-card__body").text()).toContain("Compacted stream history");
+
+    runChannel?.emit({ type: "finish", messageId: "assistant-stream", finishReason: "stop" });
+    startDeferred.resolve();
+    await settle();
+  });
+
+  it("clears stream compaction when a matching non-compacting context status arrives", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      return startDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Clear stream compaction");
+    await settle(1);
+
+    runChannel?.emit({
+      type: "run-start",
+      runId: "run-status-clear",
+      conversationId: "conv-status-clear",
+    });
+    runChannel?.emit({
+      type: "compaction-start",
+      conversationId: "conv-status-clear",
+      mode: "auto",
+    });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).toContain("is-compressing");
+    const store = useAgentStore();
+    expect(store.compacting).toBe(true);
+
+    runChannel?.emit({
+      type: "context-status",
+      status: {
+        conversationId: "conv-status-clear",
+        contextWindow: 100000,
+        compacting: false,
+        compactionStatus: "idle",
+        memoryEnabled: true,
+        layers: [],
+      },
+    });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    expect(store.compacting).toBe(false);
+    expect(store.contextStatus?.compacting).toBe(false);
+
+    runChannel?.emit({ type: "finish", messageId: "assistant-status-clear", finishReason: "stop" });
+    startDeferred.resolve();
+    await settle();
+  });
+
+  it("handles compaction-end without a checkpoint and clears compaction on terminal chunks", async () => {
+    configureProvider();
+    const channels: EmittableChannel[] = [];
+    const pending: Array<ReturnType<typeof deferred<void>>> = [];
+    setHandler("start_agent_run", (args) => {
+      channels.push(channelOf(args));
+      const request = deferred<void>();
+      pending.push(request);
+      return request.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "First run");
+    await settle(1);
+    channels[0]?.emit({ type: "run-start", runId: "run-no-checkpoint", conversationId: "conv-no-checkpoint" });
+    channels[0]?.emit({
+      type: "compaction-start",
+      conversationId: "conv-no-checkpoint",
+      mode: "auto",
+    });
+    channels[0]?.emit({ type: "compaction-end", conversationId: "conv-no-checkpoint" });
+    await nextTick();
+
+    expect(wrapper.findAll(".agent-compaction-card")).toHaveLength(0);
+    expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    expect(useAgentStore().compacting).toBe(false);
+
+    channels[0]?.emit({ type: "finish", messageId: "assistant-no-checkpoint", finishReason: "stop" });
+    pending[0]?.resolve();
+    await settle();
+
+    await submitComposer(wrapper, "Second run");
+    await settle(1);
+    channels[1]?.emit({ type: "run-start", runId: "run-error-clear", conversationId: "conv-error-clear" });
+    channels[1]?.emit({
+      type: "compaction-start",
+      conversationId: "conv-error-clear",
+      mode: "auto",
+    });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).toContain("is-compressing");
+
+    channels[1]?.emit({ type: "error", errorText: "provider interrupted" });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    expect(useAgentStore().compacting).toBe(false);
+
+    pending[1]?.resolve();
+    await settle();
+  });
+
+  it("clears stream compaction when the active run is cancelled", async () => {
+    configureProvider();
+    const startDeferred = deferred<void>();
+    let runChannel: EmittableChannel | undefined;
+    setHandler("start_agent_run", (args) => {
+      runChannel = channelOf(args);
+      return startDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    await submitComposer(wrapper, "Cancel compaction");
+    await settle(1);
+
+    runChannel?.emit({ type: "run-start", runId: "run-cancel-compact", conversationId: "conv-cancel-compact" });
+    runChannel?.emit({
+      type: "compaction-start",
+      conversationId: "conv-cancel-compact",
+      mode: "auto",
+    });
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).toContain("is-compressing");
+
+    await wrapper.find(".agent-composer__action.is-stop").trigger("click");
+    await nextTick();
+    expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    expect(useAgentStore().compacting).toBe(false);
+
+    startDeferred.resolve();
+    await settle();
+  });
+
+  it("shows used memories and searches and deletes memories from the context panel", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-mem",
+        paperId: "paper-1",
+        title: "Memory conversation",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-mem",
+          paperId: "paper-1",
+          title: "Memory conversation",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          {
+            id: "a1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Answer" }],
+            metadata: {
+              usedMemories: [{
+                id: "mem-used",
+                scope: "paper",
+                kind: "fact",
+                text: "Previously recalled fact.",
+              }],
+              usedMemoryIds: ["mem-used"],
+            },
+          },
+        ],
+      },
+    }));
+    setHandler("get_agent_context_status", () => ({
+      ok: true,
+      status: {
+        conversationId: "conv-mem",
+        contextWindow: 128000,
+        estimatedInputTokens: 1000,
+        usageRatio: 1000 / 128000,
+        memoryEnabled: true,
+        memoryCount: 1,
+        usedMemoryIds: [],
+        layers: [],
+      },
+    }));
+    setHandler("list_agent_memories", () => ({
+      ok: true,
+      memories: [{
+        id: "mem-used",
+        scope: "paper",
+        scopeId: "paper-1",
+        kind: "fact",
+        text: "Previously recalled fact.",
+      }],
+    }));
+    setHandler("search_agent_memories", () => ({
+      ok: true,
+      hits: [{
+        memory: {
+          id: "mem-search",
+          scope: "paper",
+          scopeId: "paper-1",
+          kind: "fact",
+          text: "Search result memory.",
+        },
+        score: 0.9,
+      }],
+    }));
+    setHandler("delete_agent_memory", () => ({ ok: true, deleted: true }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    const contextPanel = document.body.querySelector<HTMLElement>(".agent-context-panel");
+    expect(contextPanel?.textContent).toContain("Previously recalled fact.");
+    const memoryPanel = document.body.querySelector<HTMLElement>(".agent-memory-panel");
+    expect(memoryPanel?.textContent).toContain("Previously recalled fact.");
+    expect(memoryPanel?.textContent).toContain("本轮已用");
+
+    const input = document.body.querySelector<HTMLInputElement>(".agent-memory-panel__input");
+    expect(input).toBeTruthy();
+    input!.value = "attention";
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    const form = document.body.querySelector<HTMLFormElement>(".agent-memory-panel__search");
+    form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle(3);
+
+    expect(callsOf("search_agent_memories").at(-1)?.args).toEqual({
+      query: {
+        query: "attention",
+        scopes: [],
+        includeInactive: false,
+        limit: 50,
+        paperId: "paper-1",
+        conversationId: "conv-mem",
+      },
+    });
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .toContain("Search result memory.");
+
+    const deleteButton = document.body.querySelector<HTMLButtonElement>(
+      ".agent-memory-panel__delete",
+    );
+    expect(deleteButton).toBeTruthy();
+    deleteButton!.click();
+    await settle(3);
+    expect(callsOf("delete_agent_memory").at(-1)?.args).toEqual({ memoryId: "mem-search" });
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .not.toContain("Search result memory.");
+  });
+
+  it("shows non-success manual compaction notices", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{ id: "conv-notice", paperId: "paper-1", title: "Notice", messageCount: 2 }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: { conversationId: "conv-notice", paperId: "paper-1", title: "Notice", messageCount: 2 },
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] }],
+      },
+    }));
+    let compactResponse: Record<string, unknown> = {
+      ok: true,
+      outcome: "skipped",
+      reason: "below_threshold",
+      status: { conversationId: "conv-notice", contextWindow: 128000 },
+    };
+    let compactError: Error | null = null;
+    setHandler("compact_agent_conversation", () => {
+      if (compactError) throw compactError;
+      return compactResponse;
+    });
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(4);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    const compact = document.body.querySelector<HTMLButtonElement>(
+      ".agent-context-panel__compact-btn",
+    )!;
+    const cases = [
+      {
+        response: {
+          ok: true,
+          outcome: "skipped",
+          reason: "below_threshold",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "当前没有可压缩的旧消息",
+      },
+      {
+        response: {
+          ok: true,
+          outcome: "noEligibleMessages",
+          reason: "no_eligible_messages",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "当前没有可压缩的已完成消息",
+      },
+      {
+        response: {
+          ok: true,
+          outcome: "busy",
+          reason: "busy",
+          status: {
+            conversationId: "conv-notice",
+            contextWindow: 128000,
+            compacting: true,
+            compactionStatus: "running",
+          },
+        },
+        expected: "Agent 正在运行",
+      },
+      {
+        response: {
+          ok: true,
+          outcome: "busy",
+          message: "后端报告正在压缩",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "后端报告正在压缩",
+      },
+      {
+        response: {
+          ok: true,
+          outcome: "cancelled",
+          reason: "cancelled",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "压缩已取消",
+      },
+      {
+        response: {
+          ok: true,
+          outcome: "failed",
+          reason: "failed",
+          message: "摘要模型不可用",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "摘要模型不可用",
+      },
+      {
+        response: {
+          ok: false,
+          outcome: "failed",
+          reason: "failed",
+          message: "后端拒绝压缩",
+          status: { conversationId: "conv-notice", contextWindow: 128000 },
+        },
+        expected: "后端拒绝压缩",
+      },
+    ];
+    for (const item of cases) {
+      compactResponse = item.response;
+      compact.click();
+      await settle(3);
+      expect(document.body.querySelector(".agent-context-panel__notice")?.textContent)
+        .toContain(item.expected);
+      expect(compact.disabled).toBe(false);
+      expect(wrapper.find(".agent-context-meter").classes()).not.toContain("is-compressing");
+    }
+
+    compactError = new Error("IPC 压缩失败");
+    compact.click();
+    await settle(3);
+    expect(document.body.querySelector(".agent-context-panel__notice")?.textContent)
+      .toContain("IPC 压缩失败");
+    expect(compact.disabled).toBe(false);
+  });
+
+  it("clears a manual compaction notice when switching conversations", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [
+        { id: "conv-notice-a", paperId: "paper-1", title: "First", messageCount: 2 },
+        { id: "conv-notice-b", paperId: "paper-1", title: "Second", messageCount: 2 },
+      ],
+    }));
+    setHandler("get_agent_conversation", (args) => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: args.conversationId,
+          paperId: "paper-1",
+          title: args.conversationId === "conv-notice-a" ? "First" : "Second",
+          messageCount: 2,
+        },
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] }],
+      },
+    }));
+    setHandler("get_agent_context_status", (args) => ({
+      ok: true,
+      status: {
+        conversationId: args.conversationId,
+        contextWindow: 128000,
+        compacting: false,
+        compactionStatus: "idle",
+        memoryEnabled: true,
+        layers: [],
+      },
+    }));
+    setHandler("compact_agent_conversation", (args) => ({
+      ok: true,
+      outcome: "skipped",
+      reason: "below_threshold",
+      status: { conversationId: args.conversationId, contextWindow: 128000 },
+    }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.findAll(".agent-history__item")[0]!.trigger("click");
+    await settle(4);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+    document.body.querySelector<HTMLButtonElement>(".agent-context-panel__compact-btn")!.click();
+    await settle(3);
+    expect(document.body.querySelector(".agent-context-panel__notice")?.textContent)
+      .toContain("当前没有可压缩的旧消息");
+
+    document.body.querySelector<HTMLButtonElement>(".agent-context-panel .app-modal-close")!.click();
+    await settle(2);
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.findAll(".agent-history__item")[1]!.trigger("click");
+    await settle(4);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    expect(document.body.querySelector(".agent-context-panel__notice")).toBeNull();
+  });
+
+  it("retries context status loading from the context panel", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{ id: "conv-retry", paperId: "paper-1", title: "Retry", messageCount: 2 }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: { conversationId: "conv-retry", paperId: "paper-1", title: "Retry", messageCount: 2 },
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] }],
+      },
+    }));
+    let failStatus = true;
+    setHandler("get_agent_context_status", (args) => {
+      if (failStatus) throw new Error("status unavailable");
+      return {
+        ok: true,
+        status: {
+          conversationId: args.conversationId,
+          contextWindow: 128000,
+          estimatedInputTokens: 1000,
+          usageRatio: 1000 / 128000,
+          memoryEnabled: true,
+          memoryCount: 0,
+          usedMemoryIds: [],
+          layers: [],
+        },
+      };
+    });
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(4);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    expect(document.body.querySelector(".agent-context-panel__error")?.textContent)
+      .toContain("status unavailable");
+    failStatus = false;
+    document.body.querySelector<HTMLButtonElement>(".agent-context-panel__retry")!.click();
+    await settle(4);
+    expect(document.body.querySelector(".agent-context-panel__error")).toBeNull();
+    expect(document.body.querySelector(".agent-context-panel")?.textContent).toContain("128K");
+  });
+
+  it("clears the current memory scope after confirmation", async () => {
+    configureProvider();
+    const serverMemories: any[] = [{
+      id: "mem-reset",
+      scope: "paper",
+      scopeId: "paper-1",
+      kind: "fact",
+      text: "Memory to clear.",
+    }];
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{ id: "conv-reset", paperId: "paper-1", title: "Reset", messageCount: 2 }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: { conversationId: "conv-reset", paperId: "paper-1", title: "Reset", messageCount: 2 },
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] }],
+      },
+    }));
+    setHandler("list_agent_memories", () => ({ ok: true, memories: serverMemories }));
+    setHandler("reset_agent_memories", () => {
+      const deleted = serverMemories.length;
+      serverMemories.length = 0;
+      return { ok: true, deleted };
+    });
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(4);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .toContain("Memory to clear.");
+
+    document.body.querySelector<HTMLButtonElement>(".agent-memory-panel__clear")!.click();
+    const confirm = useConfirmStore();
+    expect(confirm.current?.message).toContain("无法撤销");
+    confirm.accept();
+    await settle(6);
+
+    expect(callsOf("reset_agent_memories").at(-1)?.args).toEqual({
+      paperId: "paper-1",
+      conversationId: "conv-reset",
+    });
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .not.toContain("Memory to clear.");
+    expect(callsOf("list_agent_memories").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("clears recalled memory state when a new turn starts", async () => {
+    configureProvider();
+    setHandler("start_agent_run", () => undefined);
+    const wrapper = mountPanel();
+    await settle();
+    const store = useAgentStore();
+    store.applyMemoryUsageMetadata({
+      usedMemories: [{ id: "mem-old", scope: "paper", kind: "fact", text: "Old fact." }],
+      usedMemoryIds: ["mem-old"],
+    });
+    expect(store.usedMemoryIds).toEqual(["mem-old"]);
+
+    await submitComposer(wrapper, "New question");
+    await settle();
+
+    expect(store.usedMemories).toEqual([]);
+    expect(store.usedMemoryIds).toEqual([]);
+  });
+
+  it("hides memory management and makes no memory calls when memory is disabled", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-mem-off",
+        paperId: "paper-1",
+        title: "Memory off",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-mem-off",
+          paperId: "paper-1",
+          title: "Memory off",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+      },
+    }));
+    setHandler("get_agent_context_status", () => ({
+      ok: true,
+      status: {
+        conversationId: "conv-mem-off",
+        contextWindow: 128000,
+        estimatedInputTokens: 1000,
+        usageRatio: 1000 / 128000,
+        memoryEnabled: false,
+        memoryCount: 0,
+        usedMemoryIds: [],
+        layers: [],
+      },
+    }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+    useContentStore().applyBootstrap({
+      aiConfigured: true,
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: false,
+        agentAutoCompact: true,
+      },
+      summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
+      signature: "sig-memory-off",
+    });
+    await nextTick();
+
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    expect(document.body.querySelector(".agent-memory-panel")).toBeNull();
+    expect(document.body.querySelector(".agent-context-panel__memory-off")).toBeTruthy();
+    expect(callsOf("list_agent_memories")).toHaveLength(0);
+    expect(callsOf("search_agent_memories")).toHaveLength(0);
+    expect(callsOf("delete_agent_memory")).toHaveLength(0);
+  });
+
+  it("makes no memory calls when context status disables memory even if the feature is on", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-status-mem-off",
+        paperId: "paper-1",
+        title: "Status memory off",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-status-mem-off",
+          paperId: "paper-1",
+          title: "Status memory off",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+      },
+    }));
+    setHandler("get_agent_context_status", () => ({
+      ok: true,
+      status: {
+        conversationId: "conv-status-mem-off",
+        contextWindow: 128000,
+        compacting: false,
+        compactionStatus: "idle",
+        memoryEnabled: false,
+        memoryCount: 0,
+        usedMemoryIds: [],
+        layers: [],
+      },
+    }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    expect(document.body.querySelector(".agent-memory-panel")).toBeNull();
+    expect(document.body.querySelector(".agent-context-panel__memory-off")).toBeTruthy();
+    expect(callsOf("list_agent_memories")).toHaveLength(0);
+    expect(callsOf("search_agent_memories")).toHaveLength(0);
+    expect(callsOf("delete_agent_memory")).toHaveLength(0);
+    expect(callsOf("reset_agent_memories")).toHaveLength(0);
+  });
+
+  it("refreshes status and loads memories when memory is enabled while the panel is open", async () => {
+    configureProvider();
+    setHandler("get_ai_features", () => ({
+      ok: true,
+      features: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: false,
+        agentAutoCompact: true,
+      },
+    }));
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-memory-toggle",
+        paperId: "paper-1",
+        title: "Memory toggle",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-memory-toggle",
+          paperId: "paper-1",
+          title: "Memory toggle",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+      },
+    }));
+    let statusMemoryEnabled = false;
+    setHandler("get_agent_context_status", (args) => ({
+      ok: true,
+      status: {
+        conversationId: args.conversationId,
+        contextWindow: 128000,
+        compacting: false,
+        compactionStatus: "idle",
+        memoryEnabled: statusMemoryEnabled,
+        memoryCount: statusMemoryEnabled ? 1 : 0,
+        usedMemoryIds: [],
+        layers: [],
+      },
+    }));
+    setHandler("list_agent_memories", () => ({
+      ok: true,
+      memories: [{
+        id: "mem-enabled",
+        scope: "paper",
+        scopeId: "paper-1",
+        kind: "fact",
+        text: "Memory loaded after enabling.",
+      }],
+    }));
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useContentStore().applyBootstrap({
+      aiConfigured: true,
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: false,
+        agentAutoCompact: true,
+      },
+      summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
+      signature: "sig-memory-disabled",
+    });
+
+    const wrapper = mountPanel({}, pinia);
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    expect(document.body.querySelector(".agent-memory-panel")).toBeNull();
+    expect(callsOf("list_agent_memories")).toHaveLength(0);
+
+    statusMemoryEnabled = true;
+    useContentStore().applyBootstrap({
+      aiConfigured: true,
+      aiFeatures: {
+        translation: true,
+        insights: true,
+        recommendation: true,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
+      summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
+      signature: "sig-memory-enabled",
+    });
+    await settle(8);
+
+    expect(callsOf("list_agent_memories")).toHaveLength(1);
+    expect(callsOf("list_agent_memories")[0]?.args).toMatchObject({
+      paperId: "paper-1",
+      conversationId: "conv-memory-toggle",
+    });
+    expect(document.body.querySelector(".agent-memory-panel")?.textContent)
+      .toContain("Memory loaded after enabling.");
+  });
+
+  it("reloads the memory list instead of searching when the scope changes with an empty query", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-memory-filter",
+        paperId: "paper-1",
+        title: "Memory filter",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-memory-filter",
+          paperId: "paper-1",
+          title: "Memory filter",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+        ],
+      },
+    }));
+
+    const wrapper = mountPanel();
+    await settle();
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(5);
+    await wrapper.find(".agent-context-meter").trigger("click");
+    await settle(3);
+
+    const initialListCalls = callsOf("list_agent_memories").length;
+    const scopeTrigger = document.body.querySelector<HTMLButtonElement>(
+      ".agent-memory-panel__scope .app-select__trigger",
+    );
+    expect(scopeTrigger).toBeTruthy();
+    scopeTrigger!.click();
+    await nextTick();
+    const userOption = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>(".app-select-option"),
+    ).find((option) => option.textContent?.includes("用户偏好"));
+    expect(userOption).toBeTruthy();
+    userOption!.click();
+    await settle(4);
+
+    expect(callsOf("search_agent_memories")).toHaveLength(0);
+    expect(callsOf("list_agent_memories").length).toBe(initialListCalls + 1);
+    expect(callsOf("list_agent_memories").at(-1)?.args).toMatchObject({
+      paperId: "paper-1",
+      conversationId: "conv-memory-filter",
+      scope: "user",
+    });
   });
 });

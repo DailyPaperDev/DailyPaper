@@ -70,6 +70,9 @@ const emit = defineEmits<{
     @load-older="emit('load-older')"
     @select-follow-up="emit('select-follow-up', $event)"
   >
+    <template v-if="$slots['before-messages']" #before-messages>
+      <slot name="before-messages" />
+    </template>
     <template v-if="$slots.composer" #composer="scope">
       <slot name="composer" v-bind="scope" />
     </template>
