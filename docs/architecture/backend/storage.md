@@ -32,7 +32,7 @@
 
 ## 迁移、私有文件与共享实现
 
-- SQLite schema 只做向后兼容的增量 migrations，不重建或删除既有用户数据；`0001`–`0015` 的逐版本职责见 [data/sqlite.md](../data/sqlite.md)。
+- SQLite schema 只做向后兼容的增量 migrations，不重建或删除既有用户数据；`0001`–`0016` 的逐版本职责见 [data/sqlite.md](../data/sqlite.md)。
 - 迁移入口统一由 `validate_data_dir_migration` 校验源/目标关系与环境变量覆盖；迁移失败保持原库/原目标并清理暂存。
 - 私有 JSON/文本仅经 storage 校验后的相对路径原子读写；数据库不保存 PDF 绝对路径或用户原始文件名。敏感内容不进入日志/错误。
 - 共享规范化/别名/权限辅助集中在 storage 与 paths，避免各 crate 重复实现去重键、时间或权限逻辑。
