@@ -49,7 +49,7 @@ claimed_at: 2026-12-30
 
 - Rig Agent 复用与长对话：按 Provider 类型、Base URL、模型与 API Key hash 复用 Agent，preamble/reasoning 为每次运行参数，单次运行的 `ToolRuntime`/emit/cancel/run_id/snapshot 通过运行上下文注入；历史回放使用 token budget 窗口并保持工具调用/结果配对，自动 compact 纳入工具摘要与无几何输出。
 - 轮次遥测与前端总结：归一化并持久化 usage/duration/model/steps/toolCalls，新增消息结束后的总结卡片，同时保留兼容 footer；长对话采用消息/块级 memo、合并流式 delta 与分页加载。
-- 文献搜索与临时 HTML：`search` 工具仅查询 PubMed/Crossref/Nature 或通过内置隐藏 WebView 渲染指定 URL；渲染 HTML 保存在 `<dataDir>/agent/artifacts/<conversationId>/browser-search/<fileId>.html`，只向模型返回 `fileId`/`characterCount`/`lineCount`，不返回文件路径。新增 `readHtml` 工具只接受 `fileId`（明确拒绝 `filePath`/`path`），按 `startLine`/`startColumn`/`maxLines`/`maxChars` 自主分段读取，长单行通过列继续并缓存相同范围。浏览器层共享串行锁、限速/退避/冷却、挑战检测与 15 分钟搜索缓存；未知公网主机仅在 `DAILYPAPER_BROWSER_ROBOTS=off` 且精确白名单命中时允许。
+- 文献搜索与临时 HTML：`search` 工具仅查询 PubMed/Crossref/Nature 或通过内置隐藏 WebView 渲染指定 URL；渲染内容当时保存在 `<dataDir>/agent/artifacts/<conversationId>/browser-search/<fileId>.html`，只向模型返回 `fileId`/`characterCount`/`lineCount`，不返回文件路径。当时的临时 HTML 读取工具仅接受 `fileId`（明确拒绝 `filePath`/`path`），按 `startLine`/`startColumn`/`maxLines`/`maxChars` 自主分段读取，长单行通过列继续并缓存相同范围；该工具现统一为通用 `Read` 并兼容旧 `browser-search` 临时文件。浏览器层共享串行锁、限速/退避/冷却、挑战检测与 15 分钟搜索缓存；未知公网主机仅在 `DAILYPAPER_BROWSER_ROBOTS=off` 且精确白名单命中时允许。
 - 标注工具：新增 `list_annotations`、`update_annotation`、`delete_annotation`，输出不含几何；修改/删除受当前用户消息意图门控并校验论文/附件隔离。
 - 前端与文档：`agent-ui-tools` 扩充到 17 个工具描述与摘要，补齐中英文文案；`AgentPanel` 在标注更新/删除后触发 `annotations-changed`；同步更新 README、功能/架构文档、前后端索引与测试。
 - 消息复制（已提交于 `fbbeefd`）：抽取 `agent-ui-vue/src/clipboard.ts` 统一剪贴板 API + `execCommand` 回退；用户输入与 assistant 文本消息新增 28px 复制操作条，支持正文拼接、copied/copy failed 反馈与 1.5 秒复位，按 DeepSeek Harness 对齐 hover/focus-within 显隐、`hover: none` 常驻以及用户/助手操作顺序。

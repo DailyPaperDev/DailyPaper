@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | `packages/agent-ui-core/` | 无 Vue/DOM/Tauri 依赖的 `UIMessage`、消息规范化/序列化、chunk reducer 与工具状态 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `packages/agent-ui-vue/` | Agent 会话/消息/用量面板/Markdown/代码块组件、labels、`markdown.ts`/`html.ts`/`svg.ts`/`clipboard.ts` 与 reasoning 预览 | [reading-agent](architecture/frontend/reading-agent.md) |
-| `packages/agent-ui-tools/` | 18 个 Agent 工具描述、图标/分类、输入输出摘要与审批元数据 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `packages/agent-ui-tools/` | 19 个 Agent 工具描述、图标/分类、输入输出摘要与审批元数据 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `packages/agent-ui-tauri/` | Tauri Channel/invoke transport、语言上下文与 Agent 命令封装 | [reading-agent](architecture/frontend/reading-agent.md) |
 
 ## 前端源码（`src/`）

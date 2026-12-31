@@ -43,7 +43,7 @@
 - `publishers.rs` 新增 `publisher_for_url` 将已知发布商主机映射到五家策略；`validate_public_http_url` 统一拒绝非 `http`/`https`、带用户名/密码与非标准端口的 URL。
 - `BrowserLiteratureSearch` 实现 `dailypaper_agent::LiteratureSearch`，查询与 URL 模式均复用隐藏 WebView 的串行操作锁、域名限速/抖动、退避、冷却、挑战检测与导航作用域；固定最大 HTML 8 MiB，不并行请求，也不绕过登录、CAPTCHA 或策略拒绝。
 - 查询模式将 `build_search_url` 生成的 PubMed/Crossref/Nature 搜索页交给隐藏 WebView 渲染，等待页面稳定后在 4s 渲染窗口内提取最多 20 条结果；`auto` 回退顺序由 Agent 工具控制。结果页 HTML 存入进程内 `SearchCache`，键为去 fragment 的 URL，15 分钟过期、最多 24 条/总量 32 MiB，返回时按调用方 `limit` 截断且不附带 HTML。
-- URL 模式先按搜索主机、已知发布商主机、精确授权白名单的优先级解析策略：PubMed/Crossref/Nature 搜索 URL 归 `Search`，Springer Nature/Wiley/MDPI/Frontiers 等发布商 URL 归 `Publisher`，ScienceDirect 默认返回 `PolicyDenied`，未知公网主机默认 `HostNotAllowed`；仅当 `DAILYPAPER_BROWSER_ROBOTS=off` 且主机在 `DAILYPAPER_BROWSER_AUTHORIZED_HOSTS` 中时才允许未知主机的 `AuthorizedHost` 策略。渲染后的 HTML 仅返回给 Agent 层保存为会话临时文件，浏览器层不直接把整页 HTML 暴露为前端 IPC；Agent 随后使用 `readHtml` 按 `fileId` 从该会话文件分段读取，不接收或传递文件路径。
+- URL 模式先按搜索主机、已知发布商主机、精确授权白名单的优先级解析策略：PubMed/Crossref/Nature 搜索 URL 归 `Search`，Springer Nature/Wiley/MDPI/Frontiers 等发布商 URL 归 `Publisher`，ScienceDirect 默认返回 `PolicyDenied`，未知公网主机默认 `HostNotAllowed`；仅当 `DAILYPAPER_BROWSER_ROBOTS=off` 且主机在 `DAILYPAPER_BROWSER_AUTHORIZED_HOSTS` 中时才允许未知主机的 `AuthorizedHost` 策略。渲染后的页面内容仅返回给 Agent 层保存为会话通用临时文本，浏览器层不直接把整页 HTML 暴露为前端 IPC；Agent 随后使用 `Read` 按 `fileId` 从该会话文件分段读取，不接收或传递文件路径。
 
 ## Tauri 隐藏 WebView 适配层
 

@@ -35,7 +35,10 @@ claimed_at: 2026-12-31
 8. 补充修复：Agent 图表定位输出全局 `figureLocations` 并在旧缓存命中时补全，修复跨页图注导致图表引用页码偏大一页；消息尾栏删除重复“本轮总结”并对齐用时/用量/操作布局；运行态增加实时耗时、页面图标与 shimmer；Markdown 表格随容器铺满且不设最大宽度。
 9. 严格论文依据：系统提示要求回答严格且仅依据论文原文、图注与当前论文附件，每一句话都必须有直接依据；无直接证据时明确说明，不得推测、补全或引入论文外知识。
 10. 附件分析工具：新增 `analyze_paper_attachments`，支持列出当前论文全部 PDF 附件、跨附件或单附件搜索、按页读取；单附件索引失败隔离，跨论文附件拒绝访问，指定附件的读取/搜索复用会话缓存。
-11. 文档与测试：同步 Agent 功能/架构/索引/README、中英文工具文案与 18 个工具 descriptor，覆盖附件隔离/缓存/无几何输出与严格提示词断言。
+11. 文档与测试：同步 Agent 功能/架构/索引/README、中英文工具文案与 19 个工具 descriptor，覆盖附件隔离/缓存/无几何输出与严格提示词断言。
+12. 通用临时文本读取：将原临时 HTML 读取工具升级为通用 `Read` 并移除旧工具名，支持 `fileId` 校验、`startLine`/`startColumn`/`maxLines`/`maxChars` 按行与字符切片、旧 `browser-search` 临时文件兼容和会话缓存；`search` URL 模式保存通用临时文本并返回 `Read` 提示。
+13. 论文章节批量读取：新增章节检测与 `read_paper_sections` 工具，支持先列目录、再按 `section`/`sectionId`/`sections` 批量读取完整标准章节并按字符偏移续读；模型输入输出不暴露坐标、bbox、elementId 或 imageId，章节结果复用会话缓存并补全 `figureLocations`。
+14. 前端读取聚合与目录：同一章节的连续读取卡片聚合为“正在读取/已读取章节”可展开卡片；Agent 头部新增目录按钮，列出会话消息摘要与时间，点击后按需分页加载旧消息并定位高亮；样式使用 DailyPaper 主题 token 与 reduced-motion 处理。
 
 ## 验收标准
 
@@ -56,9 +59,11 @@ claimed_at: 2026-12-31
 - `npm run build`：通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-storage --offline --locked`：通过。
 - `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-ai --offline --locked`：23 项测试通过。
-- `cargo test -p dailypaper-agent`：124 个单元测试、6 个 conversation 测试、3 个 pdf_context 测试、16 个 service 测试全部通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml -p dailypaper-agent -p dailypaper-api`：`dailypaper-agent` 133 个单元测试、6 个 conversation 测试、3 个 pdf_context 测试、16 个 service 测试，以及 `dailypaper-api` 19 个单元测试、1 个 agent 测试、21 个 library 测试、6 个 pdf_window 测试、4 个 runtime 测试全部通过。
+- `npx vitest run tests/agent-ui tests/agent`：15 个测试文件、234 项测试通过。
+- `npm run test:css`：8 个测试文件、143 项测试通过。
 - `cargo clippy -p dailypaper-agent --all-targets -- -D warnings`：通过。
 - `cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check`：通过。
 - `git diff --check`：通过。
 - AI Provider 相关组件源码检索不含 `--dsw-*`、十六进制颜色与 `rgb/rgba/hsl/hsla` 硬编码，颜色全部使用 DailyPaper 主题令牌；引导窗口模型列表使用 `--ob-*`。
-- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗、主窗口/引导窗口主题令牌 CSS 契约，以及非原生 OpenAI-compatible Responses 请求省略 `prompt_cache_retention` 且保留会话 `prompt_cache_key`；图表跨页图注页码、单行消息尾栏与用量弹层、运行态计时/shimmer、表格宽度、严格原文依据提示词、`analyze_paper_attachments` 当前论文隔离/单附件错误隔离/缓存预热/跨附件检索与指定附件读取、18 个工具 descriptor 摘要均通过自动化测试。
+- 验证覆盖：默认折叠“添加 AI 服务”入口、Provider 单卡展开与统一 Save/Cancel、API Key 随 Apply 提交且失焦不保存、折叠模型摘要、实际非空数量与无固定上限、展开编辑、拖拽与 `ArrowUp`/`ArrowDown` 排序、模型规格重命名/删除同步、`AppModal` 模型发现（搜索、全选/全不选、空选择应用、保留未发现的已配置模型、截断与空/错误态）、首次引导复用共享模型列表与发现弹窗、主窗口/引导窗口主题令牌 CSS 契约，以及非原生 OpenAI-compatible Responses 请求省略 `prompt_cache_retention` 且保留会话 `prompt_cache_key`；图表跨页图注页码、单行消息尾栏与用量弹层、运行态计时/shimmer、表格宽度、严格原文依据提示词、`analyze_paper_attachments` 当前论文隔离/单附件错误隔离/缓存预热/跨附件检索与指定附件读取、通用 `Read` 按行列切片与旧临时文件兼容、`read_paper_sections` 目录/批量读取/续读/缓存/无几何输出、章节读取卡片聚合与展开、Agent 头部目录及未加载消息分页跳转、19 个工具 descriptor 摘要均通过自动化测试。
