@@ -118,6 +118,7 @@ pub struct AiFeatures {
     pub translation: bool,
     pub insights: bool,
     pub recommendation: bool,
+    pub agent_follow_ups: bool,
 }
 
 impl Default for AiFeatures {
@@ -126,6 +127,7 @@ impl Default for AiFeatures {
             translation: true,
             insights: true,
             recommendation: true,
+            agent_follow_ups: true,
         }
     }
 }
@@ -497,7 +499,8 @@ impl Storage {
             ai_configured,
             ai_features.translation,
             ai_features.insights,
-            ai_features.recommendation
+            ai_features.recommendation,
+            ai_features.agent_follow_ups
         ]))?;
         Ok(Sha1::digest(raw)
             .iter()
@@ -597,6 +600,12 @@ pub fn parse_ai_features(raw: Option<&str>) -> AiFeatures {
             .and_then(serde_json::Value::as_bool)
         {
             features.recommendation = value;
+        }
+        if let Some(value) = object
+            .get("agentFollowUps")
+            .and_then(serde_json::Value::as_bool)
+        {
+            features.agent_follow_ups = value;
         }
     }
     features
