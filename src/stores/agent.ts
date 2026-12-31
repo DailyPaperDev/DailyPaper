@@ -7,6 +7,7 @@ import {
   deleteAgentConversationApi,
   getAgentConversationApi,
   listAgentConversationsApi,
+  listAgentConversationUserMessagesApi,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
   searchAgentConversationsApi,
@@ -15,6 +16,7 @@ import {
   type AgentConversationMeta,
   type AgentConversationPageOptions,
   type AgentConversationSummary,
+  type AgentConversationUserMessage,
   type AgentResolveAnnotationsParams,
   type AgentSearchHit,
 } from "../services/agent";
@@ -155,6 +157,22 @@ export const useAgentStore = defineStore("agent", () => {
     };
   }
 
+  async function listConversationUserMessages(
+    conversationId: string,
+  ): Promise<AgentConversationUserMessage[]> {
+    const normalizedId = conversationId.trim();
+    if (!normalizedId) return [];
+    const response = await listAgentConversationUserMessagesApi(normalizedId);
+    if (!response || response.ok === false) {
+      throw new Error("Failed to load conversation outline");
+    }
+    return Array.isArray(response.messages)
+      ? response.messages.filter((message) => (
+        Boolean(message?.id) && typeof message.text === "string"
+      ))
+      : [];
+  }
+
   async function renameConversation(
     conversationId: string,
     title: string,
@@ -232,6 +250,7 @@ export const useAgentStore = defineStore("agent", () => {
     ensureConversations,
     loadConversation,
     loadConversationWindow,
+    listConversationUserMessages,
     renameConversation,
     deleteConversation,
     searchConversations,

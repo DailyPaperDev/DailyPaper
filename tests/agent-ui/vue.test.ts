@@ -415,6 +415,61 @@ describe("AgentMessage", () => {
     expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("");
   });
 
+  it("groups consecutive paper section reads and expands them on demand", async () => {
+    const introductionOutput = {
+      mode: "read",
+      sections: [{
+        id: "introduction",
+        name: "Introduction",
+        startPage: 2,
+        endPage: 3,
+        pageCount: 2,
+        characterCount: 1200,
+        returnedCharacterCount: 800,
+        truncated: false,
+        content: "Intro text",
+      }],
+      returnedCharacterCount: 800,
+      truncated: false,
+    };
+    const message = assistantWith([
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-intro-1",
+        input: { sectionId: "introduction" },
+        output: introductionOutput,
+      }),
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-intro-2",
+        input: { sectionId: "introduction", startOffset: 800 },
+        output: { ...introductionOutput, returnedCharacterCount: 400 },
+      }),
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-methods",
+        state: "input-available",
+        input: { section: "Methods" },
+        output: undefined,
+      }),
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const toggles = wrapper.findAll(".agent-message__section-toggle");
+    expect(toggles).toHaveLength(2);
+    expect(wrapper.findAll(".agent-message__section-group")).toHaveLength(2);
+    expect(toggles[0]!.text()).toContain("Read Introduction");
+    expect(toggles[0]!.text()).toContain("2 pages · 2 reads");
+    expect(toggles[0]!.attributes("aria-expanded")).toBe("false");
+    expect(toggles[1]!.text()).toContain("Reading Methods");
+    expect(toggles[1]!.classes()).toContain("is-reading");
+    expect(wrapper.findAll(".agent-message__section-parts .agent-tool")).toHaveLength(0);
+
+    await toggles[0]!.trigger("click");
+    expect(toggles[0]!.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.findAll(".agent-message__section-parts .agent-tool")).toHaveLength(2);
+    expect(wrapper.find(".agent-message__section-parts").text()).toContain("Read paper sections");
+  });
+
   it("waits until the final answer and active tools settle before folding", async () => {
     const streaming = assistantWith([
       { type: "reasoning", text: "Thinking", state: "done" },

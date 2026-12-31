@@ -74,6 +74,13 @@ export interface AgentUiLabels {
   processStepCount: string;
   processShow: string;
   processHide: string;
+  sectionReading: string;
+  sectionRead: string;
+  sectionPages: string;
+  sectionReadMeta: string;
+  sectionShowDetails: string;
+  sectionHideDetails: string;
+  sectionUntitled: string;
   imageZoom: string;
   imageZoomClose: string;
   imageZoomIn: string;
@@ -127,6 +134,12 @@ export interface AgentUiLabels {
   removeContext: string;
   historyLabel: string;
   newConversation: string;
+  outlineLabel: string;
+  outlineTitle: string;
+  outlineEmpty: string;
+  outlineLoading: string;
+  outlineError: string;
+  outlineJump: string;
   historySearchPlaceholder: string;
   historyClearSearch: string;
   historyEmpty: string;
@@ -215,6 +228,13 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   processStepCount: "{count} steps",
   processShow: "Show thinking and tools",
   processHide: "Hide thinking and tools",
+  sectionReading: "Reading {section}",
+  sectionRead: "Read {section}",
+  sectionPages: "{pages} pages",
+  sectionReadMeta: "{pages} pages · {count} reads",
+  sectionShowDetails: "Show read details",
+  sectionHideDetails: "Hide read details",
+  sectionUntitled: "Paper sections",
   imageZoom: "Zoom image",
   imageZoomClose: "Close image preview",
   imageZoomIn: "Zoom in",
@@ -268,6 +288,12 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   removeContext: "Remove context: {label}",
   historyLabel: "Conversations",
   newConversation: "New conversation",
+  outlineLabel: "Outline",
+  outlineTitle: "Outline",
+  outlineEmpty: "No messages yet",
+  outlineLoading: "Loading outline…",
+  outlineError: "Failed to load outline: {error}",
+  outlineJump: "Jump to message",
   historySearchPlaceholder: "Search conversations",
   historyClearSearch: "Clear search",
   historyEmpty: "No conversations yet",

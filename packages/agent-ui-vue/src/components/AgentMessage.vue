@@ -500,6 +500,7 @@ const processOpenOverride = ref<boolean | null>(null);
 
 watch(() => props.message.id, () => {
   processOpenOverride.value = null;
+  sectionGroupOpen.value = {};
   copyRequestId += 1;
   resetCopyFeedback();
 });
@@ -585,6 +586,185 @@ function isPartHidden(index: number): boolean {
 
 function toggleProcess(): void {
   processOpenOverride.value = !processOpen.value;
+}
+
+interface SectionGroup {
+  key: string;
+  label: string;
+  firstIndex: number;
+  partIndexes: number[];
+  parts: AgentDynamicToolPart[];
+  active: boolean;
+  pages: number;
+  readCount: number;
+}
+
+const sectionGroupOpen = ref<Record<string, boolean>>({});
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => asString(item))
+    .filter((item): item is string => Boolean(item));
+}
+
+function sectionSelectorsFromInput(input: unknown): string[] {
+  const record = asRecord(input);
+  if (!record) return [];
+  const single = asString(record.section)
+    ?? asString(record.sectionId)
+    ?? asString(record.section_id);
+  const multiple = stringList(record.sections);
+  return single ? [single, ...multiple] : multiple;
+}
+
+function sectionGroupInfo(part: AgentMessagePart): {
+  part: AgentDynamicToolPart;
+  key: string;
+  label: string;
+} | null {
+  if (part.type !== "dynamic-tool" || part.toolName !== "read_paper_sections") return null;
+  const selectors = sectionSelectorsFromInput(part.input);
+  if (selectors.length === 0) return null;
+  const output = asRecord(part.output);
+  const outputSections = Array.isArray(output?.sections) ? output.sections : [];
+  const outputNames = outputSections
+    .map((item) => asString(asRecord(item)?.name))
+    .filter((name): name is string => Boolean(name));
+  const names = outputNames.length > 0 ? outputNames : selectors;
+  const key = `section:${names.map((name) => name.toLowerCase()).join("|")}`;
+  const label = names.length === 1 ? names[0]! : `${names[0]} +${names.length - 1}`;
+  return { part, key, label };
+}
+
+function sectionCallPages(part: AgentDynamicToolPart): number {
+  const output = asRecord(part.output);
+  const sections = Array.isArray(output?.sections) ? output.sections : [];
+  let pages = 0;
+  for (const item of sections) {
+    const record = asRecord(item);
+    if (!record) continue;
+    const pageCount = finiteNumber(record.pageCount);
+    if (pageCount !== undefined && pageCount > 0) {
+      pages += Math.floor(pageCount);
+      continue;
+    }
+    const startPage = finiteNumber(record.startPage);
+    const endPage = finiteNumber(record.endPage);
+    if (startPage !== undefined && endPage !== undefined && endPage >= startPage) {
+      pages += Math.floor(endPage - startPage + 1);
+    }
+  }
+  return pages;
+}
+
+function isActiveToolState(state: AgentDynamicToolPart["state"]): boolean {
+  return state === "input-streaming"
+    || state === "input-available"
+    || state === "approval-requested";
+}
+
+const sectionGroups = computed<SectionGroup[]>(() => {
+  const groups = new Map<string, SectionGroup>();
+  props.message.parts.forEach((part, index) => {
+    const info = sectionGroupInfo(part);
+    if (!info) return;
+    let group = groups.get(info.key);
+    if (!group) {
+      group = {
+        key: info.key,
+        label: info.label,
+        firstIndex: index,
+        partIndexes: [],
+        parts: [],
+        active: false,
+        pages: 0,
+        readCount: 0,
+      };
+      groups.set(info.key, group);
+    }
+    group.partIndexes.push(index);
+    group.parts.push(info.part);
+    group.readCount += 1;
+    if (isActiveToolState(info.part.state)) group.active = true;
+    group.pages = Math.max(group.pages, sectionCallPages(info.part));
+  });
+  return [...groups.values()];
+});
+
+const sectionGroupByFirstIndex = computed(() => {
+  const map = new Map<number, SectionGroup>();
+  for (const group of sectionGroups.value) map.set(group.firstIndex, group);
+  return map;
+});
+
+const groupedSectionPartIndexes = computed<ReadonlySet<number>>(() => {
+  const indexes = new Set<number>();
+  for (const group of sectionGroups.value) {
+    for (const index of group.partIndexes) indexes.add(index);
+  }
+  return indexes;
+});
+
+function sectionGroupAt(index: number): SectionGroup | undefined {
+  return sectionGroupByFirstIndex.value.get(index);
+}
+
+function isGroupedSectionPart(index: number): boolean {
+  return groupedSectionPartIndexes.value.has(index);
+}
+
+function sectionGroupIsOpen(key: string): boolean {
+  return Boolean(sectionGroupOpen.value[key]);
+}
+
+function sectionGroupIsOpenAt(index: number): boolean {
+  const group = sectionGroupAt(index);
+  return group ? sectionGroupIsOpen(group.key) : false;
+}
+
+function sectionGroupIsActiveAt(index: number): boolean {
+  return sectionGroupAt(index)?.active ?? false;
+}
+
+function sectionGroupPartsAt(index: number): AgentDynamicToolPart[] {
+  return sectionGroupAt(index)?.parts ?? [];
+}
+
+function sectionGroupTitleAt(index: number): string {
+  const group = sectionGroupAt(index);
+  if (!group) return "";
+  const labels = resolvedLabels.value;
+  return formatAgentUiLabel(group.active ? labels.sectionReading : labels.sectionRead, {
+    section: group.label,
+  });
+}
+
+function sectionGroupMetaAt(index: number): string | undefined {
+  const group = sectionGroupAt(index);
+  if (!group || group.active || group.pages <= 0) return undefined;
+  const labels = resolvedLabels.value;
+  return group.readCount > 1
+    ? formatAgentUiLabel(labels.sectionReadMeta, { pages: group.pages, count: group.readCount })
+    : formatAgentUiLabel(labels.sectionPages, { pages: group.pages });
+}
+
+function sectionGroupActionLabelAt(index: number): string {
+  const labels = resolvedLabels.value;
+  return sectionGroupIsOpenAt(index) ? labels.sectionHideDetails : labels.sectionShowDetails;
+}
+
+function toggleSectionGroupAt(index: number): void {
+  const group = sectionGroupAt(index);
+  if (!group) return;
+  sectionGroupOpen.value = {
+    ...sectionGroupOpen.value,
+    [group.key]: !sectionGroupOpen.value[group.key],
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -1235,6 +1415,79 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           </svg>
         </button>
 
+        <template v-if="sectionGroupAt(index)">
+          <div
+            v-show="!isPartHidden(index)"
+            class="agent-message__tool-part agent-message__section-group"
+          >
+            <button
+              type="button"
+              class="agent-message__section-toggle"
+              :class="{
+                'is-open': sectionGroupIsOpenAt(index),
+                'is-reading': sectionGroupIsActiveAt(index),
+              }"
+              :aria-expanded="sectionGroupIsOpenAt(index) ? 'true' : 'false'"
+              :aria-label="sectionGroupActionLabelAt(index)"
+              :title="sectionGroupActionLabelAt(index)"
+              @click="toggleSectionGroupAt(index)"
+            >
+              <svg class="agent-message__section-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="agent-message__section-title">{{ sectionGroupTitleAt(index) }}</span>
+              <span
+                v-if="sectionGroupMetaAt(index)"
+                class="agent-message__section-meta"
+              >{{ sectionGroupMetaAt(index) }}</span>
+            </button>
+            <div
+              v-if="sectionGroupIsOpenAt(index)"
+              class="agent-message__section-parts"
+            >
+              <div
+                v-for="(child, childIndex) in sectionGroupPartsAt(index)"
+                :key="child.toolCallId || childIndex"
+                class="agent-message__tool-part"
+              >
+                <slot
+                  v-if="$slots.tool"
+                  name="tool"
+                  :part="child"
+                  :message="message"
+                  :labels="resolvedLabels"
+                  v-bind="toolSlotHandlers(child)"
+                />
+                <component
+                  :is="rendererFor(child)"
+                  v-else-if="rendererFor(child)"
+                  :part="child"
+                  :message="message"
+                  :labels="resolvedLabels"
+                  :tool-title="toolTitle(child) ?? formatAgentToolName(child.toolName)"
+                  @approve="forwardApprove(child, $event)"
+                  @reject="forwardReject(child, $event)"
+                  @keep="forwardKeep(child, $event)"
+                  @discard="forwardDiscard(child, $event)"
+                  @focus-source="forwardFocusSource"
+                />
+                <AgentToolPart
+                  v-else
+                  :part="child"
+                  :labels="resolvedLabels"
+                  :title="toolTitle(child)"
+                  @approve="forwardApprove(child, $event)"
+                  @reject="forwardReject(child, $event)"
+                  @keep="forwardKeep(child, $event)"
+                  @discard="forwardDiscard(child, $event)"
+                  @focus-source="forwardFocusSource"
+                />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="!isGroupedSectionPart(index)">
         <div
           v-if="part.type === 'text'"
           v-show="!isPartHidden(index)"
@@ -1478,6 +1731,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           class="agent-message__step"
           aria-hidden="true"
         />
+        </template>
       </template>
     </div>
 
@@ -1734,6 +1988,85 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
 .agent-message__tool-part {
   min-width: 0;
+}
+
+.agent-message__section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-message__section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--agent-border, #dfe3ea);
+  border-radius: 10px;
+  background: var(--agent-surface, #f7f8fa);
+  color: var(--agent-text, #1c2430);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.agent-message__section-toggle:hover,
+.agent-message__section-toggle:focus-visible {
+  background: var(--agent-surface-hover, #eef1f5);
+}
+
+.agent-message__section-toggle:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-border, #dfe3ea));
+}
+
+.agent-message__section-toggle.is-reading {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 32%, var(--agent-border, #dfe3ea));
+  background: var(--agent-accent-soft, color-mix(in srgb, #2563eb 10%, transparent));
+  color: var(--agent-accent, #2563eb);
+}
+
+.agent-message__section-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-message__section-toggle.is-open .agent-message__section-chevron {
+  transform: rotate(90deg);
+}
+
+.agent-message__section-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-message__section-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--agent-muted, #657083);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.agent-message__section-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--agent-border, #dfe3ea);
 }
 
 .agent-message__text {
@@ -2520,6 +2853,8 @@ a.agent-message__card-title:hover {
   .agent-reasoning__chevron,
   .agent-message__process-toggle,
   .agent-message__process-toggle svg,
+  .agent-message__section-toggle,
+  .agent-message__section-chevron,
   .agent-message__actions,
   .agent-message__copy {
     transition: none;

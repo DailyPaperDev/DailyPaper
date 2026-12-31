@@ -21,6 +21,7 @@ import {
   cancelAgentRunApi,
   deleteAgentConversationApi,
   getAgentConversationApi,
+  listAgentConversationUserMessagesApi,
   listAgentConversationsApi,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
@@ -116,6 +117,18 @@ describe("agent service IPC wrappers", () => {
     expect(hoisted.invoke).toHaveBeenCalledWith("rename_agent_conversation", {
       conversationId: "conv-7",
       title: "Renamed conversation",
+    });
+  });
+
+  it("lists conversation user messages for the outline", async () => {
+    const response = {
+      ok: true,
+      messages: [{ id: "u-1", text: "First question", createdAt: "2026-01-01T00:00:00Z" }],
+    };
+    hoisted.invoke.mockResolvedValueOnce(response);
+    await expect(listAgentConversationUserMessagesApi("conv-7")).resolves.toEqual(response);
+    expect(hoisted.invoke).toHaveBeenCalledWith("list_agent_conversation_user_messages", {
+      conversationId: "conv-7",
     });
   });
 

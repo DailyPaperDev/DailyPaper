@@ -36,6 +36,8 @@ import {
   type AgentSourceFocusPayload,
   type AgentSourceFocusTarget,
   type AgentUiLabels,
+  formatAgentMessageClock,
+  resolveAgentUiLabels,
 } from "@dailypaper/agent-ui-vue";
 import { errorMessage } from "../../domain";
 import { useAgentStore } from "../../stores/agent";
@@ -44,6 +46,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import {
   saveAgentArtifactWithDialog,
+  type AgentConversationUserMessage,
   type AgentResolveAction,
   type AgentSearchHit,
 } from "../../services/agent";
@@ -171,6 +174,10 @@ const runError = ref("");
 const snapshotError = ref("");
 const toolActionError = ref("");
 const historyOpen = ref(false);
+const outlineOpen = ref(false);
+const outlineItems = ref<AgentConversationUserMessage[]>([]);
+const outlineLoading = ref(false);
+const outlineError = ref("");
 const historySearch = ref("");
 const searchHits = ref<AgentSearchHit[]>([]);
 const searchLoading = ref(false);
@@ -184,6 +191,7 @@ let activeRunToken = 0;
 let runController: AbortController | null = null;
 let conversationSeq = 0;
 let searchSeq = 0;
+let outlineSeq = 0;
 let searchTimer: number | null = null;
 let highlightTimer: number | null = null;
 let highlightedElement: HTMLElement | null = null;
@@ -377,6 +385,13 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   processStepCount: t("agent.ui.processStepCount", { count: "{count}" }),
   processShow: t("agent.ui.processShow"),
   processHide: t("agent.ui.processHide"),
+  sectionReading: t("agent.ui.sectionReading", { section: "{section}" }),
+  sectionRead: t("agent.ui.sectionRead", { section: "{section}" }),
+  sectionPages: t("agent.ui.sectionPages", { pages: "{pages}" }),
+  sectionReadMeta: t("agent.ui.sectionReadMeta", { pages: "{pages}", count: "{count}" }),
+  sectionShowDetails: t("agent.ui.sectionShowDetails"),
+  sectionHideDetails: t("agent.ui.sectionHideDetails"),
+  sectionUntitled: t("agent.ui.sectionUntitled"),
   imageZoom: t("agent.ui.imageZoom"),
   imageZoomClose: t("agent.ui.imageZoomClose"),
   imageZoomIn: t("agent.ui.imageZoomIn"),
@@ -430,6 +445,12 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   removeContext: t("agent.ui.removeContext", { label: "{label}" }),
   historyLabel: t("agent.ui.historyLabel"),
   newConversation: t("agent.ui.newConversation"),
+  outlineLabel: t("agent.ui.outlineLabel"),
+  outlineTitle: t("agent.ui.outlineTitle"),
+  outlineEmpty: t("agent.ui.outlineEmpty"),
+  outlineLoading: t("agent.ui.outlineLoading"),
+  outlineError: t("agent.ui.outlineError", { error: "{error}" }),
+  outlineJump: t("agent.ui.outlineJump"),
   historySearchPlaceholder: t("agent.ui.historySearchPlaceholder"),
   historyClearSearch: t("agent.ui.historyClearSearch"),
   historyEmpty: t("agent.ui.historyEmpty"),
@@ -1096,6 +1117,104 @@ function resetHistorySearch(): void {
   searchError.value = "";
 }
 
+function derivedOutlineItems(): AgentConversationUserMessage[] {
+  return messages.value
+    .filter((message) => message.role === "user")
+    .map((message) => {
+      const text = message.parts
+        .flatMap((part) => (part.type === "text" ? [part.text.trim()] : []))
+        .filter(Boolean)
+        .join("\n\n");
+      return {
+        id: message.id,
+        text: (text || "[Attachment]").slice(0, 240),
+        ...(message.createdAt ? { createdAt: message.createdAt } : {}),
+      };
+    });
+}
+
+function outlineItemTime(item: AgentConversationUserMessage): string | undefined {
+  if (!item.createdAt) return undefined;
+  const date = new Date(item.createdAt);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return formatAgentMessageClock(date, resolveAgentUiLabels(uiLabels.value));
+}
+
+async function refreshOutline(): Promise<void> {
+  const seq = ++outlineSeq;
+  outlineError.value = "";
+  const conversationId = activeConversationId.value;
+  if (!conversationId) {
+    outlineItems.value = derivedOutlineItems();
+    outlineLoading.value = false;
+    return;
+  }
+  outlineLoading.value = true;
+  try {
+    const stored = await agentStore.listConversationUserMessages(conversationId);
+    if (seq !== outlineSeq || conversationId !== activeConversationId.value) return;
+    const merged = [...stored];
+    for (const local of derivedOutlineItems()) {
+      if (!merged.some((item) => item.id === local.id)) merged.push(local);
+    }
+    outlineItems.value = merged;
+  } catch (error) {
+    if (seq !== outlineSeq) return;
+    outlineError.value = errorMessage(error);
+    outlineItems.value = derivedOutlineItems();
+  } finally {
+    if (seq === outlineSeq) outlineLoading.value = false;
+  }
+}
+
+function resetOutline(): void {
+  outlineSeq += 1;
+  outlineOpen.value = false;
+  outlineItems.value = [];
+  outlineLoading.value = false;
+  outlineError.value = "";
+}
+
+function closeOutline(): void {
+  outlineSeq += 1;
+  outlineOpen.value = false;
+  outlineLoading.value = false;
+}
+
+function toggleOutline(): void {
+  outlineOpen.value = !outlineOpen.value;
+  if (!outlineOpen.value) {
+    closeOutline();
+    return;
+  }
+  historyOpen.value = false;
+  void refreshOutline();
+}
+
+async function jumpToOutlineItem(item: AgentConversationUserMessage): Promise<void> {
+  const targetId = item.id;
+  if (!targetId) return;
+  closeOutline();
+  const seq = conversationSeq;
+  if (!messages.value.some((message) => message.id === targetId)) {
+    if (!activeConversationId.value) return;
+    let guard = 0;
+    while (
+      seq === conversationSeq
+      && conversationHasMore.value
+      && !messages.value.some((message) => message.id === targetId)
+      && guard < 200
+    ) {
+      guard += 1;
+      const loaded = await loadOlderMessagesForSequence(seq);
+      if (!loaded) break;
+    }
+  }
+  if (seq !== conversationSeq) return;
+  await nextTick();
+  await focusMessage(targetId);
+}
+
 function startNewConversation(): void {
   cancelActiveRun(true);
   conversationSeq += 1;
@@ -1117,6 +1236,7 @@ function startNewConversation(): void {
   toolActionError.value = "";
   draft.value = "";
   historyOpen.value = false;
+  resetOutline();
   resetHistorySearch();
   clearMessageHighlight();
 }
@@ -1130,6 +1250,7 @@ async function openConversation(conversationId: string, focusMessageId?: string 
   conversationHasMore.value = false;
   conversationError.value = "";
   runError.value = "";
+  resetOutline();
   snapshotError.value = "";
   toolActionError.value = "";
   try {
@@ -1261,6 +1382,7 @@ function onHistorySearch(value: string): void {
 function toggleHistory(): void {
   historyOpen.value = !historyOpen.value;
   if (!historyOpen.value) return;
+  closeOutline();
   if (agentStore.conversationsLoaded) {
     void agentStore.refreshConversations(props.paperId, true);
   } else if (!agentStore.conversationsLoading) {
@@ -1422,6 +1544,7 @@ function reconcileConversationAfterRun(expectedConversationId: string | null): v
     if (!titleRenaming.value && !titleSaving.value && summary.title?.trim()) {
       activeConversationTitle.value = summary.title.trim();
     }
+    if (outlineOpen.value) void refreshOutline();
   });
 }
 
@@ -1441,6 +1564,7 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
   runError.value = "";
   snapshotError.value = "";
   toolActionError.value = "";
+  closeOutline();
   clearMessageHighlight();
 
   const userMessage = createUserMessage(text, [], { createdAt: new Date().toISOString() });
@@ -1667,6 +1791,21 @@ onBeforeUnmount(() => {
           @click="emit('toggle-fullscreen')"
         />
         <IconButton
+          class="agent-panel__outline-toggle"
+          :label="uiLabels.outlineLabel"
+          :tooltip="uiLabels.outlineLabel"
+          :active="outlineOpen"
+          :aria-expanded="outlineOpen ? 'true' : 'false'"
+          @click="toggleOutline"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 6h12M8 12h12M8 18h12" />
+            <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" />
+            <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+            <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" />
+          </svg>
+        </IconButton>
+        <IconButton
           class="agent-panel__history-toggle"
           :label="uiLabels.historyLabel"
           :tooltip="uiLabels.historyLabel"
@@ -1788,6 +1927,56 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </Transition>
+
+      <Transition name="agent-outline">
+        <div v-if="outlineOpen" class="agent-panel__outline-layer">
+          <button
+            type="button"
+            class="agent-panel__outline-backdrop"
+            :aria-label="uiLabels.outlineLabel"
+            @click="closeOutline"
+          />
+          <aside
+            class="agent-panel__outline"
+            role="dialog"
+            :aria-label="uiLabels.outlineTitle"
+          >
+            <header class="agent-panel__outline-head">
+              <span class="agent-panel__outline-title">{{ uiLabels.outlineTitle }}</span>
+              <span v-if="outlineItems.length" class="agent-panel__outline-count">
+                {{ outlineItems.length }}
+              </span>
+            </header>
+            <p v-if="outlineError" class="agent-panel__outline-state is-error" role="alert">
+              {{ t("agent.ui.outlineError", { error: outlineError }) }}
+            </p>
+            <p
+              v-if="outlineLoading && outlineItems.length === 0"
+              class="agent-panel__outline-state"
+            >{{ uiLabels.outlineLoading }}</p>
+            <p
+              v-else-if="outlineItems.length === 0 && !outlineError"
+              class="agent-panel__outline-state"
+            >{{ uiLabels.outlineEmpty }}</p>
+            <ol v-if="outlineItems.length > 0" class="agent-panel__outline-list">
+              <li v-for="(item, itemIndex) in outlineItems" :key="item.id">
+                <button
+                  type="button"
+                  class="agent-panel__outline-item"
+                  :title="uiLabels.outlineJump"
+                  @click="jumpToOutlineItem(item)"
+                >
+                  <span class="agent-panel__outline-index">{{ itemIndex + 1 }}</span>
+                  <span class="agent-panel__outline-text">{{ item.text }}</span>
+                  <time v-if="outlineItemTime(item)" class="agent-panel__outline-time">
+                    {{ outlineItemTime(item) }}
+                  </time>
+                </button>
+              </li>
+            </ol>
+          </aside>
+        </div>
+      </Transition>
     </div>
   </section>
 </template>
@@ -1817,7 +2006,6 @@ onBeforeUnmount(() => {
   --agent-code-bg: var(--surface-subtle);
   --agent-radius: 13px;
   --agent-radius-sm: 8px;
-  --agent-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
   --agent-scrollbar-thumb: var(--scrollbar-thumb);
   --agent-font: var(--sans);
   --agent-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1992,6 +2180,11 @@ onBeforeUnmount(() => {
 }
 
 .agent-panel__history-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-panel__outline-toggle svg {
   width: 16px;
   height: 16px;
 }
@@ -2191,6 +2384,167 @@ onBeforeUnmount(() => {
   transform: translateX(-16px) scale(0.985);
 }
 
+.agent-panel__outline-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  pointer-events: none;
+}
+
+.agent-panel__outline-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.agent-panel__outline {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100% - 16px));
+  max-height: min(60vh, 460px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  pointer-events: auto;
+}
+
+.agent-panel__outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-panel__outline-title {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.agent-panel__outline-count {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-panel__outline-state {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.agent-panel__outline-state.is-error {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.agent-panel__outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.agent-panel__outline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.agent-panel__outline-item:hover,
+.agent-panel__outline-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.agent-panel__outline-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-panel__outline-text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.agent-panel__outline-time {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 20px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-outline-enter-active,
+.agent-outline-leave-active {
+  transition: opacity 160ms ease;
+}
+
+.agent-outline-enter-active .agent-panel__outline,
+.agent-outline-leave-active .agent-panel__outline {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.agent-outline-enter-from,
+.agent-outline-leave-to {
+  opacity: 0;
+}
+
+.agent-outline-enter-from .agent-panel__outline,
+.agent-outline-leave-to .agent-panel__outline {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+}
+
 @keyframes agent-panel-enter {
   from {
     opacity: 0;
@@ -2247,6 +2601,10 @@ onBeforeUnmount(() => {
   .agent-history-leave-active,
   .agent-history-enter-active .agent-panel__history-drawer,
   .agent-history-leave-active .agent-panel__history-drawer,
+  .agent-outline-enter-active,
+  .agent-outline-leave-active,
+  .agent-outline-enter-active .agent-panel__outline,
+  .agent-outline-leave-active .agent-panel__outline,
   .agent-panel :deep(.agent-message.is-search-highlight),
   .agent-panel__foreign-note-action {
     transition: none;

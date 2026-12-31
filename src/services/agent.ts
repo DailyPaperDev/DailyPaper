@@ -73,6 +73,17 @@ export interface AgentConversationResponse {
   hasMore?: boolean;
 }
 
+export interface AgentConversationUserMessage {
+  id: string;
+  text: string;
+  createdAt?: string;
+}
+
+export interface AgentConversationUserMessagesResponse {
+  ok: boolean;
+  messages: AgentConversationUserMessage[];
+}
+
 export interface AgentConversationPageOptions {
   beforeMessageId?: string;
   limit?: number;
@@ -168,6 +179,15 @@ export function renameAgentConversationApi(
   title: string,
 ): Promise<AgentConversationResponse> {
   return invoke<AgentConversationResponse>("rename_agent_conversation", { conversationId, title });
+}
+
+export function listAgentConversationUserMessagesApi(
+  conversationId: string,
+): Promise<AgentConversationUserMessagesResponse> {
+  return invoke<AgentConversationUserMessagesResponse>(
+    "list_agent_conversation_user_messages",
+    { conversationId },
+  );
 }
 
 export function deleteAgentConversationApi(
