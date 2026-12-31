@@ -3,12 +3,14 @@
 
 mod artifacts;
 mod compact;
+mod context;
 mod conversation;
 mod error;
 mod followups;
 mod pdf_context;
 mod prompt;
 mod protocol;
+mod run_ledger;
 mod runner;
 mod search;
 mod sections;
@@ -16,6 +18,14 @@ mod service;
 mod tools;
 mod util;
 
+pub use context::{
+    BudgetPolicy, ContextCheckpointSummary, ContextLayer, ContextLayerKind, ContextLayerUsage,
+    ContextManager, ContextProjectionInput, ContextStatus, ContextView, MEMORY_CONTEXT_HEADER,
+    MEMORY_RECALL_MAX_ITEMS, MemoryContextBlock, PINNED_STATE_TOKEN_BUDGET, UsageAnchor,
+    build_memory_context, estimate_json_tokens, estimate_message_text_tokens,
+    estimate_message_tokens, estimate_text_tokens, estimate_tool_definition_tokens,
+    estimate_tool_definitions_tokens, project_context,
+};
 pub use conversation::{
     AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
     AgentConversationUserMessage, AgentConversationWindow, AgentStoredMessage,
@@ -35,5 +45,5 @@ pub use sections::{
     PaperSection, detect_paper_sections, find_paper_section, section_for_page, section_full_text,
     slice_section_text,
 };
-pub use service::AgentService;
+pub use service::{AgentCompactionOutcome, AgentCompactionResult, AgentService};
 pub use tools::SnapshotHub;

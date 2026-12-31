@@ -11,9 +11,12 @@ use dailypaper_agent::{
     AgentService, AgentSnapshotSubmission, AgentStoredMessage, AgentStreamChunk,
 };
 use dailypaper_storage::{
-    AgentAnnotationInput, AiProviderModelSpec, AiProviderPatch, AnnotationError,
+    AgentAnnotationInput, AgentMemoryInput, AgentMemoryKind, AgentMemoryScope,
+    AgentMemorySourceInput, AgentMemorySourceKind, AgentMemoryStatus, AiProviderModelSpec,
+    AiProviderPatch, AnnotationError,
 };
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::{
     TestContext, add_attachment, minimal_text_pdf, seeded_paper_with_attachment, test_context,
@@ -262,6 +265,49 @@ async fn run_compacts_existing_history_once_before_starting_the_turn() {
         chunks.first(),
         Some(AgentStreamChunk::RunStart { .. })
     ));
+    let start_index = chunks
+        .iter()
+        .position(|chunk| matches!(chunk, AgentStreamChunk::CompactionStart { .. }))
+        .expect("compaction start event");
+    let end_index = chunks
+        .iter()
+        .position(|chunk| matches!(chunk, AgentStreamChunk::CompactionEnd { .. }))
+        .expect("compaction end event");
+    assert_eq!(end_index, start_index + 1);
+    assert_eq!(
+        chunks
+            .iter()
+            .filter(|chunk| matches!(
+                chunk,
+                AgentStreamChunk::CompactionStart { .. } | AgentStreamChunk::CompactionEnd { .. }
+            ))
+            .count(),
+        2
+    );
+    match &chunks[start_index] {
+        AgentStreamChunk::CompactionStart {
+            conversation_id,
+            mode,
+            up_to_index,
+            token_before,
+        } => {
+            assert_eq!(conversation_id, "conv-compact-pre");
+            assert_eq!(mode, "auto");
+            assert_eq!(*up_to_index, Some(compaction.up_to_index));
+            assert_eq!(*token_before, compaction.token_before);
+        }
+        other => panic!("expected compaction start, got {other:?}"),
+    }
+    match &chunks[end_index] {
+        AgentStreamChunk::CompactionEnd {
+            conversation_id,
+            compaction: ended,
+        } => {
+            assert_eq!(conversation_id, "conv-compact-pre");
+            assert_eq!(ended, compaction);
+        }
+        other => panic!("expected compaction end, got {other:?}"),
+    }
     assert!(
         chunks.iter().any(|chunk| matches!(
             chunk,
@@ -1012,4 +1058,421 @@ async fn loading_conversation_reconciles_db_annotation_status_into_jsonl() {
             .and_then(Value::as_str),
         Some("confirmed")
     );
+}
+
+fn provider_sse_response() -> &'static str {
+    concat!(
+        r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Grounded answer from the paper."},"finish_reason":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":12,"total_tokens":132}}"#,
+        "\n\n",
+        "data: [DONE]\n\n",
+    )
+}
+
+async fn read_mock_request_body(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let count = stream.read(&mut chunk).await.ok()?;
+        if count == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..count]);
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position;
+        }
+    };
+    let headers = String::from_utf8_lossy(&buffer[..header_end]);
+    let content_length = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    let mut body = buffer[header_end + 4..].to_vec();
+    while body.len() < content_length {
+        let count = stream.read(&mut chunk).await.ok()?;
+        if count == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..count]);
+    }
+    body.truncate(content_length);
+    Some(String::from_utf8_lossy(&body).into_owned())
+}
+
+struct MockStreamingProvider {
+    base_url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl MockStreamingProvider {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&requests);
+        let body = provider_sse_response().to_owned();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let request = read_mock_request_body(&mut stream)
+                    .await
+                    .unwrap_or_default();
+                captured.lock().expect("request log").push(request);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        Self {
+            base_url: format!("http://{address}/v1"),
+            requests,
+            handle,
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().expect("request log").clone()
+    }
+}
+
+impl Drop for MockStreamingProvider {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+async fn configure_streaming_provider(context: &TestContext, base_url: &str) {
+    context
+        .storage
+        .create_ai_provider(AiProviderPatch {
+            name: Some("Mock Streaming".to_owned()),
+            provider_type: Some("openai-completions".to_owned()),
+            base_url: Some(base_url.to_owned()),
+            model: Some("test-model".to_owned()),
+            models: None,
+            model_specs: Some(vec![AiProviderModelSpec {
+                id: "test-model".to_owned(),
+                context_window: Some(16_384),
+                max_output_tokens: Some(1_024),
+            }]),
+            api_key: Some("test-key".to_owned()),
+            is_default: Some(true),
+            clear_api_key: None,
+        })
+        .await
+        .expect("create mock provider");
+}
+
+async fn seed_recall_memory(context: &TestContext, paper_id: &str) -> String {
+    context
+        .storage
+        .agent_upsert_memory(&AgentMemoryInput {
+            scope: AgentMemoryScope::Paper,
+            scope_id: paper_id.to_owned(),
+            kind: AgentMemoryKind::Fact,
+            text: "The kinase inhibitor reduced phosphorylation in the zebrafish model.".to_owned(),
+            importance: 0.9,
+            confidence: 0.9,
+            status: AgentMemoryStatus::Active,
+            metadata: json!({}),
+            sources: vec![AgentMemorySourceInput {
+                kind: AgentMemorySourceKind::PaperPage,
+                paper_id: Some(paper_id.to_owned()),
+                conversation_id: None,
+                run_id: None,
+                message_id: None,
+                attachment_id: Some("att-1".to_owned()),
+                source_id: None,
+                page_index: Some(0),
+                section: None,
+                locator: None,
+                quote: Some("Agent attachment text".to_owned()),
+                url: None,
+            }],
+            entities: Vec::new(),
+            conflicts_with: Vec::new(),
+            superseded_by: None,
+        })
+        .await
+        .expect("seed paper memory")
+        .id
+}
+
+fn tool_names_from_request(body: &str) -> Vec<String> {
+    let value: Value = serde_json::from_str(body).expect("request JSON");
+    value
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| {
+                    tool.pointer("/function/name")
+                        .or_else(|| tool.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn conversation_jsonl(context: &TestContext, conversation_id: &str) -> String {
+    let directory = context.agent_root.join("conversations");
+    let mut paths = fs::read_dir(&directory)
+        .expect("conversations dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(conversation_id))
+        })
+        .collect::<Vec<_>>();
+    paths.sort();
+    let mut content = String::new();
+    for path in paths {
+        let bytes = fs::read(&path).expect("read conversation file");
+        let decoded = if path.extension().and_then(|value| value.to_str()) == Some("zst") {
+            zstd::stream::decode_all(bytes.as_slice()).expect("decompress conversation")
+        } else {
+            bytes
+        };
+        content.push_str(&String::from_utf8_lossy(&decoded));
+    }
+    content
+}
+
+fn memory_recall_events(content: &str) -> Vec<Value> {
+    content
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line.get("event").and_then(Value::as_str) == Some("memory/recalled"))
+        .collect()
+}
+
+#[tokio::test]
+async fn run_recalls_paper_memory_and_persists_context_metadata_and_event() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    let memory_id = seed_recall_memory(&context, &paper_id).await;
+    let server = MockStreamingProvider::start().await;
+    configure_streaming_provider(&context, &server.base_url).await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let (chunks, emit) = recording_emitter();
+
+    service
+        .run(
+            AgentRunRequest {
+                conversation_id: None,
+                message: Some(user_message(
+                    "Explain what the kinase inhibitor does in the zebrafish model",
+                )),
+                messages: Vec::new(),
+                reasoning: Default::default(),
+                provider_id: None,
+                model: None,
+                context: AgentRunContext {
+                    paper_id: Some(paper_id.clone()),
+                    attachment_id: Some("att-1".to_owned()),
+                    page_index: Some(0),
+                    ..Default::default()
+                },
+            },
+            emit,
+        )
+        .await
+        .expect("run returns Ok");
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("Long-term memory recall"));
+    assert!(requests[0].contains(&memory_id));
+    assert!(requests[0].contains("The kinase inhibitor reduced phosphorylation"));
+    let tool_names = tool_names_from_request(&requests[0]);
+    for expected in ["search_memory", "read_memory", "remember", "search_history"] {
+        assert!(
+            tool_names.iter().any(|name| name == expected),
+            "missing {expected}"
+        );
+    }
+
+    let chunks = chunks.lock().unwrap().clone();
+    let conversation_id = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::RunStart {
+                conversation_id, ..
+            } => Some(conversation_id.clone()),
+            _ => None,
+        })
+        .expect("run-start conversation id");
+    assert!(
+        chunks.iter().any(|chunk| matches!(
+            chunk,
+            AgentStreamChunk::ContextStatus { status }
+                if status.memory_enabled == Some(true)
+                    && status.memory_count == 1
+                    && status.used_memory_ids.contains(&memory_id)
+        )),
+        "expected context-status with recalled memory: {chunks:?}"
+    );
+    let detail = service
+        .get_conversation(&conversation_id)
+        .await
+        .expect("load conversation");
+    let metadata = detail
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .and_then(|message| message.metadata.as_ref())
+        .expect("assistant metadata");
+    assert!(
+        metadata["usedMemoryIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(memory_id.as_str())))
+    );
+    assert!(metadata["usedMemories"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["id"].as_str() == Some(memory_id.as_str()))
+    }));
+    assert!(
+        metadata["context"]["estimatedInputTokens"]
+            .as_u64()
+            .is_some_and(|value| value > 0)
+    );
+    assert!(
+        metadata["context"]["usedMemoryIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(memory_id.as_str())))
+    );
+
+    let stored = context
+        .storage
+        .agent_get_memory(&memory_id)
+        .await
+        .expect("load memory")
+        .expect("memory exists");
+    assert!(stored.last_recalled_at.is_some());
+    let events = memory_recall_events(&conversation_jsonl(&context, &conversation_id));
+    assert_eq!(events.len(), 1);
+    assert!(
+        events[0]["payload"]["memoryIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(memory_id.as_str())))
+    );
+}
+
+#[tokio::test]
+async fn run_skips_memory_recall_tools_and_events_when_memory_is_disabled() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    let memory_id = seed_recall_memory(&context, &paper_id).await;
+    let mut updates = serde_json::Map::new();
+    updates.insert("agentMemory".to_owned(), json!(false));
+    context
+        .storage
+        .update_ai_features(&updates)
+        .await
+        .expect("disable memory");
+    let server = MockStreamingProvider::start().await;
+    configure_streaming_provider(&context, &server.base_url).await;
+    let service = AgentService::new(context.storage.clone(), context.pdf.clone());
+    let (chunks, emit) = recording_emitter();
+
+    service
+        .run(
+            AgentRunRequest {
+                conversation_id: None,
+                message: Some(user_message(
+                    "Explain what the kinase inhibitor does in the zebrafish model",
+                )),
+                messages: Vec::new(),
+                reasoning: Default::default(),
+                provider_id: None,
+                model: None,
+                context: AgentRunContext {
+                    paper_id: Some(paper_id),
+                    attachment_id: Some("att-1".to_owned()),
+                    page_index: Some(0),
+                    ..Default::default()
+                },
+            },
+            emit,
+        )
+        .await
+        .expect("run returns Ok");
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].contains("Long-term memory recall"));
+    assert!(!requests[0].contains(&memory_id));
+    let tool_names = tool_names_from_request(&requests[0]);
+    assert!(tool_names.iter().any(|name| name == "read_page"));
+    for hidden in ["search_memory", "read_memory", "remember", "search_history"] {
+        assert!(
+            !tool_names.iter().any(|name| name == hidden),
+            "memory-off request exposed {hidden}"
+        );
+    }
+
+    let chunks = chunks.lock().unwrap().clone();
+    let conversation_id = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::RunStart {
+                conversation_id, ..
+            } => Some(conversation_id.clone()),
+            _ => None,
+        })
+        .expect("run-start conversation id");
+    assert!(
+        !chunks
+            .iter()
+            .any(|chunk| matches!(chunk, AgentStreamChunk::Error { .. }))
+    );
+    assert!(chunks.iter().any(|chunk| matches!(
+        chunk,
+        AgentStreamChunk::ContextStatus { status }
+            if status.memory_enabled == Some(false)
+                && status.memory_count == 0
+                && status.used_memory_ids.is_empty()
+    )));
+    let detail = service
+        .get_conversation(&conversation_id)
+        .await
+        .expect("load conversation");
+    let metadata = detail
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .and_then(|message| message.metadata.as_ref())
+        .expect("assistant metadata");
+    assert_eq!(metadata["usedMemoryIds"], json!([]));
+    assert_eq!(metadata["usedMemories"], json!([]));
+    let stored = context
+        .storage
+        .agent_get_memory(&memory_id)
+        .await
+        .expect("load memory")
+        .expect("memory exists");
+    assert!(stored.last_recalled_at.is_none());
+    assert!(memory_recall_events(&conversation_jsonl(&context, &conversation_id)).is_empty());
 }

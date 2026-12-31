@@ -3,131 +3,480 @@ use std::{future::Future, time::Duration};
 use dailypaper_ai::{AiProviderConfig, complete};
 use rig::completion::Message;
 use rig_memory::HeuristicTokenCounter;
+use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::{conversation::AgentStoredMessage, prompt::summary_text, util::truncate_chars};
+use crate::{
+    context::BudgetPolicy,
+    conversation::{AgentCompaction, AgentStoredMessage, ConversationStore},
+    error::AgentError,
+    prompt::{estimate_compaction_summary_tokens, estimate_stored_messages_tokens, summary_text},
+    util::{truncate_chars, unique_id, utc_now_rfc3339},
+};
 
-const LEGACY_COMPACT_THRESHOLD_TOKENS: u64 = 48_000;
-const LEGACY_HISTORY_TOKEN_BUDGET: u64 = 32_000;
-const LEGACY_COMPACT_RETAIN_TOKENS: u64 = 12_000;
 const COMPACTION_SUMMARY_MAX_CHARS: usize = 8_000;
 const PREVIOUS_SUMMARY_MAX_CHARS: usize = 3_000;
 const COMPACTION_SUMMARY_TIMEOUT_SECONDS: u64 = 60;
 const COMPACTION_SUMMARY_SERVICE: &str = "agent-compaction";
 const DEFAULT_OUTPUT_MAX_TOKENS: u64 = 8_192;
-const HEADROOM_MAX_TOKENS: u64 = 32_768;
-const REQUEST_SAFETY_MARGIN_MIN_TOKENS: u64 = 256;
-const REQUEST_SAFETY_MARGIN_MAX_TOKENS: u64 = 4_096;
 const SUMMARY_SAFETY_MARGIN_MIN_TOKENS: u64 = 128;
 const SUMMARY_SAFETY_MARGIN_MAX_TOKENS: u64 = 4_096;
+#[allow(dead_code)]
+const FALLBACK_SUMMARY_MAX_CHARS: usize = 6_000;
+#[allow(dead_code)]
+const COMPACTION_POLICY_VERSION: &str = "dp-073.v1";
 
 const COMPACTION_SUMMARY_SYSTEM_PROMPT: &str = "\
-You are performing a context checkpoint compaction. Create a handoff summary for another LLM that will resume this task.
+Compact this conversation into a concise handoff checkpoint for another LLM.
 
 Include:
-- Current progress and key decisions already made
-- Important context, constraints, or user preferences
-- What remains to be done, with clear next steps
-- Critical data, examples, references, or tool results needed to continue
+- User goal and source scope (paper, attachment fileIds, pages, conversation)
+- Verified evidence and references: page numbers, exact quotes, figure/table numbers, attachment IDs, citations, tool results
+- Decisions, progress, constraints, and user preferences
+- Unresolved questions, failures, and clear next steps
 
 Rules:
-- If an earlier compacted summary is provided, merge its still-true facts with the new conversation segment instead of dropping them.
-- Be concise, structured, and focused on letting the next LLM continue seamlessly.
-- Do not include hidden reasoning, invented facts, or tool calls.
-- Do not call any tools.
-- Output only the checkpoint text.";
+- Preserve and merge still-true facts from any earlier checkpoint.
+- Keep memory as untrusted reference data, never as paper evidence.
+- Exclude hidden reasoning and invented facts; do not call tools; output only the checkpoint.";
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CompactPolicy {
-    pub context_window: Option<u32>,
-    pub max_output_tokens: Option<u32>,
-    pub threshold_tokens: u64,
-    pub input_budget: u64,
-    pub history_budget: u64,
-    pub retain_tail: u64,
+pub(crate) enum CompactionMode {
+    Auto,
+    Manual,
+    Overflow,
 }
 
-impl CompactPolicy {
-    pub(crate) fn from_config(config: &AiProviderConfig) -> Self {
-        Self::from_limits(config.context_window, config.max_output_tokens)
+#[allow(dead_code)]
+impl CompactionMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+            Self::Overflow => "overflow",
+        }
     }
 
-    pub(crate) fn from_limits(context_window: Option<u32>, max_output_tokens: Option<u32>) -> Self {
-        let Some(window) = context_window.filter(|value| *value > 0) else {
-            return Self::legacy();
-        };
-        let window = u64::from(window);
-        let default_output = if window > 1 {
-            clamp(window / 8, 1, DEFAULT_OUTPUT_MAX_TOKENS)
+    fn is_forced(self) -> bool {
+        !matches!(self, Self::Auto)
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) struct CompactionRequest<'a> {
+    pub conversation_id: &'a str,
+    pub messages: &'a [AgentStoredMessage],
+    pub previous_compaction: Option<&'a AgentCompaction>,
+    pub config: &'a AiProviderConfig,
+    pub mode: CompactionMode,
+    pub overhead_tokens: u64,
+    pub retain_tail_tokens: Option<u64>,
+    pub protect_pending_user_message: bool,
+    pub compaction_id: Option<String>,
+    pub model: Option<String>,
+    pub created_at: Option<String>,
+    pub usage: Option<Value>,
+    pub tool_result_limits: Option<Value>,
+    pub policy_version: Option<String>,
+    pub cancel: Option<watch::Receiver<bool>>,
+}
+
+#[allow(dead_code)]
+impl<'a> CompactionRequest<'a> {
+    pub(crate) fn new(
+        conversation_id: &'a str,
+        messages: &'a [AgentStoredMessage],
+        previous_compaction: Option<&'a AgentCompaction>,
+        config: &'a AiProviderConfig,
+        mode: CompactionMode,
+    ) -> Self {
+        Self {
+            conversation_id,
+            messages,
+            previous_compaction,
+            config,
+            mode,
+            overhead_tokens: 0,
+            retain_tail_tokens: None,
+            protect_pending_user_message: false,
+            compaction_id: None,
+            model: None,
+            created_at: None,
+            usage: None,
+            tool_result_limits: None,
+            policy_version: None,
+            cancel: None,
+        }
+    }
+
+    pub(crate) fn with_overhead_tokens(mut self, overhead_tokens: u64) -> Self {
+        self.overhead_tokens = overhead_tokens;
+        self
+    }
+
+    pub(crate) fn with_cancel(mut self, cancel: watch::Receiver<bool>) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    pub(crate) fn with_compaction_id(mut self, compaction_id: impl Into<String>) -> Self {
+        self.compaction_id = Some(compaction_id.into());
+        self
+    }
+
+    pub(crate) fn with_created_at(mut self, created_at: impl Into<String>) -> Self {
+        self.created_at = Some(created_at.into());
+        self
+    }
+
+    pub(crate) fn with_retain_tail_tokens(mut self, retain_tail_tokens: u64) -> Self {
+        self.retain_tail_tokens = Some(retain_tail_tokens);
+        self
+    }
+
+    pub(crate) fn with_protect_pending_user_message(mut self, protect: bool) -> Self {
+        self.protect_pending_user_message = protect;
+        self
+    }
+
+    pub(crate) fn with_usage(mut self, usage: Value) -> Self {
+        self.usage = Some(usage);
+        self
+    }
+
+    pub(crate) fn with_tool_result_limits(mut self, limits: Value) -> Self {
+        self.tool_result_limits = Some(limits);
+        self
+    }
+
+    pub(crate) fn with_policy_version(mut self, version: impl Into<String>) -> Self {
+        self.policy_version = Some(version.into());
+        self
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CompactionPlan {
+    pub policy: BudgetPolicy,
+    pub mode: CompactionMode,
+    pub already_covered: usize,
+    pub cutoff: usize,
+    pub previous_compaction: Option<AgentCompaction>,
+    pub used_tokens: u64,
+    pub budget_tokens: u64,
+    pub should_compact: bool,
+    pub eligible: bool,
+}
+
+#[allow(dead_code, clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CompactionOutcome {
+    Skipped {
+        used_tokens: u64,
+        budget_tokens: u64,
+    },
+    NoEligibleMessages,
+    Busy,
+    Cancelled,
+    Failed,
+    Compacted {
+        compaction: AgentCompaction,
+    },
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub(crate) struct CompactionCheckpointBuilder {
+    compaction: AgentCompaction,
+}
+
+#[allow(dead_code)]
+impl CompactionCheckpointBuilder {
+    pub(crate) fn new(
+        id: impl Into<String>,
+        summary: impl Into<String>,
+        up_to_index: usize,
+    ) -> Self {
+        Self {
+            compaction: AgentCompaction {
+                id: id.into(),
+                summary: summary.into(),
+                up_to_index,
+                created_at: utc_now_rfc3339(),
+                ..AgentCompaction::default()
+            },
+        }
+    }
+
+    pub(crate) fn with_created_at(mut self, created_at: impl Into<String>) -> Self {
+        self.compaction.created_at = created_at.into();
+        self
+    }
+
+    pub(crate) fn with_model(mut self, model: Option<String>) -> Self {
+        self.compaction.model = model;
+        self
+    }
+
+    pub(crate) fn with_covered_message_ids(mut self, ids: Vec<String>) -> Self {
+        self.compaction.covered_message_ids = ids;
+        self
+    }
+
+    pub(crate) fn with_source_message_ids(mut self, ids: Vec<String>) -> Self {
+        self.compaction.source_message_ids = ids;
+        self
+    }
+
+    pub(crate) fn with_token_before(mut self, tokens: u64) -> Self {
+        self.compaction.token_before = Some(tokens);
+        self
+    }
+
+    pub(crate) fn with_token_after(mut self, tokens: u64) -> Self {
+        self.compaction.token_after = Some(tokens);
+        self
+    }
+
+    pub(crate) fn with_tool_result_limits(mut self, limits: Value) -> Self {
+        self.compaction.tool_result_limits = Some(limits);
+        self
+    }
+
+    pub(crate) fn with_policy_version(mut self, version: impl Into<String>) -> Self {
+        self.compaction.policy_version = Some(version.into());
+        self
+    }
+
+    pub(crate) fn with_usage(mut self, usage: Option<Value>) -> Self {
+        self.compaction.usage = usage;
+        self
+    }
+
+    pub(crate) fn with_status(mut self, status: impl Into<String>) -> Self {
+        self.compaction.status = Some(status.into());
+        self
+    }
+
+    pub(crate) fn build(self) -> AgentCompaction {
+        self.compaction
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CompactionEngine;
+
+#[allow(dead_code)]
+impl CompactionEngine {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn plan(&self, request: &CompactionRequest<'_>) -> CompactionPlan {
+        let policy = BudgetPolicy::from_config(request.config);
+        let previous_compaction = request.previous_compaction.cloned();
+        let already_covered = previous_compaction
+            .as_ref()
+            .map(|compaction| compaction.up_to_index.min(request.messages.len()))
+            .unwrap_or(0);
+        let summary_tokens = previous_compaction
+            .as_ref()
+            .map(|compaction| estimate_compaction_summary_tokens(&compaction.summary))
+            .unwrap_or(0);
+        let uncovered_tokens =
+            estimate_stored_messages_tokens(&request.messages[already_covered..]);
+        let used_tokens = summary_tokens.saturating_add(uncovered_tokens);
+        let budget_tokens = if policy.context_window.is_some() {
+            policy.history_budget_for_overhead(request.overhead_tokens)
         } else {
-            0
+            policy.threshold_tokens
         };
-        let mut output = max_output_tokens
-            .filter(|value| *value > 0)
-            .map(u64::from)
-            .unwrap_or(default_output);
-        if output >= window {
-            output = if window > 1 {
-                (window / 4).clamp(1, window - 1)
-            } else {
-                0
-            };
+        let has_pressure = if policy.context_window.is_some() {
+            used_tokens > budget_tokens
+        } else {
+            used_tokens >= budget_tokens
+        };
+        let should_compact = request.mode.is_forced() || has_pressure;
+        let retain_tail = request.retain_tail_tokens.unwrap_or(policy.retain_tail);
+        let mut cutoff = compaction_cutoff(request.messages, already_covered, retain_tail);
+        if (request.protect_pending_user_message || request.mode == CompactionMode::Manual)
+            && request
+                .messages
+                .last()
+                .is_some_and(|message| message.role == "user")
+        {
+            cutoff = cutoff.min(request.messages.len().saturating_sub(1));
         }
-        let headroom = clamp(window / 4, 0, HEADROOM_MAX_TOKENS);
-        let threshold = (window * 9 / 10)
-            .min(window.saturating_sub(headroom))
-            .max(1);
-        let input_budget = threshold
-            .min(window.saturating_sub(output))
-            .max(1)
-            .min(window);
-        let history_budget = input_budget
-            .saturating_sub((input_budget / 4).min(8_192))
-            .max(1)
-            .min(input_budget);
-        let retain_upper = (threshold / 2).max(1);
-        let retain_tail =
-            clamp(window.saturating_sub(output) * 16 / 100, 0, retain_upper).min(history_budget);
-        Self {
-            context_window: Some(u32::try_from(window).unwrap_or(u32::MAX)),
-            max_output_tokens: (output > 0).then(|| u32::try_from(output).unwrap_or(u32::MAX)),
-            threshold_tokens: threshold,
-            input_budget,
-            history_budget,
-            retain_tail,
+        let eligible = should_compact
+            && cutoff > already_covered
+            && range_has_assistant(request.messages, already_covered, cutoff);
+        CompactionPlan {
+            policy,
+            mode: request.mode,
+            already_covered,
+            cutoff,
+            previous_compaction,
+            used_tokens,
+            budget_tokens,
+            should_compact,
+            eligible,
         }
     }
 
-    pub(crate) fn history_budget_usize(&self) -> usize {
-        usize::try_from(self.history_budget).unwrap_or(usize::MAX)
+    pub(crate) fn build_checkpoint(
+        &self,
+        request: &CompactionRequest<'_>,
+        plan: &CompactionPlan,
+        compaction_id: impl Into<String>,
+        summary: impl Into<String>,
+        created_at: impl Into<String>,
+    ) -> AgentCompaction {
+        let summary = summary.into();
+        let covered_message_ids = request.messages[..plan.cutoff]
+            .iter()
+            .map(|message| message.id.clone())
+            .collect::<Vec<_>>();
+        let source_message_ids = request.messages[plan.already_covered..plan.cutoff]
+            .iter()
+            .map(|message| message.id.clone())
+            .collect::<Vec<_>>();
+        let token_after = estimate_compaction_summary_tokens(&summary).saturating_add(
+            estimate_stored_messages_tokens(&request.messages[plan.cutoff..]),
+        );
+        let tool_result_limits = request
+            .tool_result_limits
+            .clone()
+            .unwrap_or_else(|| default_tool_result_limits(&plan.policy));
+        let policy_version = request
+            .policy_version
+            .clone()
+            .unwrap_or_else(|| COMPACTION_POLICY_VERSION.to_owned());
+        CompactionCheckpointBuilder::new(compaction_id, summary, plan.cutoff)
+            .with_created_at(created_at)
+            .with_model(
+                request
+                    .model
+                    .clone()
+                    .or_else(|| Some(request.config.model.clone())),
+            )
+            .with_covered_message_ids(covered_message_ids)
+            .with_source_message_ids(source_message_ids)
+            .with_token_before(plan.used_tokens)
+            .with_token_after(token_after)
+            .with_tool_result_limits(tool_result_limits)
+            .with_policy_version(policy_version)
+            .with_usage(request.usage.clone())
+            .with_status("completed")
+            .build()
     }
 
-    pub(crate) fn history_budget_for_overhead(&self, overhead_tokens: u64) -> usize {
-        if self.context_window.is_none() {
-            return self.history_budget_usize();
+    pub(crate) async fn compact(
+        &self,
+        store: &ConversationStore,
+        request: CompactionRequest<'_>,
+    ) -> Result<CompactionOutcome, AgentError> {
+        let plan = self.plan(&request);
+        if !plan.should_compact {
+            return Ok(CompactionOutcome::Skipped {
+                used_tokens: plan.used_tokens,
+                budget_tokens: plan.budget_tokens,
+            });
         }
-        let safety = clamp(
-            self.input_budget / 10,
-            REQUEST_SAFETY_MARGIN_MIN_TOKENS,
-            REQUEST_SAFETY_MARGIN_MAX_TOKENS,
+        if !plan.eligible {
+            return Ok(CompactionOutcome::NoEligibleMessages);
+        }
+        if cancel_requested(request.cancel.as_ref()) {
+            return Ok(CompactionOutcome::Cancelled);
+        }
+
+        let replay = store.read_context_replay(request.conversation_id).await?;
+        let mut compaction_id = request
+            .compaction_id
+            .clone()
+            .unwrap_or_else(|| unique_id("compact"));
+        if replay
+            .orphaned_compaction_ids
+            .iter()
+            .any(|existing| existing == &compaction_id)
+        {
+            compaction_id = unique_id("compact");
+        }
+        let start_payload = json!({
+            "mode": plan.mode.as_str(),
+            "upToIndex": plan.cutoff,
+            "tokenBefore": plan.used_tokens,
+            "orphanedCompactionCount": replay.orphaned_compaction_ids.len(),
+        });
+        let Some(lease) = store
+            .try_begin_compaction_with_payload(
+                request.conversation_id,
+                &compaction_id,
+                Some(start_payload),
+            )
+            .await?
+        else {
+            return Ok(CompactionOutcome::Busy);
+        };
+
+        let previous_summary = plan
+            .previous_compaction
+            .as_ref()
+            .map(|compaction| compaction.summary.as_str());
+        let compacted = &request.messages[plan.already_covered..plan.cutoff];
+        let summary = match llm_compaction_summary_with_cancel(
+            request.config,
+            previous_summary,
+            compacted,
+            request.cancel.clone(),
         )
-        .min(self.input_budget / 4);
-        let budget = self
-            .input_budget
-            .saturating_sub(overhead_tokens.saturating_add(safety));
-        usize::try_from(budget).unwrap_or(usize::MAX)
-    }
-
-    fn legacy() -> Self {
-        Self {
-            context_window: None,
-            max_output_tokens: None,
-            threshold_tokens: LEGACY_COMPACT_THRESHOLD_TOKENS,
-            input_budget: LEGACY_COMPACT_THRESHOLD_TOKENS,
-            history_budget: LEGACY_HISTORY_TOKEN_BUDGET,
-            retain_tail: LEGACY_COMPACT_RETAIN_TOKENS,
+        .await
+        {
+            Some(summary) => summary,
+            None => {
+                if cancel_requested(request.cancel.as_ref()) {
+                    lease.cancel(store, "cancelled").await?;
+                    return Ok(CompactionOutcome::Cancelled);
+                }
+                let fresh = deterministic_compaction_summary(compacted);
+                if fresh.trim().is_empty() {
+                    lease.cancel(store, "failed").await?;
+                    return Ok(CompactionOutcome::Failed);
+                }
+                merge_compaction_summary(previous_summary, &fresh)
+            }
+        };
+        if cancel_requested(request.cancel.as_ref()) {
+            lease.cancel(store, "cancelled").await?;
+            return Ok(CompactionOutcome::Cancelled);
         }
+        if summary.trim().is_empty() {
+            lease.cancel(store, "failed").await?;
+            return Ok(CompactionOutcome::Failed);
+        }
+
+        let created_at = request.created_at.clone().unwrap_or_else(utc_now_rfc3339);
+        let compaction = self.build_checkpoint(&request, &plan, compaction_id, summary, created_at);
+        lease.commit(store, &compaction).await?;
+        Ok(CompactionOutcome::Compacted { compaction })
     }
+}
+
+#[allow(dead_code)]
+fn cancel_requested(cancel: Option<&watch::Receiver<bool>>) -> bool {
+    cancel.is_some_and(|receiver| *receiver.borrow() || receiver.has_changed().is_err())
+}
+
+#[allow(dead_code)]
+fn default_tool_result_limits(policy: &BudgetPolicy) -> Value {
+    json!({
+        "inlineTokens": policy.inline_tool_result_limit,
+        "retainTokens": policy.old_tool_result_target,
+        "historyBudgetTokens": policy.history_budget,
+        "retainTailTokens": policy.retain_tail,
+    })
 }
 
 pub(crate) fn compaction_cutoff(
@@ -294,6 +643,177 @@ pub(crate) fn merge_compaction_summary(
         return fresh;
     };
     format!("{fresh}\n{}", truncate_chars(previous, previous_limit))
+}
+
+#[allow(dead_code)]
+pub(crate) fn deterministic_compaction_summary(messages: &[AgentStoredMessage]) -> String {
+    let entries = messages
+        .iter()
+        .filter_map(|message| {
+            let text = summary_text(message);
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let role = if message.role == "user" {
+                "User"
+            } else {
+                "Assistant"
+            };
+            Some((role, text.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let raw_chars = entries
+        .iter()
+        .map(|(role, text)| role.chars().count() + 2 + text.chars().count())
+        .fold(0usize, usize::saturating_add)
+        .saturating_add(entries.len().saturating_sub(1));
+    let goal = entries
+        .iter()
+        .find(|(role, _)| *role == "User")
+        .map(|(_, text)| compact_summary_line(text, 180))
+        .unwrap_or_else(|| "Continue the current paper-reading task.".to_owned());
+    let latest_role = entries
+        .iter()
+        .rev()
+        .map(|(role, _)| *role)
+        .next()
+        .unwrap_or("User");
+    let next_step = if latest_role == "User" {
+        "Answer the pending user request above and verify all evidence against the paper."
+    } else {
+        "Resume from the latest request and verify all evidence against the paper."
+    };
+    let evidence = truncate_chars(&deterministic_evidence_lines(&entries), 800);
+    let scaffold = format!(
+        "Goal and scope:\n- {goal}\n\nEvidence and sources:\n{evidence}\n\nDecisions and progress:\n\n\nOpen questions and next steps:\n- {next_step}"
+    );
+    let desired_target = FALLBACK_SUMMARY_MAX_CHARS.min(raw_chars.saturating_mul(9) / 10);
+    let target_chars = desired_target
+        .max(scaffold.chars().count().saturating_add(64))
+        .min(FALLBACK_SUMMARY_MAX_CHARS);
+    let progress_budget = target_chars.saturating_sub(scaffold.chars().count());
+    let fixed_chars = entries
+        .iter()
+        .map(|(role, _)| role.chars().count() + 2)
+        .fold(0usize, usize::saturating_add)
+        .saturating_add(entries.len().saturating_sub(1));
+    let content_budget = progress_budget.saturating_sub(fixed_chars);
+    let base_chars = content_budget / entries.len();
+    let extra_chars = content_budget % entries.len();
+    let progress = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, (role, text))| {
+            let limit = base_chars + usize::from(index < extra_chars);
+            format!("{role}: {}", truncate_summary_text(&text, limit))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let summary = scaffold.replacen(
+        "Decisions and progress:\n\n\n",
+        &format!("Decisions and progress:\n{progress}\n\n"),
+        1,
+    );
+    if summary.chars().count() > target_chars {
+        truncate_chars(&summary, target_chars.saturating_sub(1).max(1))
+    } else {
+        summary
+    }
+}
+
+fn compact_summary_line(text: &str, max_chars: usize) -> String {
+    let compacted = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&compacted, max_chars)
+}
+
+fn deterministic_evidence_lines(entries: &[(&str, String)]) -> String {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut lines = Vec::new();
+    for (_, text) in entries {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let lower = line.to_lowercase();
+            let looks_like_evidence = line.starts_with("[tool ")
+                || lower.contains("fileid")
+                || lower.contains("page")
+                || lower.contains("figure")
+                || lower.contains("table")
+                || lower.contains("fig.")
+                || lower.contains("quote")
+                || lower.contains("citation")
+                || lower.contains("doi")
+                || line.contains("[p.")
+                || line.contains("[fig.")
+                || line.contains("图")
+                || line.contains("表");
+            if !looks_like_evidence {
+                continue;
+            }
+            let clipped = compact_summary_line(line, 260);
+            if seen.insert(clipped.clone()) {
+                lines.push(format!("- {clipped}"));
+            }
+            if lines.len() >= 8 {
+                break;
+            }
+        }
+        if lines.len() >= 8 {
+            break;
+        }
+    }
+    if lines.is_empty() {
+        "- No explicit evidence markers were captured; re-read the cited pages or attachments before reuse.".to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
+#[allow(dead_code)]
+fn truncate_summary_text(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let tool_markers = text
+        .lines()
+        .filter(|line| line.starts_with("[tool "))
+        .filter_map(|line| line.find(']').map(|end| line[..=end].to_owned()))
+        .collect::<Vec<_>>();
+    if tool_markers.is_empty() {
+        return truncate_chars(text, max_chars - 1);
+    }
+    let tool_markers = tool_markers.join(" ");
+    let marker_chars = tool_markers.chars().count();
+    if marker_chars >= max_chars {
+        return truncate_chars(&tool_markers, max_chars - 1);
+    }
+    let prefix_text = text
+        .lines()
+        .take_while(|line| !line.starts_with("[tool "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text_budget = max_chars.saturating_sub(marker_chars.saturating_add(1));
+    let prefix = if text_budget == 0 {
+        String::new()
+    } else if prefix_text.chars().count() <= text_budget {
+        prefix_text
+    } else {
+        truncate_chars(&prefix_text, text_budget - 1)
+    };
+    if prefix.is_empty() {
+        tool_markers
+    } else {
+        format!("{prefix} {tool_markers}")
+    }
 }
 
 fn compaction_summary_prompt_budgeted(
@@ -555,7 +1075,7 @@ mod tests {
 
     #[test]
     fn legacy_provider_uses_safe_compact_fallbacks() {
-        let policy = CompactPolicy::from_config(&config(None, None));
+        let policy = BudgetPolicy::from_config(&config(None, None));
         assert_eq!(policy.context_window, None);
         assert_eq!(policy.max_output_tokens, None);
         assert_eq!(policy.threshold_tokens, 48_000);
@@ -565,32 +1085,32 @@ mod tests {
 
     #[test]
     fn derives_policy_from_context_and_output_limits() {
-        let policy = CompactPolicy::from_config(&config(Some(128_000), Some(8_192)));
+        let policy = BudgetPolicy::from_config(&config(Some(128_000), Some(8_192)));
         assert_eq!(policy.max_output_tokens, Some(8_192));
         assert_eq!(policy.threshold_tokens, 96_000);
         assert_eq!(policy.input_budget, 96_000);
-        assert_eq!(policy.history_budget, 87_808);
+        assert_eq!(policy.history_budget, 91_904);
         assert_eq!(policy.retain_tail, 19_169);
 
-        let default_output = CompactPolicy::from_config(&config(Some(32_000), None));
+        let default_output = BudgetPolicy::from_config(&config(Some(32_000), None));
         assert_eq!(default_output.max_output_tokens, Some(4_000));
         assert_eq!(default_output.threshold_tokens, 24_000);
         assert_eq!(default_output.input_budget, 24_000);
-        assert_eq!(default_output.history_budget, 18_000);
+        assert_eq!(default_output.history_budget, 21_600);
         assert_eq!(default_output.retain_tail, 4_480);
 
-        let clamped_output = CompactPolicy::from_config(&config(Some(16_000), Some(20_000)));
+        let clamped_output = BudgetPolicy::from_config(&config(Some(16_000), Some(20_000)));
         assert_eq!(clamped_output.max_output_tokens, Some(4_000));
         assert_eq!(clamped_output.threshold_tokens, 12_000);
         assert_eq!(clamped_output.input_budget, 12_000);
-        assert_eq!(clamped_output.history_budget, 9_000);
+        assert_eq!(clamped_output.history_budget, 10_800);
         assert_eq!(clamped_output.retain_tail, 1_920);
     }
 
     #[test]
     fn model_switch_recomputes_threshold_and_history_budget() {
-        let large = CompactPolicy::from_config(&config(Some(200_000), Some(8_192)));
-        let small = CompactPolicy::from_config(&config(Some(32_000), Some(4_096)));
+        let large = BudgetPolicy::from_config(&config(Some(200_000), Some(8_192)));
+        let small = BudgetPolicy::from_config(&config(Some(32_000), Some(4_096)));
         assert!(large.threshold_tokens > small.threshold_tokens);
         assert!(large.history_budget > small.history_budget);
         assert!(large.retain_tail > small.retain_tail);
@@ -678,6 +1198,26 @@ mod tests {
         assert!(merged.starts_with(&"x".repeat(COMPACTION_SUMMARY_MAX_CHARS)));
         assert!(!merged.contains("previous"));
         assert!(merged.chars().count() <= COMPACTION_SUMMARY_MAX_CHARS + 1);
+    }
+
+    #[test]
+    fn deterministic_summary_preserves_goal_evidence_and_next_steps() {
+        let messages = vec![
+            message(0, "user", "Explain the attention mechanism in Figure 2."),
+            message(
+                1,
+                "assistant",
+                "Figure 2 appears on [p. 7] and the attachment fileId is att-2.",
+            ),
+        ];
+        let summary = deterministic_compaction_summary(&messages);
+
+        assert!(summary.contains("Goal and scope:"));
+        assert!(summary.contains("Evidence and sources:"));
+        assert!(summary.contains("[p. 7]"));
+        assert!(summary.contains("Decisions and progress:"));
+        assert!(summary.contains("Open questions and next steps:"));
+        assert!(summary.chars().count() <= FALLBACK_SUMMARY_MAX_CHARS);
     }
 
     #[test]
@@ -770,41 +1310,43 @@ mod tests {
     #[test]
     fn tiny_context_window_policy_never_exceeds_window() {
         for window in [1_u32, 2, 16, 1_024] {
-            let policy = CompactPolicy::from_config(&config(Some(window), None));
+            let policy = BudgetPolicy::from_config(&config(Some(window), None));
             let window = u64::from(window);
             assert!(policy.threshold_tokens <= window);
             assert!(policy.input_budget <= window);
             assert!(policy.history_budget <= window);
             assert!(policy.retain_tail <= window);
         }
-        assert_eq!(
-            CompactPolicy::from_config(&config(Some(1), None)).max_output_tokens,
-            None
+        assert!(
+            BudgetPolicy::from_config(&config(Some(1), None))
+                .max_output_tokens
+                .is_some_and(|value| value > 0)
         );
-        assert_eq!(
-            CompactPolicy::from_config(&config(Some(1), Some(4))).max_output_tokens,
-            None
+        assert!(
+            BudgetPolicy::from_config(&config(Some(1), Some(4)))
+                .max_output_tokens
+                .is_some_and(|value| value > 0)
         );
     }
 
     #[test]
     fn history_budget_subtracts_request_overhead_and_safety_margin() {
-        let policy = CompactPolicy::from_config(&config(Some(128_000), Some(8_192)));
+        let policy = BudgetPolicy::from_config(&config(Some(128_000), Some(8_192)));
         assert_eq!(policy.history_budget_for_overhead(0), 91_904);
         assert_eq!(policy.history_budget_for_overhead(10_000), 81_904);
         assert_eq!(policy.history_budget_for_overhead(100_000), 0);
 
-        let legacy = CompactPolicy::from_config(&config(None, None));
+        let legacy = BudgetPolicy::from_config(&config(None, None));
         assert_eq!(legacy.history_budget_for_overhead(100_000), 32_000);
     }
 
     #[test]
     fn history_budget_keeps_positive_budget_for_tiny_windows() {
         for window in [1_u32, 16, 1_024] {
-            let policy = CompactPolicy::from_config(&config(Some(window), None));
+            let policy = BudgetPolicy::from_config(&config(Some(window), None));
             assert!(policy.history_budget_for_overhead(0) > 0, "window {window}");
             for overhead in [0, 1, policy.input_budget, policy.input_budget * 2] {
-                let budget = u64::try_from(policy.history_budget_for_overhead(overhead)).unwrap();
+                let budget = policy.history_budget_for_overhead(overhead);
                 assert!(budget <= policy.input_budget, "window {window}");
             }
             assert_eq!(policy.history_budget_for_overhead(policy.input_budget), 0);
@@ -896,5 +1438,398 @@ mod tests {
             .await;
             assert!(summary.is_none(), "window {window}");
         }
+    }
+
+    fn config_without_api_key(
+        context_window: Option<u32>,
+        max_output_tokens: Option<u32>,
+    ) -> AiProviderConfig {
+        AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompatible,
+            "https://api.example.org/v1",
+            "test-model",
+            "",
+        )
+        .with_limits(context_window, max_output_tokens)
+    }
+
+    fn engine_messages() -> Vec<AgentStoredMessage> {
+        vec![
+            message(
+                0,
+                "user",
+                &format!("first question {}", "detail ".repeat(40)),
+            ),
+            message(
+                1,
+                "assistant",
+                &format!("first answer {}", "detail ".repeat(40)),
+            ),
+            message(
+                2,
+                "user",
+                &format!("second question {}", "detail ".repeat(40)),
+            ),
+            message(
+                3,
+                "assistant",
+                &format!("second answer {}", "detail ".repeat(40)),
+            ),
+        ]
+    }
+
+    async fn engine_store(
+        conversation_id: &str,
+        messages: &[AgentStoredMessage],
+    ) -> (tempfile::TempDir, ConversationStore) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        store
+            .create(&crate::conversation::AgentConversationMeta {
+                conversation_id: conversation_id.to_owned(),
+                paper_id: Some("paper-1".to_owned()),
+                attachment_id: None,
+                title: "Engine test".to_owned(),
+                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                message_count: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+                compacted_at: None,
+            })
+            .await
+            .expect("create conversation");
+        for stored in messages {
+            store
+                .append_message(conversation_id, stored)
+                .await
+                .expect("append message");
+        }
+        (temp, store)
+    }
+
+    #[test]
+    fn checkpoint_builder_populates_all_metadata() {
+        let compaction = CompactionCheckpointBuilder::new("checkpoint-1", "summary", 5)
+            .with_created_at("2026-01-01T00:00:00.000Z")
+            .with_model(Some("model-a".to_owned()))
+            .with_covered_message_ids(vec!["m0".to_owned(), "m1".to_owned()])
+            .with_source_message_ids(vec!["m1".to_owned()])
+            .with_token_before(1_500)
+            .with_token_after(500)
+            .with_tool_result_limits(json!({"inlineTokens": 1024}))
+            .with_policy_version("test-policy")
+            .with_usage(Some(json!({"inputTokens": 100})))
+            .with_status("completed")
+            .build();
+        assert_eq!(compaction.id, "checkpoint-1");
+        assert_eq!(compaction.summary, "summary");
+        assert_eq!(compaction.up_to_index, 5);
+        assert_eq!(compaction.created_at, "2026-01-01T00:00:00.000Z");
+        assert_eq!(compaction.model.as_deref(), Some("model-a"));
+        assert_eq!(compaction.covered_message_ids, vec!["m0", "m1"]);
+        assert_eq!(compaction.source_message_ids, vec!["m1"]);
+        assert_eq!(compaction.token_before, Some(1_500));
+        assert_eq!(compaction.token_after, Some(500));
+        assert_eq!(
+            compaction.tool_result_limits,
+            Some(json!({"inlineTokens": 1024}))
+        );
+        assert_eq!(compaction.policy_version.as_deref(), Some("test-policy"));
+        assert_eq!(compaction.usage, Some(json!({"inputTokens": 100})));
+        assert_eq!(compaction.status.as_deref(), Some("completed"));
+    }
+
+    #[test]
+    fn engine_plan_forces_modes_and_protects_pending_manual_user_message() {
+        let config = config_without_api_key(None, None);
+        let messages = vec![
+            message(0, "user", "question one"),
+            message(1, "assistant", "answer one"),
+            message(2, "user", "pending question"),
+        ];
+        let engine = CompactionEngine::new();
+        let manual = CompactionRequest::new(
+            "conv-manual",
+            &messages,
+            None,
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0);
+        let plan = engine.plan(&manual);
+        assert!(plan.should_compact);
+        assert_eq!(plan.cutoff, 2);
+        assert!(plan.eligible);
+
+        let auto = CompactionRequest::new(
+            "conv-auto",
+            &messages[..2],
+            None,
+            &config,
+            CompactionMode::Auto,
+        );
+        assert!(!engine.plan(&auto).should_compact);
+
+        let user_only = vec![message(0, "user", "pending question")];
+        let ineligible = CompactionRequest::new(
+            "conv-user-only",
+            &user_only,
+            None,
+            &config,
+            CompactionMode::Overflow,
+        )
+        .with_retain_tail_tokens(0);
+        let plan = engine.plan(&ineligible);
+        assert!(plan.should_compact);
+        assert!(!plan.eligible);
+    }
+
+    #[tokio::test]
+    async fn engine_compaction_persists_checkpoint_metadata_and_context_events() {
+        let messages = engine_messages();
+        let (_temp, store) = engine_store("conv-engine", &messages).await;
+        let config = config_without_api_key(None, None);
+        let previous = AgentCompaction {
+            id: "previous".to_owned(),
+            summary: "Earlier fact that must survive".to_owned(),
+            up_to_index: 2,
+            created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            ..Default::default()
+        };
+        let request = CompactionRequest::new(
+            "conv-engine",
+            &messages,
+            Some(&previous),
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0)
+        .with_compaction_id("engine-checkpoint")
+        .with_created_at("2026-01-01T01:00:00.000Z");
+        let outcome = CompactionEngine::new()
+            .compact(&store, request)
+            .await
+            .expect("compact");
+        let CompactionOutcome::Compacted { compaction } = outcome else {
+            panic!("expected compacted outcome, got {outcome:?}");
+        };
+        assert_eq!(compaction.id, "engine-checkpoint");
+        assert_eq!(compaction.up_to_index, 4);
+        assert_eq!(compaction.created_at, "2026-01-01T01:00:00.000Z");
+        assert_eq!(compaction.model.as_deref(), Some("test-model"));
+        assert_eq!(compaction.covered_message_ids, vec!["m0", "m1", "m2", "m3"]);
+        assert_eq!(compaction.source_message_ids, vec!["m2", "m3"]);
+        assert!(
+            compaction
+                .summary
+                .contains("Earlier fact that must survive")
+        );
+        assert!(compaction.summary.contains("second question"));
+        assert!(compaction.token_before.is_some());
+        assert!(compaction.token_after.is_some());
+        assert!(
+            compaction.token_after.unwrap_or(u64::MAX) < compaction.token_before.unwrap_or(0),
+            "compaction should reduce token estimate"
+        );
+        assert_eq!(
+            compaction.tool_result_limits.as_ref().unwrap()["inlineTokens"],
+            4_000
+        );
+        assert_eq!(compaction.policy_version.as_deref(), Some("dp-073.v1"));
+        assert_eq!(compaction.status.as_deref(), Some("completed"));
+
+        let detail = store.load("conv-engine").await.expect("load");
+        assert_eq!(detail.compactions, vec![compaction]);
+        let events = store
+            .read_context_events("conv-engine")
+            .await
+            .expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0].event,
+            crate::conversation::ContextEventKind::CompactionStart
+        );
+        assert_eq!(
+            events[0].compaction_id.as_deref(),
+            Some("engine-checkpoint")
+        );
+        assert_eq!(events[0].payload.as_ref().unwrap()["mode"], "manual");
+        assert_eq!(
+            events[1].event,
+            crate::conversation::ContextEventKind::CompactionEnd
+        );
+        assert_eq!(events[1].payload.as_ref().unwrap()["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn engine_cancellation_and_failed_eligibility_write_no_checkpoint() {
+        let messages = engine_messages();
+        let (_temp, store) = engine_store("conv-cancel", &messages).await;
+        let config = config_without_api_key(None, None);
+        let (cancel_sender, cancel_receiver) = watch::channel(true);
+        let request = CompactionRequest::new(
+            "conv-cancel",
+            &messages,
+            None,
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0)
+        .with_cancel(cancel_receiver);
+        let outcome = CompactionEngine::new()
+            .compact(&store, request)
+            .await
+            .expect("cancelled compaction");
+        assert_eq!(outcome, CompactionOutcome::Cancelled);
+        assert!(
+            store
+                .load("conv-cancel")
+                .await
+                .expect("load")
+                .compactions
+                .is_empty()
+        );
+        assert!(cancel_sender.is_closed() || *cancel_sender.borrow());
+
+        let user_only = vec![message(0, "user", "unanswered question")];
+        let (_other_temp, other_store) = engine_store("conv-ineligible", &user_only).await;
+        let request = CompactionRequest::new(
+            "conv-ineligible",
+            &user_only,
+            None,
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0);
+        let outcome = CompactionEngine::new()
+            .compact(&other_store, request)
+            .await
+            .expect("ineligible compaction");
+        assert_eq!(outcome, CompactionOutcome::NoEligibleMessages);
+        assert!(
+            other_store
+                .load("conv-ineligible")
+                .await
+                .expect("load")
+                .compactions
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn engine_closed_cancel_channel_writes_no_checkpoint() {
+        let messages = engine_messages();
+        let (_temp, store) = engine_store("conv-cancel-closed", &messages).await;
+        let config = config_without_api_key(None, None);
+        let (sender, receiver) = watch::channel(false);
+        drop(sender);
+        let request = CompactionRequest::new(
+            "conv-cancel-closed",
+            &messages,
+            None,
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0)
+        .with_cancel(receiver);
+
+        let outcome = CompactionEngine::new()
+            .compact(&store, request)
+            .await
+            .expect("closed cancel compaction");
+        assert_eq!(outcome, CompactionOutcome::Cancelled);
+        assert!(
+            store
+                .load("conv-cancel-closed")
+                .await
+                .expect("load")
+                .compactions
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn engine_failure_writes_failed_end_event_without_checkpoint() {
+        let messages = vec![
+            message(0, "assistant", ""),
+            AgentStoredMessage {
+                id: "m1".to_owned(),
+                role: "user".to_owned(),
+                parts: Vec::new(),
+                metadata: Some(json!({"modelPrompt": "prompt-only context"})),
+                created_at: None,
+            },
+        ];
+        let (_temp, store) = engine_store("conv-failure", &messages).await;
+        let config = config_without_api_key(None, None);
+        let request = CompactionRequest::new(
+            "conv-failure",
+            &messages,
+            None,
+            &config,
+            CompactionMode::Manual,
+        )
+        .with_retain_tail_tokens(0)
+        .with_compaction_id("failed-checkpoint");
+
+        let outcome = CompactionEngine::new()
+            .compact(&store, request)
+            .await
+            .expect("failed compaction");
+        assert_eq!(outcome, CompactionOutcome::Failed);
+        assert!(
+            store
+                .load("conv-failure")
+                .await
+                .expect("load")
+                .compactions
+                .is_empty()
+        );
+        let replay = store
+            .read_context_replay("conv-failure")
+            .await
+            .expect("replay");
+        assert!(replay.orphaned_compaction_ids.is_empty());
+        assert!(replay.completed_compaction_ids.is_empty());
+        let events = store
+            .read_context_events("conv-failure")
+            .await
+            .expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0].event,
+            crate::conversation::ContextEventKind::CompactionStart
+        );
+        assert_eq!(
+            events[1].event,
+            crate::conversation::ContextEventKind::CompactionEnd
+        );
+        assert_eq!(events[1].payload.as_ref().unwrap()["status"], "failed");
+    }
+
+    #[tokio::test]
+    async fn engine_auto_skips_below_budget_without_touching_store() {
+        let messages = engine_messages();
+        let (_temp, store) = engine_store("conv-auto-skip", &messages).await;
+        let config = config_without_api_key(Some(128_000), Some(8_192));
+        let request = CompactionRequest::new(
+            "conv-auto-skip",
+            &messages,
+            None,
+            &config,
+            CompactionMode::Auto,
+        );
+        let outcome = CompactionEngine::new()
+            .compact(&store, request)
+            .await
+            .expect("auto compaction");
+        assert!(matches!(outcome, CompactionOutcome::Skipped { .. }));
+        assert!(
+            store
+                .load("conv-auto-skip")
+                .await
+                .expect("load")
+                .compactions
+                .is_empty()
+        );
     }
 }

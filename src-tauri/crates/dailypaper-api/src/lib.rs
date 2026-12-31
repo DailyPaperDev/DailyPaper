@@ -24,12 +24,16 @@ mod storage;
 mod validation;
 
 pub use agent::{
-    AgentConversationResponse, AgentConversationUserMessagesResponse, AgentConversationsResponse,
-    AgentDeleteConversationResponse, AgentFollowUpQuestionsResponse,
-    AgentResolveAnnotationsResponse, AgentSearchResponse, cancel_agent_run,
-    delete_agent_conversation, generate_agent_follow_up_questions, get_agent_conversation,
-    list_agent_conversation_user_messages, list_agent_conversations, rename_agent_conversation,
-    resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
+    AgentCompactConversationResponse, AgentContextStatusResponse, AgentConversationResponse,
+    AgentConversationUserMessagesResponse, AgentConversationsResponse,
+    AgentDeleteConversationResponse, AgentDeleteMemoryResponse, AgentFollowUpQuestionsResponse,
+    AgentListMemoriesResponse, AgentResetMemoriesResponse, AgentResolveAnnotationsResponse,
+    AgentSearchMemoriesResponse, AgentSearchResponse, cancel_agent_run, compact_agent_conversation,
+    delete_agent_conversation, delete_agent_memory, generate_agent_follow_up_questions,
+    get_agent_context_status, get_agent_conversation, list_agent_conversation_user_messages,
+    list_agent_conversations, list_agent_memories, rename_agent_conversation, reset_agent_memories,
+    resolve_agent_annotations, search_agent_conversations, search_agent_memories, start_agent_run,
+    submit_agent_snapshot,
 };
 pub use ai::{
     AiOperationLocks, DiscoverAiModelsRequest, create_ai_provider, delete_ai_provider,

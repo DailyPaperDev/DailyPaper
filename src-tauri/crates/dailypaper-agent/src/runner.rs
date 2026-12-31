@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -22,19 +25,25 @@ use rig::{
     streaming::{Item, PartKind, StreamEvent},
     tool::{DynamicTool, ToolContext},
 };
+#[cfg(test)]
 use rig_memory::HeuristicTokenCounter;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
-    compact::CompactPolicy,
-    conversation::AgentStoredMessage,
+    context::{
+        BudgetPolicy, ContextManager, UsageAnchor, estimate_message_tokens,
+        estimate_tool_definition_tokens,
+        tool_result::{PrunedToolResult, prune_older_tool_results_with_report_arc},
+    },
+    conversation::{AgentStoredMessage, ContextEvent, ContextEventKind, ConversationStore},
     error::AgentError,
     prompt::{
         estimate_request_overhead_tokens, minimal_history_group_tokens,
         shrink_history_group_to_budget,
     },
     protocol::{AgentReasoningLevel, AgentStreamChunk},
+    tools::ToolRuntime,
     util::{sha1_hex, unique_id, utc_now_rfc3339},
 };
 
@@ -48,10 +57,96 @@ pub struct RunTelemetry {
     pub tool_call_count: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RunContextBudget {
-    pub policy: CompactPolicy,
+    pub policy: BudgetPolicy,
     pub tool_tokens: u64,
+    pub usage_anchor: Arc<Mutex<UsageAnchor>>,
+    pub active_tools: Option<Vec<String>>,
+}
+
+#[derive(Clone)]
+struct PruneEventLog {
+    store: ConversationStore,
+    conversation_id: String,
+    user_message_id: String,
+    run_id: String,
+    emitted: Arc<Mutex<HashSet<String>>>,
+}
+
+impl PruneEventLog {
+    fn from_runtime(runtime: &ToolRuntime) -> Self {
+        Self {
+            store: runtime.conversation_store.clone(),
+            conversation_id: runtime.conversation_id.clone(),
+            user_message_id: runtime.user_message_id.clone(),
+            run_id: runtime.run_id.clone(),
+            emitted: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    async fn record(&self, pruned: &[PrunedToolResult]) {
+        for item in pruned {
+            let event_key = format!(
+                "{}:{}:{}:{}",
+                item.call_id,
+                item.priority.as_str(),
+                item.original_tokens,
+                item.result_tokens
+            );
+            {
+                let mut emitted = self
+                    .emitted
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if !emitted.insert(event_key) {
+                    continue;
+                }
+            }
+
+            let mut event = ContextEvent::new(ContextEventKind::ToolResultPruned);
+            if !item.call_id.trim().is_empty() {
+                event.tool_call_id = Some(item.call_id.clone());
+            }
+            if !self.user_message_id.trim().is_empty() {
+                event.message_ids = vec![self.user_message_id.clone()];
+            }
+            let mut payload = serde_json::Map::new();
+            payload.insert("toolName".to_owned(), json!(item.tool_name));
+            payload.insert("priority".to_owned(), json!(item.priority.as_str()));
+            payload.insert("tokenBefore".to_owned(), json!(item.original_tokens));
+            payload.insert("tokenAfter".to_owned(), json!(item.result_tokens));
+            payload.insert("savedTokens".to_owned(), json!(item.saved_tokens()));
+            payload.insert(
+                "omittedCharacters".to_owned(),
+                json!(item.omitted_characters),
+            );
+            payload.insert("omittedLines".to_owned(), json!(item.omitted_lines));
+            payload.insert("runId".to_owned(), json!(self.run_id));
+            if let Some(file_id) = item.file_id.as_ref() {
+                payload.insert("fileId".to_owned(), json!(file_id));
+            }
+            if let Some(source_file_id) = item.source_file_id.as_ref() {
+                payload.insert("sourceFileId".to_owned(), json!(source_file_id));
+            }
+            if let Some(artifact_id) = item.artifact_id.as_ref() {
+                payload.insert("artifactId".to_owned(), json!(artifact_id));
+            }
+            event.payload = Some(Value::Object(payload));
+
+            if let Err(error) = self
+                .store
+                .append_context_event(&self.conversation_id, &event)
+                .await
+            {
+                tracing::warn!(
+                    conversation_id = %self.conversation_id,
+                    call_id = %item.call_id,
+                    "tool result prune event append failed: {error}"
+                );
+            }
+        }
+    }
 }
 
 pub struct RunOutput {
@@ -114,6 +209,28 @@ impl AgentCache {
         self.tool_tokens
     }
 
+    pub fn tool_names(&self) -> Vec<String> {
+        self.tools
+            .iter()
+            .map(|tool| tool.definition().name.to_string())
+            .collect()
+    }
+
+    pub fn tool_token_estimate_for(&self, active_tools: Option<&[String]>) -> u64 {
+        let Some(active_tools) = active_tools else {
+            return self.tool_tokens;
+        };
+        let allowed = active_tools
+            .iter()
+            .map(|name| name.as_str())
+            .collect::<HashSet<_>>();
+        self.tools
+            .iter()
+            .filter(|tool| allowed.contains(tool.definition().name.as_ref()))
+            .map(|tool| estimate_tool_definition_tokens(&tool.definition()))
+            .fold(0u64, u64::saturating_add)
+    }
+
     pub fn agent_for(&self, config: &AiProviderConfig) -> Result<Agent, AiError> {
         config.validate()?;
         let key = AgentCacheKey::from_config(config);
@@ -162,32 +279,60 @@ impl AgentCache {
 }
 
 fn estimate_tool_tokens(tools: &[DynamicTool]) -> u64 {
-    let counter = HeuristicTokenCounter::default();
     tools
         .iter()
-        .map(|tool| counter.count_tool(&tool.definition()) as u64)
+        .map(|tool| estimate_tool_definition_tokens(&tool.definition()))
         .fold(0u64, u64::saturating_add)
 }
 
-#[derive(Clone)]
 struct ContextBudgetHook {
-    policy: CompactPolicy,
+    policy: BudgetPolicy,
     preamble: String,
     tool_tokens: u64,
+    usage_anchor: Arc<Mutex<UsageAnchor>>,
+    last_estimated: Arc<AtomicU64>,
+    active_tools: Option<Vec<String>>,
+    events: Option<PruneEventLog>,
 }
 
 impl ContextBudgetHook {
-    fn new(policy: CompactPolicy, preamble: &str, tool_tokens: u64) -> Self {
+    fn new(
+        budget: &RunContextBudget,
+        preamble: &str,
+        last_estimated: Arc<AtomicU64>,
+        events: Option<PruneEventLog>,
+    ) -> Self {
         Self {
-            policy,
+            policy: budget.policy,
             preamble: preamble.to_owned(),
-            tool_tokens,
+            tool_tokens: budget.tool_tokens,
+            usage_anchor: Arc::clone(&budget.usage_anchor),
+            last_estimated,
+            active_tools: budget.active_tools.clone(),
+            events,
         }
     }
 
-    fn trim_history(&self, prompt: &Message, history: &[Arc<Message>]) -> Vec<Arc<Message>> {
+    fn trim_history(
+        &self,
+        prompt: &Message,
+        history: &[Arc<Message>],
+    ) -> (Vec<Arc<Message>>, Vec<PrunedToolResult>) {
+        let target_tokens = usize::try_from(self.policy.old_tool_result_target)
+            .unwrap_or(usize::MAX)
+            .max(64);
+        let prune_outcome = prune_older_tool_results_with_report_arc(history, target_tokens, 4);
+        let pruned_messages = prune_outcome.messages;
+        let pruned_results = prune_outcome.pruned;
+        let history: &[Arc<Message>] = &pruned_messages;
         let overhead = estimate_request_overhead_tokens(&self.preamble, prompt, self.tool_tokens);
-        let mut budget = self.policy.history_budget_for_overhead(overhead);
+        let anchor = self
+            .usage_anchor
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let manager = ContextManager::new(self.policy, anchor.clone());
+        let mut budget = manager.raw_history_budget_for_raw_overhead(overhead);
         if prompt.results().next().is_some()
             && let Some(&(start, end)) = history_groups(history).last()
         {
@@ -203,12 +348,18 @@ impl ContextBudgetHook {
                     .iter()
                     .map(|message| message.as_ref().clone())
                     .collect::<Vec<_>>();
-                let pairing_floor =
-                    minimal_history_group_tokens(&messages, &HeuristicTokenCounter::default());
+                let pairing_floor = minimal_history_group_tokens(&messages);
                 budget = budget.max(pairing_floor);
             }
         }
-        trim_history_to_budget(history, budget)
+        let trimmed = trim_history_to_budget(history, budget);
+        let trimmed_tokens = trimmed
+            .iter()
+            .map(|message| estimate_message_tokens(message))
+            .fold(0u64, u64::saturating_add);
+        self.last_estimated
+            .store(overhead.saturating_add(trimmed_tokens), Ordering::Relaxed);
+        (trimmed, pruned_results)
     }
 }
 
@@ -218,12 +369,24 @@ impl AgentHook for ContextBudgetHook {
         _ctx: &HookContext,
         event: CompletionCallEvent<'_>,
     ) -> CompletionCallAction {
-        let trimmed = self.trim_history(event.prompt, event.history);
-        if histories_are_unchanged(event.history, &trimmed) {
-            CompletionCallAction::Continue
-        } else {
-            CompletionCallAction::patch(RequestPatch::new().history(trimmed))
+        let (trimmed, pruned_results) = self.trim_history(event.prompt, event.history);
+        if let Some(events) = self.events.as_ref()
+            && !pruned_results.is_empty()
+        {
+            events.record(&pruned_results).await;
         }
+        let history_changed = !histories_are_unchanged(event.history, &trimmed);
+        if !history_changed && self.active_tools.is_none() {
+            return CompletionCallAction::Continue;
+        }
+        let mut patch = RequestPatch::new();
+        if history_changed {
+            patch = patch.history(trimmed);
+        }
+        if let Some(active_tools) = self.active_tools.clone() {
+            patch = patch.active_tools(active_tools);
+        }
+        CompletionCallAction::patch(patch)
     }
 }
 
@@ -237,14 +400,13 @@ fn histories_are_unchanged(before: &[Arc<Message>], after: &[Arc<Message>]) -> b
 
 fn trim_history_to_budget(history: &[Arc<Message>], token_budget: usize) -> Vec<Arc<Message>> {
     let groups = history_groups(history);
-    let counter = HeuristicTokenCounter::default();
     let mut kept_groups: Vec<Vec<Arc<Message>>> = Vec::new();
     let mut kept_tokens = 0usize;
     for &(start, end) in groups.iter().rev() {
         let group = &history[start..end];
         let group_tokens = group
             .iter()
-            .map(|message| counter.count(message))
+            .map(|message| usize::try_from(estimate_message_tokens(message)).unwrap_or(usize::MAX))
             .fold(0usize, usize::saturating_add);
         let newest = kept_groups.is_empty();
         if newest && group_tokens > token_budget {
@@ -252,13 +414,15 @@ fn trim_history_to_budget(history: &[Arc<Message>], token_budget: usize) -> Vec<
                 .iter()
                 .map(|message| message.as_ref().clone())
                 .collect::<Vec<_>>();
-            let fitted = shrink_history_group_to_budget(&messages, token_budget, &counter);
+            let fitted = shrink_history_group_to_budget(&messages, token_budget);
             if fitted.is_empty() {
                 break;
             }
             kept_tokens = fitted
                 .iter()
-                .map(|message| counter.count(message))
+                .map(|message| {
+                    usize::try_from(estimate_message_tokens(message)).unwrap_or(usize::MAX)
+                })
                 .fold(0usize, usize::saturating_add);
             kept_groups.push(fitted.into_iter().map(Arc::new).collect());
             continue;
@@ -616,6 +780,9 @@ impl PartAccumulator {
             }
             AgentStreamChunk::RunStart { .. }
             | AgentStreamChunk::SnapshotRequest { .. }
+            | AgentStreamChunk::ContextStatus { .. }
+            | AgentStreamChunk::CompactionStart { .. }
+            | AgentStreamChunk::CompactionEnd { .. }
             | AgentStreamChunk::Finish { .. }
             | AgentStreamChunk::Error { .. } => {}
         }
@@ -897,8 +1064,10 @@ pub async fn execute_agent_run(
         }
     };
     let context_budget = RunContextBudget {
-        policy: CompactPolicy::from_config(config),
+        policy: BudgetPolicy::from_config(config),
         tool_tokens: estimate_tool_tokens(&tools),
+        usage_anchor: Arc::new(Mutex::new(UsageAnchor::default())),
+        active_tools: None,
     };
     let agent = build_agent(model, tools);
     let max_tokens = config
@@ -1025,6 +1194,9 @@ async fn run_agent_stream_inner(
     if *cancel.borrow() {
         return Err(cancelled_error());
     }
+    let prune_events = tool_context
+        .scope::<ToolRuntime>()
+        .map(|runtime| PruneEventLog::from_runtime(&runtime));
     let mut runner = agent
         .prompt(prompt)
         .preamble(preamble.to_owned())
@@ -1036,10 +1208,12 @@ async fn run_agent_stream_inner(
     if let Some(max_tokens) = max_tokens.filter(|value| *value > 0) {
         runner = runner.max_tokens(max_tokens);
     }
+    let last_estimated = Arc::new(AtomicU64::new(0));
     runner = runner.add_hook(ContextBudgetHook::new(
-        context_budget.policy,
+        &context_budget,
         preamble,
-        context_budget.tool_tokens,
+        Arc::clone(&last_estimated),
+        prune_events,
     ));
     let mut stream = runner.stream();
 
@@ -1147,7 +1321,19 @@ async fn run_agent_stream_inner(
                     });
                 }
             }
-            MultiTurnStreamItem::CompletionCall(CompletionCall { call_index, .. }) => {
+            MultiTurnStreamItem::CompletionCall(CompletionCall {
+                call_index, usage, ..
+            }) => {
+                if let Some(input_tokens) = usage.input_tokens {
+                    let estimated = last_estimated.load(Ordering::Relaxed);
+                    if estimated > 0 {
+                        context_budget
+                            .usage_anchor
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .observe(estimated, input_tokens);
+                    }
+                }
                 telemetry.record_step(call_index + 1);
                 turn = call_index + 1;
                 current_turn_started = false;
@@ -1661,12 +1847,12 @@ mod tests {
         history.extend(tool_call_pair("call-new", &"new result ".repeat(200)));
         history.push(Arc::new(Message::user("newest-marker")));
 
-        let counter = HeuristicTokenCounter::default();
         let pair_tokens = history[4..6]
             .iter()
-            .map(|message| counter.count(message))
+            .map(|message| usize::try_from(estimate_message_tokens(message)).unwrap_or(usize::MAX))
             .sum::<usize>();
-        let newest_tokens = counter.count(&history[6]);
+        let newest_tokens =
+            usize::try_from(estimate_message_tokens(&history[6])).unwrap_or(usize::MAX);
         let trimmed = trim_history_to_budget(&history, pair_tokens + newest_tokens);
 
         assert_eq!(trimmed.len(), 3);
@@ -1683,7 +1869,7 @@ mod tests {
         rig::conversation::pairing::validate(&newest_pair).expect("paired newest group");
         let newest_pair_tokens = newest_pair
             .iter()
-            .map(|message| counter.count(message))
+            .map(|message| usize::try_from(estimate_message_tokens(message)).unwrap_or(usize::MAX))
             .sum::<usize>();
         assert!(newest_pair_tokens <= 64);
         let serialized = serde_json::to_string(&newest_pair).expect("serialize newest group");
@@ -1737,6 +1923,45 @@ mod tests {
             .map(|message| counter.count(message))
             .sum::<usize>();
         assert!(total_tokens <= budget);
+    }
+
+    #[test]
+    fn context_budget_hook_reports_raw_estimates_for_usage_calibration() {
+        let policy = BudgetPolicy::from_limits(Some(131_072), Some(8_192));
+        let engine = Arc::new(Mutex::new(UsageAnchor::default()));
+        let budget = RunContextBudget {
+            policy,
+            tool_tokens: 0,
+            usage_anchor: Arc::clone(&engine),
+            active_tools: None,
+        };
+        let last_estimated = Arc::new(AtomicU64::new(0));
+        let hook = ContextBudgetHook::new(
+            &budget,
+            "stable preamble",
+            Arc::clone(&last_estimated),
+            None,
+        );
+        let prompt = Message::user("current question");
+        let history = vec![Arc::new(Message::user("earlier question"))];
+        let expected = estimate_request_overhead_tokens("stable preamble", &prompt, 0)
+            .saturating_add(estimate_message_tokens(&history[0]));
+
+        let (trimmed, _) = hook.trim_history(&prompt, &history);
+        assert_eq!(trimmed.len(), 1);
+        assert_eq!(last_estimated.load(Ordering::Relaxed), expected);
+
+        engine
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .observe(expected, expected * 2);
+        let (trimmed, _) = hook.trim_history(&prompt, &history);
+        assert_eq!(trimmed.len(), 1);
+        assert_eq!(last_estimated.load(Ordering::Relaxed), expected);
+
+        let mut anchor = engine.lock().unwrap_or_else(|error| error.into_inner());
+        anchor.observe(last_estimated.load(Ordering::Relaxed), expected * 2);
+        assert!((anchor.estimate_scale() - 2.0).abs() < f64::EPSILON);
     }
 
     #[tokio::test]
@@ -1969,5 +2194,76 @@ mod tests {
         assert_eq!(request["prompt_cache_key"], "conv-portable-cache");
         assert!(request["input"].is_array());
         server.await.expect("mock server task");
+    }
+
+    #[tokio::test]
+    async fn prune_writes_deduplicated_context_event_with_file_reference_and_tokens() {
+        let name = ToolName::new("read_page").expect("tool name");
+        let call = ToolCall::from_wire(
+            "call-prune-event",
+            ToolFunction::new(name, json!({"pageIndex": 0})),
+        );
+        let file_id = "d".repeat(40);
+        let source_file_id = "e".repeat(40);
+        let result = call.result(vec![ToolResultContent::json(json!({
+            "pageIndex": 0,
+            "pageNumber": 1,
+            "pageCount": 4,
+            "fileId": file_id,
+            "sourceFileId": source_file_id,
+            "markdown": "page content ".repeat(3_000),
+        }))]);
+        let history = vec![
+            Arc::new(Message::Assistant(AssistantMessage::new(vec![
+                AssistantContent::ToolCall(call),
+            ]))),
+            Arc::new(Message::tool_results(vec![result])),
+        ];
+
+        let outcome = prune_older_tool_results_with_report_arc(&history, 200, 0);
+        assert_eq!(outcome.pruned.len(), 1);
+        assert_eq!(outcome.pruned[0].file_id.as_deref(), Some(file_id.as_str()));
+        assert_eq!(
+            outcome.pruned[0].source_file_id.as_deref(),
+            Some(source_file_id.as_str())
+        );
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(temp.path().join("conversations"));
+        let log = PruneEventLog {
+            store: store.clone(),
+            conversation_id: "conv-prune-event".to_owned(),
+            user_message_id: "user-msg-prune".to_owned(),
+            run_id: "run-prune".to_owned(),
+            emitted: Arc::new(Mutex::new(HashSet::new())),
+        };
+        log.record(&outcome.pruned).await;
+        log.record(&outcome.pruned).await;
+
+        let events = store
+            .read_context_events("conv-prune-event")
+            .await
+            .expect("read prune events");
+        let prune_events = events
+            .iter()
+            .filter(|event| event.event == ContextEventKind::ToolResultPruned)
+            .collect::<Vec<_>>();
+        assert_eq!(prune_events.len(), 1);
+        let event = prune_events[0];
+        assert_eq!(event.tool_call_id.as_deref(), Some("call-prune-event"));
+        assert_eq!(event.message_ids, vec!["user-msg-prune".to_owned()]);
+        let payload = event.payload.as_ref().expect("prune payload");
+        assert_eq!(payload["toolName"], "read_page");
+        assert_eq!(payload["priority"], "last");
+        assert_eq!(payload["fileId"], file_id);
+        assert_eq!(payload["sourceFileId"], source_file_id);
+        assert_eq!(payload["runId"], "run-prune");
+        let token_before = payload["tokenBefore"].as_u64().expect("tokenBefore");
+        let token_after = payload["tokenAfter"].as_u64().expect("tokenAfter");
+        assert!(token_before > token_after);
+        assert_eq!(
+            payload["savedTokens"].as_u64().expect("savedTokens"),
+            token_before - token_after
+        );
     }
 }
