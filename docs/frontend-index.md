@@ -69,9 +69,9 @@
 | `components/settings/ProviderForm.vue` | 首次引导用 AI provider 表单（预设、协议、折叠模型列表与模型发现弹窗） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/AiProvidersSection.vue` | 设置页 AI provider 卡片列表（单卡展开、行操作与主题令牌状态） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/AiProviderEditor.vue` | 设置页 AI provider 内联编辑器（吸底统一保存、折叠模型列表与高级设置） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
-| `components/settings/ProviderModelDiscovery.vue` | AI provider 模型发现 `AppModal` 选择器（搜索、筛选全选、32 上限与长度字段合并） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/ProviderModelDiscovery.vue` | AI provider 模型发现 `AppModal` 选择器（搜索、全选/全不选、空选择与长度字段合并） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/ApiKeyField.vue` | API Key 掩码/替换/清除字段 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
-| `components/settings/ProviderModelList.vue` | AI provider 折叠模型摘要与编辑列表（长度规格、默认/删除、拖拽与键盘排序） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
+| `components/settings/ProviderModelList.vue` | AI provider 折叠模型摘要与编辑列表（实际数量、长度规格、默认/删除、拖拽与键盘排序） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/SettingsFoldSection.vue` | 共享可折叠设置区（标题、动作/状态插槽、aria 与 reduced-motion） | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/CollectorPresetPicker.vue` | 按专业方向组织的期刊与分区预设选择器（设置页/引导页复用） | [collection](architecture/frontend/collection.md)、[onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `components/settings/CollectorSettingsPanel.vue` | 设置页采集配置面板（采集范围/采集执行分组） | [collection](architecture/frontend/collection.md)、[onboarding-settings](architecture/frontend/onboarding-settings.md) |
@@ -146,7 +146,7 @@
 | `tests/css/` | 样式管线、主题、级联与布局/样式契约 | [testing](workflows/testing.md) |
 | `tests/components/` | Vue Test Utils 组件交互与结构契约 | [testing](workflows/testing.md) |
 | `tests/components/collector-category-picker.test.ts` | arXiv/bioRxiv 分区选择器可读名称、搜索、计数、上下限与恢复默认契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
-| `tests/components/provider-model-discovery.test.ts` | AI provider 模型发现 `AppModal` 弹窗、取消、搜索、保留/应用、32 上限与模型长度合并契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
+| `tests/components/provider-model-discovery.test.ts` | AI provider 模型发现 `AppModal` 弹窗、取消、搜索、全选/全不选、空选择、保留/应用与模型长度合并契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
 | `tests/components/provider-model-list.test.ts` | AI provider 折叠摘要、展开编辑、拖拽/键盘排序、重命名临时冲突保护与删除规格清理契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
 | `tests/unit/domain/aiProviderPresets.test.ts` | 19 个 AI provider 预设、协议与查找契约 | [onboarding-settings](architecture/frontend/onboarding-settings.md)、[testing](workflows/testing.md) |
 | `tests/unit/domain/collectorPresets.test.ts` | 7 方向 31 预设、可用项过滤、当前预设识别与本地化契约 | [collection](architecture/frontend/collection.md)、[testing](workflows/testing.md) |
