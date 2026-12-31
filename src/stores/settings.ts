@@ -85,6 +85,7 @@ export const useSettingsStore = defineStore("settings", () => {
         translation: "stores.settings.featureTranslation",
         insights: "stores.settings.featureInsights",
         recommendation: "stores.settings.featureRecommendation",
+        agentFollowUps: "stores.settings.featureAgentFollowUps",
       };
       const state = enabled ? t("stores.settings.enabled") : t("stores.settings.disabled");
       ui.showToast(t("stores.settings.featureToggled", { state, label: t(labelKeys[key]) }));

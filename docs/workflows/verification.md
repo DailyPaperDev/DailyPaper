@@ -57,7 +57,7 @@ git diff --check
   - `dailypaper-ai`：provider 校验/脱敏/错误分类、共享 `completion_model` 动态模型构建、mock HTTP 的 rig 翻译/解读/偏好扩展、OpenCode 域名 `x-opencode-session: dailypaper` 请求头与 `/responses` 路径断言、动态代理传输（`tests/{client,provider,errors,tasks,recommendation}.rs`）；不承载 Agent 工具循环或重复事件。
   - `dailypaper-pdf`：URL/路径/PDF 头校验、流式下载与重定向、开放获取查找、bioRxiv/Nature 固定来源 URL 候选链、PdfService 幂等下载/本地状态/自动下载、收藏 PDF 自动 3 次重试/状态持久化/手动逐次重试/旧缓存强刷新、FullTextService 缓存/JATS 回退/pdf_oxide 解析、XMP/自定义 DOI 元信息解析、Crossref DOI/检索词元信息与 DOI 提取（`tests/paper_metadata.rs` mock HTTP）、按 PDF SHA-1 隔离的逐页预解析索引与 `page-v1` 几何（`tests/pdf_index.rs`）。
   - `dailypaper-agent`：Rig 多轮工具循环与 `AgentStreamChunk` reducer、思考强度映射、图片消息构建、取消与配置校验、JSONL 回放/去重/compact、artifacts 内容寻址、快照 hub 与超时、工具参数校验、多附件选择、按 `paperId` 过滤历史与搜索、同一论文多 PDF 共享会话可续问、跨论文续问拒绝、pending 标注确认状态回写 JSONL、未配置 provider/无 PDF 不残留空会话（`tests/conversation.rs`、`tests/pdf_context.rs`、`tests/service.rs` 与 `src/{prompt,runner}.rs` 单元测试）。
-  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label、9 个 Agent 命令/按论文过滤的会话读取与搜索/pending 标注保留丢弃与旧附件标注兼容（`tests/agent.rs`，须 `--test-threads=1`）；浏览器适配单元测试覆盖发布商/模式/URL 校验、默认强制、授权覆盖边界、导航作用域、缓存复验、回调 JSON 兼容解析、发布商列表与错误分类。
+  - `dailypaper-api`：独立 PDF 窗口路由（标题/页码/缩放/适合宽度/备注面板/标注/锚点分数/附件 `pdfAttachment` 编码与非法值忽略）、窗口标题清洗截断与唯一 `pdf-*` label、11 个 Agent 命令/延伸问题 ID 校验/按论文过滤的会话读取与搜索/目录消息读取/pending 标注保留丢弃与旧附件标注兼容（`tests/agent.rs`，须 `--test-threads=1`）；浏览器适配单元测试覆盖发布商/模式/URL 校验、默认强制、授权覆盖边界、导航作用域、缓存复验、回调 JSON 兼容解析、发布商列表与错误分类。
   - `dailypaper-paths` / `dailypaper-runtime`：路径优先级/位置指针/权限；RuntimeService 与 ExternalUrl 外链安全校验。
 - Rust 代码合并前须保持 `cargo clippy --workspace --all-targets -- -D warnings` 零警告；后端清理/重构不得改变既有行为，相关 crate 已有测试必须全部通过。
 - 前端 Vitest 测试使用 `vitest.config.ts`（happy-dom、`tests/setup.ts`、Vue 插件、Vite CSS 管线），`npm test` 运行全部 suite：
@@ -65,8 +65,8 @@ git diff --check
   - `tests/components/**`：Vue Test Utils 覆盖 `components/ui/*` 与共享/功能组件（Modal、Confirm、Switch/ToggleRow、Select、ContextMenu、PagerBar、CollectionProgress、ProviderForm、JournalPicker、CollectRangePicker、RecommendationSettings、PDF 工具栏/页码/元信息、PaperCard、FavoriteTools、LibraryDuplicateDialog）的 DOM、emit、ARIA、焦点与状态。
   - `tests/pages/**`：真实 router/Pinia/i18n + 内存 mock Tauri IPC 覆盖 App 壳层、AppTabs/DesktopTitleBar、Recommend/Favorites/Library/Settings/Onboarding/PdfWindow 页面主流程、URL 同步与布局结构。
   - `tests/unit/**`：domain、composables、stores 的纯逻辑/异步状态/防抖/竞态/失败回滚测试（mock services/IPC）。
-  - `tests/agent-ui/**`：Agent UI Kit 四包的 `UIMessage` 规范化/chunk reducer、Vue 组件与 labels、工具描述/摘要与 Tauri transport/Channel。
-  - `tests/agent/**`：`AgentPanel` 交互/仅显示当前论文历史/同论文多 PDF 续问/跨论文只读与 pending 标注、Agent typed IPC 与按论文缓存 store、PDF 工具栏/侧栏/快照与 `pdf.css` 契约、PDF 标注服务/store 兼容。
+  - `tests/agent-ui/**`：Agent UI Kit 四包的 `UIMessage` 规范化/chunk reducer、Vue 组件与 labels、延伸问题渲染/去重/点击事件与 reduced-motion、工具描述/摘要与 Tauri transport/Channel。
+  - `tests/agent/**`：`AgentPanel` 交互/回复后延伸问题生成与设置门控/点击填入不发送、仅显示当前论文历史/同论文多 PDF 续问/跨论文只读与 pending 标注、Agent typed IPC 与按论文缓存 store、PDF 工具栏/侧栏/快照与 `pdf.css` 契约、PDF 标注服务/store 兼容。
 - 仅文档改动至少运行 `git diff --check`，并核对相对链接、命令和路径真实存在。
 
 ## 发布 CI 与自动更新验证

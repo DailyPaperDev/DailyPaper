@@ -4,7 +4,6 @@ import { useI18n } from "vue-i18n";
 import { AI_PROVIDER_PRESETS } from "../../domain/aiProviderPresets";
 import { providerTypeOption, providerTypeOptions } from "../../domain/providers";
 import {
-  MAX_PROVIDER_MODELS,
   providerModelSpecsForModels,
   validateProviderModelSpecs,
   validateProviderModels,
@@ -16,6 +15,7 @@ import AppSwitch from "../ui/AppSwitch.vue";
 import ApiKeyField from "./ApiKeyField.vue";
 import ProviderModelDiscovery from "./ProviderModelDiscovery.vue";
 import ProviderModelList from "./ProviderModelList.vue";
+import SettingsFoldSection from "./SettingsFoldSection.vue";
 
 const props = withDefaults(defineProps<{
   form: ProviderFormState;
@@ -68,9 +68,6 @@ watch(() => [props.form.name, props.form.providerType, props.form.baseUrl], () =
 const baseUrlPlaceholder = computed(() => providerTypeOption(props.form.providerType).baseUrl);
 const modelError = computed(() => {
   const error = validateProviderModels(props.form.model, props.form.models);
-  if (error === "max") {
-    return t("settingsPage.ai.modelLimitError", { count: MAX_PROVIDER_MODELS });
-  }
   if (error === "duplicate") {
     const seen = new Set<string>();
     const duplicate = [props.form.model, ...props.form.models]
@@ -180,10 +177,6 @@ function onDefaultChange(value: boolean): void {
   props.form.isDefault = value;
 }
 
-function toggleAdvanced(): void {
-  emit("update:advanced-open", !props.advancedOpen);
-}
-
 function submit(): void {
   if (!canSubmit.value) return;
   emit("save", { clearApiKey: stagedClear.value });
@@ -242,21 +235,6 @@ function submit(): void {
       @cancel-clear="onCancelClear"
     />
 
-    <ProviderModelDiscovery
-      :provider-id="providerId"
-      :provider-type="form.providerType"
-      :base-url="form.baseUrl"
-      :api-key="form.apiKey"
-      :configured="configured"
-      :staged-clear="stagedClear"
-      :default-model="form.model"
-      :models="form.models"
-      :model-specs="form.modelSpecs"
-      :disabled="saving"
-      :reset-key="discoveryResetKey"
-      @apply="onApplyDiscoveredModels"
-    />
-
     <ProviderModelList
       :default-model="form.model"
       :models="form.models"
@@ -265,50 +243,53 @@ function submit(): void {
       @update:default-model="form.model = $event"
       @update:models="form.models = $event"
       @update:model-specs="form.modelSpecs = $event"
-    />
+    >
+      <template #actions>
+        <ProviderModelDiscovery
+          :provider-id="providerId"
+          :provider-type="form.providerType"
+          :base-url="form.baseUrl"
+          :api-key="form.apiKey"
+          :configured="configured"
+          :staged-clear="stagedClear"
+          :default-model="form.model"
+          :models="form.models"
+          :model-specs="form.modelSpecs"
+          :disabled="saving"
+          :reset-key="discoveryResetKey"
+          @apply="onApplyDiscoveredModels"
+        />
+      </template>
+    </ProviderModelList>
 
-    <section class="ai-provider-editor__fold" :aria-label="t('settingsPage.ai.advanced')">
-      <button
-        type="button"
-        class="ai-provider-editor__fold-toggle"
-        :aria-expanded="advancedOpen ? 'true' : 'false'"
-        @click="toggleAdvanced"
-      >
-        <svg
-          class="ai-provider-editor__fold-chevron"
-          :class="{ 'is-open': advancedOpen }"
-          viewBox="0 0 16 16"
-          aria-hidden="true"
+    <SettingsFoldSection
+      class="ai-provider-editor__advanced"
+      :title="t('settingsPage.ai.advanced')"
+      :open="advancedOpen"
+      @toggle="emit('update:advanced-open', $event)"
+    >
+      <label class="ai-provider-editor__field">
+        <span class="ai-provider-editor__label">{{ t("settingsPage.ai.baseUrl") }}</span>
+        <input
+          class="ai-input"
+          type="text"
+          spellcheck="false"
+          :value="form.baseUrl"
+          :placeholder="baseUrlPlaceholder"
+          :disabled="saving"
+          @input="onBaseUrlInput"
         >
-          <path d="m6 3.5 4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span>{{ t("settingsPage.ai.advanced") }}</span>
-      </button>
-
-      <div class="ai-provider-editor__fold-body" :hidden="!advancedOpen">
-        <label class="ai-provider-editor__field">
-          <span class="ai-provider-editor__label">{{ t("settingsPage.ai.baseUrl") }}</span>
-          <input
-            class="ai-input"
-            type="text"
-            spellcheck="false"
-            :value="form.baseUrl"
-            :placeholder="baseUrlPlaceholder"
-            :disabled="saving"
-            @input="onBaseUrlInput"
-          >
-        </label>
-        <label class="ai-provider-editor__switch-row">
-          <span>{{ t("settingsPage.ai.setDefaultCheckbox") }}</span>
-          <AppSwitch
-            :checked="form.isDefault"
-            :disabled="saving || defaultLocked"
-            :aria-label="t('settingsPage.ai.setDefaultCheckbox')"
-            @change="onDefaultChange"
-          />
-        </label>
-      </div>
-    </section>
+      </label>
+      <label class="ai-provider-editor__switch-row">
+        <span>{{ t("settingsPage.ai.setDefaultCheckbox") }}</span>
+        <AppSwitch
+          :checked="form.isDefault"
+          :disabled="saving || defaultLocked"
+          :aria-label="t('settingsPage.ai.setDefaultCheckbox')"
+          @change="onDefaultChange"
+        />
+      </label>
+    </SettingsFoldSection>
 
     <div class="ai-provider-editor__footer">
       <p v-if="footerNote" class="ai-provider-editor__note" role="status">{{ footerNote }}</p>
@@ -409,58 +390,6 @@ html:not(.onboarding-window-mode) .settings-panel .ai-provider-editor input.ai-i
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
 }
 
-.ai-provider-editor__fold {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 12px;
-  border-top: 0.5px solid var(--line-soft);
-}
-
-.ai-provider-editor__fold-toggle {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: -4px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.ai-provider-editor__fold-toggle:hover {
-  background: var(--surface-hover);
-}
-
-.ai-provider-editor__fold-chevron {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.ai-provider-editor__fold-chevron.is-open {
-  transform: rotate(90deg);
-}
-
-.ai-provider-editor__fold-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ai-provider-editor__fold-body[hidden] {
-  display: none;
-}
-
 .ai-provider-editor__switch-row {
   display: flex;
   align-items: center;
@@ -538,8 +467,7 @@ html:not(.onboarding-window-mode) .settings-panel .ai-provider-editor input.ai-i
 }
 
 .ai-provider-editor__cancel:focus-visible,
-.ai-provider-editor__save:focus-visible,
-.ai-provider-editor__fold-toggle:focus-visible {
+.ai-provider-editor__save:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 36%, transparent);
 }
@@ -561,8 +489,6 @@ html:not(.onboarding-window-mode) .settings-panel .ai-provider-editor input.ai-i
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ai-provider-editor__fold-toggle,
-  .ai-provider-editor__fold-chevron,
   .ai-provider-editor__cancel,
   .ai-provider-editor__save {
     transition: none;

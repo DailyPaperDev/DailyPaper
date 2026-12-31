@@ -26,7 +26,7 @@ pub struct AgentArtifact {
 }
 
 #[derive(Clone, Debug)]
-pub struct SavedSearchHtml {
+pub struct SavedTextArtifact {
     pub file_id: String,
     pub character_count: usize,
     pub line_count: usize,
@@ -34,7 +34,7 @@ pub struct SavedSearchHtml {
 }
 
 #[derive(Clone, Debug)]
-pub struct SearchHtmlSlice {
+pub struct TextSlice {
     pub file_id: String,
     pub character_count: usize,
     pub line_count: usize,
@@ -162,27 +162,26 @@ impl ArtifactStore {
         Err(AgentError::not_found("快照或图片 artifact 不存在"))
     }
 
-    pub async fn save_search_html(
+    pub async fn save_text(
         &self,
         conversation_id: &str,
-        url: &str,
-        html: &str,
-    ) -> Result<SavedSearchHtml, AgentError> {
+        content: &str,
+    ) -> Result<SavedTextArtifact, AgentError> {
         if conversation_id.trim().is_empty() {
             return Err(AgentError::validation("会话 ID 不能为空"));
         }
-        if html.is_empty() {
-            return Err(AgentError::validation("渲染后的 HTML 不能为空"));
+        if content.is_empty() {
+            return Err(AgentError::validation("临时文本内容不能为空"));
         }
-        let directory = self.search_html_dir(conversation_id);
+        let directory = self.text_dir(conversation_id);
         ensure_private_dir(&directory)?;
-        let file_id = sha1_hex(format!("{url}\n{html}").as_bytes());
-        let file_name = format!("{file_id}.html");
+        let file_id = sha1_hex(content.as_bytes());
+        let file_name = format!("{file_id}.txt");
         let target = directory.join(&file_name);
         if !target.exists() {
-            let staging = directory.join(format!(".{file_name}.{}.tmp", unique_id("search")));
+            let staging = directory.join(format!(".{file_name}.{}.tmp", unique_id("text")));
             let mut file = tokio::fs::File::create(&staging).await?;
-            file.write_all(html.as_bytes()).await?;
+            file.write_all(content.as_bytes()).await?;
             file.sync_all().await?;
             drop(file);
             set_private_file_permissions(&staging)?;
@@ -198,15 +197,15 @@ impl ArtifactStore {
                 }
             }
         }
-        Ok(SavedSearchHtml {
+        Ok(SavedTextArtifact {
             file_id,
-            character_count: html.chars().count(),
-            line_count: count_lines(html),
-            size_bytes: html.len() as u64,
+            character_count: content.chars().count(),
+            line_count: count_lines(content),
+            size_bytes: content.len() as u64,
         })
     }
 
-    pub async fn read_search_html(
+    pub async fn read_text(
         &self,
         conversation_id: &str,
         file_id: &str,
@@ -214,28 +213,27 @@ impl ArtifactStore {
         start_column: usize,
         max_lines: usize,
         max_chars: usize,
-    ) -> Result<SearchHtmlSlice, AgentError> {
+    ) -> Result<TextSlice, AgentError> {
         if conversation_id.trim().is_empty() {
             return Err(AgentError::validation("会话 ID 不能为空"));
         }
-        let file_id = normalize_search_file_id(file_id)?;
-        let directory = self.search_html_dir(conversation_id);
-        let file_path = directory.join(format!("{file_id}.html"));
+        let file_id = normalize_text_file_id(file_id)?;
+        let file_path = self.text_file_path(conversation_id, &file_id);
         let metadata = match std::fs::symlink_metadata(&file_path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(AgentError::not_found("渲染页面临时文件不存在或已过期"));
+                return Err(AgentError::not_found("临时文本文件不存在或已过期"));
             }
             Err(error) => return Err(AgentError::Io(error)),
         };
         if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(AgentError::validation("渲染页面临时文件无效"));
+            return Err(AgentError::validation("临时文本文件无效"));
         }
         let content = tokio::fs::read_to_string(&file_path)
             .await
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
-                    AgentError::not_found("渲染页面临时文件不存在或已过期")
+                    AgentError::not_found("临时文本文件不存在或已过期")
                 } else {
                     AgentError::Io(error)
                 }
@@ -306,7 +304,7 @@ impl ArtifactStore {
         let next_start_column = truncated.then_some(next_column);
         let selected_content = selected.join("\n");
         let content_character_count = selected_content.chars().count();
-        Ok(SearchHtmlSlice {
+        Ok(TextSlice {
             file_id,
             character_count,
             line_count,
@@ -325,9 +323,22 @@ impl ArtifactStore {
         })
     }
 
-    fn search_html_dir(&self, conversation_id: &str) -> PathBuf {
-        self.conversation_dir(conversation_id)
+    fn text_dir(&self, conversation_id: &str) -> PathBuf {
+        self.conversation_dir(conversation_id).join("text")
+    }
+
+    fn text_file_path(&self, conversation_id: &str, file_id: &str) -> PathBuf {
+        let current = self
+            .text_dir(conversation_id)
+            .join(format!("{file_id}.txt"));
+        if current.exists() {
+            return current;
+        }
+        let legacy = self
+            .conversation_dir(conversation_id)
             .join("browser-search")
+            .join(format!("{file_id}.html"));
+        if legacy.exists() { legacy } else { current }
     }
 }
 
@@ -335,13 +346,13 @@ fn count_lines(content: &str) -> usize {
     content.lines().count()
 }
 
-fn normalize_search_file_id(file_id: &str) -> Result<String, AgentError> {
+fn normalize_text_file_id(file_id: &str) -> Result<String, AgentError> {
     let file_id = file_id.trim();
     if file_id.is_empty() {
         return Err(AgentError::validation("缺少 fileId"));
     }
     if file_id.len() != 40 || !file_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(AgentError::validation("渲染页面 fileId 无效"));
+        return Err(AgentError::validation("临时文本 fileId 无效"));
     }
     Ok(file_id.to_ascii_lowercase())
 }
@@ -441,19 +452,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saves_rendered_search_html_with_totals_and_reads_by_line() {
+    async fn saves_text_with_totals_and_reads_by_line() {
         let root = tempfile::tempdir().expect("tempdir");
         let store = ArtifactStore::new(root.path().join("artifacts"));
         let html = "<html>\n<body>\nhello\n</body>\n</html>";
         let saved = store
-            .save_search_html("conv-search", "https://www.nature.com/search?q=test", html)
+            .save_text("conv-search", html)
             .await
-            .expect("save html");
+            .expect("save text");
         assert_eq!(saved.character_count, html.chars().count());
         assert_eq!(saved.line_count, 5);
         assert_eq!(saved.size_bytes, html.len() as u64);
         let slice = store
-            .read_search_html("conv-search", &saved.file_id, 2, 1, 2, 500)
+            .read_text("conv-search", &saved.file_id, 2, 1, 2, 500)
             .await
             .expect("read slice");
         assert_eq!(slice.content, "<body>\nhello");
@@ -465,7 +476,7 @@ mod tests {
         assert_eq!(slice.next_start_column, Some(1));
 
         let remaining = store
-            .read_search_html("conv-search", &saved.file_id, 4, 1, 10, 500)
+            .read_text("conv-search", &saved.file_id, 4, 1, 10, 500)
             .await
             .expect("read remaining lines");
         assert_eq!(remaining.content, "</body>\n</html>");
@@ -474,17 +485,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn long_search_html_lines_continue_by_character_column() {
+    async fn long_text_lines_continue_by_character_column() {
         let root = tempfile::tempdir().expect("tempdir");
         let store = ArtifactStore::new(root.path().join("artifacts"));
         let html = "一二三四五六";
-        let saved = store
-            .save_search_html("conv-long", "https://example.org/", html)
-            .await
-            .expect("save html");
+        let saved = store.save_text("conv-long", html).await.expect("save text");
 
         let first = store
-            .read_search_html("conv-long", &saved.file_id, 1, 1, 1, 2)
+            .read_text("conv-long", &saved.file_id, 1, 1, 1, 2)
             .await
             .expect("first chunk");
         assert_eq!(first.content, "一二");
@@ -494,7 +502,7 @@ mod tests {
         assert_eq!(first.next_start_column, Some(3));
 
         let second = store
-            .read_search_html("conv-long", &saved.file_id, 1, 3, 1, 2)
+            .read_text("conv-long", &saved.file_id, 1, 3, 1, 2)
             .await
             .expect("second chunk");
         assert_eq!(second.content, "三四");
@@ -504,7 +512,7 @@ mod tests {
         assert_eq!(second.next_start_column, Some(5));
 
         let last = store
-            .read_search_html("conv-long", &saved.file_id, 1, 5, 1, 2)
+            .read_text("conv-long", &saved.file_id, 1, 5, 1, 2)
             .await
             .expect("last chunk");
         assert_eq!(last.content, "五六");
@@ -513,30 +521,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_search_html_paths_and_missing_files() {
+    async fn rejects_text_paths_and_missing_files() {
         let root = tempfile::tempdir().expect("tempdir");
         let store = ArtifactStore::new(root.path().join("artifacts"));
         let saved = store
-            .save_search_html("conv-safe", "https://example.org/", "<html>ok</html>")
+            .save_text("conv-safe", "<html>ok</html>")
             .await
-            .expect("save html");
+            .expect("save text");
         assert!(matches!(
             store
-                .read_search_html("conv-safe", "/tmp/rendered.html", 1, 1, 80, 500)
+                .read_text("conv-safe", "/tmp/rendered.txt", 1, 1, 80, 500)
                 .await,
             Err(AgentError::Validation(_))
         ));
         assert!(matches!(
             store
-                .read_search_html("conv-safe", "../secret.html", 1, 1, 80, 500)
+                .read_text("conv-safe", "../secret.txt", 1, 1, 80, 500)
                 .await,
             Err(AgentError::Validation(_))
         ));
         assert!(matches!(
             store
-                .read_search_html(
+                .read_text(
                     "conv-safe",
-                    &format!("{}.html", saved.file_id),
+                    &format!("{}.txt", saved.file_id),
                     1,
                     1,
                     80,
@@ -547,9 +555,25 @@ mod tests {
         ));
         assert!(matches!(
             store
-                .read_search_html("conv-other", &saved.file_id, 1, 1, 80, 500)
+                .read_text("conv-other", &saved.file_id, 1, 1, 80, 500)
                 .await,
             Err(AgentError::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn reads_legacy_search_text_artifacts_by_file_id() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ArtifactStore::new(root.path().join("artifacts"));
+        let directory = store.conversation_dir("conv-legacy").join("browser-search");
+        std::fs::create_dir_all(&directory).expect("legacy dir");
+        let file_id = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::write(directory.join(format!("{file_id}.html")), "legacy\nhtml")
+            .expect("legacy file");
+        let slice = store
+            .read_text("conv-legacy", file_id, 1, 1, 10, 500)
+            .await
+            .expect("legacy read");
+        assert_eq!(slice.content, "legacy\nhtml");
     }
 }

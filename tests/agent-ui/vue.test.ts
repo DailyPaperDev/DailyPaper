@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineComponent, h, nextTick } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import {
@@ -13,6 +15,7 @@ import {
   firstReasoningLine,
   formatAgentCacheHitRate,
   formatAgentDuration,
+  formatAgentElapsedDuration,
   formatAgentExactTokenCount,
   formatAgentMessageClock,
   formatAgentTokenCount,
@@ -90,6 +93,7 @@ describe("agent-ui-vue labels", () => {
     expect(formatAgentExactTokenCount(1234567)).toBe("1,234,567");
     expect(agentUsageTotal({ inputTokens: 100, outputTokens: 25 })).toBe(125);
     expect(formatAgentDuration(12_300, labels)).toBe("Duration 12s");
+    expect(formatAgentElapsedDuration(65_000, labels)).toBe("1m 5s");
     expect(formatAgentDuration(65_000, labels)).toBe("Duration 1m 5s");
     expect(formatAgentDuration(3_665_000, labels)).toBe("Duration 1h 1m 5s");
     expect(formatAgentMessageClock(
@@ -151,7 +155,7 @@ describe("reasoning helpers", () => {
 });
 
 describe("AgentMessage", () => {
-  it("renders message time, duration and token usage metadata", () => {
+  it("renders message time, duration and token usage metadata in one footer", async () => {
     const createdAt = new Date().toISOString();
     const message: AgentUIMessage = {
       id: "assistant-meta",
@@ -165,27 +169,45 @@ describe("AgentMessage", () => {
       },
     };
     const wrapper = mountTracked(AgentMessage, { props: { message } });
-    const meta = wrapper.find(".agent-message__meta");
-    expect(meta.exists()).toBe(true);
-    expect(meta.find("time").attributes("datetime")).toBe(createdAt);
-    expect(meta.find("time").text()).toMatch(/^\d{2}:\d{2}$/);
-    expect(meta.text()).toContain("Duration 4s");
-    const usage = meta.find(".agent-message__usage");
+    const footer = wrapper.find(".agent-message__footer");
+    expect(footer.exists()).toBe(true);
+    expect(wrapper.find(".agent-message__summary").exists()).toBe(false);
+    const time = footer.find(".agent-message__time");
+    expect(time.attributes("datetime")).toBe(createdAt);
+    expect(time.text()).toMatch(/^\d{2}:\d{2}$/);
+    expect(footer.find(".agent-message__duration").text()).toBe("Duration 4s");
+    const usage = footer.find(".agent-message__usage-trigger");
     expect(usage.text()).toBe("Usage 1.5K tok");
-    expect(usage.attributes("title")).toContain("Input 1,200 tok");
-    expect(usage.attributes("title")).toContain("Model gpt-4o");
+
+    await usage.trigger("click");
+    await nextTick();
+    const panel = document.body.querySelector<HTMLElement>(".agent-message__usage-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.getAttribute("role")).toBe("dialog");
+    expect(panel?.querySelector(".agent-message__usage-panel-title")?.textContent?.trim())
+      .toBe("Turn usage");
+    expect(panel?.querySelector(".agent-message__usage-panel-total")?.textContent?.trim())
+      .toBe("1,500 tok");
+    expect(panel?.querySelector("dd")?.textContent?.trim()).toBe("gpt-4o");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    expect(document.body.querySelector(".agent-message__usage-panel")).toBeNull();
 
     const plain = mountTracked(AgentMessage, {
       props: { message: assistantWith([{ type: "text", text: "No metadata" }]) },
     });
-    expect(plain.find(".agent-message__meta").exists()).toBe(false);
+    expect(plain.find(".agent-message__usage").exists()).toBe(false);
+    expect(plain.find(".agent-message__time").exists()).toBe(false);
+    expect(plain.find(".agent-message__duration").exists()).toBe(false);
   });
 
-  it("renders a run summary card after the assistant response finishes", () => {
+  it("moves completed run telemetry into the footer and usage dialog", async () => {
     const message: AgentUIMessage = {
       id: "assistant-summary",
       role: "assistant",
       parts: [{ type: "text", text: "Answer", state: "done" }],
+      createdAt: new Date().toISOString(),
       metadata: {
         finishReason: "stop",
         durationMs: 12_300,
@@ -202,28 +224,38 @@ describe("AgentMessage", () => {
       },
     };
     const wrapper = mountTracked(AgentMessage, { props: { message } });
-    const summary = wrapper.find(".agent-message__summary");
-    expect(summary.exists()).toBe(true);
-    expect(summary.classes()).toContain("is-completed");
-    expect(summary.attributes("aria-label")).toBe("Run summary");
-    expect(summary.find(".agent-message__summary-header").text()).toContain("Run summary");
-    expect(summary.find(".agent-message__summary-status").text()).toBe("Completed");
-    expect(summary.findAll(".agent-message__summary-item").map((item) => item.text())).toEqual([
-      "Duration 12s",
-      "Usage 2.4K tok",
-      "Input 2,000 tok",
-      "Output 400 tok",
-      "Reasoning 120 tok",
-      "Cache hit 75%",
-      "Cached input 1,500 tok",
-      "Cache write 100 tok",
-      "Model gpt-4o",
-      "5 steps",
-      "3 tool calls",
+    expect(wrapper.find(".agent-message__summary").exists()).toBe(false);
+    const footer = wrapper.find(".agent-message__footer");
+    expect(footer.element.firstElementChild?.classList.contains("agent-message__time")).toBe(true);
+    expect(footer.element.lastElementChild?.classList.contains("agent-message__actions")).toBe(true);
+    expect(footer.find(".agent-message__duration").text()).toBe("Duration 12s");
+    const usage = footer.find(".agent-message__usage-trigger");
+    expect(usage.text()).toBe("Usage 2.4K tok");
+
+    await usage.trigger("click");
+    await nextTick();
+    const panel = document.body.querySelector<HTMLElement>(".agent-message__usage-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".agent-message__usage-panel-total")?.textContent?.trim())
+      .toBe("2,400 tok");
+    const details = Array.from(panel?.querySelectorAll("dt") ?? []).map((term) => {
+      const description = term.nextElementSibling;
+      return [
+        term.textContent?.trim() ?? "",
+        description?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+      ];
+    });
+    expect(details).toEqual([
+      ["Model", "gpt-4o"],
+      ["Cache hit", "75%"],
+      ["Uncached input", "500 tok"],
+      ["Cached input", "1,500 tok"],
+      ["Cache write", "100 tok"],
+      ["Output", "400 tok(120 tok reasoning)"],
     ]);
   });
 
-  it("hides the run summary while streaming and tolerates legacy telemetry", () => {
+  it("hides completed telemetry while streaming and tolerates legacy metadata", async () => {
     const streaming = mountTracked(AgentMessage, {
       props: {
         message: {
@@ -235,6 +267,8 @@ describe("AgentMessage", () => {
       },
     });
     expect(streaming.find(".agent-message__summary").exists()).toBe(false);
+    expect(streaming.find(".agent-message__duration").exists()).toBe(false);
+    expect(streaming.find(".agent-message__usage").exists()).toBe(false);
 
     const cancelled = mountTracked(AgentMessage, {
       props: {
@@ -246,8 +280,8 @@ describe("AgentMessage", () => {
         },
       },
     });
-    expect(cancelled.find(".agent-message__summary").classes()).toContain("is-cancelled");
-    expect(cancelled.find(".agent-message__summary-status").text()).toBe("Cancelled");
+    expect(cancelled.find(".agent-message__summary").exists()).toBe(false);
+    expect(cancelled.find(".agent-message__duration").text()).toBe("Duration 1s");
 
     const failed = mountTracked(AgentMessage, {
       props: {
@@ -259,8 +293,9 @@ describe("AgentMessage", () => {
         },
       },
     });
-    expect(failed.find(".agent-message__summary").classes()).toContain("is-failed");
-    expect(failed.find(".agent-message__summary-status").text()).toBe("Failed");
+    expect(failed.find(".agent-message__summary").exists()).toBe(false);
+    expect(failed.find(".agent-message__error").text()).toBe("Provider unavailable");
+    expect(failed.find(".agent-message__duration").text()).toBe("Duration 1s");
 
     const legacy = mountTracked(AgentMessage, {
       props: {
@@ -272,13 +307,14 @@ describe("AgentMessage", () => {
         },
       },
     });
-    const legacySummary = legacy.find(".agent-message__summary");
-    expect(legacySummary.exists()).toBe(true);
-    expect(legacySummary.find(".agent-message__summary-status").exists()).toBe(false);
-    expect(legacySummary.findAll(".agent-message__summary-item").map((item) => item.text())).toEqual([
-      "Duration 2s",
-      "Usage 30 tok",
-    ]);
+    expect(legacy.find(".agent-message__summary").exists()).toBe(false);
+    expect(legacy.find(".agent-message__duration").text()).toBe("Duration 2s");
+    const legacyUsage = legacy.find(".agent-message__usage-trigger");
+    expect(legacyUsage.text()).toBe("Usage 30 tok");
+    await legacyUsage.trigger("click");
+    await nextTick();
+    expect(document.body.querySelector(".agent-message__usage-panel-total")?.textContent?.trim())
+      .toBe("30 tok");
 
     const userMessage = mountTracked(AgentMessage, {
       props: {
@@ -291,6 +327,7 @@ describe("AgentMessage", () => {
       },
     });
     expect(userMessage.find(".agent-message__summary").exists()).toBe(false);
+    expect(userMessage.find(".agent-message__usage").exists()).toBe(false);
   });
 
   it("renders text, collapsed reasoning, file previews, sources and tool parts in order", async () => {
@@ -378,6 +415,61 @@ describe("AgentMessage", () => {
     expect(toggle.attributes("aria-label")).toBe("Hide thinking and tools");
     expect((wrapper.find("details.agent-reasoning").element as HTMLElement).style.display).toBe("");
     expect((toolWrappers[0]!.element as HTMLElement).style.display).toBe("");
+  });
+
+  it("groups consecutive paper section reads and expands them on demand", async () => {
+    const introductionOutput = {
+      mode: "read",
+      sections: [{
+        id: "introduction",
+        name: "Introduction",
+        startPage: 2,
+        endPage: 3,
+        pageCount: 2,
+        characterCount: 1200,
+        returnedCharacterCount: 800,
+        truncated: false,
+        content: "Intro text",
+      }],
+      returnedCharacterCount: 800,
+      truncated: false,
+    };
+    const message = assistantWith([
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-intro-1",
+        input: { sectionId: "introduction" },
+        output: introductionOutput,
+      }),
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-intro-2",
+        input: { sectionId: "introduction", startOffset: 800 },
+        output: { ...introductionOutput, returnedCharacterCount: 400 },
+      }),
+      toolPart({
+        toolName: "read_paper_sections",
+        toolCallId: "tc-methods",
+        state: "input-available",
+        input: { section: "Methods" },
+        output: undefined,
+      }),
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const toggles = wrapper.findAll(".agent-message__section-toggle");
+    expect(toggles).toHaveLength(2);
+    expect(wrapper.findAll(".agent-message__section-group")).toHaveLength(2);
+    expect(toggles[0]!.text()).toContain("Read Introduction");
+    expect(toggles[0]!.text()).toContain("2 pages · 2 reads");
+    expect(toggles[0]!.attributes("aria-expanded")).toBe("false");
+    expect(toggles[1]!.text()).toContain("Reading Methods");
+    expect(toggles[1]!.classes()).toContain("is-reading");
+    expect(wrapper.findAll(".agent-message__section-parts .agent-tool")).toHaveLength(0);
+
+    await toggles[0]!.trigger("click");
+    expect(toggles[0]!.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.findAll(".agent-message__section-parts .agent-tool")).toHaveLength(2);
+    expect(wrapper.find(".agent-message__section-parts").text()).toContain("Read paper sections");
   });
 
   it("waits until the final answer and active tools settle before folding", async () => {
@@ -584,9 +676,9 @@ describe("AgentMessage", () => {
     expect(citations[0].attributes("data-tooltip")).toBe(
       "“We train the model with contrastive loss.”\nJump to quoted passage on page 3 in PDF",
     );
-    expect(citations[1].attributes("aria-label")).toBe("Jump to figure 2 in PDF");
+    expect(citations[1].attributes("aria-label")).toBe("Jump to figure 2 on page 3 in PDF");
     expect(citations[1].attributes("data-tooltip")).toBe(
-      "“Figure 2: Pipeline overview”\nJump to figure 2 in PDF",
+      "“Figure 2: Pipeline overview”\nJump to figure 2 on page 3 in PDF",
     );
     expect(citations[2].attributes("aria-label")).toBe("Jump to figure 2 on page 3 in PDF");
     expect(citations[3].attributes("data-tooltip")).toBe(
@@ -621,6 +713,36 @@ describe("AgentMessage", () => {
 
     expect(wrapper.find(".agent-message__source.is-kind-passage .agent-message__source-badge").text()).toBe("Quote");
     expect(wrapper.find(".agent-message__source.is-kind-figure .agent-message__source-badge").text()).toBe("Figure");
+  });
+
+  it("uses the resolved figure source page instead of a split continuation caption page", async () => {
+    const message = assistantWith([
+      {
+        type: "text",
+        state: "done",
+        text: "The benchmark result is summarized in [fig. 1, p. 8](dailypaper-cite:fig.1,p.8).",
+      },
+      {
+        type: "source-document",
+        sourceId: "paper-1#p6#fig-1",
+        title: "Figure 1",
+        pageIndex: 6,
+        mediaType: "image/png",
+        rect: { x: 20, y: 30, width: 300, height: 180 },
+        quote: "Fig. 1 | Architecture and evaluation of S2F-Agent",
+        kind: "figure",
+      },
+    ]);
+    const wrapper = mountTracked(AgentMessage, { props: { message } });
+    const citation = wrapper.find(".agent-markdown__citation");
+
+    expect(citation.attributes("aria-label")).toBe("Jump to figure 1 on page 7 in PDF");
+    await citation.trigger("click");
+    expect(wrapper.emitted("focus-source")?.[0]?.[0]).toMatchObject({
+      pageIndex: 6,
+      kind: "figure",
+      figure: "1",
+    });
   });
 
   it("renders multi-target citation links as underlined claims and emits all resolved locations", async () => {
@@ -1277,9 +1399,40 @@ describe("AgentConversation", () => {
 
     expect(wrapper.findAll(".agent-message")).toHaveLength(2);
     expect(wrapper.find(".agent-conversation__messages").attributes("aria-busy")).toBe("true");
-    expect(wrapper.find(".agent-conversation__busy").text()).toBe("Responding…");
+    expect(wrapper.find(".agent-conversation__running").exists()).toBe(true);
+    expect(wrapper.find(".agent-conversation__running-text-content").text())
+      .toBe("Deep diving for 1s ···");
+    expect(wrapper.find(".agent-conversation__visually-hidden").text()).toBe("Deep diving");
     await wrapper.find(".agent-tool__action").trigger("click");
     expect(onKeep).toHaveBeenCalledWith(expect.objectContaining({ annotationId: "ann-9" }));
+  });
+
+  it("ticks the running clock in whole seconds", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    try {
+      const wrapper = mountTracked(AgentConversation, {
+        props: {
+          messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Think" }] }],
+          busy: true,
+        },
+      });
+      await nextTick();
+      expect(wrapper.find(".agent-conversation__running-text-content").text())
+        .toBe("Deep diving for 1s ···");
+
+      vi.advanceTimersByTime(2_000);
+      await nextTick();
+      expect(wrapper.find(".agent-conversation__running-text-content").text())
+        .toBe("Deep diving for 2s ···");
+
+      await wrapper.setProps({ busy: false });
+      expect(wrapper.find(".agent-conversation__running").exists()).toBe(false);
+      wrapper.unmount();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 
   it("auto-scrolls on mount and when messages are appended", async () => {
@@ -1360,6 +1513,53 @@ describe("AgentConversation", () => {
     });
     expect(wrapper.find(".agent-tool").exists()).toBe(false);
     expect(wrapper.find(".conversation-tool-slot").text()).toBe("read_page");
+  });
+
+  it("renders at most three follow-up questions and emits selection", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [assistantWith([{ type: "text", text: "Answer" }])],
+        followUpQuestions: ["First?", "", "first?", "Second?", "Third?", "Fourth?"],
+      },
+    });
+    const questions = wrapper.findAll(".agent-conversation__follow-up");
+    expect(questions).toHaveLength(3);
+    expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
+      .toEqual(["First?", "Second?", "Third?"]);
+    await questions[0]!.trigger("click");
+    expect(wrapper.emitted("select-follow-up")?.[0]).toEqual(["First?"]);
+  });
+
+  it("shows follow-up loading placeholders without keeping an empty section", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [assistantWith([{ type: "text", text: "Answer" }])],
+        followUpLoading: true,
+      },
+    });
+    expect(wrapper.find(".agent-conversation__follow-ups-status").text())
+      .toBe("Preparing follow-up questions…");
+    expect(wrapper.findAll(".agent-conversation__follow-up-skeleton")).toHaveLength(3);
+
+    await wrapper.setProps({ followUpLoading: false });
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+  });
+
+  it("styles follow-up cards with agent theme tokens and reduced-motion fallback", () => {
+    const source = readFileSync(
+      resolve(process.cwd(), "packages/agent-ui-vue/src/components/AgentConversation.vue"),
+      "utf8",
+    );
+    const start = source.indexOf(".agent-conversation__follow-up {");
+    const cardRule = source.slice(start, source.indexOf("}", start));
+    expect(cardRule).toContain("border-radius: var(--agent-radius-sm, 8px);");
+    expect(cardRule).toContain("background: var(--agent-bg, #ffffff);");
+    expect(cardRule).toContain("color: var(--agent-text, #1c2430);");
+    expect(source).toContain("var(--agent-accent-soft");
+    const reducedMotion = source.slice(source.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reducedMotion).toContain(".agent-conversation__follow-ups");
+    expect(reducedMotion).toContain(".agent-conversation__follow-up");
+    expect(reducedMotion).toContain(".agent-conversation__follow-up-skeleton");
   });
 });
 
@@ -1720,6 +1920,19 @@ describe("AgentComposer", () => {
   it("applies the hero layout class when requested", () => {
     const wrapper = mountTracked(AgentComposer, { props: { modelValue: "", hero: true } });
     expect(wrapper.find(".agent-composer").classes()).toContain("is-hero");
+  });
+
+  it("exposes focusInput so follow-up suggestions can focus the composer", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const wrapper = mountTracked(AgentComposer, {
+      attachTo: host,
+      props: { modelValue: "Suggested question?" },
+    });
+    const exposed = wrapper.vm as unknown as { focusInput: () => void };
+    exposed.focusInput();
+    await nextTick();
+    expect(document.activeElement).toBe(wrapper.find("textarea").element);
   });
 });
 

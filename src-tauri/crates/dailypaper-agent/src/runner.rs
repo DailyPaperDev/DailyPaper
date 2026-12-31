@@ -327,7 +327,11 @@ impl SharedRunTelemetry {
 }
 
 impl AgentReasoningLevel {
-    fn to_generation_options(self, cache_key: Option<&str>) -> GenerationOptions {
+    fn to_generation_options(
+        self,
+        cache_key: Option<&str>,
+        use_cache_retention: bool,
+    ) -> GenerationOptions {
         let reasoning = match self {
             Self::Off => Reasoning::Off,
             Self::Low => Reasoning::Effort(Effort::Low),
@@ -336,8 +340,10 @@ impl AgentReasoningLevel {
         };
         let mut options = GenerationOptions::default()
             .reasoning(reasoning)
-            .cache(CacheRetention::Short)
             .on_unsupported(OnUnsupported::Ignore);
+        if use_cache_retention {
+            options = options.cache(CacheRetention::Short);
+        }
         if let Some(key) = cache_key.filter(|key| !key.trim().is_empty()) {
             options = options.cache_key(key.to_owned());
         }
@@ -899,6 +905,7 @@ pub async fn execute_agent_run(
         .max_output_tokens
         .filter(|value| *value > 0)
         .map(u64::from);
+    let use_cache_retention = config.supports_prompt_cache_retention();
     execute_agent_run_with_context(
         agent,
         ToolContext::new(),
@@ -907,6 +914,7 @@ pub async fn execute_agent_run(
         history,
         prompt,
         reasoning,
+        use_cache_retention,
         max_tokens,
         conversation_id,
         run_id,
@@ -925,6 +933,7 @@ pub async fn execute_agent_run_with_context(
     history: Vec<Message>,
     prompt: Message,
     reasoning: AgentReasoningLevel,
+    use_cache_retention: bool,
     max_tokens: Option<u64>,
     conversation_id: &str,
     run_id: &str,
@@ -940,6 +949,7 @@ pub async fn execute_agent_run_with_context(
         history,
         prompt,
         reasoning,
+        use_cache_retention,
         max_tokens,
         conversation_id,
         cancel,
@@ -969,6 +979,7 @@ async fn run_agent_stream(
     history: Vec<Message>,
     prompt: Message,
     reasoning: AgentReasoningLevel,
+    use_cache_retention: bool,
     max_tokens: Option<u64>,
     conversation_id: &str,
     mut cancel: watch::Receiver<bool>,
@@ -983,6 +994,7 @@ async fn run_agent_stream(
         history,
         prompt,
         reasoning,
+        use_cache_retention,
         max_tokens,
         conversation_id,
         &mut cancel,
@@ -1003,6 +1015,7 @@ async fn run_agent_stream_inner(
     history: Vec<Message>,
     prompt: Message,
     reasoning: AgentReasoningLevel,
+    use_cache_retention: bool,
     max_tokens: Option<u64>,
     conversation_id: &str,
     cancel: &mut watch::Receiver<bool>,
@@ -1015,7 +1028,7 @@ async fn run_agent_stream_inner(
     let mut runner = agent
         .prompt(prompt)
         .preamble(preamble.to_owned())
-        .options(reasoning.to_generation_options(Some(conversation_id)))
+        .options(reasoning.to_generation_options(Some(conversation_id), use_cache_retention))
         .temperature(0.2)
         .history(history)
         .tool_context(tool_context)
@@ -1291,15 +1304,18 @@ mod tests {
             (AgentReasoningLevel::High, Reasoning::Effort(Effort::High)),
         ];
         for (level, expected) in cases {
-            let options = level.to_generation_options(Some("conv-cache"));
+            let options = level.to_generation_options(Some("conv-cache"), true);
             assert_eq!(options.reasoning, Some(expected));
             assert_eq!(options.cache, Some(CacheRetention::Short));
             assert_eq!(options.cache_key.as_deref(), Some("conv-cache"));
             assert_eq!(options.on_unsupported, Some(OnUnsupported::Ignore));
         }
+        let portable = AgentReasoningLevel::Low.to_generation_options(Some("conv-cache"), false);
+        assert_eq!(portable.cache, None);
+        assert_eq!(portable.cache_key.as_deref(), Some("conv-cache"));
         assert!(
             AgentReasoningLevel::Low
-                .to_generation_options(Some("  "))
+                .to_generation_options(Some("  "), true)
                 .cache_key
                 .is_none()
         );
@@ -1892,6 +1908,66 @@ mod tests {
         let body = body_rx.await.expect("captured request body");
         let request: Value = serde_json::from_str(&body).expect("request json");
         assert_eq!(request["max_tokens"], 1_234);
+        assert!(request.get("prompt_cache_retention").is_none());
+        assert_eq!(request["prompt_cache_key"], "conv-max-tokens");
+        server.await.expect("mock server task");
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_omits_prompt_cache_retention_for_openai_compatible_routes() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let (body_tx, body_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept request");
+            let body = read_http_request_body(&mut stream)
+                .await
+                .expect("read request body");
+            let _ = body_tx.send(body);
+            let response_body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"mock responses failure"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("write mock response");
+            let _ = stream.shutdown().await;
+        });
+
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompatible,
+            format!("http://{address}/v1"),
+            "deepseek-v4.1-flash",
+            "test-key",
+        );
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "preamble",
+            Vec::new(),
+            Message::user("hello"),
+            Vec::new(),
+            AgentReasoningLevel::Off,
+            "conv-portable-cache",
+            "run-portable-cache",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+        assert!(output.error.is_some(), "mock 400 should surface an error");
+
+        let body = body_rx.await.expect("captured request body");
+        let request: Value = serde_json::from_str(&body).expect("request json");
+        assert!(request.get("prompt_cache_retention").is_none(), "{body}");
+        assert_eq!(request["prompt_cache_key"], "conv-portable-cache");
+        assert!(request["input"].is_array());
         server.await.expect("mock server task");
     }
 }

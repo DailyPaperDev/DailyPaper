@@ -96,7 +96,7 @@ fn validate_id(value: &str, label: &str) -> Result<String, AgentError> {
     Ok(trimmed.to_owned())
 }
 
-async fn index_attachment(
+pub(crate) async fn index_attachment(
     pdf: &PdfService,
     storage: &Storage,
     attachment_id: &str,

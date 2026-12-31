@@ -20,7 +20,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 import {
   cancelAgentRunApi,
   deleteAgentConversationApi,
+  generateAgentFollowUpQuestionsApi,
   getAgentConversationApi,
+  listAgentConversationUserMessagesApi,
   listAgentConversationsApi,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
@@ -116,6 +118,49 @@ describe("agent service IPC wrappers", () => {
     expect(hoisted.invoke).toHaveBeenCalledWith("rename_agent_conversation", {
       conversationId: "conv-7",
       title: "Renamed conversation",
+    });
+  });
+
+  it("lists conversation user messages for the outline", async () => {
+    const response = {
+      ok: true,
+      messages: [{ id: "u-1", text: "First question", createdAt: "2026-01-01T00:00:00Z" }],
+    };
+    hoisted.invoke.mockResolvedValueOnce(response);
+    await expect(listAgentConversationUserMessagesApi("conv-7")).resolves.toEqual(response);
+    expect(hoisted.invoke).toHaveBeenCalledWith("list_agent_conversation_user_messages", {
+      conversationId: "conv-7",
+    });
+  });
+
+  it("requests follow-up questions with trimmed optional context", async () => {
+    hoisted.invoke.mockResolvedValueOnce({ ok: true, questions: ["First?", "Second?"] });
+
+    await expect(generateAgentFollowUpQuestionsApi({
+      conversationId: " conv-7 ",
+      messageId: " msg-1 ",
+      providerId: " provider-1 ",
+      model: " model-a ",
+      language: " zh-CN ",
+    })).resolves.toEqual({ ok: true, questions: ["First?", "Second?"] });
+    expect(hoisted.invoke).toHaveBeenCalledWith("generate_agent_follow_up_questions", {
+      conversationId: "conv-7",
+      messageId: "msg-1",
+      providerId: "provider-1",
+      model: "model-a",
+      language: "zh-CN",
+    });
+
+    await generateAgentFollowUpQuestionsApi({
+      conversationId: "conv-7",
+      messageId: "msg-1",
+      providerId: "  ",
+      model: "",
+      language: " ",
+    });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("generate_agent_follow_up_questions", {
+      conversationId: "conv-7",
+      messageId: "msg-1",
     });
   });
 

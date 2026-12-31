@@ -38,6 +38,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 import AgentPanel from "../../src/components/agent/AgentPanel.vue";
 import { i18n } from "../../src/i18n";
 import { useConfirmStore } from "../../src/stores/confirm";
+import { useContentStore } from "../../src/stores/content";
 import { useSettingsStore } from "../../src/stores/settings";
 import { useUiStore } from "../../src/stores/ui";
 import type { AiProvider } from "../../src/types/api";
@@ -132,7 +133,7 @@ function configureProviders(
   setHandler("get_ai_providers", () => response);
   setHandler("get_ai_features", () => ({
     ok: true,
-    features: { translation: true, insights: true, recommendation: true },
+    features: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
   }));
   return response.providers;
 }
@@ -189,6 +190,7 @@ beforeEach(() => {
   invocations = [];
   handlers = new Map();
   setHandler("list_agent_conversations", () => ({ ok: true, conversations: [] }));
+  setHandler("list_agent_conversation_user_messages", () => ({ ok: true, messages: [] }));
   setHandler("get_agent_conversation", () => ({
     ok: true,
     conversation: { meta: {}, messages: [] },
@@ -203,6 +205,7 @@ beforeEach(() => {
   }));
   setHandler("delete_agent_conversation", () => ({ ok: true }));
   setHandler("resolve_agent_annotations", () => ({ ok: true, annotations: [] }));
+  setHandler("generate_agent_follow_up_questions", () => ({ ok: true, questions: [] }));
   setHandler("start_agent_run", () => undefined);
   setHandler("cancel_agent_run", () => undefined);
   setHandler("submit_agent_snapshot", () => undefined);
@@ -1076,6 +1079,85 @@ describe("AgentPanel", () => {
       "Latest answer",
     ]);
     expect(wrapper.find(".agent-conversation__load-older").exists()).toBe(false);
+  });
+
+  it("shows a conversation outline and jumps to an earlier user message across pages", async () => {
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [
+        { id: "conv-long", paperId: "paper-1", title: "Long conversation", messageCount: 4 },
+      ],
+    }));
+    setHandler("get_agent_conversation", (args) => {
+      if (args.beforeMessageId === "m-3") {
+        return {
+          ok: true,
+          hasMore: false,
+          conversation: {
+            meta: { conversationId: "conv-long", title: "Long conversation", messageCount: 4 },
+            messages: [
+              { id: "m-1", role: "user", parts: [{ type: "text", text: "First question" }] },
+              { id: "m-2", role: "assistant", parts: [{ type: "text", text: "First answer" }] },
+            ],
+          },
+        };
+      }
+      return {
+        ok: true,
+        hasMore: true,
+        conversation: {
+          meta: { conversationId: "conv-long", title: "Long conversation", messageCount: 4 },
+          messages: [
+            { id: "m-3", role: "user", parts: [{ type: "text", text: "Latest question" }] },
+            { id: "m-4", role: "assistant", parts: [{ type: "text", text: "Latest answer" }] },
+          ],
+        },
+      };
+    });
+    setHandler("list_agent_conversation_user_messages", () => ({
+      ok: true,
+      messages: [
+        { id: "m-1", text: "First question" },
+        { id: "m-3", text: "Latest question" },
+      ],
+    }));
+    const wrapper = mountPanel();
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle();
+    expect(callsOf("list_agent_conversation_user_messages")).toHaveLength(0);
+
+    await wrapper.find(".agent-panel__outline-toggle").trigger("click");
+    await settle();
+    expect(callsOf("list_agent_conversation_user_messages")[0]?.args).toEqual({
+      conversationId: "conv-long",
+    });
+    const items = wrapper.findAll(".agent-panel__outline-item");
+    expect(items).toHaveLength(2);
+    expect(items[0]!.text()).toContain("First question");
+    expect(items[1]!.text()).toContain("Latest question");
+
+    await items[0]!.trigger("click");
+    await settle(5);
+
+    expect(callsOf("get_agent_conversation")[1]?.args).toEqual({
+      conversationId: "conv-long",
+      beforeMessageId: "m-3",
+      limit: 40,
+    });
+    expect(wrapper.findAll(".agent-message__text").map((node) => node.text())).toEqual([
+      "First question",
+      "First answer",
+      "Latest question",
+      "Latest answer",
+    ]);
+    expect(wrapper.find(".agent-panel__outline").exists()).toBe(false);
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-message-id="m-1"]').classes()).toContain("is-search-highlight");
+    });
   });
 
   it("keeps paging older messages until a searched message is loaded and highlighted", async () => {
@@ -2053,7 +2135,7 @@ describe("AgentPanel", () => {
     expect(ui.toast.visible).toBe(false);
   });
 
-  it("renders a run summary with token, timing, model, step and tool telemetry", async () => {
+  it("renders completed timing and usage telemetry in the message footer", async () => {
     configureProvider();
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
@@ -2084,22 +2166,212 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Summarize this run");
     await settle();
 
-    const summary = wrapper.find(".agent-message.is-assistant .agent-message__summary");
-    expect(summary.exists()).toBe(true);
-    expect(summary.classes()).toContain("is-completed");
-    expect(summary.find(".agent-message__summary-title").text()).toBe("本轮总结");
-    expect(summary.find(".agent-message__summary-status").text()).toBe("已完成");
-    const items = summary.findAll(".agent-message__summary-item").map((item) => item.text());
-    expect(items).toContain("用时 1分5秒");
-    expect(items).toContain("用量 2.4K tok");
-    expect(items).toContain("输入 2,000 tok");
-    expect(items).toContain("输出 400 tok");
-    expect(items).toContain("推理 80 tok");
-    expect(items).toContain("缓存命中 75%");
-    expect(items).toContain("缓存读取 1,500 tok");
-    expect(items).toContain("缓存写入 100 tok");
-    expect(items).toContain("模型 gpt-4o");
-    expect(items).toContain("3 个步骤");
-    expect(items).toContain("2 次工具调用");
+    expect(wrapper.find(".agent-message.is-assistant .agent-message__summary").exists()).toBe(false);
+    const footer = wrapper.find(".agent-message.is-assistant .agent-message__footer");
+    expect(footer.exists()).toBe(true);
+    expect(footer.find(".agent-message__duration").text()).toBe("用时 1分5秒");
+    const usage = footer.find(".agent-message__usage-trigger");
+    expect(usage.text()).toBe("用量 2.4K tok");
+
+    await usage.trigger("click");
+    await settle();
+    const panel = document.body.querySelector<HTMLElement>(".agent-message__usage-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".agent-message__usage-panel-title")?.textContent?.trim())
+      .toBe("本轮用量");
+    expect(panel?.querySelector(".agent-message__usage-panel-total")?.textContent?.trim())
+      .toBe("2,400 tok");
+    const rows = new Map(Array.from(panel?.querySelectorAll("dt") ?? []).map((term) => [
+      term.textContent?.trim() ?? "",
+      term.nextElementSibling?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+    ]));
+    expect(rows.get("模型")).toBe("gpt-4o");
+    expect(rows.get("缓存命中")).toBe("75%");
+    expect(rows.get("未缓存输入")).toBe("500 tok");
+    expect(rows.get("缓存读取")).toBe("1,500 tok");
+    expect(rows.get("缓存写入")).toBe("100 tok");
+    expect(rows.get("输出")).toContain("400 tok");
+    expect(rows.get("输出")).toContain("其中推理 80 tok");
+  });
+
+  it("generates at most three follow-up questions after a successful run and fills the composer on click", async () => {
+    configureProvider(["gpt-4o"]);
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-follow",
+        paperId: "paper-1",
+        title: "Follow-up",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("generate_agent_follow_up_questions", () => ({
+      ok: true,
+      questions: ["Question one?", "Question two?", "Question three?", "Question four?"],
+    }));
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-follow", conversationId: "conv-follow" });
+      channel.emit({ type: "text-start", id: "text-follow" });
+      channel.emit({ type: "text-delta", id: "text-follow", delta: "Grounded response." });
+      channel.emit({ type: "text-end", id: "text-follow" });
+      channel.emit({
+        type: "finish",
+        messageId: "assistant-message-1",
+        finishReason: "stop",
+      });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Explain the result");
+    await settle(5);
+
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
+    expect(callsOf("generate_agent_follow_up_questions")[0]?.args).toEqual({
+      conversationId: "conv-follow",
+      messageId: "assistant-message-1",
+      providerId: "provider-1",
+      model: "gpt-4o",
+      language: "zh-CN",
+    });
+    const questions = wrapper.findAll(".agent-conversation__follow-up");
+    expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
+      .toEqual(["Question one?", "Question two?", "Question three?"]);
+
+    const textarea = wrapper.find<HTMLTextAreaElement>(".agent-composer__textarea");
+    const focusSpy = vi.spyOn(textarea.element, "focus");
+    await questions[0]!.trigger("click");
+    await settle(2);
+
+    expect(textarea.element.value).toBe("Question one?");
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request follow-up questions when the feature is disabled", async () => {
+    configureProvider(["gpt-4o"]);
+    setHandler("get_ai_features", () => ({
+      ok: true,
+      features: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+    }));
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-off", conversationId: "conv-off" });
+      channel.emit({ type: "text-start", id: "text-off" });
+      channel.emit({ type: "text-delta", id: "text-off", delta: "Answer." });
+      channel.emit({ type: "text-end", id: "text-off" });
+      channel.emit({ type: "finish", messageId: "assistant-off", finishReason: "stop" });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+    useContentStore().applyBootstrap({
+      aiConfigured: true,
+      aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+      summary: { paperCount: 1, favoriteCount: 0, latestRun: null },
+      signature: "sig-follow-off",
+    });
+
+    await submitComposer(wrapper, "Explain");
+    await settle();
+
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+  });
+
+  it("does not request follow-up questions for cancelled or failed runs", async () => {
+    configureProvider(["gpt-4o"]);
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-cancelled", conversationId: "conv-cancelled" });
+      channel.emit({ type: "finish", messageId: "assistant-cancelled", finishReason: "cancelled" });
+      return undefined;
+    });
+    const cancelled = mountPanel();
+    await settle();
+    await submitComposer(cancelled, "Cancel this");
+    await settle();
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-failed", conversationId: "conv-failed" });
+      channel.emit({ type: "error", errorText: "provider down" });
+      return undefined;
+    });
+    const failed = mountPanel();
+    await settle();
+    await submitComposer(failed, "Fail this");
+    await settle();
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+  });
+
+  it("does not regenerate follow-up questions for the same persisted message", async () => {
+    configureProvider(["gpt-4o"]);
+    let runIndex = 0;
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      runIndex += 1;
+      channel.emit({ type: "run-start", runId: `run-dedupe-${runIndex}`, conversationId: "conv-dedupe" });
+      channel.emit({ type: "text-start", id: `text-dedupe-${runIndex}` });
+      channel.emit({ type: "text-delta", id: `text-dedupe-${runIndex}`, delta: "Answer." });
+      channel.emit({ type: "text-end", id: `text-dedupe-${runIndex}` });
+      channel.emit({ type: "finish", messageId: "assistant-duplicate", finishReason: "stop" });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "First");
+    await settle();
+    await submitComposer(wrapper, "Second");
+    await settle();
+
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
+  });
+
+  it("shows persisted follow-up questions when reopening history without regenerating", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-history-follow",
+        paperId: "paper-1",
+        title: "Saved follow-ups",
+        messageCount: 2,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-history-follow",
+          paperId: "paper-1",
+          title: "Saved follow-ups",
+          messageCount: 2,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "Question" }] },
+          {
+            id: "a1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Answer" }],
+            metadata: { followUpQuestions: ["Persisted one?", "Persisted two?"] },
+          },
+        ],
+      },
+    }));
+    const wrapper = mountPanel();
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(4);
+
+    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+      .toEqual(["Persisted one?", "Persisted two?"]);
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
   });
 });

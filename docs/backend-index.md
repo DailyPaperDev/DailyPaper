@@ -71,11 +71,13 @@ AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
 | --- | --- | --- |
 | `discovery.rs` | 模型列表发现、15 秒超时、去重与最多 500 条截断、结果规范化 | [ai](architecture/backend/ai.md) |
 
-阅读 Agent compact 策略源码（`src-tauri/crates/dailypaper-agent/src/`）：
+阅读 Agent compact 策略、章节读取与延伸问题源码（`src-tauri/crates/dailypaper-agent/src/`）：
 
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
 | `compact.rs` | 动态 token compact 策略：`context_window` 决定阈值（缺失回退 48K/32K/12K，不受 `max_output_tokens` 影响）；`max_output_tokens` 约束有效输出与摘要输出上限，配置上下文窗口时还影响输入/历史预算与尾部保留；自动 compact 仅由 token 压力触发、不再按固定消息数触发，含摘要裁剪/取消与确定性回退 | [agent](architecture/backend/agent.md) |
+| `followups.rs` | 回复后延伸问题：目标与功能开关校验、对话/论文上下文裁剪、独立完成请求、严格 JSON/按行回退解析、去重与最多 3 题、metadata 持久化 | [agent](architecture/backend/agent.md) |
+| `sections.rs` | 论文章节识别（Abstract/Introduction/Methods/Results/Discussion/References 等）、页码与行范围定位、完整章节文本提取及字符切片 | [agent](architecture/backend/agent.md) |
 
 采集器分区选择与预印本来源源码（`src-tauri/crates/dailypaper-collector/src/`）：
 

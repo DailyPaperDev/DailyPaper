@@ -73,7 +73,7 @@ export function emptyRecommendationInfo(): RecommendationInfo {
 }
 
 export function aiFeatures(overrides: Partial<AiFeatures> = {}): AiFeatures {
-  return { translation: true, insights: true, recommendation: true, ...overrides };
+  return { translation: true, insights: true, recommendation: true, agentFollowUps: true, ...overrides };
 }
 
 export function bootstrapFixture(overrides: Partial<BootstrapData> = {}): BootstrapData {

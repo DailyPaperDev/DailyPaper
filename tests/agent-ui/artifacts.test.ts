@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
@@ -23,6 +26,7 @@ const HTML_SOURCE = [
 
 const wrappers: VueWrapper[] = [];
 const cleanups: Array<() => void> = [];
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 function fenced(language: string, source: string): string {
@@ -33,6 +37,14 @@ function mountMarkdown(props: Record<string, unknown> = {}): VueWrapper {
   const wrapper = mount(AgentMarkdown as never, { props } as never) as VueWrapper;
   wrappers.push(wrapper);
   return wrapper;
+}
+
+function styleRule(source: string, selector: string): string {
+  const start = source.indexOf(`${selector} {`);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf("}", start);
+  expect(end).toBeGreaterThan(start);
+  return source.slice(start, end);
 }
 
 function stubClipboard(writeText: (text: string) => Promise<void>): ReturnType<typeof vi.fn> {
@@ -646,7 +658,7 @@ describe("AgentMarkdown artifacts", () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 
-  it("renders tables with a scrollable wrapper and bounded table cells", () => {
+  it("renders tables with a scrollable wrapper and structured cells", () => {
     const wrapper = mountMarkdown({
       source: [
         "| Name | Description |",
@@ -669,5 +681,27 @@ describe("AgentMarkdown artifacts", () => {
     expect(bodyCells[0]!.find(".agent-markdown__table-cell").text()).toBe("Alpha");
     expect(bodyCells[1]!.find(".agent-markdown__table-cell").text()).toBe("A fairly long description cell");
     expect(table.findAll(".agent-markdown__table-cell")).toHaveLength(4);
+  });
+
+  it("stretches tables to the available width without capping columns", () => {
+    const source = readFileSync(
+      resolve(rootDir, "packages/agent-ui-vue/src/components/AgentMarkdown.vue"),
+      "utf8",
+    );
+    const wrapRule = styleRule(source, ".agent-markdown__table-wrap");
+    const tableRule = styleRule(source, ".agent-markdown__table");
+    const cellRule = styleRule(source, ".agent-markdown__table-cell");
+    const compactCellRule = styleRule(source, ".agent-markdown.is-compact .agent-markdown__table-cell");
+
+    expect(wrapRule).toContain("width: 100%;");
+    expect(wrapRule).toContain("overflow-x: auto;");
+    expect(wrapRule).not.toMatch(/max-width\s*:/);
+    expect(tableRule).toContain("width: 100%;");
+    expect(tableRule).toContain("min-width: 100%;");
+    expect(tableRule).not.toMatch(/max-width\s*:/);
+    expect(cellRule).toContain("min-width: 96px;");
+    expect(cellRule).not.toMatch(/max-width\s*:/);
+    expect(compactCellRule).toContain("min-width: 72px;");
+    expect(compactCellRule).not.toMatch(/max-width\s*:/);
   });
 });

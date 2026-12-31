@@ -15,7 +15,7 @@ export interface ProviderFormState {
 }
 
 type ProviderValidationError = "apiKey" | "fields" | null;
-export type ProviderModelValidationError = "empty" | "duplicate" | "max" | null;
+export type ProviderModelValidationError = "empty" | "duplicate" | null;
 export type ProviderModelSpecField = "contextWindow" | "maxOutputTokens";
 export type ProviderModelSpecValidationError =
   | { type: "invalidPositiveInteger"; modelId: string; field: ProviderModelSpecField }
@@ -27,7 +27,6 @@ export interface ProviderModelSpecDraft {
   maxOutputTokens?: number | string | null;
 }
 
-export const MAX_PROVIDER_MODELS = 32;
 export const MAX_PROVIDER_MODEL_LIMIT = 4_294_967_295;
 
 export interface ProviderModelSpecRenameTracker {
@@ -273,7 +272,6 @@ export function validateProviderModels(
   extraModels: readonly string[],
 ): ProviderModelValidationError {
   const rows = [defaultModel, ...extraModels].map((value) => value.trim());
-  if (rows.length > MAX_PROVIDER_MODELS) return "max";
   if (rows.some((value) => !value)) return "empty";
   if (new Set(rows).size !== rows.length) return "duplicate";
   return null;

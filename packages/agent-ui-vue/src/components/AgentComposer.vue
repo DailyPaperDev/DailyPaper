@@ -558,9 +558,19 @@ function detachDocumentListeners(): void {
   document.removeEventListener("keydown", onDocumentKeydown, true);
 }
 
+function focusInput(): void {
+  const element = textareaRef.value;
+  if (!element) return;
+  element.focus();
+  const end = element.value.length;
+  element.setSelectionRange?.(end, end);
+}
+
 watch(() => props.disabled || props.busy, (locked) => {
   if (locked) closeModelMenu();
 });
+
+defineExpose({ focusInput });
 </script>
 
 <template>

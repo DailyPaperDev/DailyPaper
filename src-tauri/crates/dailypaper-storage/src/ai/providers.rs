@@ -13,8 +13,6 @@ pub const DEFAULT_AI_MODEL: &str = "deepseek-v4.1-flash";
 const LEGACY_KEY_SETTING: &str = "opencode_go_api_key";
 const MAX_FIELD_CHARS: usize = 300;
 const MAX_URL_CHARS: usize = 2000;
-const MAX_PROVIDER_MODELS: usize = 32;
-const MAX_MODEL_SPECS: usize = 32;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -249,11 +247,6 @@ fn normalize_provider_models(
     if !models.iter().any(|item| item == primary) {
         models.insert(0, primary.to_owned());
     }
-    if models.len() > MAX_PROVIDER_MODELS {
-        return Err(invalid(format!(
-            "模型数量不能超过 {MAX_PROVIDER_MODELS} 个"
-        )));
-    }
     Ok(models)
 }
 
@@ -283,11 +276,6 @@ fn normalize_model_specs(
     let Some(values) = values else {
         return Ok(Vec::new());
     };
-    if values.len() > MAX_MODEL_SPECS {
-        return Err(invalid(format!(
-            "模型配置数量不能超过 {MAX_MODEL_SPECS} 个"
-        )));
-    }
     let mut model_specs: Vec<AiProviderModelSpec> = Vec::new();
     for spec in values {
         let id = spec.id.trim();
@@ -348,9 +336,6 @@ fn model_specs_from_json(raw: &str, models: &[String]) -> Vec<AiProviderModelSpe
             context_window: spec.context_window,
             max_output_tokens: spec.max_output_tokens,
         });
-        if model_specs.len() >= MAX_MODEL_SPECS {
-            break;
-        }
     }
     model_specs
 }
@@ -393,7 +378,6 @@ fn filter_model_specs(
             filtered.push(spec);
         }
     }
-    filtered.truncate(MAX_MODEL_SPECS);
     filtered
 }
 

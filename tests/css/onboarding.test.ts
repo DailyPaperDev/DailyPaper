@@ -697,6 +697,33 @@ describe("引导步骤三：AI provider 表单", () => {
       "--cr-chip-weight": "500",
     });
   });
+
+  it("引导页共享模型列表沿用 onboarding 主题变量", () => {
+    const row = "html.onboarding-window-mode .onboarding-provider .ai-model-row";
+    expectDecls(row, {
+      "border-color": "var(--ob-border-soft)",
+      background: "var(--ob-elevated)",
+    });
+    expectDecls("html.onboarding-window-mode .onboarding-provider .settings-fold", {
+      "border-top-color": "var(--ob-border-soft)",
+    });
+    expectDecls("html.onboarding-window-mode .onboarding-provider .ai-model-list__count", {
+      color: "var(--ob-caption)",
+    });
+    const input = "html.onboarding-window-mode .onboarding-provider .ai-model-row input.ai-input";
+    expectDecls(input, {
+      height: "38px",
+      border: "1px solid var(--ob-input-border)",
+      "border-radius": "10px",
+      background: "var(--ob-bg)",
+      color: "var(--ob-primary)",
+    });
+    expectDecls(input + ":focus", {
+      "border-color": "var(--ob-primary)",
+      background: "var(--ob-elevated)",
+      "box-shadow": "0 0 0 3px var(--ob-focus-ring)",
+    });
+  });
 });
 
 describe("引导页 reduced-motion", () => {

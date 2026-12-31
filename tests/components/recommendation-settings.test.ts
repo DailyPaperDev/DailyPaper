@@ -18,6 +18,7 @@ function configureAi(
       translation: true,
       insights: true,
       recommendation: options.recommendation ?? true,
+      agentFollowUps: true,
     },
     summary: { favoriteCount: 0 },
     signature: "",

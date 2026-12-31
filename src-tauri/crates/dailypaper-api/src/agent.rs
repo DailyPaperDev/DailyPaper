@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use dailypaper_agent::{
-    AgentConversationDetail, AgentConversationSummary, AgentRunRequest, AgentService,
-    AgentSnapshotSubmission, AgentStreamChunk,
+    AgentConversationDetail, AgentConversationSummary, AgentConversationUserMessage,
+    AgentRunRequest, AgentService, AgentSnapshotSubmission, AgentStreamChunk,
 };
 use dailypaper_storage::{AgentSearchHit, PdfAnnotation};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,20 @@ use crate::validation::clean_paper_id;
 pub struct AgentConversationsResponse {
     pub ok: bool,
     pub conversations: Vec<AgentConversationSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationUserMessagesResponse {
+    pub ok: bool,
+    pub messages: Vec<AgentConversationUserMessage>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentFollowUpQuestionsResponse {
+    pub ok: bool,
+    pub questions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -136,6 +150,23 @@ pub async fn get_agent_conversation(
 }
 
 #[tauri::command]
+pub async fn list_agent_conversation_user_messages(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+) -> Result<AgentConversationUserMessagesResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let messages = service
+        .inner()
+        .list_conversation_user_messages(conversation_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentConversationUserMessagesResponse { ok: true, messages })
+}
+
+#[tauri::command]
 pub async fn rename_agent_conversation(
     service: State<'_, Arc<AgentService>>,
     conversation_id: String,
@@ -212,5 +243,48 @@ pub async fn resolve_agent_annotations(
     Ok(AgentResolveAnnotationsResponse {
         ok: true,
         annotations,
+    })
+}
+
+#[tauri::command]
+pub async fn generate_agent_follow_up_questions(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+    message_id: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<AgentFollowUpQuestionsResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let message_id = message_id.trim();
+    if message_id.is_empty() {
+        return Err("messageId 不能为空".to_owned());
+    }
+    let questions = service
+        .inner()
+        .generate_follow_up_questions(
+            conversation_id,
+            message_id,
+            provider_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+            model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+            language
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentFollowUpQuestionsResponse {
+        ok: true,
+        questions,
     })
 }

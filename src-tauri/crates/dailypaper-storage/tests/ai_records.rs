@@ -40,7 +40,8 @@ async fn reads_and_partially_updates_ai_feature_switches() {
         AiFeatures {
             translation: true,
             insights: true,
-            recommendation: true
+            recommendation: true,
+            agent_follow_ups: true
         }
     );
 
@@ -53,7 +54,8 @@ async fn reads_and_partially_updates_ai_feature_switches() {
         AiFeatures {
             translation: false,
             insights: true,
-            recommendation: true
+            recommendation: true,
+            agent_follow_ups: true
         }
     );
     assert_eq!(storage.ai_features().await.unwrap(), saved);
@@ -70,7 +72,8 @@ async fn reads_and_partially_updates_ai_feature_switches() {
         AiFeatures {
             translation: false,
             insights: false,
-            recommendation: true
+            recommendation: true,
+            agent_follow_ups: true
         }
     );
     let raw: String =
@@ -81,7 +84,7 @@ async fn reads_and_partially_updates_ai_feature_switches() {
     let stored: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(
         stored,
-        json!({"translation": false, "insights": false, "recommendation": true})
+        json!({"translation": false, "insights": false, "recommendation": true, "agentFollowUps": true})
     );
 
     let noop = storage.update_ai_features(&Map::new()).await.unwrap();
@@ -106,15 +109,19 @@ async fn reads_and_partially_updates_ai_feature_switches() {
         AiFeatures {
             translation: true,
             insights: true,
-            recommendation: true
+            recommendation: true,
+            agent_follow_ups: true
         }
     );
     let recovered = storage
-        .update_ai_features(&map(json!({"recommendation": false})))
+        .update_ai_features(&map(
+            json!({"recommendation": false, "agentFollowUps": false}),
+        ))
         .await
         .unwrap();
     assert!(!recovered.recommendation);
     assert!(recovered.translation);
+    assert!(!recovered.agent_follow_ups);
 }
 
 #[tokio::test]

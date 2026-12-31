@@ -1,4 +1,4 @@
-import { flushPromises } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import ProviderForm from "../../src/components/settings/ProviderForm.vue";
@@ -41,6 +41,12 @@ function mountForm(props: Record<string, unknown> = {}, form: ProviderFormState 
   return { wrapper, form };
 }
 
+async function expandAllModelRows(wrapper: VueWrapper<any>): Promise<void> {
+  for (const toggle of wrapper.findAll(".ai-model-row__toggle")) {
+    if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click");
+  }
+}
+
 describe("ProviderForm", () => {
   it("renders settings variant fields with hints, values and auto-save events", async () => {
     const { wrapper, form } = mountForm({ variant: "settings" });
@@ -48,11 +54,13 @@ describe("ProviderForm", () => {
 
     const labels = wrapper.findAll(".provider-grid label").map((el) => el.text());
     expect(labels[0]).toContain(t("settingsPage.ai.providerType"));
-    expect(labels[1]).toContain(t("settingsPage.ai.model"));
+    expect(labels.some((label) => label.includes(t("settingsPage.ai.apiKey")))).toBe(true);
     const labels2 = wrapper.findAll("label");
     expect(labels2.some((el) => el.text().includes(t("settingsPage.ai.name")))).toBe(true);
 
-    const modelInput = wrapper.findAll("input[type='text']")[0];
+    expect(wrapper.find(".ai-model-list").exists()).toBe(true);
+    await expandAllModelRows(wrapper);
+    const modelInput = wrapper.find(".ai-model-row__input");
     expect((modelInput.element as HTMLInputElement).value).toBe("gpt-4o-mini");
     expect(modelInput.attributes("placeholder")).toBe(providerOption("openai-compatible").modelHint);
     await modelInput.setValue("gpt-5");
@@ -207,24 +215,24 @@ describe("ProviderForm", () => {
     expect(keyLabel.text().trim()).toBe("API Key");
   });
 
-  it("updates model input on input event and mutates form directly", async () => {
+  it("updates the default model through the shared model list", async () => {
     const { wrapper, form } = mountForm({ variant: "onboarding" });
-    const modelInput = wrapper.findAll("input[type='text']")[0];
+    await expandAllModelRows(wrapper);
+    const modelInput = wrapper.find(".ai-model-row__input");
     await modelInput.setValue("deepseek-chat");
     expect(form.model).toBe("deepseek-chat");
     expect(wrapper.emitted("changed")).toHaveLength(1);
   });
 
-  it("parses comma or newline separated model lists and deduplicates them", async () => {
+  it("adds and edits additional models through the shared model list", async () => {
     const { wrapper, form } = mountForm({ variant: "settings" });
-    const modelsInput = wrapper
-      .findAll("input[type='text']")
-      .find((input) => input.attributes("placeholder") === t("settingsPage.ai.modelsPlaceholder"));
-    expect(modelsInput).toBeDefined();
-    if (!modelsInput) throw new Error("missing provider models input");
-    await modelsInput.setValue("gpt-5, gpt-5-mini, GPT-5，claude-sonnet");
-    expect(form.models).toEqual(["gpt-5", "gpt-5-mini", "GPT-5", "claude-sonnet"]);
-    expect(wrapper.emitted("changed")).toHaveLength(1);
+    await wrapper.find(".ai-model-add-btn").trigger("click");
+    expect(form.models).toEqual([""]);
+    const addedInput = wrapper.find(".ai-model-row__input");
+    expect(addedInput.exists()).toBe(true);
+    await addedInput.setValue("gpt-5");
+    expect(form.models).toEqual(["gpt-5"]);
+    expect(wrapper.emitted("changed")).toHaveLength(2);
   });
 
   it("edits default model limits, follows model renames and validates them", async () => {
@@ -232,8 +240,9 @@ describe("ProviderForm", () => {
       model: "gpt-4o-mini",
       modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 128000, maxOutputTokens: 8192 }],
     })));
-    const contextInput = wrapper.find('[data-model-limit="contextWindow"]');
-    const maxOutputInput = wrapper.find('[data-model-limit="maxOutputTokens"]');
+    await expandAllModelRows(wrapper);
+    const contextInput = wrapper.find('[data-limit-field="contextWindow"]');
+    const maxOutputInput = wrapper.find('[data-limit-field="maxOutputTokens"]');
     expect(contextInput.attributes("type")).toBe("number");
     expect((contextInput.element as HTMLInputElement).value).toBe("128000");
     expect((maxOutputInput.element as HTMLInputElement).value).toBe("8192");
@@ -247,21 +256,21 @@ describe("ProviderForm", () => {
       { id: "gpt-4o-mini", contextWindow: 200000, maxOutputTokens: 12000 },
     ]);
 
-    const modelInput = wrapper.findAll("input[type='text']")[0];
+    const modelInput = wrapper.find(".ai-model-row__input");
     await modelInput.setValue("gpt-4o-next");
     expect(form.modelSpecs).toEqual([
       { id: "gpt-4o-next", contextWindow: 200000, maxOutputTokens: 12000 },
     ]);
-    expect(wrapper.emitted("changed")).toHaveLength(3);
+    expect(wrapper.emitted("changed")).toHaveLength(4);
 
     await maxOutputInput.setValue("250000");
-    expect(wrapper.find(".provider-model-limits__error").text())
+    expect(wrapper.find(".ai-model-error").text())
       .toBe(t("settingsPage.ai.modelSpecOutputLessThanContextError"));
     await maxOutputInput.setValue("12000");
-    expect(wrapper.find(".provider-model-limits__error").exists()).toBe(false);
+    expect(wrapper.find(".ai-model-error").exists()).toBe(false);
 
     await contextInput.setValue("0");
-    expect(wrapper.find(".provider-model-limits__error").text()).toBe(
+    expect(wrapper.find(".ai-model-error").text()).toBe(
       t("settingsPage.ai.modelSpecPositiveIntegerError", { field: t("settingsPage.ai.contextWindow") }),
     );
     await contextInput.setValue("");
@@ -269,17 +278,17 @@ describe("ProviderForm", () => {
     expect(form.modelSpecs).toEqual([]);
   });
 
-  it("disables default model limits until the default model name is present", async () => {
+  it("opens an empty default model row for direct entry", async () => {
     const { wrapper, form } = mountForm({ variant: "onboarding" }, reactive(makeForm({
       model: "",
       modelSpecs: [{ id: "gpt-4o-mini", contextWindow: 128000 }],
     })));
-    const contextInput = wrapper.find('[data-model-limit="contextWindow"]');
-    expect(contextInput.attributes("disabled")).toBeDefined();
+    const modelInput = wrapper.find(".ai-model-row__input");
+    expect(modelInput.exists()).toBe(true);
 
-    await wrapper.findAll("input[type='text']")[0].setValue("gpt-4o-mini");
+    await modelInput.setValue("gpt-4o-mini");
     expect(form.model).toBe("gpt-4o-mini");
-    expect(contextInput.attributes("disabled")).toBeUndefined();
+    const contextInput = wrapper.find('[data-limit-field="contextWindow"]');
     expect((contextInput.element as HTMLInputElement).value).toBe("128000");
   });
 
@@ -292,7 +301,8 @@ describe("ProviderForm", () => {
         { id: "gpt-4o", contextWindow: 128000, maxOutputTokens: 8192 },
       ],
     })));
-    const modelInput = wrapper.findAll("input[type='text']")[0];
+    await expandAllModelRows(wrapper);
+    const modelInput = wrapper.findAll(".ai-model-row__input")[0];
 
     await modelInput.setValue("gpt-4o");
     expect(form.model).toBe("gpt-4o");
@@ -324,7 +334,10 @@ describe("ProviderForm", () => {
 
     await wrapper.find('[data-action="discover-models"]').trigger("click");
     await flushPromises();
-    await wrapper.find('[data-action="apply-models"]').trigger("click");
+    const applyModels = document.body.querySelector<HTMLButtonElement>('[data-action="apply-models"]');
+    expect(applyModels).not.toBeNull();
+    applyModels!.click();
+    await flushPromises();
 
     expect(form.model).toBe("model-a");
     expect(form.modelSpecs).toEqual([

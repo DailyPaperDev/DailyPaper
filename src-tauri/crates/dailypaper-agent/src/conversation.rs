@@ -19,6 +19,7 @@ const MAX_CONVERSATION_ID_CHARS: usize = 128;
 const MAX_CONVERSATION_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 120;
 const MAX_SEARCH_TEXT_CHARS: usize = 12_000;
+const MAX_OUTLINE_TEXT_CHARS: usize = 240;
 pub const CONVERSATION_SEGMENT_MAX_BYTES: u64 = 1024 * 1024;
 pub const CONVERSATION_PAGE_DEFAULT_LIMIT: usize = 40;
 pub const CONVERSATION_PAGE_MAX_LIMIT: usize = 200;
@@ -62,6 +63,15 @@ pub struct AgentConversationSummary {
     pub compacted_at: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConversationUserMessage {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStoredMessage {
@@ -100,6 +110,38 @@ pub fn latest_compaction(detail: &AgentConversationDetail) -> Option<&AgentCompa
         .compactions
         .iter()
         .max_by_key(|compaction| compaction.up_to_index)
+}
+
+pub fn conversation_user_messages(
+    detail: &AgentConversationDetail,
+) -> Vec<AgentConversationUserMessage> {
+    detail
+        .messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .filter_map(|message| {
+            let mut text = message_text(message, false, false);
+            text = text.trim().to_owned();
+            if text.is_empty()
+                && message.parts.iter().any(|part| {
+                    matches!(
+                        part.get("type").and_then(Value::as_str),
+                        Some("file" | "image" | "attachment")
+                    )
+                })
+            {
+                text = "[Attachment]".to_owned();
+            }
+            if text.is_empty() {
+                return None;
+            }
+            Some(AgentConversationUserMessage {
+                id: message.id.clone(),
+                text: truncate_chars(&text, MAX_OUTLINE_TEXT_CHARS),
+                created_at: message.created_at.clone(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1174,5 +1216,58 @@ mod tests {
         assert_eq!(detail.messages.len(), 2);
         assert_eq!(detail.messages[0].id, "m1");
         assert_eq!(detail.messages[1].id, "m2");
+    }
+
+    #[test]
+    fn conversation_user_messages_extracts_user_text_for_outline() {
+        let detail = AgentConversationDetail {
+            meta: sample_meta("conv-outline"),
+            messages: vec![
+                AgentStoredMessage {
+                    id: "u1".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "First question"})],
+                    metadata: None,
+                    created_at: Some("2026-01-01T00:00:01.000Z".to_owned()),
+                },
+                AgentStoredMessage {
+                    id: "a1".to_owned(),
+                    role: "assistant".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "Answer"})],
+                    metadata: None,
+                    created_at: None,
+                },
+                AgentStoredMessage {
+                    id: "u2".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "file", "filename": "figure.png"})],
+                    metadata: None,
+                    created_at: None,
+                },
+                AgentStoredMessage {
+                    id: "u3".to_owned(),
+                    role: "user".to_owned(),
+                    parts: vec![json!({"type": "text", "text": "x".repeat(400)})],
+                    metadata: None,
+                    created_at: None,
+                },
+            ],
+            compactions: Vec::new(),
+        };
+        let messages = conversation_user_messages(&detail);
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].id, "u1");
+        assert_eq!(messages[0].text, "First question");
+        assert_eq!(
+            messages[0].created_at.as_deref(),
+            Some("2026-01-01T00:00:01.000Z")
+        );
+        assert_eq!(messages[1].id, "u2");
+        assert_eq!(messages[1].text, "[图片] figure.png");
+        assert_eq!(messages[2].id, "u3");
+        assert_eq!(
+            messages[2].text,
+            format!("{}…", "x".repeat(MAX_OUTLINE_TEXT_CHARS))
+        );
     }
 }

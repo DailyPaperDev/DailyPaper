@@ -73,9 +73,33 @@ export interface AgentConversationResponse {
   hasMore?: boolean;
 }
 
+export interface AgentConversationUserMessage {
+  id: string;
+  text: string;
+  createdAt?: string;
+}
+
+export interface AgentConversationUserMessagesResponse {
+  ok: boolean;
+  messages: AgentConversationUserMessage[];
+}
+
 export interface AgentConversationPageOptions {
   beforeMessageId?: string;
   limit?: number;
+}
+
+export interface AgentFollowUpQuestionsParams {
+  conversationId: string;
+  messageId: string;
+  providerId?: string;
+  model?: string;
+  language?: string;
+}
+
+export interface AgentFollowUpQuestionsResponse {
+  ok: boolean;
+  questions: string[];
 }
 
 export interface AgentDeleteConversationResponse {
@@ -168,6 +192,31 @@ export function renameAgentConversationApi(
   title: string,
 ): Promise<AgentConversationResponse> {
   return invoke<AgentConversationResponse>("rename_agent_conversation", { conversationId, title });
+}
+
+export function listAgentConversationUserMessagesApi(
+  conversationId: string,
+): Promise<AgentConversationUserMessagesResponse> {
+  return invoke<AgentConversationUserMessagesResponse>(
+    "list_agent_conversation_user_messages",
+    { conversationId },
+  );
+}
+
+export function generateAgentFollowUpQuestionsApi(
+  params: AgentFollowUpQuestionsParams,
+): Promise<AgentFollowUpQuestionsResponse> {
+  const args: Record<string, unknown> = {
+    conversationId: params.conversationId.trim(),
+    messageId: params.messageId.trim(),
+  };
+  const providerId = params.providerId?.trim();
+  const model = params.model?.trim();
+  const language = params.language?.trim();
+  if (providerId) args.providerId = providerId;
+  if (model) args.model = model;
+  if (language) args.language = language;
+  return invoke<AgentFollowUpQuestionsResponse>("generate_agent_follow_up_questions", args);
 }
 
 export function deleteAgentConversationApi(

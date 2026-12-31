@@ -1411,3 +1411,133 @@ html[data-theme="dark"] .onboarding-page {
   height: 14px;
   color: var(--ob-tertiary);
 }
+
+/* 引导页复用设置页模型列表时，沿用引导主题变量保持浅色/深色一致 */
+html.onboarding-window-mode .onboarding-provider .settings-fold {
+  gap: 14px;
+  border-top-color: var(--ob-border-soft);
+}
+
+html.onboarding-window-mode .onboarding-provider .settings-fold__toggle,
+html.onboarding-window-mode .onboarding-provider .settings-fold__title {
+  color: var(--ob-secondary);
+  font-size: 13px;
+}
+
+html.onboarding-window-mode .onboarding-provider .settings-fold__toggle:hover {
+  background: var(--ob-hover);
+  color: var(--ob-primary);
+}
+
+html.onboarding-window-mode .onboarding-provider .settings-fold__toggle:focus-visible {
+  box-shadow: 0 0 0 3px var(--ob-focus-ring);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-list__count {
+  color: var(--ob-caption);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row {
+  border-color: var(--ob-border-soft);
+  background: var(--ob-elevated);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row.is-invalid {
+  border-color: var(--ob-danger);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__summary-id {
+  color: var(--ob-primary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__summary-id[data-unnamed="true"] {
+  color: var(--ob-caption);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__summary-tag {
+  border-color: var(--ob-border-soft);
+  color: var(--ob-secondary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__summary-meta,
+html.onboarding-window-mode .onboarding-provider .ai-model-row__grip,
+html.onboarding-window-mode .onboarding-provider .ai-model-row__icon-btn {
+  color: var(--ob-caption);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__icon-btn:hover:not(:disabled),
+html.onboarding-window-mode .onboarding-provider .ai-model-default-btn:hover:not(:disabled):not(.is-active) {
+  background: var(--ob-hover);
+  color: var(--ob-primary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__remove-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ob-danger) 14%, transparent);
+  color: var(--ob-danger);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row__limit-label,
+html.onboarding-window-mode .onboarding-provider .ai-model-default-btn {
+  color: var(--ob-tertiary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-default-btn.is-active {
+  color: var(--ob-primary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row input.ai-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ob-input-border);
+  border-radius: 10px;
+  background: var(--ob-bg);
+  color: var(--ob-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  box-shadow: none;
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row input.ai-input:focus {
+  border-color: var(--ob-primary);
+  background: var(--ob-elevated);
+  box-shadow: 0 0 0 3px var(--ob-focus-ring);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row input.ai-input[aria-invalid="true"] {
+  border-color: var(--ob-danger);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row input.ai-input::placeholder {
+  color: var(--ob-caption);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-error {
+  color: var(--ob-danger);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-add-btn,
+html.onboarding-window-mode .onboarding-provider .provider-model-discovery__trigger {
+  border-color: var(--ob-input-border);
+  color: var(--ob-primary);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-add-btn:hover:not(:disabled),
+html.onboarding-window-mode .onboarding-provider .provider-model-discovery__trigger:hover:not(:disabled) {
+  border-color: var(--ob-border);
+  background: var(--ob-hover);
+}
+
+html.onboarding-window-mode .onboarding-provider .ai-model-row:focus-visible,
+html.onboarding-window-mode .onboarding-provider .ai-model-row__icon-btn:focus-visible,
+html.onboarding-window-mode .onboarding-provider .ai-model-default-btn:focus-visible,
+html.onboarding-window-mode .onboarding-provider .ai-model-add-btn:focus-visible,
+html.onboarding-window-mode .onboarding-provider .provider-model-discovery__trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ob-focus-ring);
+}

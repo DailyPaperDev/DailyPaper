@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
-import { resolveAgentUiLabels, type AgentUiLabels } from "../labels";
+import {
+  formatAgentElapsedDuration,
+  formatAgentUiLabel,
+  resolveAgentUiLabels,
+  type AgentUiLabels,
+} from "../labels";
 import type {
   AgentArtifactSaveHandler,
   AgentHighlightActionPayload,
@@ -22,6 +27,8 @@ const props = withDefaults(defineProps<{
   resizable?: boolean;
   hasMore?: boolean;
   loadingOlder?: boolean;
+  followUpQuestions?: string[];
+  followUpLoading?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -30,6 +37,8 @@ const props = withDefaults(defineProps<{
   resizable: false,
   hasMore: false,
   loadingOlder: false,
+  followUpQuestions: () => [],
+  followUpLoading: false,
 });
 
 const emit = defineEmits<{
@@ -41,6 +50,7 @@ const emit = defineEmits<{
   (event: "column-width-change", width: number): void;
   (event: "column-width-reset"): void;
   (event: "load-older"): void;
+  (event: "select-follow-up", question: string): void;
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
@@ -51,12 +61,15 @@ const composerRef = ref<HTMLElement | null>(null);
 const composerHeight = ref(0);
 const scrollerWidth = ref(0);
 const atBottom = ref(true);
+const runningStartTime = ref<number | null>(null);
+const runningNow = ref(Date.now());
 let pinnedToBottom = true;
 let composerObserver: ResizeObserver | null = null;
 let scrollerObserver: ResizeObserver | null = null;
 let columnResize: ColumnResizeState | null = null;
 let columnResizeFrame: number | null = null;
 let scrollFrame: number | null = null;
+let runningClockTimer: ReturnType<typeof setInterval> | null = null;
 let autoLoadOlderAllowed = false;
 let olderRequestInFlight = false;
 
@@ -139,6 +152,62 @@ const viewportStyle = computed<Record<string, string>>(() => {
   }
   return style;
 });
+
+const runningLabel = computed(() => {
+  const labels = resolvedLabels.value;
+  const startedAt = runningStartTime.value;
+  if (startedAt === null) return labels.running;
+  const duration = formatAgentElapsedDuration(
+    Math.max(1_000, runningNow.value - startedAt),
+    labels,
+  );
+  return duration
+    ? formatAgentUiLabel(labels.runningWithDuration, { duration })
+    : labels.running;
+});
+
+const visibleFollowUpQuestions = computed(() => {
+  const seen = new Set<string>();
+  const questions: string[] = [];
+  for (const raw of props.followUpQuestions) {
+    const question = typeof raw === "string" ? raw.trim() : "";
+    if (!question) continue;
+    const normalized = question.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    questions.push(question);
+    if (questions.length >= 3) break;
+  }
+  return questions;
+});
+
+const followUpsVisible = computed(() => (
+  visibleFollowUpQuestions.value.length > 0 || props.followUpLoading
+));
+
+const showRunningDivider = computed(() => (
+  props.messages[props.messages.length - 1]?.role === "assistant"
+));
+
+function clearRunningClockTimer(): void {
+  if (runningClockTimer === null) return;
+  clearInterval(runningClockTimer);
+  runningClockTimer = null;
+}
+
+function syncRunningClock(running: boolean): void {
+  clearRunningClockTimer();
+  if (!running) {
+    runningStartTime.value = null;
+    return;
+  }
+  const startedAt = Date.now();
+  runningStartTime.value = startedAt;
+  runningNow.value = startedAt;
+  runningClockTimer = setInterval(() => {
+    runningNow.value = Date.now();
+  }, 1_000);
+}
 
 function applyColumnWidthStyles(width: number | null): void {
   const viewport = viewportRef.value;
@@ -415,9 +484,20 @@ watch(() => props.messages, (nextMessages, previousMessages) => {
   scheduleScrollToBottom();
 }, { flush: "pre" });
 
+watch(
+  () => [props.followUpQuestions, props.followUpLoading] as const,
+  () => {
+    void nextTick(() => {
+      measureComposer();
+      scheduleScrollToBottom();
+    });
+  },
+);
+
 watch(() => props.busy, (busy) => {
+  syncRunningClock(busy);
   if (busy) void nextTick(() => scrollToBottom());
-});
+}, { immediate: true });
 
 watch(() => props.loadingOlder, (loading) => {
   if (loading) autoLoadOlderAllowed = false;
@@ -449,6 +529,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelScheduledScroll();
+  clearRunningClockTimer();
   composerObserver?.disconnect();
   composerObserver = null;
   scrollerObserver?.disconnect();
@@ -593,10 +674,117 @@ defineExpose({ scrollToBottom, updatePinnedState });
             </template>
           </div>
 
-          <div v-if="busy" class="agent-conversation__busy" role="status" aria-live="polite">
-            <span class="agent-conversation__dots" aria-hidden="true"><i /><i /><i /></span>
-            <span class="agent-conversation__busy-text">{{ resolvedLabels.streaming }}</span>
+          <div v-if="busy" class="agent-conversation__running">
+            <span
+              class="agent-conversation__visually-hidden"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >{{ resolvedLabels.running }}</span>
+            <span
+              v-if="showRunningDivider"
+              class="agent-conversation__running-divider"
+              aria-hidden="true"
+            />
+            <span class="agent-conversation__running-content" aria-hidden="true">
+              <span class="agent-conversation__running-icon">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    class="agent-conversation__running-page-back"
+                    d="M5.1 2.2h5.7l2.3 2.3v7.2H5.1z"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    class="agent-conversation__running-page-front"
+                    d="M2.9 4.5h5.7l2.3 2.3v6.8H2.9z"
+                    fill="var(--agent-bg, #ffffff)"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    class="agent-conversation__running-page-lines"
+                    d="M4.8 8.1h4.1M4.8 10.2h3.1"
+                    stroke="currentColor"
+                    stroke-width="1.1"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </span>
+              <span class="agent-conversation__running-text">
+                <span class="agent-conversation__running-text-content">{{ runningLabel }}</span>
+                <span class="agent-conversation__running-text-decoration">
+                  <span class="agent-conversation__running-text-sweep">
+                    <span class="agent-conversation__running-text-content agent-conversation__running-text-highlight">{{ runningLabel }}</span>
+                  </span>
+                </span>
+              </span>
+            </span>
           </div>
+
+          <section
+            v-if="followUpsVisible"
+            class="agent-conversation__follow-ups"
+            :aria-label="resolvedLabels.followUpTitle"
+            :aria-busy="followUpLoading ? 'true' : 'false'"
+            aria-live="polite"
+          >
+            <div class="agent-conversation__follow-ups-head">
+              <span class="agent-conversation__follow-ups-title">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 1.8 9.5 6l4.2 1.5-4.2 1.5L8 13.2 6.5 9 2.3 7.5 6.5 6 8 1.8Z" fill="currentColor" />
+                </svg>
+                {{ resolvedLabels.followUpTitle }}
+              </span>
+              <span
+                v-if="followUpLoading"
+                class="agent-conversation__follow-ups-status"
+                role="status"
+              >{{ resolvedLabels.followUpLoading }}</span>
+              <span v-else class="agent-conversation__follow-ups-hint">
+                {{ resolvedLabels.followUpHint }}
+              </span>
+            </div>
+            <div
+              v-if="visibleFollowUpQuestions.length > 0"
+              class="agent-conversation__follow-up-list"
+            >
+              <button
+                v-for="(question, index) in visibleFollowUpQuestions"
+                :key="question"
+                type="button"
+                class="agent-conversation__follow-up"
+                @click="emit('select-follow-up', question)"
+              >
+                <span class="agent-conversation__follow-up-index" aria-hidden="true">
+                  {{ index + 1 }}
+                </span>
+                <span class="agent-conversation__follow-up-text">{{ question }}</span>
+                <svg
+                  class="agent-conversation__follow-up-arrow"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path d="M3.5 8h9m-3.5-3.5L12.5 8 9 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div
+              v-else-if="followUpLoading"
+              class="agent-conversation__follow-up-loading"
+              aria-hidden="true"
+            >
+              <span
+                v-for="index in 3"
+                :key="index"
+                class="agent-conversation__follow-up-skeleton"
+                :style="{ '--agent-follow-up-index': String(index) }"
+              />
+            </div>
+          </section>
 
           <footer
             v-if="$slots.composer"
@@ -885,49 +1073,127 @@ defineExpose({ scrollToBottom, updatePinnedState });
   animation: agent-empty-copy-in 360ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
 }
 
-.agent-conversation__busy {
+.agent-conversation__visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.agent-conversation__running {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 0 4px;
-  color: var(--agent-muted, #657083);
-  font-size: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 0;
+  color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-muted, #657083));
+  font-size: 13px;
+  line-height: 22px;
+  user-select: none;
   animation: agent-busy-in 220ms ease both;
 }
 
-.agent-conversation__busy-text {
-  background: linear-gradient(
-    90deg,
-    var(--agent-muted, #657083),
-    color-mix(in srgb, var(--agent-accent, #2563eb) 72%, var(--agent-muted, #657083)),
-    var(--agent-muted, #657083)
-  );
-  background-size: 200% 100%;
-  color: transparent;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: agent-busy-shimmer 1.8s linear infinite;
+.agent-conversation__running-divider {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--agent-border, #dfe3ea) 78%, transparent);
+  pointer-events: none;
 }
 
-.agent-conversation__dots {
+.agent-conversation__running-content {
   display: inline-flex;
-  gap: 3px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  margin-top: 4px;
 }
 
-.agent-conversation__dots i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: agent-conversation-pulse 1.15s ease-in-out infinite;
+.agent-conversation__running-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+  contain: strict;
 }
 
-.agent-conversation__dots i:nth-child(2) {
-  animation-delay: 0.15s;
+.agent-conversation__running-icon svg {
+  width: 14px;
+  height: 14px;
+  overflow: visible;
 }
 
-.agent-conversation__dots i:nth-child(3) {
-  animation-delay: 0.3s;
+.agent-conversation__running-page-back,
+.agent-conversation__running-page-front {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.agent-conversation__running-page-back {
+  animation: agent-running-page-back 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-page-front {
+  animation: agent-running-page-front 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-page-lines {
+  animation: agent-running-page-lines 1.6s ease-in-out infinite;
+}
+
+.agent-conversation__running-text {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+}
+
+.agent-conversation__running-text-content {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-conversation__running-text-decoration {
+  position: relative;
+  grid-area: 1 / 1;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+.agent-conversation__running-text-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--agent-accent, #2563eb);
+  -webkit-mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  transform: translateX(-100%);
+  animation: agent-running-shimmer-sweep 1.5s steps(48, end) 0.3s infinite;
+}
+
+.agent-conversation__running-text-highlight {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translateX(100%);
+  animation: agent-running-shimmer-highlight 1.5s steps(48, end) 0.3s infinite;
 }
 
 .agent-conversation__composer {
@@ -942,6 +1208,171 @@ defineExpose({ scrollToBottom, updatePinnedState });
     color-mix(in srgb, var(--agent-bg, #ffffff) 0%, transparent) 0,
     var(--agent-bg, #ffffff) 16px
   );
+}
+
+.agent-conversation__follow-ups {
+  margin: 18px 0 6px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--agent-accent, #2563eb) 18%, var(--agent-border, #dfe3ea));
+  border-radius: var(--agent-radius, 12px);
+  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 72%, var(--agent-bg, #ffffff));
+  animation: agent-follow-ups-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-conversation__follow-ups-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.agent-conversation__follow-ups-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--agent-accent, #2563eb) 76%, var(--agent-text, #1c2430));
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 18px;
+}
+
+.agent-conversation__follow-ups-title svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.agent-conversation__follow-ups-status,
+.agent-conversation__follow-ups-hint {
+  flex: none;
+  color: var(--agent-muted, #657083);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.agent-conversation__follow-ups-status {
+  color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-muted, #657083));
+}
+
+.agent-conversation__follow-up-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-conversation__follow-up {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--agent-border, #dfe3ea) 88%, transparent);
+  border-radius: var(--agent-radius-sm, 8px);
+  background: var(--agent-bg, #ffffff);
+  color: var(--agent-text, #1c2430);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.agent-conversation__follow-up:hover {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 36%, var(--agent-border, #dfe3ea));
+  background: color-mix(in srgb, var(--agent-accent-soft, rgba(37, 99, 235, 0.1)) 34%, var(--agent-bg, #ffffff));
+  box-shadow: 0 6px 16px -12px color-mix(in srgb, var(--agent-accent, #2563eb) 55%, transparent);
+  transform: translateY(-1px);
+}
+
+.agent-conversation__follow-up:active {
+  transform: translateY(0);
+}
+
+.agent-conversation__follow-up:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.agent-conversation__follow-up-index {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
+  color: var(--agent-accent, #2563eb);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.agent-conversation__follow-up-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-conversation__follow-up-arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  color: var(--agent-muted, #657083);
+  opacity: 0.72;
+  transition: color 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.agent-conversation__follow-up:hover .agent-conversation__follow-up-arrow {
+  color: var(--agent-accent, #2563eb);
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.agent-conversation__follow-up-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-conversation__follow-up-skeleton {
+  display: block;
+  height: 36px;
+  border-radius: var(--agent-radius-sm, 8px);
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--agent-surface, #f7f8fa) 82%, var(--agent-border, #dfe3ea)) 20%,
+    color-mix(in srgb, var(--agent-bg, #ffffff) 92%, var(--agent-surface, #f7f8fa)) 40%,
+    color-mix(in srgb, var(--agent-surface, #f7f8fa) 82%, var(--agent-border, #dfe3ea)) 60%
+  );
+  background-size: 220% 100%;
+  opacity: calc(1 - (var(--agent-follow-up-index, 1) * 0.15));
+  animation: agent-follow-up-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes agent-follow-ups-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes agent-follow-up-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
 }
 
 .agent-conversation__composer.is-hero {
@@ -1004,14 +1435,32 @@ defineExpose({ scrollToBottom, updatePinnedState });
   transform: translateX(-50%) translateY(8px) scale(0.86);
 }
 
-@keyframes agent-conversation-pulse {
-  0%, 80%, 100% {
-    opacity: 0.35;
+@keyframes agent-running-page-back {
+  0%, 100% {
+    opacity: 0.58;
+    transform: translateY(0.7px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-0.6px);
+  }
+}
+
+@keyframes agent-running-page-front {
+  0%, 100% {
     transform: translateY(0);
   }
-  40% {
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes agent-running-page-lines {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
     opacity: 1;
-    transform: translateY(-2px);
   }
 }
 
@@ -1046,26 +1495,46 @@ defineExpose({ scrollToBottom, updatePinnedState });
   }
 }
 
-@keyframes agent-busy-shimmer {
-  from {
-    background-position: 200% 0;
+@keyframes agent-running-shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
   }
-  to {
-    background-position: -200% 0;
+  66.6667%, 100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes agent-running-shimmer-highlight {
+  0% {
+    transform: translateX(100%);
+  }
+  66.6667%, 100% {
+    transform: translateX(-100%);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-conversation__dots i,
   .agent-conversation__empty-icon,
   .agent-conversation__empty-title,
   .agent-conversation__empty-description,
-  .agent-conversation__busy,
-  .agent-conversation__busy-text {
+  .agent-conversation__follow-ups,
+  .agent-conversation__follow-up-skeleton,
+  .agent-conversation__running,
+  .agent-conversation__running-page-back,
+  .agent-conversation__running-page-front,
+  .agent-conversation__running-page-lines,
+  .agent-conversation__running-text-sweep,
+  .agent-conversation__running-text-highlight {
     animation: none;
   }
 
+  .agent-conversation__running-text-decoration {
+    display: none;
+  }
+
   .agent-conversation__scroll-bottom,
+  .agent-conversation__follow-up,
+  .agent-conversation__follow-up-arrow,
   .agent-scroll-button-enter-active,
   .agent-scroll-button-leave-active,
   .agent-conversation__column-resizer::after {

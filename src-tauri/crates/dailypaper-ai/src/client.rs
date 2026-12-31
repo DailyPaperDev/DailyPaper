@@ -61,6 +61,15 @@ impl AiProviderConfig {
         self
     }
 
+    pub fn supports_prompt_cache_retention(&self) -> bool {
+        match self.provider_type {
+            AiProviderType::Anthropic | AiProviderType::Gemini => true,
+            AiProviderType::OpenAiCompatible | AiProviderType::OpenAiCompletions => {
+                is_native_openai_base_url(&self.base_url)
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<(), AiError> {
         if self.api_key.trim().is_empty() {
             return Err(missing_key_error());
@@ -228,6 +237,13 @@ fn is_opencode_base_url(base_url: &str) -> bool {
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
         .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+}
+
+fn is_native_openai_base_url(base_url: &str) -> bool {
+    url::Url::parse(base_url.trim())
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .is_some_and(|host| host.eq_ignore_ascii_case("api.openai.com"))
 }
 
 /// Delegates each rig request to the current reqwest client, so proxy changes

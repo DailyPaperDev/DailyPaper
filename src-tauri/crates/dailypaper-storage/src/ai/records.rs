@@ -99,7 +99,10 @@ impl Storage {
         let pool = self.pool();
         let mut updates = Vec::new();
         for (key, value) in values {
-            if !matches!(key.as_str(), "translation" | "insights" | "recommendation") {
+            if !matches!(
+                key.as_str(),
+                "translation" | "insights" | "recommendation" | "agentFollowUps"
+            ) {
                 return Err(AiFeaturesUpdateError::Validation(format!(
                     "不支持的 AI 功能：{key}"
                 )));
@@ -123,6 +126,7 @@ impl Storage {
                 "translation" => features.translation = enabled,
                 "insights" => features.insights = enabled,
                 "recommendation" => features.recommendation = enabled,
+                "agentFollowUps" => features.agent_follow_ups = enabled,
                 _ => {}
             }
         }

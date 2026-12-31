@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } f
 import {
   formatAgentToolName,
   isToolPart,
-  normalizeAgentCount,
   normalizeAgentModel,
   normalizeAgentTokenUsage,
 } from "@dailypaper/agent-ui-core";
@@ -14,13 +13,10 @@ import type {
   AgentUIMessage,
 } from "@dailypaper/agent-ui-core";
 import {
-  formatAgentCacheHitRate,
   formatAgentDuration,
-  formatAgentExactTokenCount,
   formatAgentMessageClock,
   formatAgentUiLabel,
   formatAgentUsageSummary,
-  formatAgentUsageTitle,
   resolveAgentUiLabels,
   type AgentUiLabels,
 } from "../labels";
@@ -43,6 +39,7 @@ import {
 } from "../clipboard";
 import AgentMarkdown from "./AgentMarkdown.vue";
 import AgentToolPart from "./AgentToolPart.vue";
+import AgentUsagePanel from "./AgentUsagePanel.vue";
 
 const props = defineProps<{
   message: AgentUIMessage;
@@ -424,6 +421,9 @@ const messageClock = computed(() => {
 });
 
 const messageDuration = computed(() => {
+  if (props.message.role === "assistant" && hasActivePart(props.message.parts)) {
+    return undefined;
+  }
   const durationMs = props.message.metadata?.durationMs;
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
     return undefined;
@@ -432,23 +432,19 @@ const messageDuration = computed(() => {
 });
 
 const messageUsage = computed(() => {
+  if (props.message.role !== "assistant") return undefined;
+  if (hasActivePart(props.message.parts)) return undefined;
   const usage = normalizeAgentTokenUsage(props.message.metadata?.usage);
   if (!usage) return undefined;
   const labels = resolvedLabels.value;
+  if (!formatAgentUsageSummary(usage, labels)) return undefined;
   const model = props.message.metadata?.model;
+  const normalizedModel = normalizeAgentModel(model);
   return {
-    summary: formatAgentUsageSummary(usage, labels),
-    title: formatAgentUsageTitle(
-      usage,
-      labels,
-      typeof model === "string" ? model : undefined,
-    ),
+    usage,
+    ...(normalizedModel ? { model: normalizedModel } : {}),
   };
 });
-
-const hasMessageMeta = computed(() => Boolean(
-  messageClock.value || messageDuration.value || messageUsage.value?.summary,
-));
 
 const copyableText = computed(() => {
   if (props.message.role !== "user" && props.message.role !== "assistant") return "";
@@ -460,6 +456,9 @@ const copyableText = computed(() => {
 });
 
 const canCopyMessage = computed(() => Boolean(copyableText.value));
+const hasMessageFooter = computed(() => Boolean(
+  messageClock.value || messageDuration.value || messageUsage.value || canCopyMessage.value,
+));
 const copyStatus = ref<ClipboardCopyStatus>("idle");
 const copyActionLabel = computed(() => {
   const labels = resolvedLabels.value;
@@ -501,6 +500,7 @@ const processOpenOverride = ref<boolean | null>(null);
 
 watch(() => props.message.id, () => {
   processOpenOverride.value = null;
+  sectionGroupOpen.value = {};
   copyRequestId += 1;
   resetCopyFeedback();
 });
@@ -516,130 +516,6 @@ function hasActivePart(parts: readonly AgentMessagePart[]): boolean {
     return false;
   });
 }
-
-type RunSummaryStatus = "completed" | "cancelled" | "failed";
-
-interface RunSummaryMetric {
-  key: string;
-  text: string;
-}
-
-interface RunSummary {
-  status?: RunSummaryStatus;
-  statusLabel?: string;
-  items: RunSummaryMetric[];
-}
-
-function finiteNonNegativeNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function tokenMetricText(labels: AgentUiLabels, template: string, value: number): string {
-  return formatAgentUiLabel(template, {
-    tokens: formatAgentUiLabel(labels.tokenCount, { count: formatAgentExactTokenCount(value) }),
-  });
-}
-
-const runSummary = computed<RunSummary | undefined>(() => {
-  if (props.message.role !== "assistant") return undefined;
-  if (hasActivePart(props.message.parts)) return undefined;
-
-  const labels = resolvedLabels.value;
-  const metadata = props.message.metadata ?? {};
-  const errorText = messageError.value;
-  const finishReason = typeof metadata.finishReason === "string"
-    ? metadata.finishReason.trim()
-    : "";
-  const durationMs = finiteNonNegativeNumber(metadata.durationMs);
-  const usage = normalizeAgentTokenUsage(metadata.usage);
-  const model = normalizeAgentModel(metadata.model);
-  const stepCount = normalizeAgentCount(metadata.stepCount);
-  const toolCallCount = normalizeAgentCount(metadata.toolCallCount);
-
-  if (
-    !errorText
-    && !finishReason
-    && durationMs === undefined
-    && !usage
-    && !model
-    && stepCount === undefined
-    && toolCallCount === undefined
-  ) {
-    return undefined;
-  }
-
-  const normalizedFinishReason = finishReason.toLowerCase();
-  let status: RunSummaryStatus | undefined;
-  if (
-    errorText
-    || normalizedFinishReason === "error"
-    || normalizedFinishReason === "failed"
-    || normalizedFinishReason === "failure"
-  ) {
-    status = "failed";
-  } else if (
-    normalizedFinishReason === "cancelled"
-    || normalizedFinishReason === "canceled"
-    || normalizedFinishReason.includes("cancel")
-    || normalizedFinishReason.includes("abort")
-  ) {
-    status = "cancelled";
-  } else if (finishReason) {
-    status = "completed";
-  }
-
-  const statusLabel = status === "failed"
-    ? labels.runSummaryFailed
-    : status === "cancelled"
-      ? labels.runSummaryCancelled
-      : status === "completed"
-        ? labels.runSummaryCompleted
-        : undefined;
-
-  const items: RunSummaryMetric[] = [];
-  const pushMetric = (key: string, text: string | undefined) => {
-    if (text) items.push({ key, text });
-  };
-
-  if (durationMs !== undefined) {
-    pushMetric("duration", formatAgentDuration(durationMs, labels));
-  }
-  if (usage) {
-    pushMetric("total", formatAgentUsageSummary(usage, labels));
-    const input = finiteNonNegativeNumber(usage.inputTokens);
-    if (input !== undefined) pushMetric("input", tokenMetricText(labels, labels.usageInput, input));
-    const output = finiteNonNegativeNumber(usage.outputTokens);
-    if (output !== undefined) pushMetric("output", tokenMetricText(labels, labels.usageOutput, output));
-    const reasoning = finiteNonNegativeNumber(usage.reasoningTokens);
-    if (reasoning !== undefined) {
-      pushMetric("reasoning", tokenMetricText(labels, labels.usageReasoning, reasoning));
-    }
-    pushMetric("cacheHit", formatAgentCacheHitRate(usage, labels));
-    const cacheRead = finiteNonNegativeNumber(usage.cachedInputTokens);
-    if (cacheRead !== undefined) {
-      pushMetric("cacheRead", tokenMetricText(labels, labels.usageCacheRead, cacheRead));
-    }
-    const cacheWrite = finiteNonNegativeNumber(usage.cacheCreationInputTokens);
-    if (cacheWrite !== undefined) {
-      pushMetric("cacheWrite", tokenMetricText(labels, labels.usageCacheWrite, cacheWrite));
-    }
-  }
-  if (model) {
-    pushMetric("model", formatAgentUiLabel(labels.usageModel, { model }));
-  }
-  if (stepCount !== undefined) {
-    pushMetric("steps", formatAgentUiLabel(labels.runSummarySteps, { count: stepCount }));
-  }
-  if (toolCallCount !== undefined) {
-    pushMetric("toolCalls", formatAgentUiLabel(labels.runSummaryToolCalls, { count: toolCallCount }));
-  }
-
-  return {
-    ...(status ? { status } : {}),
-    ...(statusLabel ? { statusLabel } : {}),
-    items,
-  };
-});
 
 function isPendingHighlightPart(part: AgentMessagePart): boolean {
   if (part.type !== "dynamic-tool" || part.toolName !== "highlight_passage") return false;
@@ -710,6 +586,185 @@ function isPartHidden(index: number): boolean {
 
 function toggleProcess(): void {
   processOpenOverride.value = !processOpen.value;
+}
+
+interface SectionGroup {
+  key: string;
+  label: string;
+  firstIndex: number;
+  partIndexes: number[];
+  parts: AgentDynamicToolPart[];
+  active: boolean;
+  pages: number;
+  readCount: number;
+}
+
+const sectionGroupOpen = ref<Record<string, boolean>>({});
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => asString(item))
+    .filter((item): item is string => Boolean(item));
+}
+
+function sectionSelectorsFromInput(input: unknown): string[] {
+  const record = asRecord(input);
+  if (!record) return [];
+  const single = asString(record.section)
+    ?? asString(record.sectionId)
+    ?? asString(record.section_id);
+  const multiple = stringList(record.sections);
+  return single ? [single, ...multiple] : multiple;
+}
+
+function sectionGroupInfo(part: AgentMessagePart): {
+  part: AgentDynamicToolPart;
+  key: string;
+  label: string;
+} | null {
+  if (part.type !== "dynamic-tool" || part.toolName !== "read_paper_sections") return null;
+  const selectors = sectionSelectorsFromInput(part.input);
+  if (selectors.length === 0) return null;
+  const output = asRecord(part.output);
+  const outputSections = Array.isArray(output?.sections) ? output.sections : [];
+  const outputNames = outputSections
+    .map((item) => asString(asRecord(item)?.name))
+    .filter((name): name is string => Boolean(name));
+  const names = outputNames.length > 0 ? outputNames : selectors;
+  const key = `section:${names.map((name) => name.toLowerCase()).join("|")}`;
+  const label = names.length === 1 ? names[0]! : `${names[0]} +${names.length - 1}`;
+  return { part, key, label };
+}
+
+function sectionCallPages(part: AgentDynamicToolPart): number {
+  const output = asRecord(part.output);
+  const sections = Array.isArray(output?.sections) ? output.sections : [];
+  let pages = 0;
+  for (const item of sections) {
+    const record = asRecord(item);
+    if (!record) continue;
+    const pageCount = finiteNumber(record.pageCount);
+    if (pageCount !== undefined && pageCount > 0) {
+      pages += Math.floor(pageCount);
+      continue;
+    }
+    const startPage = finiteNumber(record.startPage);
+    const endPage = finiteNumber(record.endPage);
+    if (startPage !== undefined && endPage !== undefined && endPage >= startPage) {
+      pages += Math.floor(endPage - startPage + 1);
+    }
+  }
+  return pages;
+}
+
+function isActiveToolState(state: AgentDynamicToolPart["state"]): boolean {
+  return state === "input-streaming"
+    || state === "input-available"
+    || state === "approval-requested";
+}
+
+const sectionGroups = computed<SectionGroup[]>(() => {
+  const groups = new Map<string, SectionGroup>();
+  props.message.parts.forEach((part, index) => {
+    const info = sectionGroupInfo(part);
+    if (!info) return;
+    let group = groups.get(info.key);
+    if (!group) {
+      group = {
+        key: info.key,
+        label: info.label,
+        firstIndex: index,
+        partIndexes: [],
+        parts: [],
+        active: false,
+        pages: 0,
+        readCount: 0,
+      };
+      groups.set(info.key, group);
+    }
+    group.partIndexes.push(index);
+    group.parts.push(info.part);
+    group.readCount += 1;
+    if (isActiveToolState(info.part.state)) group.active = true;
+    group.pages = Math.max(group.pages, sectionCallPages(info.part));
+  });
+  return [...groups.values()];
+});
+
+const sectionGroupByFirstIndex = computed(() => {
+  const map = new Map<number, SectionGroup>();
+  for (const group of sectionGroups.value) map.set(group.firstIndex, group);
+  return map;
+});
+
+const groupedSectionPartIndexes = computed<ReadonlySet<number>>(() => {
+  const indexes = new Set<number>();
+  for (const group of sectionGroups.value) {
+    for (const index of group.partIndexes) indexes.add(index);
+  }
+  return indexes;
+});
+
+function sectionGroupAt(index: number): SectionGroup | undefined {
+  return sectionGroupByFirstIndex.value.get(index);
+}
+
+function isGroupedSectionPart(index: number): boolean {
+  return groupedSectionPartIndexes.value.has(index);
+}
+
+function sectionGroupIsOpen(key: string): boolean {
+  return Boolean(sectionGroupOpen.value[key]);
+}
+
+function sectionGroupIsOpenAt(index: number): boolean {
+  const group = sectionGroupAt(index);
+  return group ? sectionGroupIsOpen(group.key) : false;
+}
+
+function sectionGroupIsActiveAt(index: number): boolean {
+  return sectionGroupAt(index)?.active ?? false;
+}
+
+function sectionGroupPartsAt(index: number): AgentDynamicToolPart[] {
+  return sectionGroupAt(index)?.parts ?? [];
+}
+
+function sectionGroupTitleAt(index: number): string {
+  const group = sectionGroupAt(index);
+  if (!group) return "";
+  const labels = resolvedLabels.value;
+  return formatAgentUiLabel(group.active ? labels.sectionReading : labels.sectionRead, {
+    section: group.label,
+  });
+}
+
+function sectionGroupMetaAt(index: number): string | undefined {
+  const group = sectionGroupAt(index);
+  if (!group || group.active || group.pages <= 0) return undefined;
+  const labels = resolvedLabels.value;
+  return group.readCount > 1
+    ? formatAgentUiLabel(labels.sectionReadMeta, { pages: group.pages, count: group.readCount })
+    : formatAgentUiLabel(labels.sectionPages, { pages: group.pages });
+}
+
+function sectionGroupActionLabelAt(index: number): string {
+  const labels = resolvedLabels.value;
+  return sectionGroupIsOpenAt(index) ? labels.sectionHideDetails : labels.sectionShowDetails;
+}
+
+function toggleSectionGroupAt(index: number): void {
+  const group = sectionGroupAt(index);
+  if (!group) return;
+  sectionGroupOpen.value = {
+    ...sectionGroupOpen.value,
+    [group.key]: !sectionGroupOpen.value[group.key],
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -816,13 +871,13 @@ function formatCitationEntryLabel(
   const sourcePage = source?.pageIndex !== undefined && Number.isFinite(source.pageIndex)
     ? Math.floor(source.pageIndex) + 1
     : undefined;
-  const page = targetPage ?? sourcePage;
+  const page = target.kind === "figure" ? (sourcePage ?? targetPage) : (targetPage ?? sourcePage);
   const validPage = page !== undefined && page >= 1;
   if (target.kind === "figure") {
     const figure = target.figure ?? (source ? sourceFigureNumber(source) : undefined);
     if (figure) {
-      return targetPage !== undefined
-        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page: targetPage })
+      return validPage
+        ? formatAgentUiLabel(labels.citationJumpFigure, { figure, page })
         : formatAgentUiLabel(labels.citationJumpFigureNoPage, { figure });
     }
   }
@@ -1360,6 +1415,79 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           </svg>
         </button>
 
+        <template v-if="sectionGroupAt(index)">
+          <div
+            v-show="!isPartHidden(index)"
+            class="agent-message__tool-part agent-message__section-group"
+          >
+            <button
+              type="button"
+              class="agent-message__section-toggle"
+              :class="{
+                'is-open': sectionGroupIsOpenAt(index),
+                'is-reading': sectionGroupIsActiveAt(index),
+              }"
+              :aria-expanded="sectionGroupIsOpenAt(index) ? 'true' : 'false'"
+              :aria-label="sectionGroupActionLabelAt(index)"
+              :title="sectionGroupActionLabelAt(index)"
+              @click="toggleSectionGroupAt(index)"
+            >
+              <svg class="agent-message__section-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="agent-message__section-title">{{ sectionGroupTitleAt(index) }}</span>
+              <span
+                v-if="sectionGroupMetaAt(index)"
+                class="agent-message__section-meta"
+              >{{ sectionGroupMetaAt(index) }}</span>
+            </button>
+            <div
+              v-if="sectionGroupIsOpenAt(index)"
+              class="agent-message__section-parts"
+            >
+              <div
+                v-for="(child, childIndex) in sectionGroupPartsAt(index)"
+                :key="child.toolCallId || childIndex"
+                class="agent-message__tool-part"
+              >
+                <slot
+                  v-if="$slots.tool"
+                  name="tool"
+                  :part="child"
+                  :message="message"
+                  :labels="resolvedLabels"
+                  v-bind="toolSlotHandlers(child)"
+                />
+                <component
+                  :is="rendererFor(child)"
+                  v-else-if="rendererFor(child)"
+                  :part="child"
+                  :message="message"
+                  :labels="resolvedLabels"
+                  :tool-title="toolTitle(child) ?? formatAgentToolName(child.toolName)"
+                  @approve="forwardApprove(child, $event)"
+                  @reject="forwardReject(child, $event)"
+                  @keep="forwardKeep(child, $event)"
+                  @discard="forwardDiscard(child, $event)"
+                  @focus-source="forwardFocusSource"
+                />
+                <AgentToolPart
+                  v-else
+                  :part="child"
+                  :labels="resolvedLabels"
+                  :title="toolTitle(child)"
+                  @approve="forwardApprove(child, $event)"
+                  @reject="forwardReject(child, $event)"
+                  @keep="forwardKeep(child, $event)"
+                  @discard="forwardDiscard(child, $event)"
+                  @focus-source="forwardFocusSource"
+                />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="!isGroupedSectionPart(index)">
         <div
           v-if="part.type === 'text'"
           v-show="!isPartHidden(index)"
@@ -1603,46 +1731,25 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           class="agent-message__step"
           aria-hidden="true"
         />
+        </template>
       </template>
     </div>
 
     <p v-if="messageError" class="agent-message__error" role="alert">{{ messageError }}</p>
 
-    <section
-      v-if="runSummary"
-      class="agent-message__summary"
-      :class="runSummary.status ? `is-${runSummary.status}` : undefined"
-      :aria-label="resolvedLabels.runSummaryTitle"
-    >
-      <header class="agent-message__summary-header">
-        <span class="agent-message__summary-title">{{ resolvedLabels.runSummaryTitle }}</span>
-        <span v-if="runSummary.statusLabel" class="agent-message__summary-status">
-          {{ runSummary.statusLabel }}
-        </span>
-      </header>
-      <div v-if="runSummary.items.length" class="agent-message__summary-grid">
-        <span
-          v-for="item in runSummary.items"
-          :key="item.key"
-          class="agent-message__summary-item"
-        >{{ item.text }}</span>
-      </div>
-    </section>
-
-    <div v-if="hasMessageMeta || canCopyMessage" class="agent-message__footer">
-      <footer v-if="hasMessageMeta" class="agent-message__meta">
-        <time
-          v-if="messageClock"
-          class="agent-message__meta-item"
-          :datetime="message.createdAt"
-        >{{ messageClock }}</time>
-        <span v-if="messageDuration" class="agent-message__meta-item">{{ messageDuration }}</span>
-        <span
-          v-if="messageUsage?.summary"
-          class="agent-message__meta-item agent-message__usage"
-          :title="messageUsage.title"
-        >{{ messageUsage.summary }}</span>
-      </footer>
+    <footer v-if="hasMessageFooter" class="agent-message__footer">
+      <time
+        v-if="messageClock"
+        class="agent-message__time"
+        :datetime="message.createdAt"
+      >{{ messageClock }}</time>
+      <span v-if="messageDuration" class="agent-message__duration">{{ messageDuration }}</span>
+      <AgentUsagePanel
+        v-if="messageUsage"
+        :usage="messageUsage.usage"
+        :labels="resolvedLabels"
+        :model="messageUsage.model"
+      />
       <div v-if="canCopyMessage" class="agent-message__actions">
         <button
           type="button"
@@ -1665,7 +1772,7 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
           </svg>
         </button>
       </div>
-    </div>
+    </footer>
   </article>
 
   <Teleport to="body">
@@ -1881,6 +1988,85 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
 
 .agent-message__tool-part {
   min-width: 0;
+}
+
+.agent-message__section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-message__section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--agent-border, #dfe3ea);
+  border-radius: 10px;
+  background: var(--agent-surface, #f7f8fa);
+  color: var(--agent-text, #1c2430);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.agent-message__section-toggle:hover,
+.agent-message__section-toggle:focus-visible {
+  background: var(--agent-surface-hover, #eef1f5);
+}
+
+.agent-message__section-toggle:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-border, #dfe3ea));
+}
+
+.agent-message__section-toggle.is-reading {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 32%, var(--agent-border, #dfe3ea));
+  background: var(--agent-accent-soft, color-mix(in srgb, #2563eb 10%, transparent));
+  color: var(--agent-accent, #2563eb);
+}
+
+.agent-message__section-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-message__section-toggle.is-open .agent-message__section-chevron {
+  transform: rotate(90deg);
+}
+
+.agent-message__section-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-message__section-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--agent-muted, #657083);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.agent-message__section-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--agent-border, #dfe3ea);
 }
 
 .agent-message__text {
@@ -2286,94 +2472,35 @@ a.agent-message__card-title:hover {
   animation: agent-message-enter 240ms ease both;
 }
 
-.agent-message__summary {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--agent-border, #dfe3ea);
-  border-radius: var(--agent-radius, 10px);
-  background: color-mix(in srgb, var(--agent-surface, #f7f8fa) 72%, var(--agent-bg, #ffffff));
-}
-
-.agent-message__summary-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.agent-message__summary-title {
-  color: var(--agent-muted, #657083);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.agent-message__summary-status {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  flex: none;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
-  color: var(--agent-accent, #2563eb);
-  font-size: 10px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.agent-message__summary.is-completed .agent-message__summary-status {
-  background: var(--green-soft, rgba(21, 128, 61, 0.12));
-  color: var(--green, #15803d);
-}
-
-.agent-message__summary.is-cancelled .agent-message__summary-status {
-  background: var(--amber-soft, rgba(180, 83, 9, 0.12));
-  color: var(--amber, #b45309);
-}
-
-.agent-message__summary.is-failed .agent-message__summary-status {
-  background: var(--agent-danger-soft, rgba(220, 38, 38, 0.1));
-  color: var(--agent-danger, #dc2626);
-}
-
-.agent-message__summary-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.agent-message__summary-item {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-bg, #ffffff) 82%, var(--agent-surface, #f7f8fa));
-  color: var(--agent-text, #1c2430);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.55;
-  white-space: nowrap;
-}
-
 .agent-message__footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: 100%;
   min-width: 0;
   margin-top: 4px;
+  color: var(--agent-muted, #657083);
+  font-size: 11px;
+  line-height: 16px;
+  user-select: none;
 }
 
 .agent-message.is-user .agent-message__footer {
   justify-content: flex-end;
 }
 
-.agent-message.is-assistant .agent-message__actions {
+.agent-message.is-user .agent-message__actions {
   order: -1;
+}
+
+.agent-message__time,
+.agent-message__duration {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-message__actions {
@@ -2420,36 +2547,6 @@ a.agent-message__card-title:hover {
 
 .agent-message__copy.is-failed {
   color: var(--agent-danger, #dc2626);
-}
-
-.agent-message__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  min-width: 0;
-  color: var(--agent-muted, #657083);
-  font-size: 11px;
-  line-height: 16px;
-  user-select: none;
-}
-
-.agent-message.is-user .agent-message__meta {
-  justify-content: flex-end;
-}
-
-.agent-message__meta-item {
-  white-space: nowrap;
-}
-
-.agent-message__meta-item + .agent-message__meta-item::before {
-  margin-right: 6px;
-  opacity: 0.55;
-  content: "·";
-}
-
-.agent-message__usage {
-  cursor: help;
 }
 
 @media (hover: hover) {
@@ -2756,6 +2853,8 @@ a.agent-message__card-title:hover {
   .agent-reasoning__chevron,
   .agent-message__process-toggle,
   .agent-message__process-toggle svg,
+  .agent-message__section-toggle,
+  .agent-message__section-chevron,
   .agent-message__actions,
   .agent-message__copy {
     transition: none;

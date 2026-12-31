@@ -5,8 +5,10 @@ import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
 import { errorMessage } from "../domain";
 import {
   deleteAgentConversationApi,
+  generateAgentFollowUpQuestionsApi,
   getAgentConversationApi,
   listAgentConversationsApi,
+  listAgentConversationUserMessagesApi,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
   searchAgentConversationsApi,
@@ -15,6 +17,8 @@ import {
   type AgentConversationMeta,
   type AgentConversationPageOptions,
   type AgentConversationSummary,
+  type AgentConversationUserMessage,
+  type AgentFollowUpQuestionsParams,
   type AgentResolveAnnotationsParams,
   type AgentSearchHit,
 } from "../services/agent";
@@ -155,6 +159,22 @@ export const useAgentStore = defineStore("agent", () => {
     };
   }
 
+  async function listConversationUserMessages(
+    conversationId: string,
+  ): Promise<AgentConversationUserMessage[]> {
+    const normalizedId = conversationId.trim();
+    if (!normalizedId) return [];
+    const response = await listAgentConversationUserMessagesApi(normalizedId);
+    if (!response || response.ok === false) {
+      throw new Error("Failed to load conversation outline");
+    }
+    return Array.isArray(response.messages)
+      ? response.messages.filter((message) => (
+        Boolean(message?.id) && typeof message.text === "string"
+      ))
+      : [];
+  }
+
   async function renameConversation(
     conversationId: string,
     title: string,
@@ -222,6 +242,30 @@ export const useAgentStore = defineStore("agent", () => {
     return Array.isArray(response.annotations) ? response.annotations : [];
   }
 
+  async function generateFollowUpQuestions(
+    params: AgentFollowUpQuestionsParams,
+  ): Promise<string[]> {
+    const conversationId = params.conversationId.trim();
+    const messageId = params.messageId.trim();
+    if (!conversationId || !messageId) {
+      throw new Error("Conversation id and message id are required");
+    }
+    const response = await generateAgentFollowUpQuestionsApi({
+      ...params,
+      conversationId,
+      messageId,
+    });
+    if (!response || response.ok === false) {
+      throw new Error("Failed to generate follow-up questions");
+    }
+    return Array.isArray(response.questions)
+      ? response.questions
+        .map((question) => (typeof question === "string" ? question.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 3)
+      : [];
+  }
+
   return {
     conversations,
     conversationsPaperId,
@@ -232,9 +276,11 @@ export const useAgentStore = defineStore("agent", () => {
     ensureConversations,
     loadConversation,
     loadConversationWindow,
+    listConversationUserMessages,
     renameConversation,
     deleteConversation,
     searchConversations,
     resolveAnnotations,
+    generateFollowUpQuestions,
   };
 });

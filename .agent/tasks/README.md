@@ -85,3 +85,4 @@
 | [DP-068](DP-068-supplemental-journal-collection.md) | 补充未收录期刊采集与 ISSN 修复 | P0 | done |
 | [DP-069](DP-069-browser-publisher-crawler.md) | Tauri WebView 多出版社浏览器采集引擎 | P0 | done |
 | [DP-071](DP-071-agent-memory-telemetry-ui.md) | Agent 运行时复用、动态 token compact、Provider 模型上下文/输出规格、总结与复制 UI、多 Provider 模型发现与切换 | P1 | done |
+| [DP-072](DP-072-ai-provider-ui-alignment.md) | AI Provider 设置 UI 对齐 DeepSeek Harness | P1 | done |

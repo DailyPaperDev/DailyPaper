@@ -110,7 +110,7 @@ function searchOutputSummary(output: unknown): string | undefined {
   return count === undefined ? genericSummary(output) : `${count} results`;
 }
 
-function readHtmlInputSummary(input: unknown): string | undefined {
+function readTextInputSummary(input: unknown): string | undefined {
   if (!isRecord(input)) return genericSummary(input);
   const fileId = asString(input.fileId);
   if (!fileId) return undefined;
@@ -128,7 +128,7 @@ function readHtmlInputSummary(input: unknown): string | undefined {
   return parts.join(" · ");
 }
 
-function readHtmlOutputSummary(output: unknown): string | undefined {
+function readTextOutputSummary(output: unknown): string | undefined {
   if (!isRecord(output)) return genericSummary(output);
   const lineCount = asFiniteNumber(output.returnedLineCount);
   const characterCount = asFiniteNumber(output.contentCharacterCount);
@@ -137,6 +137,77 @@ function readHtmlOutputSummary(output: unknown): string | undefined {
   if (characterCount !== undefined) parts.push(`${Math.max(0, Math.round(characterCount))} chars`);
   if (output.truncated === true) parts.push("truncated");
   return parts.length > 0 ? parts.join(" · ") : genericSummary(output);
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => asString(item))
+    .filter((item): item is string => Boolean(item));
+}
+
+function readPaperSectionsInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return genericSummary(input);
+  const single = asString(input.section)
+    ?? asString(input.sectionId)
+    ?? asString(input.section_id);
+  const sections = [
+    ...(single ? [single] : []),
+    ...stringArray(input.sections),
+  ];
+  if (sections.length === 0) return undefined;
+  const label = sections.length === 1
+    ? truncate(sections[0]!, 40)
+    : `${truncate(sections[0]!, 32)} +${sections.length - 1}`;
+  const startOffset = asFiniteNumber(input.startOffset);
+  return startOffset !== undefined && startOffset > 0
+    ? `${label} · from ${Math.floor(startOffset)}`
+    : label;
+}
+
+function readPaperSectionsOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  if (asString(output.mode) === "list") {
+    const count = countOf(output, ["sections", "items"]);
+    return count === undefined ? genericSummary(output) : `${count} sections`;
+  }
+  const parts: string[] = [];
+  const count = countOf(output, ["sections"]);
+  if (count !== undefined) parts.push(`${count} sections`);
+  const characterCount = asFiniteNumber(output.returnedCharacterCount);
+  if (characterCount !== undefined) {
+    parts.push(`${Math.max(0, Math.round(characterCount))} chars`);
+  }
+  if (output.truncated === true) parts.push("truncated");
+  return parts.length > 0 ? parts.join(" · ") : genericSummary(output);
+}
+
+function attachmentAnalysisInputSummary(input: unknown): string | undefined {
+  if (!isRecord(input)) return pageFromInput(input);
+  const attachmentId = asString(input.attachmentId) ?? asString(input.attachment_id);
+  const query = asString(input.query) ?? asString(input.text);
+  const page = pageFromInput(input);
+  const parts: string[] = [];
+  if (attachmentId) parts.push(`attachment ${truncate(attachmentId, 28)}`);
+  if (query) parts.push(quoted(query, 40));
+  if (page) parts.push(page);
+  return parts.join(" · ") || undefined;
+}
+
+function attachmentAnalysisOutputSummary(output: unknown): string | undefined {
+  if (!isRecord(output)) return genericSummary(output);
+  const mode = asString(output.mode);
+  if (mode === "list") {
+    const count = countOf(output, ["attachments", "items"]);
+    return count === undefined ? genericSummary(output) : `${count} attachments`;
+  }
+  if (mode === "search") {
+    const count = countOf(output, ["matches", "results", "hits"]);
+    if (count === undefined) return genericSummary(output);
+    return output.truncated === true ? `${count} matches · truncated` : `${count} matches`;
+  }
+  if (mode === "read") return pageFromInput(output) ?? genericSummary(output);
+  return genericSummary(output);
 }
 
 function annotationInputSummary(input: unknown): string | undefined {
@@ -232,6 +303,16 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
     },
   },
   {
+    name: "analyze_paper_attachments",
+    labelKey: "agentUi.tools.analyzePaperAttachments.label",
+    descriptionKey: "agentUi.tools.analyzePaperAttachments.description",
+    icon: "paperclip",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: attachmentAnalysisInputSummary,
+    summarizeOutput: attachmentAnalysisOutputSummary,
+  },
+  {
     name: "search",
     labelKey: "agentUi.tools.search.label",
     descriptionKey: "agentUi.tools.search.description",
@@ -242,14 +323,24 @@ const DESCRIPTORS: readonly AgentToolDescriptor[] = [
     summarizeOutput: searchOutputSummary,
   },
   {
-    name: "readHtml",
-    labelKey: "agentUi.tools.readHtml.label",
-    descriptionKey: "agentUi.tools.readHtml.description",
+    name: "Read",
+    labelKey: "agentUi.tools.read.label",
+    descriptionKey: "agentUi.tools.read.description",
     icon: "file-text",
     category: "read",
     requiresApproval: false,
-    summarizeInput: readHtmlInputSummary,
-    summarizeOutput: readHtmlOutputSummary,
+    summarizeInput: readTextInputSummary,
+    summarizeOutput: readTextOutputSummary,
+  },
+  {
+    name: "read_paper_sections",
+    labelKey: "agentUi.tools.readPaperSections.label",
+    descriptionKey: "agentUi.tools.readPaperSections.description",
+    icon: "book-open",
+    category: "read",
+    requiresApproval: false,
+    summarizeInput: readPaperSectionsInputSummary,
+    summarizeOutput: readPaperSectionsOutputSummary,
   },
   {
     name: "get_figure",

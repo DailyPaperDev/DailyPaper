@@ -24,11 +24,12 @@ mod storage;
 mod validation;
 
 pub use agent::{
-    AgentConversationResponse, AgentConversationsResponse, AgentDeleteConversationResponse,
+    AgentConversationResponse, AgentConversationUserMessagesResponse, AgentConversationsResponse,
+    AgentDeleteConversationResponse, AgentFollowUpQuestionsResponse,
     AgentResolveAnnotationsResponse, AgentSearchResponse, cancel_agent_run,
-    delete_agent_conversation, get_agent_conversation, list_agent_conversations,
-    rename_agent_conversation, resolve_agent_annotations, search_agent_conversations,
-    start_agent_run, submit_agent_snapshot,
+    delete_agent_conversation, generate_agent_follow_up_questions, get_agent_conversation,
+    list_agent_conversation_user_messages, list_agent_conversations, rename_agent_conversation,
+    resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
 };
 pub use ai::{
     AiOperationLocks, DiscoverAiModelsRequest, create_ai_provider, delete_ai_provider,

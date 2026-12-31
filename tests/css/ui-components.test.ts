@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { expectCascadeWinner, expectDecls, expectDeclsInMedia, mainSelector } from "./helpers";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { expectCascadeWinner, expectDecls, expectDeclsInMedia, mainSelector, rootDir } from "./helpers";
 
 describe("共享图标按钮与弹窗", () => {
   it(".icon-btn 具备内联居中重置与默认 30px 尺寸", () => {
@@ -628,5 +630,36 @@ describe("CollectRangePicker 共享样式", () => {
       "min-width": "0",
       padding: "0 10px",
     });
+  });
+});
+
+describe("AI Provider 设置主题契约", () => {
+  const files = [
+    "src/components/settings/AiProviderEditor.vue",
+    "src/components/settings/AiProvidersSection.vue",
+    "src/components/settings/ProviderModelDiscovery.vue",
+    "src/components/settings/ProviderModelList.vue",
+    "src/components/settings/ProviderForm.vue",
+    "src/components/settings/SettingsFoldSection.vue",
+  ];
+
+  it("只使用 DailyPaper 主题令牌，不引入 DeepSeek 变量或硬编码颜色", () => {
+    for (const file of files) {
+      const source = readFileSync(resolve(rootDir, file), "utf8");
+      expect(source, file).not.toMatch(/--dsw-/);
+      expect(source, file).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+      expect(source, file).not.toMatch(/\b(?:rgb|rgba|hsl|hsla)\(/i);
+    }
+  });
+
+  it("Provider 状态、容器与操作继续复用 DailyPaper 语义色", () => {
+    const providers = readFileSync(resolve(rootDir, "src/components/settings/AiProvidersSection.vue"), "utf8");
+    expect(providers).toContain("var(--green)");
+    expect(providers).toContain("var(--surface-subtle)");
+    expect(providers).toContain("var(--red-soft)");
+    expect(providers).toContain("var(--red)");
+    const editor = readFileSync(resolve(rootDir, "src/components/settings/AiProviderEditor.vue"), "utf8");
+    expect(editor).toContain("var(--surface-subtle)");
+    expect(editor).toContain("var(--blue)");
   });
 });

@@ -5,7 +5,6 @@ import { errorMessage } from "../../domain";
 import type { ProviderType } from "../../domain/providers";
 import {
   MAX_PROVIDER_MODEL_LIMIT,
-  MAX_PROVIDER_MODELS,
   normalizeProviderModelSpecs,
 } from "../../composables/useProviderForm";
 import { discoverModelsApi } from "../../services/aiproviders";
@@ -14,6 +13,7 @@ import type {
   AiModelDiscoveryInput,
   AiProviderModelSpec,
 } from "../../types/api";
+import AppModal from "../ui/AppModal.vue";
 
 const props = withDefaults(defineProps<{
   providerId?: string;
@@ -49,6 +49,7 @@ type DiscoveryStatus = "idle" | "loading" | "success" | "empty" | "error";
 
 const { t } = useI18n();
 const status = ref<DiscoveryStatus>("idle");
+const modalOpen = ref(false);
 const candidates = ref<AiDiscoveredModel[]>([]);
 const selectedIds = ref<string[]>([]);
 const query = ref("");
@@ -156,27 +157,26 @@ const canFetch = computed(() => (
   && Boolean(props.baseUrl.trim())
   && hasCredential.value
 ));
-const showPanel = computed(() => status.value !== "idle");
-const remainingSlots = computed(() => Math.max(0, MAX_PROVIDER_MODELS - selectedCount.value));
-const atModelLimit = computed(() => selectedCount.value >= MAX_PROVIDER_MODELS);
-const canSelectAll = computed(() => (
+const canSelectAllVisible = computed(() => (
   !props.disabled
-  && remainingSlots.value > 0
   && filteredCandidates.value.some((model) => !selectedSet.value.has(model.id))
 ));
 const canClearAll = computed(() => !props.disabled && selectedIds.value.length > 0);
 const showTruncated = computed(() => truncated.value || total.value > candidates.value.length);
 const totalCount = computed(() => Math.max(total.value, candidates.value.length));
 const fetchHint = computed(() => {
+  if (props.disabled) return "";
   if (!props.baseUrl.trim()) return t("settingsPage.ai.discoverModelsNeedBaseUrl");
   if (!hasCredential.value) return t("settingsPage.ai.discoverModelsNeedKey");
   if (isBusy.value) return t("settingsPage.ai.discoverModelsLoading");
   return t("settingsPage.ai.discoverModelsHint");
 });
+const applyDisabled = computed(() => props.disabled);
 
 function resetDiscovery(): void {
   requestSequence += 1;
   status.value = "idle";
+  modalOpen.value = false;
   candidates.value = [];
   selectedIds.value = [];
   query.value = "";
@@ -190,14 +190,12 @@ function initializeSelection(nextCandidates: AiDiscoveredModel[]): void {
   const existingSet = new Set(existing);
   const nextCandidateIds = new Set(nextCandidates.map((model) => model.id));
   const preserved = existing.filter((model) => !nextCandidateIds.has(model));
-  const room = Math.max(0, MAX_PROVIDER_MODELS - preserved.length);
   if (existing.length === 0) {
-    selectedIds.value = nextCandidates.slice(0, room).map((model) => model.id);
+    selectedIds.value = nextCandidates.map((model) => model.id);
     return;
   }
   selectedIds.value = nextCandidates
     .filter((model) => existingSet.has(model.id))
-    .slice(0, room)
     .map((model) => model.id);
 }
 
@@ -205,6 +203,7 @@ async function fetchModels(): Promise<void> {
   if (!canFetch.value) return;
   const sequence = requestSequence + 1;
   requestSequence = sequence;
+  modalOpen.value = true;
   status.value = "loading";
   candidates.value = [];
   selectedIds.value = [];
@@ -239,11 +238,15 @@ async function fetchModels(): Promise<void> {
   }
 }
 
+function closePicker(): void {
+  resetDiscovery();
+}
+
 function onCandidateChange(id: string, event: Event): void {
   if (!(event.target instanceof HTMLInputElement)) return;
   if (props.disabled) return;
   if (event.target.checked) {
-    if (selectedSet.value.has(id) || selectedCount.value >= MAX_PROVIDER_MODELS) return;
+    if (selectedSet.value.has(id)) return;
     selectedIds.value = [...selectedIds.value, id];
     return;
   }
@@ -251,21 +254,20 @@ function onCandidateChange(id: string, event: Event): void {
 }
 
 function selectAllVisible(): void {
-  if (props.disabled || remainingSlots.value <= 0) return;
+  if (!canSelectAllVisible.value) return;
   const additions = filteredCandidates.value
     .map((model) => model.id)
-    .filter((id) => !selectedSet.value.has(id))
-    .slice(0, remainingSlots.value);
+    .filter((id) => !selectedSet.value.has(id));
   if (additions.length) selectedIds.value = [...selectedIds.value, ...additions];
 }
 
-function clearAllSelected(): void {
-  if (props.disabled) return;
+function clearAllSelection(): void {
+  if (!canClearAll.value) return;
   selectedIds.value = [];
 }
 
 function applySelection(): void {
-  if (props.disabled || selectedCount.value <= 0 || selectedCount.value > MAX_PROVIDER_MODELS) return;
+  if (applyDisabled.value) return;
   const selectedDiscovered = candidates.value
     .filter((model) => selectedSet.value.has(model.id))
     .map((model) => model.id);
@@ -274,9 +276,10 @@ function applySelection(): void {
     ...currentModels.value.filter((model) => selectedAll.has(model)),
     ...selectedDiscovered,
   ]);
-  if (!ordered.length) return;
   const existingDefault = props.defaultModel.trim();
-  const defaultModel = existingDefault && ordered.includes(existingDefault) ? existingDefault : ordered[0];
+  const defaultModel = ordered.length === 0
+    ? ""
+    : (existingDefault && ordered.includes(existingDefault) ? existingDefault : ordered[0]);
   const models = ordered.filter((model) => model !== defaultModel);
   const modelSpecs = mergeSelectedModelSpecs(ordered);
   emit("apply", { defaultModel, models, modelSpecs });
@@ -303,177 +306,153 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="provider-model-discovery">
-    <div class="provider-model-discovery__bar">
-      <button
-        type="button"
-        class="provider-model-discovery__fetch"
-        data-action="discover-models"
-        :disabled="!canFetch"
-        :aria-busy="isBusy ? 'true' : 'false'"
-        @click="fetchModels"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M13 8a5 5 0 1 1-1.5-3.55M13 3.2v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span>{{ isBusy ? t("settingsPage.ai.discoverModelsLoading") : t("settingsPage.ai.discoverModels") }}</span>
-      </button>
-      <button
-        v-if="isBusy"
-        type="button"
-        class="provider-model-discovery__cancel"
-        data-action="cancel-discovery"
-        @click="resetDiscovery"
-      >{{ t("settingsPage.ai.discoverModelsCancel") }}</button>
-      <p class="provider-model-discovery__hint" role="status">{{ fetchHint }}</p>
-    </div>
-
-    <section
-      v-if="showPanel"
-      class="provider-model-discovery__panel"
-      :aria-label="t('settingsPage.ai.discoverModelsTitle')"
+    <button
+      type="button"
+      class="provider-model-discovery__trigger"
+      data-action="discover-models"
+      :disabled="!canFetch"
+      :aria-busy="isBusy ? 'true' : 'false'"
+      :title="fetchHint || undefined"
+      @click="fetchModels"
     >
-      <div class="provider-model-discovery__head">
-        <span class="provider-model-discovery__title">{{ t("settingsPage.ai.discoverModelsTitle") }}</span>
-        <span class="provider-model-discovery__count">
-          {{ t("settingsPage.ai.discoverModelsSelected", { selected: selectedCount, max: MAX_PROVIDER_MODELS }) }}
-        </span>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M13 8a5 5 0 1 1-1.5-3.55M13 3.2v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span>{{ isBusy ? t("settingsPage.ai.discoverModelsLoading") : t("settingsPage.ai.discoverModels") }}</span>
+    </button>
+
+    <AppModal
+      :open="modalOpen"
+      :title="t('settingsPage.ai.discoverModelsTitle')"
+      width="min(520px, 100%)"
+      dialog-class="provider-model-discovery__dialog"
+      @close="closePicker"
+    >
+      <div class="provider-model-discovery__modal-body">
+        <p class="provider-model-discovery__description">{{ t("settingsPage.ai.discoverModelsDescription") }}</p>
+
+        <p v-if="status === 'loading'" class="provider-model-discovery__state" role="status">
+          {{ t("settingsPage.ai.discoverModelsLoading") }}
+        </p>
+        <p v-else-if="status === 'error'" class="provider-model-discovery__error" role="alert">
+          {{ t("settingsPage.ai.discoverModelsFailed", { error: errorText }) }}
+        </p>
+        <p v-else-if="status === 'empty'" class="provider-model-discovery__state" role="status">
+          {{ t("settingsPage.ai.discoverModelsEmpty") }}
+        </p>
+
+        <template v-else-if="status === 'success'">
+          <p v-if="showTruncated" class="provider-model-discovery__notice" role="status">
+            {{ t("settingsPage.ai.discoverModelsTruncated", { total: totalCount }) }}
+          </p>
+
+          <div class="provider-model-discovery__toolbar">
+            <input
+              v-model="query"
+              class="provider-model-discovery__search"
+              type="search"
+              spellcheck="false"
+              :placeholder="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
+              :aria-label="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
+              :disabled="disabled"
+              @keydown.enter.prevent
+            >
+            <button
+              type="button"
+              class="provider-model-discovery__text-btn"
+              data-action="select-all"
+              :disabled="!canSelectAllVisible"
+              @click="selectAllVisible"
+            >{{ t("settingsPage.ai.discoverModelsSelectAll") }}</button>
+            <button
+              type="button"
+              class="provider-model-discovery__text-btn"
+              data-action="clear-all"
+              :disabled="!canClearAll"
+              @click="clearAllSelection"
+            >{{ t("settingsPage.ai.discoverModelsClearAll") }}</button>
+          </div>
+
+          <div class="provider-model-discovery__meta">
+            <span>{{ t("settingsPage.ai.discoverModelsTotal", { count: totalCount }) }}</span>
+            <span>{{ t("settingsPage.ai.discoverModelsSelected", { selected: selectedCount }) }}</span>
+          </div>
+
+          <div v-if="preservedModels.length" class="provider-model-discovery__preserved">
+            <span class="provider-model-discovery__preserved-label">{{ t("settingsPage.ai.discoverModelsPreserved") }}</span>
+            <span
+              v-for="model in preservedModels"
+              :key="model"
+              class="provider-model-discovery__preserved-chip"
+            >{{ model }}</span>
+          </div>
+
+          <p v-if="!filteredCandidates.length" class="provider-model-discovery__state is-centered" role="status">
+            {{ t("settingsPage.ai.discoverModelsNoMatches") }}
+          </p>
+          <ul v-else class="provider-model-discovery__candidates">
+            <li
+              v-for="model in filteredCandidates"
+              :key="model.id"
+              class="ai-model-candidate"
+              :class="{ 'is-selected': selectedSet.has(model.id) }"
+              :data-model-id="model.id"
+            >
+              <label class="ai-model-candidate__label">
+                <input
+                  type="checkbox"
+                  :checked="selectedSet.has(model.id)"
+                  :disabled="disabled"
+                  @change="onCandidateChange(model.id, $event)"
+                >
+                <span class="ai-model-candidate__text">
+                  <span class="ai-model-candidate__id">{{ model.id }}</span>
+                  <span v-if="model.name && model.name !== model.id" class="ai-model-candidate__name">{{ model.name }}</span>
+                </span>
+              </label>
+            </li>
+          </ul>
+
+        </template>
       </div>
 
-      <p v-if="status === 'loading'" class="provider-model-discovery__state" role="status">
-        {{ t("settingsPage.ai.discoverModelsLoading") }}
-      </p>
-      <p v-else-if="status === 'error'" class="provider-model-discovery__error" role="alert">
-        {{ t("settingsPage.ai.discoverModelsFailed", { error: errorText }) }}
-      </p>
-      <p v-else-if="status === 'empty'" class="provider-model-discovery__state" role="status">
-        {{ t("settingsPage.ai.discoverModelsEmpty") }}
-      </p>
-
-      <template v-else-if="status === 'success'">
-        <p v-if="showTruncated" class="provider-model-discovery__notice" role="status">
-          {{ t("settingsPage.ai.discoverModelsTruncated", { total: totalCount, max: MAX_PROVIDER_MODELS }) }}
-        </p>
-
-        <input
-          v-model="query"
-          class="provider-model-discovery__search"
-          type="search"
-          spellcheck="false"
-          :placeholder="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
-          :aria-label="t('settingsPage.ai.discoverModelsSearchPlaceholder')"
-          :disabled="disabled"
-          @keydown.enter.prevent
-        >
-
-        <div class="provider-model-discovery__toolbar">
-          <span class="provider-model-discovery__total">
-            {{ t("settingsPage.ai.discoverModelsTotal", { count: totalCount }) }}
-          </span>
-          <button
-            type="button"
-            class="provider-model-discovery__toolbar-btn"
-            data-action="select-all"
-            :disabled="!canSelectAll"
-            @click="selectAllVisible"
-          >{{ t("settingsPage.ai.discoverModelsSelectAll") }}</button>
-          <button
-            type="button"
-            class="provider-model-discovery__toolbar-btn"
-            data-action="clear-all"
-            :disabled="!canClearAll"
-            @click="clearAllSelected"
-          >{{ t("settingsPage.ai.discoverModelsClearAll") }}</button>
-        </div>
-
-        <div v-if="preservedModels.length" class="provider-model-discovery__preserved">
-          <span class="provider-model-discovery__preserved-label">{{ t("settingsPage.ai.discoverModelsPreserved") }}</span>
-          <span
-            v-for="model in preservedModels"
-            :key="model"
-            class="provider-model-discovery__preserved-chip"
-          >{{ model }}</span>
-        </div>
-
-        <p v-if="!filteredCandidates.length" class="provider-model-discovery__state" role="status">
-          {{ t("settingsPage.ai.discoverModelsNoMatches") }}
-        </p>
-        <ul v-else class="provider-model-discovery__candidates">
-          <li
-            v-for="model in filteredCandidates"
-            :key="model.id"
-            class="ai-model-candidate"
-            :class="{ 'is-selected': selectedSet.has(model.id) }"
-            :data-model-id="model.id"
-          >
-            <label class="ai-model-candidate__label">
-              <input
-                type="checkbox"
-                :checked="selectedSet.has(model.id)"
-                :disabled="disabled || (atModelLimit && !selectedSet.has(model.id))"
-                @change="onCandidateChange(model.id, $event)"
-              >
-              <span class="ai-model-candidate__text">
-                <span class="ai-model-candidate__id">{{ model.id }}</span>
-                <span v-if="model.name && model.name !== model.id" class="ai-model-candidate__name">{{ model.name }}</span>
-              </span>
-            </label>
-          </li>
-        </ul>
-
-        <p v-if="atModelLimit" class="provider-model-discovery__notice" role="status">
-          {{ t("settingsPage.ai.discoverModelsLimitReached", { max: MAX_PROVIDER_MODELS }) }}
-        </p>
-
-        <div class="provider-model-discovery__footer">
-          <button
-            type="button"
-            class="provider-model-discovery__close"
-            data-action="close-discovery"
-            @click="resetDiscovery"
-          >{{ t("settingsPage.ai.discoverModelsClose") }}</button>
-          <button
-            type="button"
-            class="provider-model-discovery__apply"
-            data-action="apply-models"
-            :disabled="disabled || selectedCount <= 0 || selectedCount > MAX_PROVIDER_MODELS"
-            @click="applySelection"
-          >{{ t("settingsPage.ai.discoverModelsApply", { count: selectedCount }) }}</button>
-        </div>
+      <template #footer>
+        <button
+          type="button"
+          class="provider-model-discovery__button"
+          data-action="close-discovery"
+          @click="closePicker"
+        >{{ status === "success" ? t("settingsPage.ai.discoverModelsCancel") : t("common.close") }}</button>
+        <button
+          v-if="status === 'success'"
+          type="button"
+          class="provider-model-discovery__button is-primary"
+          data-action="apply-models"
+          :disabled="applyDisabled"
+          @click="applySelection"
+        >{{ t("settingsPage.ai.discoverModelsApply", { count: selectedCount }) }}</button>
       </template>
-    </section>
+    </AppModal>
   </div>
 </template>
 
 <style scoped>
 .provider-model-discovery {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: inline-flex;
   min-width: 0;
 }
 
-.provider-model-discovery__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.provider-model-discovery__fetch,
-.provider-model-discovery__cancel,
-.provider-model-discovery__toolbar-btn,
-.provider-model-discovery__close,
-.provider-model-discovery__apply {
+.provider-model-discovery__trigger,
+.provider-model-discovery__button {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 32px;
+  height: 28px;
   padding: 0 10px;
   border: 0.5px solid var(--line-control);
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ink);
   font: inherit;
@@ -484,100 +463,58 @@ onBeforeUnmount(() => {
   transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
-.provider-model-discovery__fetch svg {
+.provider-model-discovery__trigger svg {
   width: 13px;
   height: 13px;
   flex: none;
 }
 
-.provider-model-discovery__fetch:hover:not(:disabled),
-.provider-model-discovery__cancel:hover:not(:disabled),
-.provider-model-discovery__toolbar-btn:hover:not(:disabled),
-.provider-model-discovery__close:hover:not(:disabled) {
+.provider-model-discovery__button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.provider-model-discovery__trigger:hover:not(:disabled),
+.provider-model-discovery__button:hover:not(:disabled) {
   border-color: var(--line-strong);
   background: var(--surface-hover);
 }
 
-.provider-model-discovery__apply {
+.provider-model-discovery__button.is-primary {
   border-color: transparent;
   background: var(--blue);
   color: var(--paper);
 }
 
-.provider-model-discovery__apply:hover:not(:disabled) {
+.provider-model-discovery__button.is-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--blue) 84%, var(--ink));
 }
 
-.provider-model-discovery__fetch:disabled,
-.provider-model-discovery__cancel:disabled,
-.provider-model-discovery__toolbar-btn:disabled,
-.provider-model-discovery__close:disabled,
-.provider-model-discovery__apply:disabled {
+.provider-model-discovery__trigger:disabled,
+.provider-model-discovery__button:disabled,
+.provider-model-discovery__text-btn:disabled {
   cursor: default;
   opacity: 0.4;
 }
 
-.provider-model-discovery__fetch:focus-visible,
-.provider-model-discovery__cancel:focus-visible,
-.provider-model-discovery__toolbar-btn:focus-visible,
-.provider-model-discovery__close:focus-visible,
-.provider-model-discovery__apply:focus-visible,
-.provider-model-discovery__search:focus-visible {
+.provider-model-discovery__trigger:focus-visible,
+.provider-model-discovery__button:focus-visible,
+.provider-model-discovery__text-btn:focus-visible,
+.provider-model-discovery__search:focus {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 36%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 34%, transparent);
 }
 
-.provider-model-discovery__hint {
-  flex: 1 1 180px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.provider-model-discovery__panel {
+.provider-model-discovery__modal-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border: 0.5px solid var(--line-control);
-  border-radius: 12px;
-  background: var(--input-bg);
-}
-
-.provider-model-discovery__head,
-.provider-model-discovery__toolbar,
-.provider-model-discovery__footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
-.provider-model-discovery__head {
-  justify-content: space-between;
-}
-
-.provider-model-discovery__title {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.provider-model-discovery__count,
-.provider-model-discovery__total {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.provider-model-discovery__toolbar .provider-model-discovery__total {
-  margin-right: auto;
-}
-
+.provider-model-discovery__description,
 .provider-model-discovery__state,
 .provider-model-discovery__error,
 .provider-model-discovery__notice {
@@ -586,8 +523,13 @@ onBeforeUnmount(() => {
   line-height: 18px;
 }
 
+.provider-model-discovery__description,
 .provider-model-discovery__state,
 .provider-model-discovery__notice {
+  color: var(--muted);
+}
+
+.provider-model-discovery__other-note {
   color: var(--muted);
 }
 
@@ -595,41 +537,64 @@ onBeforeUnmount(() => {
   color: var(--red);
 }
 
+.provider-model-discovery__state.is-centered {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.provider-model-discovery__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .provider-model-discovery__search {
   box-sizing: border-box;
-  width: 100%;
+  flex: 1 1 220px;
+  min-width: 0;
   height: 32px;
-  min-height: 32px;
   padding: 0 10px;
   border: 0.5px solid var(--line-control);
   border-radius: 10px;
-  background: var(--paper);
+  background: var(--input-bg);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
   line-height: 20px;
 }
 
-html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery__search[type="search"] {
-  width: 100%;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 0.5px solid var(--line-control);
-  border-radius: 10px;
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery__search[type="search"]:focus {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
-}
-
 .provider-model-discovery__search::placeholder {
   color: var(--placeholder);
+}
+
+.provider-model-discovery__text-btn {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.provider-model-discovery__text-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.provider-model-discovery__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .provider-model-discovery__preserved {
@@ -660,31 +625,30 @@ html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery
 .provider-model-discovery__candidates {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 216px;
+  gap: 2px;
+  max-height: 320px;
   margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow-y: auto;
   list-style: none;
 }
 
 .ai-model-candidate {
-  min-width: 0;
-  padding: 5px 8px;
   border-radius: 8px;
   transition: background-color 120ms ease;
 }
 
 .ai-model-candidate:hover,
 .ai-model-candidate.is-selected {
-  background: var(--surface-hover);
+  background: var(--surface-subtle);
 }
 
 .ai-model-candidate__label {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-width: 0;
+  padding: 6px 8px;
   cursor: pointer;
 }
 
@@ -692,12 +656,13 @@ html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery
   flex: none;
   width: 14px;
   height: 14px;
-  margin: 3px 0 0;
+  margin: 0;
   accent-color: var(--blue);
 }
 
 .ai-model-candidate__text {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -705,6 +670,7 @@ html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery
 
 .ai-model-candidate__id {
   color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   line-height: 18px;
   overflow-wrap: anywhere;
@@ -717,19 +683,17 @@ html:not(.onboarding-window-mode) .settings-panel input.provider-model-discovery
   overflow-wrap: anywhere;
 }
 
-.provider-model-discovery__footer {
-  justify-content: flex-end;
-  padding-top: 2px;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .provider-model-discovery__fetch,
-  .provider-model-discovery__cancel,
-  .provider-model-discovery__toolbar-btn,
-  .provider-model-discovery__close,
-  .provider-model-discovery__apply,
+  .provider-model-discovery__trigger,
+  .provider-model-discovery__button,
   .ai-model-candidate {
     transition: none;
+  }
+}
+
+@media (max-height: 620px) {
+  .provider-model-discovery__candidates {
+    max-height: 180px;
   }
 }
 </style>

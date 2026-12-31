@@ -18,6 +18,8 @@ withDefaults(defineProps<{
   resizable?: boolean;
   hasMore?: boolean;
   loadingOlder?: boolean;
+  followUpQuestions?: string[];
+  followUpLoading?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -27,6 +29,8 @@ withDefaults(defineProps<{
   resizable: false,
   hasMore: false,
   loadingOlder: false,
+  followUpQuestions: () => [],
+  followUpLoading: false,
   saveArtifact: undefined,
 });
 
@@ -39,6 +43,7 @@ const emit = defineEmits<{
   (event: "column-width-change", width: number): void;
   (event: "column-width-reset"): void;
   (event: "load-older"): void;
+  (event: "select-follow-up", question: string): void;
 }>();
 </script>
 
@@ -52,6 +57,8 @@ const emit = defineEmits<{
     :resizable="resizable"
     :has-more="hasMore"
     :loading-older="loadingOlder"
+    :follow-up-questions="followUpQuestions"
+    :follow-up-loading="followUpLoading"
     :save-artifact="saveArtifact"
     @approve="emit('approve', $event)"
     @reject="emit('reject', $event)"
@@ -61,6 +68,7 @@ const emit = defineEmits<{
     @column-width-change="emit('column-width-change', $event)"
     @column-width-reset="emit('column-width-reset')"
     @load-older="emit('load-older')"
+    @select-follow-up="emit('select-follow-up', $event)"
   >
     <template v-if="$slots.composer" #composer="scope">
       <slot name="composer" v-bind="scope" />

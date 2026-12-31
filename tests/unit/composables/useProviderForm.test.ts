@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   advanceProviderModelSpecRename,
   MAX_PROVIDER_MODEL_LIMIT,
-  MAX_PROVIDER_MODELS,
   normalizeProviderModelSpecs,
   providerModelSpecsForModels,
   resolveProviderModelSpecRenames,
@@ -377,16 +376,15 @@ describe("useProviderForm", () => {
     expect(resolution.trackers).toEqual([null, null]);
   });
 
-  it("validates provider model lists for empty, duplicate and maximum counts", () => {
+  it("validates provider model lists for empty and duplicate models without a count limit", () => {
     expect(validateProviderModels("gpt-4o", [])).toBeNull();
     expect(validateProviderModels("gpt-4o", ["gpt-4o-mini", "  gpt-4.1  "])).toBeNull();
     expect(validateProviderModels("", [])).toBe("empty");
     expect(validateProviderModels("gpt-4o", [""])).toBe("empty");
     expect(validateProviderModels("gpt-4o", ["gpt-4o"])).toBe("duplicate");
     expect(validateProviderModels("gpt-4o", [" gpt-4o-mini ", "gpt-4o-mini"])).toBe("duplicate");
-    const atLimit = Array.from({ length: MAX_PROVIDER_MODELS - 1 }, (_, index) => `model-${index}`);
-    expect(validateProviderModels("default-model", atLimit)).toBeNull();
-    expect(validateProviderModels("default-model", [...atLimit, "overflow"])).toBe("max");
+    const many = Array.from({ length: 48 }, (_, index) => `model-${index}`);
+    expect(validateProviderModels("default-model", many)).toBeNull();
   });
 });
 

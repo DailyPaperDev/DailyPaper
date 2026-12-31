@@ -11,8 +11,10 @@ describe("agent-ui-tools descriptors", () => {
     expect(AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.name)).toEqual([
       "read_page",
       "search_paper",
+      "analyze_paper_attachments",
       "search",
-      "readHtml",
+      "Read",
+      "read_paper_sections",
       "get_figure",
       "locate_region",
       "get_references",
@@ -27,11 +29,11 @@ describe("agent-ui-tools descriptors", () => {
       "list_paper_conversations",
       "read_paper_conversation",
     ]);
-    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(17);
+    expect(Object.keys(AGENT_TOOL_DESCRIPTORS)).toHaveLength(19);
     const labelKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.labelKey);
     const descriptionKeys = AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => descriptor.descriptionKey);
-    expect(new Set(labelKeys).size).toBe(17);
-    expect(new Set(descriptionKeys).size).toBe(17);
+    expect(new Set(labelKeys).size).toBe(19);
+    expect(new Set(descriptionKeys).size).toBe(19);
 
     const categories = Object.fromEntries(
       AGENT_TOOL_DESCRIPTOR_LIST.map((descriptor) => [descriptor.name, descriptor.category]),
@@ -39,8 +41,10 @@ describe("agent-ui-tools descriptors", () => {
     expect(categories).toEqual({
       read_page: "read",
       search_paper: "search",
+      analyze_paper_attachments: "read",
       search: "search",
-      readHtml: "read",
+      Read: "read",
+      read_paper_sections: "read",
       get_figure: "vision",
       locate_region: "read",
       get_references: "citation",
@@ -76,6 +80,31 @@ describe("agent-ui-tools summaries", () => {
     expect(summarizeAgentToolCall("read_page", { pageNumber: 5 })).toBe("Page 5");
     expect(summarizeAgentToolCall("search_paper", { query: "transformer attention" }, { matches: [1, 2, 3] }))
       .toBe("“transformer attention” → 3 matches");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {}, {
+      mode: "list",
+      attachments: [{}, {}],
+    })).toBe("2 attachments");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      query: "appendix result",
+    }, {
+      mode: "search",
+      matches: [{}, {}],
+    })).toBe("“appendix result” → 2 matches");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      attachmentId: "att-2",
+      pageNumber: 2,
+    }, {
+      mode: "read",
+      pageNumber: 2,
+    })).toBe("attachment att-2 · Page 2 → Page 2");
+    expect(summarizeAgentToolCall("analyze_paper_attachments", {
+      attachmentId: "att-1",
+      query: "supplement",
+    }, {
+      mode: "search",
+      matches: [{}, {}, {}],
+      truncated: true,
+    })).toBe("attachment att-1 · “supplement” → 3 matches · truncated");
     expect(summarizeAgentToolCall("search", {
       query: "CRISPR delivery",
       source: "pubmed",
@@ -85,7 +114,7 @@ describe("agent-ui-tools summaries", () => {
       url: "https://www.nature.com/search?q=CRISPR&order=relevance",
     }, { mode: "url", lineCount: 42, characterCount: 1234 }))
       .toBe("https://www.nature.com/search?q=CRISPR&order=relevance → 42 lines · 1234 chars");
-    expect(summarizeAgentToolCall("readHtml", {
+    expect(summarizeAgentToolCall("Read", {
       fileId: "abc123",
       startLine: 5,
       maxLines: 20,
@@ -94,6 +123,22 @@ describe("agent-ui-tools summaries", () => {
       contentCharacterCount: 16000,
       truncated: true,
     })).toBe("file abc123 · L5 · 20 lines max → 20 lines · 16000 chars · truncated");
+    expect(summarizeAgentToolCall("read_paper_sections", {}, {
+      mode: "list",
+      sections: [{}, {}, {}],
+    })).toBe("3 sections");
+    expect(summarizeAgentToolCall("read_paper_sections", {
+      sectionId: "introduction",
+    }, {
+      mode: "read",
+      sections: [{}, {}],
+      returnedCharacterCount: 1234,
+      truncated: true,
+    })).toBe("introduction → 2 sections · 1234 chars · truncated");
+    expect(summarizeAgentToolCall("read_paper_sections", {
+      sections: ["Introduction", "Methods"],
+      startOffset: 500,
+    })).toBe("Introduction +1 · from 500");
   });
 
   it("summarizes vision and region calls", () => {

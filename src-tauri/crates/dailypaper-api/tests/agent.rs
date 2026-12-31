@@ -206,3 +206,27 @@ async fn indexes_jsonl_history_searches_across_conversations_and_resolves_annota
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, keep.id);
 }
+
+#[tokio::test]
+async fn follow_up_questions_validate_conversation_and_message_ids() {
+    let temp = tempdir().unwrap();
+    let storage = Arc::new(Storage::open(temp.path().join("radar.db")).await.unwrap());
+    let pdf = Arc::new(PdfService::new(
+        Arc::clone(&storage),
+        temp.path().join("pdfs"),
+    ));
+    let service = AgentService::new(Arc::clone(&storage), pdf);
+
+    assert!(matches!(
+        service
+            .generate_follow_up_questions(" ", "msg-1", None, None, None)
+            .await,
+        Err(dailypaper_agent::AgentError::Validation(_))
+    ));
+    assert!(matches!(
+        service
+            .generate_follow_up_questions("conv-1", " ", None, None, None)
+            .await,
+        Err(dailypaper_agent::AgentError::Validation(_))
+    ));
+}

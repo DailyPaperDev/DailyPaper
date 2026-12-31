@@ -575,13 +575,17 @@ describe("AgentMessage copy actions", () => {
     );
     const footerRule = componentRule(messageSource, ".agent-message__footer");
     expect(footerRule).toContain("display: flex;");
+    expect(footerRule).toContain("flex-wrap: wrap;");
     expect(footerRule).toContain("width: 100%;");
 
     const userFooterRule = componentRule(messageSource, ".agent-message.is-user .agent-message__footer");
     expect(userFooterRule).toContain("justify-content: flex-end;");
 
-    const assistantActionsRule = componentRule(messageSource, ".agent-message.is-assistant .agent-message__actions");
-    expect(assistantActionsRule).toContain("order: -1;");
+    const userActionsRule = componentRule(messageSource, ".agent-message.is-user .agent-message__actions");
+    expect(userActionsRule).toContain("order: -1;");
+
+    const timeRule = componentRule(messageSource, ".agent-message__time,\n.agent-message__duration");
+    expect(timeRule).toContain("height: 28px;");
 
     const copyRule = componentRule(messageSource, ".agent-message__copy");
     expect(copyRule).toContain("width: 28px;");

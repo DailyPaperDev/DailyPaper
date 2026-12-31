@@ -451,20 +451,21 @@ async fn normalizes_multiple_models_and_keeps_the_primary_model_in_sync() {
             .unwrap();
     assert_eq!(stored_json, "[\"model-d\",\"model-c\"]");
 
-    let too_many = (0..33)
-        .map(|index| format!("model-{index}"))
+    let many_models = std::iter::once("model-d".to_owned())
+        .chain((0..40).map(|index| format!("model-{index}")))
         .collect::<Vec<_>>();
-    let error = storage
+    let updated = storage
         .update_ai_provider(
             &created.id,
             AiProviderPatch {
-                models: Some(too_many),
+                models: Some(many_models),
                 ..Default::default()
             },
         )
         .await
-        .unwrap_err();
-    assert!(matches!(error, StorageError::InvalidValue(message) if message.contains("32")));
+        .unwrap();
+    assert_eq!(updated.models.len(), 41);
+    assert!(updated.models.iter().any(|model| model == "model-d"));
 }
 
 #[tokio::test]
@@ -918,13 +919,30 @@ async fn validates_model_spec_limits_and_rejects_unknown_models() {
         );
     }
 
-    let too_many = (0..33)
-        .map(|_| model_spec("model-x", Some(1_024), None))
+    let many_models = ["model-x", "model-a", "model-b"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain((0..40).map(|index| format!("model-{index}")))
         .collect::<Vec<_>>();
-    let error = update_specs(&storage, &created.id, too_many)
+    let with_many_models = storage
+        .update_ai_provider(
+            &created.id,
+            AiProviderPatch {
+                models: Some(many_models.clone()),
+                ..Default::default()
+            },
+        )
         .await
-        .unwrap_err();
-    assert!(matches!(error, StorageError::InvalidValue(message) if message.contains("32")));
+        .unwrap();
+    assert_eq!(with_many_models.models.len(), 43);
+    let many_specs = many_models
+        .iter()
+        .map(|model| model_spec(model, Some(1_024), None))
+        .collect::<Vec<_>>();
+    let with_many_specs = update_specs(&storage, &created.id, many_specs)
+        .await
+        .unwrap();
+    assert_eq!(with_many_specs.model_specs.len(), 43);
 
     let deduped = update_specs(
         &storage,
