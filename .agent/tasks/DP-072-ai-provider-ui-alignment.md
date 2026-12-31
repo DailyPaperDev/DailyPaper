@@ -1,0 +1,46 @@
+---
+id: DP-072
+title: AI Provider 设置 UI 对齐 DeepSeek Harness
+status: in_progress
+priority: P1
+area: settings
+created: 2026-12-31
+owner: dwpeng
+branch: task/DP-072-ai-provider-ui-alignment
+claimed_at: 2026-12-31
+---
+
+# DP-072 AI Provider 设置 UI 对齐 DeepSeek Harness
+
+## 目标
+
+参考 `deepseek-harness` 的模型服务设置交互，重构 DailyPaper 设置页的 AI Provider 配置 UI：Provider 行内展开、统一 Apply 保存、折叠模型列表、单行模型摘要与展开编辑、模型排序与发现弹窗、删除确认；视觉结构和交互对齐参考实现，但所有颜色、圆角、边框与焦点样式必须使用 DailyPaper 现有主题 token，不引入 `--dsw-*` 或照搬 DeepSeek 配色。
+
+## 当前基线
+
+- `AiProvidersSection.vue` 使用 Provider 卡片行与行内编辑，展开态用 `--surface-subtle`；已配置点硬编码为 `#16a34a`。
+- `AiProviderEditor.vue` 为纵向表单，模型列表常驻展开并同时展示每条模型的 ID 与上下文/输出限制；模型发现为内嵌面板。
+- 设置页保存与 API Key 保存分离，Provider 删除走全局确认弹窗；模型列表不支持拖拽排序。
+- 首次引导复用 `ProviderForm.vue`，需保持引导页可独立完成 Provider 配置和模型发现。
+
+## 范围
+
+1. Provider 列表与编辑卡：对齐单卡展开、行头信息层级、行操作、吸底 footer 与统一 Apply/Cancel 语义；已配置状态与危险操作使用 DailyPaper token。
+2. API Key：保留掩码展示、替换、清除与显隐，保存随 Apply 统一提交；移除设置页独立的“保存 API Key”按钮/事件。
+3. 模型列表：折叠区 + Fetch Models 入口；模型默认单行摘要，展开编辑模型 ID、上下文、最大输出与默认/删除；支持键盘可访问的拖动排序与添加模型。
+4. 模型发现：改为模态选择器，支持搜索、可见项全选/取消、保留已配置但未发现的模型、上限提示和清空保护。
+5. 首次引导：复用同一模型列表/发现交互，保留 onboarding 的提交流程与视觉变量。
+6. 文档与测试：更新 `docs/features/onboarding-settings.md`、`docs/architecture/frontend/onboarding-settings.md`、`docs/ui/design.md`（如视觉规范变化）以及组件/页面/CSS 测试。
+
+## 验收标准
+
+- Provider 编辑一次只展开一张卡，Save/Apply 同时提交配置与 API Key，Cancel 不落盘。
+- 模型列表默认折叠为摘要行，可展开编辑、添加、删除、设为默认和拖拽排序；校验与模型 spec 重命名规则不回退。
+- Fetch Models 使用模态弹窗，支持搜索、筛选结果全选/取消、保留未发现的已配置模型，且不会产生空列表保存。
+- 删除 Provider 有明确确认，失败信息可见。
+- 所有新增样式只使用 DailyPaper 主题 token（`--paper`、`--surface-subtle`、`--ink`、`--muted`、`--line-*`、`--blue`、`--red`、`--green` 等），并兼容 light/dark、960px 最小宽度与 `prefers-reduced-motion`。
+- 相关 Vitest、typecheck、build 与 `git diff --check` 通过。
+
+## 验证
+
+- 待实现后补充。
