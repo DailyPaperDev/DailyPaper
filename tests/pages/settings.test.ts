@@ -871,15 +871,22 @@ describe("SettingsPage AI and data sections", () => {
     const panel = wrapper.find("#ai-settings-form");
     expect(panel.exists()).toBe(true);
     const toggles = panel.find("#ai-feature-toggles");
-    expect(toggles.findAll(".ai-feature-toggle")).toHaveLength(3);
+    expect(toggles.findAll(".ai-feature-toggle")).toHaveLength(4);
     expect((panel.find("#ai-feature-translation").element as HTMLInputElement).checked).toBe(true);
     expect((panel.find("#ai-feature-insights").element as HTMLInputElement).checked).toBe(false);
+    expect((panel.find("#ai-feature-agent-follow-ups").element as HTMLInputElement).checked).toBe(true);
     await panel.find("#ai-feature-insights").setValue(true);
     await settle(6);
     expect(invocationsOf("save_ai_features").at(-1)?.args).toMatchObject({
       features: { insights: true },
     });
     expect((panel.find("#ai-feature-insights").element as HTMLInputElement).checked).toBe(true);
+    await panel.find("#ai-feature-agent-follow-ups").setValue(false);
+    await settle(6);
+    expect(invocationsOf("save_ai_features").at(-1)?.args).toMatchObject({
+      features: { agentFollowUps: false },
+    });
+    expect((panel.find("#ai-feature-agent-follow-ups").element as HTMLInputElement).checked).toBe(false);
 
     const card = panel.find('.ai-provider-card[data-provider-id="provider-1"]');
     expect(card.exists()).toBe(true);

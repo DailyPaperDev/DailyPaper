@@ -101,7 +101,7 @@ function setup() {
   const content = useContentStore();
   content.applyBootstrap(makeBootstrap({
     aiConfigured: false,
-    aiFeatures: { translation: true, insights: true, recommendation: true },
+    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
   }));
   const ui = useUiStore();
   const settings = useSettingsStore();
@@ -114,7 +114,7 @@ beforeEach(() => {
   hoisted.clearAiKey = vi.fn().mockResolvedValue({ ok: true, configured: false });
   hoisted.getAiFeatures = vi.fn().mockResolvedValue({
     ok: true,
-    features: { translation: true, insights: true, recommendation: true },
+    features: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
   });
   hoisted.saveAiFeatures = vi.fn();
   hoisted.getProviders = vi.fn().mockResolvedValue(providersResponse());
@@ -165,7 +165,7 @@ describe("useSettingsStore providers and refresh", () => {
     hoisted.getProviders.mockResolvedValueOnce(providersResponse({ defaultId: "missing" }));
     hoisted.getAiFeatures.mockResolvedValueOnce({
       ok: true,
-      features: { translation: false, insights: true, recommendation: false },
+      features: { translation: false, insights: true, recommendation: false, agentFollowUps: true },
     });
     const { settings, content } = setup();
 
@@ -173,7 +173,12 @@ describe("useSettingsStore providers and refresh", () => {
     expect(settings.providers).toHaveLength(2);
     expect(settings.activeProvider?.id).toBe("prov-1");
     expect(content.aiConfigured).toBe(true);
-    expect(content.aiFeatures).toEqual({ translation: false, insights: true, recommendation: false });
+    expect(content.aiFeatures).toEqual({
+      translation: false,
+      insights: true,
+      recommendation: false,
+      agentFollowUps: true,
+    });
 
     hoisted.getProviders.mockResolvedValueOnce(providersResponse({ defaultId: "prov-2", configured: false }));
     await settings.refresh();
@@ -232,6 +237,25 @@ describe("useSettingsStore setFeature", () => {
       message: t("stores.settings.featureToggled", {
         state: t("stores.settings.disabled"),
         label: t("stores.settings.featureTranslation"),
+      }),
+    });
+  });
+
+  it("saves the agent follow-up toggle and reports its label", async () => {
+    hoisted.saveAiFeatures.mockResolvedValueOnce({
+      ok: true,
+      features: makeAiFeatures({ agentFollowUps: false }),
+    });
+    const { settings, content, ui } = setup();
+
+    await expect(settings.setFeature("agentFollowUps", false)).resolves.toBe(true);
+    expect(hoisted.saveAiFeatures).toHaveBeenCalledWith({ agentFollowUps: false });
+    expect(content.aiFeatures.agentFollowUps).toBe(false);
+    expect(ui.toast).toMatchObject({
+      isError: false,
+      message: t("stores.settings.featureToggled", {
+        state: t("stores.settings.disabled"),
+        label: t("stores.settings.featureAgentFollowUps"),
       }),
     });
   });

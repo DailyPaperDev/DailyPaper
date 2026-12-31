@@ -29,7 +29,7 @@ function makePaper(overrides: Partial<Paper> = {}): Paper {
 function bootstrap(): BootstrapData {
   return {
     aiConfigured: true,
-    aiFeatures: { translation: true, insights: true, recommendation: true },
+    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
     summary: { paperCount: 1, favoriteCount: 0 },
     signature: "sig",
   } as BootstrapData;

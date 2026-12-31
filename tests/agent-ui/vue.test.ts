@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineComponent, h, nextTick } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import {
@@ -1512,6 +1514,53 @@ describe("AgentConversation", () => {
     expect(wrapper.find(".agent-tool").exists()).toBe(false);
     expect(wrapper.find(".conversation-tool-slot").text()).toBe("read_page");
   });
+
+  it("renders at most three follow-up questions and emits selection", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [assistantWith([{ type: "text", text: "Answer" }])],
+        followUpQuestions: ["First?", "", "first?", "Second?", "Third?", "Fourth?"],
+      },
+    });
+    const questions = wrapper.findAll(".agent-conversation__follow-up");
+    expect(questions).toHaveLength(3);
+    expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
+      .toEqual(["First?", "Second?", "Third?"]);
+    await questions[0]!.trigger("click");
+    expect(wrapper.emitted("select-follow-up")?.[0]).toEqual(["First?"]);
+  });
+
+  it("shows follow-up loading placeholders without keeping an empty section", async () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [assistantWith([{ type: "text", text: "Answer" }])],
+        followUpLoading: true,
+      },
+    });
+    expect(wrapper.find(".agent-conversation__follow-ups-status").text())
+      .toBe("Preparing follow-up questions…");
+    expect(wrapper.findAll(".agent-conversation__follow-up-skeleton")).toHaveLength(3);
+
+    await wrapper.setProps({ followUpLoading: false });
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+  });
+
+  it("styles follow-up cards with agent theme tokens and reduced-motion fallback", () => {
+    const source = readFileSync(
+      resolve(process.cwd(), "packages/agent-ui-vue/src/components/AgentConversation.vue"),
+      "utf8",
+    );
+    const start = source.indexOf(".agent-conversation__follow-up {");
+    const cardRule = source.slice(start, source.indexOf("}", start));
+    expect(cardRule).toContain("border-radius: var(--agent-radius-sm, 8px);");
+    expect(cardRule).toContain("background: var(--agent-bg, #ffffff);");
+    expect(cardRule).toContain("color: var(--agent-text, #1c2430);");
+    expect(source).toContain("var(--agent-accent-soft");
+    const reducedMotion = source.slice(source.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reducedMotion).toContain(".agent-conversation__follow-ups");
+    expect(reducedMotion).toContain(".agent-conversation__follow-up");
+    expect(reducedMotion).toContain(".agent-conversation__follow-up-skeleton");
+  });
 });
 
 describe("AgentComposer", () => {
@@ -1871,6 +1920,19 @@ describe("AgentComposer", () => {
   it("applies the hero layout class when requested", () => {
     const wrapper = mountTracked(AgentComposer, { props: { modelValue: "", hero: true } });
     expect(wrapper.find(".agent-composer").classes()).toContain("is-hero");
+  });
+
+  it("exposes focusInput so follow-up suggestions can focus the composer", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const wrapper = mountTracked(AgentComposer, {
+      attachTo: host,
+      props: { modelValue: "Suggested question?" },
+    });
+    const exposed = wrapper.vm as unknown as { focusInput: () => void };
+    exposed.focusInput();
+    await nextTick();
+    expect(document.activeElement).toBe(wrapper.find("textarea").element);
   });
 });
 

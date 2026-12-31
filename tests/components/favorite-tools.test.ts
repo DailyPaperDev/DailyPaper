@@ -40,7 +40,7 @@ function setup(options: {
   if (options.insights === false) {
     content.applyBootstrap({
       aiConfigured: false,
-      aiFeatures: { translation: true, insights: false, recommendation: true },
+      aiFeatures: { translation: true, insights: false, recommendation: true, agentFollowUps: true },
       summary: { favoriteCount: 0 },
       signature: "",
     } as unknown as BootstrapData);

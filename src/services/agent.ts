@@ -89,6 +89,19 @@ export interface AgentConversationPageOptions {
   limit?: number;
 }
 
+export interface AgentFollowUpQuestionsParams {
+  conversationId: string;
+  messageId: string;
+  providerId?: string;
+  model?: string;
+  language?: string;
+}
+
+export interface AgentFollowUpQuestionsResponse {
+  ok: boolean;
+  questions: string[];
+}
+
 export interface AgentDeleteConversationResponse {
   ok: boolean;
 }
@@ -188,6 +201,22 @@ export function listAgentConversationUserMessagesApi(
     "list_agent_conversation_user_messages",
     { conversationId },
   );
+}
+
+export function generateAgentFollowUpQuestionsApi(
+  params: AgentFollowUpQuestionsParams,
+): Promise<AgentFollowUpQuestionsResponse> {
+  const args: Record<string, unknown> = {
+    conversationId: params.conversationId.trim(),
+    messageId: params.messageId.trim(),
+  };
+  const providerId = params.providerId?.trim();
+  const model = params.model?.trim();
+  const language = params.language?.trim();
+  if (providerId) args.providerId = providerId;
+  if (model) args.model = model;
+  if (language) args.language = language;
+  return invoke<AgentFollowUpQuestionsResponse>("generate_agent_follow_up_questions", args);
 }
 
 export function deleteAgentConversationApi(

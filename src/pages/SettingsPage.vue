@@ -101,6 +101,7 @@ const AI_FEATURES: Array<{ key: AiFeatureKey; id: string; labelKey: string }> = 
   { key: "translation", id: "ai-feature-translation", labelKey: "settingsPage.ai.featureTranslation" },
   { key: "insights", id: "ai-feature-insights", labelKey: "settingsPage.ai.featureInsights" },
   { key: "recommendation", id: "ai-feature-recommendation", labelKey: "settingsPage.ai.featureRecommendation" },
+  { key: "agentFollowUps", id: "ai-feature-agent-follow-ups", labelKey: "settingsPage.ai.featureAgentFollowUps" },
 ];
 
 const route = useRoute();

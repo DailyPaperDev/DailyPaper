@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 
 const hoisted = vi.hoisted(() => ({
   deleteConversation: null as any,
+  generateFollowUps: null as any,
   getConversation: null as any,
   listConversations: null as any,
   renameConversation: null as any,
@@ -12,6 +13,7 @@ const hoisted = vi.hoisted(() => ({
 
 vi.mock("../../src/services/agent", () => ({
   deleteAgentConversationApi: (...args: unknown[]) => hoisted.deleteConversation(...args),
+  generateAgentFollowUpQuestionsApi: (...args: unknown[]) => hoisted.generateFollowUps(...args),
   getAgentConversationApi: (...args: unknown[]) => hoisted.getConversation(...args),
   listAgentConversationsApi: (...args: unknown[]) => hoisted.listConversations(...args),
   renameAgentConversationApi: (...args: unknown[]) => hoisted.renameConversation(...args),
@@ -34,6 +36,7 @@ function deferred<T>() {
 beforeEach(() => {
   setActivePinia(createPinia());
   hoisted.deleteConversation = vi.fn().mockResolvedValue({ ok: true });
+  hoisted.generateFollowUps = vi.fn().mockResolvedValue({ ok: true, questions: [] });
   hoisted.getConversation = vi.fn();
   hoisted.listConversations = vi.fn().mockResolvedValue({ ok: true, conversations: [] });
   hoisted.renameConversation = vi.fn();
@@ -42,6 +45,41 @@ beforeEach(() => {
 });
 
 describe("agent store", () => {
+  it("generates follow-up questions and caps the returned list at three", async () => {
+    hoisted.generateFollowUps.mockResolvedValueOnce({
+      ok: true,
+      questions: [" First? ", "", "Second?", "Third?", "Fourth?"],
+    });
+    const store = useAgentStore();
+
+    await expect(store.generateFollowUpQuestions({
+      conversationId: " conv-1 ",
+      messageId: " msg-1 ",
+      providerId: "provider-1",
+      model: "gpt-4o",
+      language: "zh-CN",
+    })).resolves.toEqual(["First?", "Second?", "Third?"]);
+    expect(hoisted.generateFollowUps).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      messageId: "msg-1",
+      providerId: "provider-1",
+      model: "gpt-4o",
+      language: "zh-CN",
+    });
+  });
+
+  it("rejects missing follow-up ids and failed responses", async () => {
+    const store = useAgentStore();
+
+    await expect(store.generateFollowUpQuestions({ conversationId: " ", messageId: "msg-1" }))
+      .rejects.toThrow("Conversation id and message id are required");
+    expect(hoisted.generateFollowUps).not.toHaveBeenCalled();
+
+    hoisted.generateFollowUps.mockResolvedValueOnce({ ok: false, questions: [] });
+    await expect(store.generateFollowUpQuestions({ conversationId: "conv-1", messageId: "msg-1" }))
+      .rejects.toThrow("Failed to generate follow-up questions");
+  });
+
   it("refreshes conversation summaries and filters entries without ids", async () => {
     hoisted.listConversations.mockResolvedValueOnce({
       ok: true,

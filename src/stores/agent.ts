@@ -5,6 +5,7 @@ import type { AgentUIMessage } from "@dailypaper/agent-ui-core";
 import { errorMessage } from "../domain";
 import {
   deleteAgentConversationApi,
+  generateAgentFollowUpQuestionsApi,
   getAgentConversationApi,
   listAgentConversationsApi,
   listAgentConversationUserMessagesApi,
@@ -17,6 +18,7 @@ import {
   type AgentConversationPageOptions,
   type AgentConversationSummary,
   type AgentConversationUserMessage,
+  type AgentFollowUpQuestionsParams,
   type AgentResolveAnnotationsParams,
   type AgentSearchHit,
 } from "../services/agent";
@@ -240,6 +242,30 @@ export const useAgentStore = defineStore("agent", () => {
     return Array.isArray(response.annotations) ? response.annotations : [];
   }
 
+  async function generateFollowUpQuestions(
+    params: AgentFollowUpQuestionsParams,
+  ): Promise<string[]> {
+    const conversationId = params.conversationId.trim();
+    const messageId = params.messageId.trim();
+    if (!conversationId || !messageId) {
+      throw new Error("Conversation id and message id are required");
+    }
+    const response = await generateAgentFollowUpQuestionsApi({
+      ...params,
+      conversationId,
+      messageId,
+    });
+    if (!response || response.ok === false) {
+      throw new Error("Failed to generate follow-up questions");
+    }
+    return Array.isArray(response.questions)
+      ? response.questions
+        .map((question) => (typeof question === "string" ? question.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 3)
+      : [];
+  }
+
   return {
     conversations,
     conversationsPaperId,
@@ -255,5 +281,6 @@ export const useAgentStore = defineStore("agent", () => {
     deleteConversation,
     searchConversations,
     resolveAnnotations,
+    generateFollowUpQuestions,
   };
 });

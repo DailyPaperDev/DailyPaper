@@ -21,7 +21,12 @@ describe("useContentStore bootstrap and AI flags", () => {
     const store = useContentStore();
     expect(store.ready).toBe(false);
     expect(store.aiConfigured).toBe(false);
-    expect(store.aiFeatures).toEqual({ translation: true, insights: true, recommendation: true });
+    expect(store.aiFeatures).toEqual({
+      translation: true,
+      insights: true,
+      recommendation: true,
+      agentFollowUps: true,
+    });
     expect(store.summary).toBeNull();
     expect(store.signature).toBe("");
     expect(store.favoriteCount).toBe(0);
@@ -31,13 +36,18 @@ describe("useContentStore bootstrap and AI flags", () => {
     const store = useContentStore();
     store.applyBootstrap(makeBootstrap({
       aiConfigured: true,
-      aiFeatures: { translation: false, insights: true, recommendation: false },
+      aiFeatures: { translation: false, insights: true, recommendation: false, agentFollowUps: true },
       summary: { paperCount: 42, favoriteCount: 7, latestRun: "2026-02-01" },
       signature: "sig-42",
     }));
     expect(store.ready).toBe(true);
     expect(store.aiConfigured).toBe(true);
-    expect(store.aiFeatures).toEqual({ translation: false, insights: true, recommendation: false });
+    expect(store.aiFeatures).toEqual({
+      translation: false,
+      insights: true,
+      recommendation: false,
+      agentFollowUps: true,
+    });
     expect(store.summary).toEqual({ paperCount: 42, favoriteCount: 7, latestRun: "2026-02-01" });
     expect(store.signature).toBe("sig-42");
     expect(store.favoriteCount).toBe(7);
@@ -50,9 +60,17 @@ describe("useContentStore bootstrap and AI flags", () => {
     expect(store.aiFeatures.translation).toBe(true);
     expect(store.aiConfigured).toBe(false);
 
-    store.applyBootstrap(makeBootstrap({ aiConfigured: false, aiFeatures: { translation: true, insights: false, recommendation: true } }));
+    store.applyBootstrap(makeBootstrap({
+      aiConfigured: false,
+      aiFeatures: { translation: true, insights: false, recommendation: true, agentFollowUps: true },
+    }));
     store.setAiFeatures({ translation: false, recommendation: false });
-    expect(store.aiFeatures).toEqual({ translation: false, insights: false, recommendation: false });
+    expect(store.aiFeatures).toEqual({
+      translation: false,
+      insights: false,
+      recommendation: false,
+      agentFollowUps: true,
+    });
     store.setAiConfigured(true);
     expect(store.aiConfigured).toBe(true);
   });
@@ -258,7 +276,10 @@ describe("useContentStore applyPage", () => {
 describe("useContentStore preferences and mutations", () => {
   it("applies preferences and updates bootstrap AI config", () => {
     const store = useContentStore();
-    store.applyBootstrap(makeBootstrap({ aiConfigured: false, aiFeatures: { translation: true, insights: true, recommendation: true } }));
+    store.applyBootstrap(makeBootstrap({
+      aiConfigured: false,
+      aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: false },
+    }));
     store.applyPreferences(makePreferencesResponse({
       recommendation: {
         hasSignal: true,
@@ -283,7 +304,7 @@ describe("useContentStore preferences and mutations", () => {
         ratings: { p1: 5 },
       }],
       aiConfigured: true,
-      aiFeatures: { translation: false, insights: true, recommendation: false },
+      aiFeatures: { translation: false, insights: true, recommendation: false, agentFollowUps: false },
     }));
 
     expect(store.recommendationProfile?.keywords).toEqual(["genome"]);
@@ -295,7 +316,12 @@ describe("useContentStore preferences and mutations", () => {
       negativeTags: ["b"],
     });
     expect(store.aiConfigured).toBe(true);
-    expect(store.aiFeatures).toEqual({ translation: false, insights: true, recommendation: false });
+    expect(store.aiFeatures).toEqual({
+      translation: false,
+      insights: true,
+      recommendation: false,
+      agentFollowUps: false,
+    });
   });
 
   it("applies preferences without a bootstrap without crashing", () => {

@@ -42,6 +42,7 @@ import {
 import { errorMessage } from "../../domain";
 import { useAgentStore } from "../../stores/agent";
 import { useConfirmStore } from "../../stores/confirm";
+import { useContentStore } from "../../stores/content";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import {
@@ -101,6 +102,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const agentStore = useAgentStore();
 const confirmDialog = useConfirmStore();
+const content = useContentStore();
 const settingsStore = useSettingsStore();
 const ui = useUiStore();
 const transport = createTauriAgentTransport();
@@ -185,6 +187,9 @@ const searchError = ref("");
 const highlightedMessageId = ref<string | null>(null);
 const pageContextDismissed = ref(false);
 const selectionContextDismissed = ref(false);
+const composerRef = ref<{ focusInput: () => void } | null>(null);
+const followUpPendingKey = ref<string | null>(null);
+const followUpRequestedKeys = new Set<string>();
 
 let runCounter = 0;
 let activeRunToken = 0;
@@ -403,6 +408,9 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   downloadSvg: t("agent.ui.downloadSvg"),
   downloadHtml: t("agent.ui.downloadHtml"),
   conversationResize: t("agent.ui.conversationResize"),
+  followUpTitle: t("agent.ui.followUpTitle"),
+  followUpLoading: t("agent.ui.followUpLoading"),
+  followUpHint: t("agent.ui.followUpHint"),
   scrollToBottom: t("agent.ui.scrollToBottom"),
   loadOlder: t("agent.ui.loadOlder"),
   loadingOlder: t("agent.ui.loadingOlder"),
@@ -766,6 +774,110 @@ function compactText(text: string, maxLength: number): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length <= maxLength) return compact;
   return `${compact.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}
+
+function storedMessageId(message: AgentUIMessage): string {
+  const metadataId = typeof message.metadata?.messageId === "string"
+    ? message.metadata.messageId.trim()
+    : "";
+  return metadataId || message.id;
+}
+
+function followUpKey(conversationId: string, messageId: string): string {
+  return `${conversationId}\u0000${messageId}`;
+}
+
+const latestAssistantMessage = computed<AgentUIMessage | null>(() => {
+  const last = messages.value[messages.value.length - 1];
+  return last?.role === "assistant" ? last : null;
+});
+
+const latestAssistantMessageId = computed(() => {
+  const message = latestAssistantMessage.value;
+  return message ? storedMessageId(message) : "";
+});
+
+const followUpQuestions = computed<string[]>(() => {
+  if (!content.aiFeatures.agentFollowUps || busy.value || conversationLoading.value) return [];
+  const raw = latestAssistantMessage.value?.metadata?.followUpQuestions;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const questions: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const question = value.trim();
+    if (!question) continue;
+    const normalized = question.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    questions.push(question);
+    if (questions.length >= 3) break;
+  }
+  return questions;
+});
+
+const activeFollowUpKey = computed(() => {
+  const conversationId = activeConversationId.value?.trim() || "";
+  const messageId = latestAssistantMessageId.value;
+  return conversationId && messageId ? followUpKey(conversationId, messageId) : "";
+});
+
+const followUpLoading = computed(() => (
+  content.aiFeatures.agentFollowUps
+  && !busy.value
+  && !conversationLoading.value
+  && Boolean(followUpPendingKey.value && followUpPendingKey.value === activeFollowUpKey.value)
+));
+
+function queueFollowUpGeneration(params: {
+  conversationId: string;
+  messageId: string;
+  providerId?: string;
+  model?: string;
+}): void {
+  if (!content.aiFeatures.agentFollowUps) return;
+  const conversationId = params.conversationId.trim();
+  const messageId = params.messageId.trim();
+  if (!conversationId || !messageId) return;
+  const key = followUpKey(conversationId, messageId);
+  if (followUpRequestedKeys.has(key)) return;
+  followUpRequestedKeys.add(key);
+  const requestConversationSeq = conversationSeq;
+  const requestLanguage = locale.value;
+  followUpPendingKey.value = key;
+
+  void agentStore.generateFollowUpQuestions({
+    conversationId,
+    messageId,
+    ...(params.providerId ? { providerId: params.providerId } : {}),
+    ...(params.model ? { model: params.model } : {}),
+    language: requestLanguage,
+  }).then((questions) => {
+    if (!questions.length || !content.aiFeatures.agentFollowUps) return;
+    if (requestConversationSeq !== conversationSeq) return;
+    if (activeConversationId.value !== conversationId) return;
+    messages.value = messages.value.map((message) => {
+      if (message.role !== "assistant" || storedMessageId(message) !== messageId) return message;
+      return {
+        ...message,
+        metadata: {
+          ...(message.metadata ?? {}),
+          followUpQuestions: questions.slice(0, 3),
+        },
+      };
+    });
+  }).catch(() => {
+    return;
+  }).finally(() => {
+    if (followUpPendingKey.value === key) followUpPendingKey.value = null;
+  });
+}
+
+function onSelectFollowUp(question: string): void {
+  const next = question.trim();
+  if (!next) return;
+  draft.value = next;
+  void nextTick(() => composerRef.value?.focusInput());
 }
 
 function mergeOlderMessages(
@@ -1580,6 +1692,9 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
   runId.value = null;
   let runStarted = false;
   let terminalReceived = false;
+  let completedConversationId: string | null = null;
+  let completedMessageId: string | null = null;
+  let completedFinishReason: string | null = null;
   const seenToolOutputs = new Set<string>();
   const runProviderId = payload.providerId?.trim() || selectedProviderId.value.trim();
   const runModel = payload.model?.trim() || selectedModel.value.trim();
@@ -1611,6 +1726,14 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
           runError.value = "";
         }
         if (chunk.type === "finish" || chunk.type === "error") terminalReceived = true;
+        if (chunk.type === "finish") {
+          completedConversationId = activeConversationId.value;
+          completedMessageId = chunk.messageId?.trim() || null;
+          completedFinishReason = chunk.finishReason?.trim() || null;
+        } else if (chunk.type === "error") {
+          completedMessageId = null;
+          completedFinishReason = null;
+        }
         enqueueStreamChunk(chunk, token);
         handleChunkSideEffects(chunk, seenToolOutputs);
       },
@@ -1655,6 +1778,18 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
       runController = null;
       if (runStarted || activeConversationId.value) {
         reconcileConversationAfterRun(activeConversationId.value);
+      }
+      if (
+        completedFinishReason === "stop"
+        && completedConversationId
+        && completedMessageId
+      ) {
+        queueFollowUpGeneration({
+          conversationId: completedConversationId,
+          messageId: completedMessageId,
+          providerId: runProviderId || undefined,
+          model: runModel || undefined,
+        });
       }
     }
   }
@@ -1849,6 +1984,8 @@ onBeforeUnmount(() => {
         :resizable="fullscreen"
         :has-more="conversationHasMore"
         :loading-older="conversationLoadingOlder"
+        :follow-up-questions="followUpQuestions"
+        :follow-up-loading="followUpLoading"
         :save-artifact="onSaveArtifact"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"
@@ -1856,6 +1993,7 @@ onBeforeUnmount(() => {
         @column-width-change="onFullscreenColumnWidthChange"
         @column-width-reset="resetFullscreenColumnWidth"
         @load-older="loadOlderMessages"
+        @select-follow-up="onSelectFollowUp"
       >
         <template #composer="{ hero }">
           <div v-if="isForeignConversation" class="agent-panel__foreign-note" role="status">
@@ -1871,6 +2009,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <AgentComposer
+            ref="composerRef"
             v-model="draft"
             v-model:model="selectedModel"
             v-model:reasoning="reasoning"

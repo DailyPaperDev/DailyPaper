@@ -65,7 +65,7 @@ export function makeRecommendationInfo(overrides: Partial<RecommendationInfo> = 
 export function makeBootstrap(overrides: Partial<BootstrapData> = {}): BootstrapData {
   return {
     aiConfigured: false,
-    aiFeatures: { translation: true, insights: true, recommendation: true },
+    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
     summary: { paperCount: 12, favoriteCount: 2, latestRun: "2026-02-01" },
     signature: "sig-1",
     ...overrides,
@@ -214,7 +214,7 @@ export function makePreferencesResponse(overrides: Partial<PreferencesResponse> 
     },
     archives: [],
     aiConfigured: false,
-    aiFeatures: { translation: true, insights: true, recommendation: true },
+    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
     ...overrides,
   };
 }
@@ -350,5 +350,5 @@ export function makeFavorite(overrides: Partial<Favorite> = {}): Favorite {
 }
 
 export function makeAiFeatures(overrides: Partial<AiFeatures> = {}): AiFeatures {
-  return { translation: true, insights: true, recommendation: true, ...overrides };
+  return { translation: true, insights: true, recommendation: true, agentFollowUps: true, ...overrides };
 }
