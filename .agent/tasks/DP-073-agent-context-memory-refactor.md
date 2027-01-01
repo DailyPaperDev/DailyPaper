@@ -1,7 +1,7 @@
 ---
 id: DP-073
 title: Agent 上下文引擎与长期记忆系统重构
-status: in_progress
+status: done
 priority: P0
 area: agent
 created: 2026-12-31
@@ -334,6 +334,21 @@ SQLite migration `0016_agent_memory.sql`：
 - `AgentService::run_with_post_turn` 在主回复 `finishReason=stop` 且存在会话/消息 ID 后通过 `tokio::spawn` 执行 post-turn maintenance，不阻塞主回复；功能开关重新校验后复用 `generate_follow_up_questions`，先持久化 metadata/JSONL，再经 `AgentPostTurnListener` 发送 Tauri 全局事件 `agent-follow-up-questions-ready`。
 - 前端移除 `generateAgentFollowUpQuestions` 主流程调用、`followUpLoading` 状态、加载文案与骨架；改为挂载时订阅全局事件，按 `(conversationId, messageId)` 缓冲乱序事件，仅在就绪后自动展示最多 3 个问题。
 - 验证通过：`cargo fmt`、相关 Rust 测试（`dailypaper-agent` 单元/集成、`dailypaper-storage`、`dailypaper-api`）、相关 `clippy -D warnings`、`npm run typecheck`、Vitest 30 文件 591 项、`npm run build`、`git diff --check`。
+
+### 2027-01-01：延伸问题内联到 assistant 对话流
+
+- 调研 Codex：Codex 将 follow-up 建议/问题建模为 assistant 回合自身的内联结构化内容（如隐藏 prompt 的 `:codex-followup` 指令与 `question_for_user` 指令），随消息渲染并绑定消息上下文，而不是独立底部面板。
+- 真实应用问题定位：运行中的应用二进制早于 post-turn 代码构建，导致后台事件未调度；本轮修改后需重建并重启 Tauri 应用验证真实链路。
+- `agent-ui-core` 新增统一的 `normalizeAgentFollowUpQuestions`（去重、去空、最多 3 条）；`AgentMessage` 读取自身 `metadata.followUpQuestions` 并在正文下方内联渲染轻量问题列表，非 assistant/运行中/关闭开关时不显示；点击发出 `select-follow-up` 由上层透传填入 composer。
+- `AgentConversation` 移除 `followUpQuestions` 全局数组、底部 `agent-conversation__follow-ups` 面板与相关加载动画逻辑，仅透传 `followUpsEnabled` 和选择事件；`AgentPanel` 保留 `(conversationId, messageId)` 事件缓冲与 metadata 写回，并按目标消息 ID 绑定到对应 assistant 消息，支持多轮会话逐条展示。
+- 测试补充消息内联渲染、功能关闭隐藏、独立消息绑定、多轮历史事件按 `messageId` 定位与样式契约；同步功能、前端架构和 UI 规范文档。
+
+### 2027-01-01：延伸问题与主回答同轮生成
+
+- 性能问题：延伸问题原先依赖主回答结束后的第二次 post-turn 模型请求，导致问题出现明显滞后；改为在同一主 run 的最终回答末尾附加隐藏元数据块，由流式过滤器和 `FinalResponse` 剥离并解析，`finish.followUpQuestions` 即时带给前端。
+- 协议与后端：`prompt.rs` 仅在 `agentFollowUps` 开启时追加 1–3 题、同语言、基于当前论文、仅在最终回答输出且无合适问题可省略的 `<dailypaper_followups>` JSON 协议；`followups.rs` 新增跨 chunk 的 `FollowUpBlockFilter`/`extract_follow_up_block`，畸形或未闭合块不泄漏；`runner.rs` 校验剥离后的可见回答非空并返回问题；`protocol.rs` 的 `finish` 新增可选 `followUpQuestions`；`service.rs` 将问题写入 assistant metadata、标记 `questionsDone=true`，正常内联成功时不再触发第二次问题请求，关闭功能时不提示/不持久化/不下发，记忆维护仍可独立执行，缺失/畸形时保留后台回退。
+- 前端：`AgentMessage` 读取消息自身 metadata 内联展示问题；`AgentFinishChunk` 新增 `followUpQuestions`，reducer 在 `finish` 到达时立即规范化并写入 metadata，历史加载同样规范化；移除主流程对生成 IPC 的依赖，保留后台 ready 事件作为缺失/畸形回退与记忆刷新通道。
+- 验证通过：`cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`、`cargo check --offline --manifest-path src-tauri/Cargo.toml --workspace --all-targets`、`cargo clippy --offline --manifest-path src-tauri/Cargo.toml -p dailypaper-agent --all-targets -- -D warnings`、`cargo test --offline --manifest-path src-tauri/Cargo.toml -p dailypaper-agent`（231 单元 + 30 集成测试）、`npm run typecheck`、`npx vitest run --testTimeout=15000`（88 文件 1365 项）、`npm run test:css -- --testTimeout=15000`（8 文件 143 项）、`npm run build`、`git diff --check`。
 
 ### 2027-01-01：修复“思考中但对话自动停止”
 

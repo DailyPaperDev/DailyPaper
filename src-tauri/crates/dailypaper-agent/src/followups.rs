@@ -12,6 +12,8 @@ use crate::{
 };
 
 pub const MAX_FOLLOW_UP_QUESTIONS: usize = 3;
+pub(crate) const FOLLOW_UP_BLOCK_START: &str = "<dailypaper_followups>";
+pub(crate) const FOLLOW_UP_BLOCK_END: &str = "</dailypaper_followups>";
 const MAX_MAINTENANCE_MEMORIES: usize = 4;
 const MAX_FOLLOW_UP_QUESTION_CHARS: usize = 180;
 const MAX_MAINTENANCE_MEMORY_CHARS: usize = 1_000;
@@ -453,6 +455,118 @@ fn message_plain_text(message: &AgentStoredMessage) -> String {
     chunks.join("\n\n")
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FollowUpBlockState {
+    #[default]
+    Visible,
+    Hidden,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct FollowUpBlockFilter {
+    state: FollowUpBlockState,
+    pending: String,
+    hidden: String,
+    questions: Option<Vec<String>>,
+}
+
+impl FollowUpBlockFilter {
+    pub(crate) fn push(&mut self, delta: &str) -> String {
+        if delta.is_empty() {
+            return String::new();
+        }
+        self.pending.push_str(delta);
+        self.drain_available()
+    }
+
+    pub(crate) fn finish(&mut self) -> String {
+        let mut visible = String::new();
+        match self.state {
+            FollowUpBlockState::Visible => {
+                visible.push_str(&self.pending);
+                self.pending.clear();
+            }
+            FollowUpBlockState::Hidden => {
+                self.pending.clear();
+                self.hidden.clear();
+            }
+        }
+        visible
+    }
+
+    pub(crate) fn questions(&self) -> Option<Vec<String>> {
+        self.questions.clone()
+    }
+
+    fn drain_available(&mut self) -> String {
+        let mut visible = String::new();
+        loop {
+            match self.state {
+                FollowUpBlockState::Visible => {
+                    if let Some(start) = self.pending.find(FOLLOW_UP_BLOCK_START) {
+                        visible.push_str(&self.pending[..start]);
+                        let consumed = start + FOLLOW_UP_BLOCK_START.len();
+                        self.pending.drain(..consumed);
+                        self.hidden.clear();
+                        self.state = FollowUpBlockState::Hidden;
+                        continue;
+                    }
+                    let hold = longest_prefix_suffix(&self.pending, FOLLOW_UP_BLOCK_START);
+                    let emit = self.pending.len().saturating_sub(hold);
+                    visible.push_str(&self.pending[..emit]);
+                    self.pending.drain(..emit);
+                    break;
+                }
+                FollowUpBlockState::Hidden => {
+                    if let Some(end) = self.pending.find(FOLLOW_UP_BLOCK_END) {
+                        self.hidden.push_str(&self.pending[..end]);
+                        self.questions = parse_follow_up_block_payload(&self.hidden);
+                        self.hidden.clear();
+                        let consumed = end + FOLLOW_UP_BLOCK_END.len();
+                        self.pending.drain(..consumed);
+                        self.state = FollowUpBlockState::Visible;
+                        continue;
+                    }
+                    let hold = longest_prefix_suffix(&self.pending, FOLLOW_UP_BLOCK_END);
+                    let move_len = self.pending.len().saturating_sub(hold);
+                    self.hidden.push_str(&self.pending[..move_len]);
+                    self.pending.drain(..move_len);
+                    break;
+                }
+            }
+        }
+        visible
+    }
+}
+
+pub(crate) fn extract_follow_up_block(text: &str) -> (String, Option<Vec<String>>) {
+    let mut filter = FollowUpBlockFilter::default();
+    let mut visible = filter.push(text);
+    visible.push_str(&filter.finish());
+    (visible, filter.questions())
+}
+
+fn longest_prefix_suffix(text: &str, marker: &str) -> usize {
+    let max = text.len().min(marker.len().saturating_sub(1));
+    if max == 0 {
+        return 0;
+    }
+    (1..=max)
+        .rev()
+        .find(|&length| text.ends_with(&marker[..length]))
+        .unwrap_or(0)
+}
+
+fn parse_follow_up_block_payload(raw: &str) -> Option<Vec<String>> {
+    let text = strip_code_fence(raw.trim());
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    let questions = questions_from_json(&value)?;
+    Some(clean_questions(questions))
+}
+
 pub(crate) fn parse_follow_up_questions(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -714,7 +828,7 @@ fn clean_follow_up_line(line: &str) -> Option<String> {
     }
 }
 
-fn clean_questions<I>(items: I) -> Vec<String>
+pub(crate) fn clean_questions<I>(items: I) -> Vec<String>
 where
     I: IntoIterator<Item = String>,
 {
@@ -833,6 +947,51 @@ mod tests {
             ),
             vec!["Same question?", "Another question?", "Third question?"]
         );
+    }
+
+    #[test]
+    fn stream_filter_strips_a_hidden_follow_up_block_split_across_chunks() {
+        let mut filter = FollowUpBlockFilter::default();
+        let chunks = [
+            "Visible answer.\n\n<dailypaper_",
+            "followups>\n{\"questions\":[\"问题一？\",\"问题二？\"]}\n</dailypaper_",
+            "followups>",
+        ];
+        let mut visible = String::new();
+        for chunk in chunks {
+            visible.push_str(&filter.push(chunk));
+        }
+        visible.push_str(&filter.finish());
+
+        assert_eq!(visible, "Visible answer.\n\n");
+        assert_eq!(
+            filter.questions(),
+            Some(vec!["问题一？".to_owned(), "问题二？".to_owned()])
+        );
+    }
+
+    #[test]
+    fn stream_filter_preserves_plain_text_and_never_leaks_malformed_blocks() {
+        let (plain, plain_questions) = extract_follow_up_block("Plain answer ending with <");
+        assert_eq!(plain, "Plain answer ending with <");
+        assert_eq!(plain_questions, None);
+
+        let (parsed, questions) = extract_follow_up_block(
+            "Answer.\n<dailypaper_followups>\n```json\n{\"questions\":[\"One?\",\"One?\",\"Two?\"]}\n```\n</dailypaper_followups>",
+        );
+        assert_eq!(parsed, "Answer.\n");
+        assert_eq!(questions, Some(vec!["One?".to_owned(), "Two?".to_owned()]));
+
+        let (malformed, malformed_questions) =
+            extract_follow_up_block("Answer.\n<dailypaper_followups>\n{\"questions\":[\"cut off");
+        assert_eq!(malformed, "Answer.\n");
+        assert_eq!(malformed_questions, None);
+
+        let (bad_json, bad_questions) = extract_follow_up_block(
+            "Answer.\n<dailypaper_followups>\nnot-json\n</dailypaper_followups>",
+        );
+        assert_eq!(bad_json, "Answer.\n");
+        assert_eq!(bad_questions, None);
     }
 
     #[test]

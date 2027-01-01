@@ -65,8 +65,16 @@ function toolPart(overrides: Partial<AgentDynamicToolPart> = {}): AgentDynamicTo
   };
 }
 
-function assistantWith(parts: AgentUIMessage["parts"]): AgentUIMessage {
-  return { id: "assistant-1", role: "assistant", parts };
+function assistantWith(
+  parts: AgentUIMessage["parts"],
+  metadata?: Record<string, unknown>,
+): AgentUIMessage {
+  return {
+    id: "assistant-1",
+    role: "assistant",
+    parts,
+    ...(metadata ? { metadata } : {}),
+  };
 }
 
 describe("agent-ui-vue labels", () => {
@@ -1540,51 +1548,98 @@ describe("AgentConversation", () => {
     expect(wrapper.find(".conversation-tool-slot").text()).toBe("read_page");
   });
 
-  it("renders at most three follow-up questions and emits selection", async () => {
+  it("renders at most three follow-up questions inside the assistant message and emits selection", async () => {
     const wrapper = mountTracked(AgentConversation, {
       props: {
-        messages: [assistantWith([{ type: "text", text: "Answer" }])],
-        followUpQuestions: ["First?", "", "first?", "Second?", "Third?", "Fourth?"],
+        messages: [
+          assistantWith([{ type: "text", text: "Answer" }], {
+            followUpQuestions: ["First?", "", "first?", "Second?", "Third?", "Fourth?"],
+          }),
+        ],
       },
     });
-    const questions = wrapper.findAll(".agent-conversation__follow-up");
+    const message = wrapper.find(".agent-message.is-assistant");
+    expect(message.find(".agent-message__follow-ups").exists()).toBe(true);
+    const questions = message.findAll(".agent-message__follow-up");
     expect(questions).toHaveLength(3);
-    expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
+    expect(questions.map((question) => question.find(".agent-message__follow-up-text").text()))
       .toEqual(["First?", "Second?", "Third?"]);
     await questions[0]!.trigger("click");
     expect(wrapper.emitted("select-follow-up")?.[0]).toEqual(["First?"]);
   });
 
-  it("keeps follow-up cards hidden until ready questions exist", async () => {
+  it("keeps follow-up questions hidden until ready questions exist", async () => {
     const wrapper = mountTracked(AgentConversation, {
       props: {
         messages: [assistantWith([{ type: "text", text: "Answer" }])],
       },
     });
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
 
-    await wrapper.setProps({ followUpQuestions: ["Ready question?"] });
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(true);
-    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+    await wrapper.setProps({
+      messages: [
+        assistantWith([{ type: "text", text: "Answer" }], {
+          followUpQuestions: ["Ready question?"],
+        }),
+      ],
+    });
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(true);
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
       .toEqual(["Ready question?"]);
-    expect(wrapper.find(".agent-conversation__follow-ups-status").exists()).toBe(false);
-    expect(wrapper.find(".agent-conversation__follow-up-skeleton").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups-status").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-up-skeleton").exists()).toBe(false);
   });
 
-  it("styles follow-up cards with agent theme tokens and reduced-motion fallback", () => {
+  it("binds follow-up questions to each assistant message independently", () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        messages: [
+          assistantWith([{ type: "text", text: "First answer" }], {
+            followUpQuestions: ["First follow-up?"],
+          }),
+          assistantWith([{ type: "text", text: "Second answer" }], {
+            followUpQuestions: ["Second follow-up?"],
+          }),
+        ],
+      },
+    });
+    const messages = wrapper.findAll(".agent-message.is-assistant");
+    expect(messages).toHaveLength(2);
+    expect(messages[0]!.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["First follow-up?"]);
+    expect(messages[1]!.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Second follow-up?"]);
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+  });
+
+  it("hides follow-up questions when the feature is disabled", () => {
+    const wrapper = mountTracked(AgentConversation, {
+      props: {
+        followUpsEnabled: false,
+        messages: [
+          assistantWith([{ type: "text", text: "Answer" }], {
+            followUpQuestions: ["Hidden question?"],
+          }),
+        ],
+      },
+    });
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
+  });
+
+  it("styles follow-up questions with agent theme tokens and reduced-motion fallback", () => {
     const source = readFileSync(
-      resolve(process.cwd(), "packages/agent-ui-vue/src/components/AgentConversation.vue"),
+      resolve(process.cwd(), "packages/agent-ui-vue/src/components/AgentMessage.vue"),
       "utf8",
     );
-    const start = source.indexOf(".agent-conversation__follow-up {");
+    const start = source.indexOf(".agent-message__follow-up {");
     const cardRule = source.slice(start, source.indexOf("}", start));
     expect(cardRule).toContain("border-radius: var(--agent-radius-sm, 8px);");
-    expect(cardRule).toContain("background: var(--agent-bg, #ffffff);");
+    expect(cardRule).toContain("background: transparent;");
     expect(cardRule).toContain("color: var(--agent-text, #1c2430);");
     expect(source).toContain("var(--agent-accent-soft");
     const reducedMotion = source.slice(source.indexOf("@media (prefers-reduced-motion: reduce)"));
-    expect(reducedMotion).toContain(".agent-conversation__follow-ups");
-    expect(reducedMotion).toContain(".agent-conversation__follow-up");
+    expect(reducedMotion).toContain(".agent-message__follow-ups");
+    expect(reducedMotion).toContain(".agent-message__follow-up");
     expect(source).not.toContain("follow-up-skeleton");
     expect(source).not.toContain("follow-up-shimmer");
   });

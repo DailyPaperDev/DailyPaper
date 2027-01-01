@@ -11,6 +11,25 @@ import type {
   AgentUIMessage,
 } from "./types";
 
+export const AGENT_FOLLOW_UP_QUESTION_LIMIT = 3;
+
+export function normalizeAgentFollowUpQuestions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const questions: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const question = value.trim();
+    if (!question) continue;
+    const normalized = question.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    questions.push(question);
+    if (questions.length >= AGENT_FOLLOW_UP_QUESTION_LIMIT) break;
+  }
+  return questions;
+}
+
 const TOKEN_USAGE_ALIAS_KEYS = new Set([
   "inputTokens",
   "input_tokens",
@@ -499,6 +518,8 @@ export function applyAgentChunk(message: AgentUIMessage, chunk: AgentStreamChunk
       const metadataPatch = telemetryMetadataPatch(chunk);
       if (chunk.messageId !== undefined) metadataPatch.messageId = chunk.messageId;
       if (chunk.finishReason !== undefined) metadataPatch.finishReason = chunk.finishReason;
+      const followUpQuestions = normalizeAgentFollowUpQuestions(chunk.followUpQuestions);
+      if (followUpQuestions.length > 0) metadataPatch.followUpQuestions = followUpQuestions;
       const metadata = { ...(message.metadata ?? {}), ...metadataPatch };
       const finalized = finalizeStreamingParts(message.parts);
       const next: AgentUIMessage = {

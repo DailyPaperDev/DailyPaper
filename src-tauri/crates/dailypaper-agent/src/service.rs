@@ -37,15 +37,16 @@ use crate::{
     },
     error::AgentError,
     followups::{
-        FollowUpPaperContext, MAX_FOLLOW_UP_QUESTIONS, MaintenanceMemoryCandidate,
+        FollowUpPaperContext, MAX_FOLLOW_UP_QUESTIONS, MaintenanceMemoryCandidate, clean_questions,
         follow_up_questions_from_metadata, generate_post_turn_maintenance, set_follow_up_questions,
     },
     pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
-        AgentPromptImage, build_prompt_message_with_memory, build_system_prefix_and_paper_context,
-        build_system_prompt, build_user_prompt, build_user_prompt_with_pinned_state,
-        estimate_request_overhead_tokens, history_messages_with_budget,
-        user_requests_annotation_delete, user_requests_annotation_update, user_requests_highlight,
+        AgentPromptImage, build_prompt_message_with_memory,
+        build_system_prefix_and_paper_context_with_follow_ups, build_system_prompt,
+        build_user_prompt, build_user_prompt_with_pinned_state, estimate_request_overhead_tokens,
+        history_messages_with_budget, user_requests_annotation_delete,
+        user_requests_annotation_update, user_requests_highlight,
     },
     protocol::{
         AgentFollowUpQuestionsReadyEvent, AgentRunContext, AgentRunRequest,
@@ -339,7 +340,7 @@ impl AgentService {
         let policy = BudgetPolicy::from_config(&config);
         let active_pdf = self.resolve_status_pdf(&detail).await;
         let (system_prefix, paper_workspace) = self
-            .status_prompt_context(&detail, active_pdf.as_ref())
+            .status_prompt_context(&detail, active_pdf.as_ref(), features.agent_follow_ups)
             .await;
         let latest_question = detail
             .messages
@@ -607,9 +608,13 @@ impl AgentService {
         &self,
         detail: &AgentConversationDetail,
         active_pdf: Option<&IndexedPdf>,
+        follow_ups_enabled: bool,
     ) -> (String, String) {
         if let Some(active_pdf) = active_pdf {
-            return build_system_prefix_and_paper_context(active_pdf);
+            return build_system_prefix_and_paper_context_with_follow_ups(
+                active_pdf,
+                follow_ups_enabled,
+            );
         }
         (
             self.fallback_system_prompt(detail),
@@ -1155,6 +1160,7 @@ impl AgentService {
             model: None,
             step_count: None,
             tool_call_count: None,
+            follow_up_questions: None,
         });
     }
 
@@ -1649,7 +1655,11 @@ impl AgentService {
                 return Ok(());
             }
         };
-        let (system_prefix, paper_workspace) = build_system_prefix_and_paper_context(&active_pdf);
+        let (system_prefix, paper_workspace) =
+            build_system_prefix_and_paper_context_with_follow_ups(
+                &active_pdf,
+                features.agent_follow_ups,
+            );
         let preamble = format!("{system_prefix}\n\n{paper_workspace}");
         let base_user_prompt = build_user_prompt(
             &question,
@@ -2069,6 +2079,12 @@ impl AgentService {
             actual_prompt_tokens,
             latest_compaction(&detail).map(|compaction| compaction.id.clone()),
         );
+        let raw_inline_follow_ups = output.follow_up_questions.take();
+        let inline_follow_ups = if features.agent_follow_ups {
+            apply_inline_follow_up_questions(&mut output.message, raw_inline_follow_ups)
+        } else {
+            Vec::new()
+        };
 
         {
             let _write_guard = self.conversation_writes.lock().await;
@@ -2110,6 +2126,7 @@ impl AgentService {
                 model: Some(config.model.clone()),
                 step_count: Some(output.step_count),
                 tool_call_count: Some(output.tool_call_count),
+                follow_up_questions: None,
             });
             return Ok(());
         }
@@ -2134,6 +2151,7 @@ impl AgentService {
                     model: Some(model),
                     step_count: Some(step_count),
                     tool_call_count: Some(tool_call_count),
+                    follow_up_questions: None,
                 });
             } else {
                 emit(AgentStreamChunk::Error {
@@ -2158,6 +2176,7 @@ impl AgentService {
             model: Some(model),
             step_count: Some(step_count),
             tool_call_count: Some(tool_call_count),
+            follow_up_questions: (!inline_follow_ups.is_empty()).then_some(inline_follow_ups),
         });
         Ok(())
     }
@@ -2816,6 +2835,23 @@ fn set_post_turn_memory_extracted(message: &mut AgentStoredMessage) -> bool {
 
 fn set_post_turn_questions_done(message: &mut AgentStoredMessage) -> bool {
     set_post_turn_marker(message, "questionsDone")
+}
+
+fn apply_inline_follow_up_questions(
+    message: &mut Option<AgentStoredMessage>,
+    raw_questions: Option<Vec<String>>,
+) -> Vec<String> {
+    let Some(raw_questions) = raw_questions else {
+        return Vec::new();
+    };
+    let questions = clean_questions(raw_questions);
+    if let Some(message) = message.as_mut() {
+        if !questions.is_empty() {
+            set_follow_up_questions(message, &questions);
+        }
+        set_post_turn_questions_done(message);
+    }
+    questions
 }
 
 fn set_post_turn_marker(message: &mut AgentStoredMessage, key: &str) -> bool {

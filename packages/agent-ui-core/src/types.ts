@@ -307,6 +307,7 @@ export interface AgentFinishChunk {
   usage?: AgentTokenUsage;
   createdAt?: string;
   durationMs?: number;
+  followUpQuestions?: string[];
 }
 
 export interface AgentErrorChunk {

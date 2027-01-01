@@ -1071,6 +1071,31 @@ fn provider_sse_response() -> &'static str {
     )
 }
 
+fn provider_sse_response_with_content(content: &str) -> String {
+    let first = json!({
+        "id": "chatcmpl-inline",
+        "object": "chat.completion.chunk",
+        "model": "test-model",
+        "choices": [{
+            "index": 0,
+            "delta": {"role": "assistant", "content": content},
+            "finish_reason": null
+        }]
+    });
+    let finish = json!({
+        "id": "chatcmpl-inline",
+        "object": "chat.completion.chunk",
+        "model": "test-model",
+        "choices": [{
+            "index": 0,
+            "delta": {},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 40, "total_tokens": 160}
+    });
+    format!("data: {first}\n\ndata: {finish}\n\ndata: [DONE]\n\n")
+}
+
 async fn read_mock_request_body(stream: &mut tokio::net::TcpStream) -> Option<String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -1115,13 +1140,16 @@ struct MockStreamingProvider {
 
 impl MockStreamingProvider {
     async fn start() -> Self {
+        Self::start_with_body(provider_sse_response().to_owned()).await
+    }
+
+    async fn start_with_body(body: String) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind mock provider");
         let address = listener.local_addr().expect("mock address");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let captured = Arc::clone(&requests);
-        let body = provider_sse_response().to_owned();
         let handle = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -1693,6 +1721,133 @@ async fn run_with_post_turn_emits_background_ready_event_after_persisting_questi
 }
 
 #[tokio::test]
+async fn run_with_post_turn_delivers_inline_follow_ups_without_a_second_question_request() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    let mut updates = serde_json::Map::new();
+    updates.insert("agentFollowUps".to_owned(), json!(true));
+    updates.insert("agentMemory".to_owned(), json!(false));
+    context
+        .storage
+        .update_ai_features(&updates)
+        .await
+        .expect("enable inline follow-ups");
+    let content = concat!(
+        "Grounded answer from the paper.\n\n",
+        "<dailypaper_followups>\n",
+        "{\"questions\":[\"What control was missing?\",\"Does this generalize?\"]}\n",
+        "</dailypaper_followups>",
+    );
+    let server =
+        MockStreamingProvider::start_with_body(provider_sse_response_with_content(content)).await;
+    configure_streaming_provider(&context, &server.base_url).await;
+    let service = Arc::new(AgentService::new(
+        context.storage.clone(),
+        context.pdf.clone(),
+    ));
+    let (chunks, emit) = recording_emitter();
+
+    service
+        .run_with_post_turn(
+            AgentRunRequest {
+                conversation_id: None,
+                message: Some(user_message("Summarize the result.")),
+                messages: Vec::new(),
+                reasoning: Default::default(),
+                provider_id: None,
+                model: None,
+                context: AgentRunContext {
+                    paper_id: Some(paper_id),
+                    attachment_id: Some("att-1".to_owned()),
+                    language: Some("en-US".to_owned()),
+                    page_index: Some(0),
+                    ..Default::default()
+                },
+            },
+            emit,
+        )
+        .await
+        .expect("run returns Ok");
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let requests = server.requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "inline follow-ups must not trigger another question request"
+    );
+    assert!(requests[0].contains("<dailypaper_followups>"));
+    assert!(requests[0].contains("concrete next exploration direction"));
+
+    let chunks = chunks
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let conversation_id = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::RunStart {
+                conversation_id, ..
+            } => Some(conversation_id.clone()),
+            _ => None,
+        })
+        .expect("run-start conversation id");
+    let streamed = chunks
+        .iter()
+        .filter_map(|chunk| match chunk {
+            AgentStreamChunk::TextDelta { delta, .. } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(!streamed.contains("dailypaper_followups"));
+    assert!(streamed.contains("Grounded answer from the paper."));
+    let finish_questions = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::Finish {
+                follow_up_questions,
+                ..
+            } => follow_up_questions.clone(),
+            _ => None,
+        })
+        .expect("inline follow-ups on finish");
+    assert_eq!(
+        finish_questions,
+        vec![
+            "What control was missing?".to_owned(),
+            "Does this generalize?".to_owned()
+        ]
+    );
+
+    let detail = service
+        .get_conversation(&conversation_id)
+        .await
+        .expect("load conversation");
+    let assistant = detail
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .expect("assistant message");
+    let stored_text = assistant
+        .parts
+        .iter()
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!stored_text.contains("dailypaper_followups"));
+    assert!(stored_text.contains("Grounded answer from the paper."));
+    let metadata = assistant.metadata.as_ref().expect("assistant metadata");
+    assert_eq!(
+        metadata["followUpQuestions"],
+        json!(["What control was missing?", "Does this generalize?"])
+    );
+    assert_eq!(
+        metadata["postTurnMaintenance"]["questionsDone"],
+        json!(true)
+    );
+}
+
+#[tokio::test]
 async fn run_with_post_turn_skips_maintenance_when_features_are_disabled() {
     let (context, paper_id) = seeded_paper_with_attachment().await;
     let mut updates = serde_json::Map::new();
@@ -1736,10 +1891,8 @@ async fn run_with_post_turn_skips_maintenance_when_features_are_disabled() {
         .expect("run returns Ok");
 
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        server.requests().len(),
-        1,
-        "only the main agent request is sent"
-    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1, "only the main agent request is sent");
+    assert!(!requests[0].contains("<dailypaper_followups>"));
     assert!(event_rx.try_recv().is_err());
 }

@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useI18n } from "vue-i18n";
 import {
   createUserMessage,
+  normalizeAgentFollowUpQuestions,
   normalizeAgentMessages,
   reduceAgentStream,
   serializeConversationForStorage,
@@ -1168,30 +1169,8 @@ watch(
   },
 );
 
-function normalizeFollowUpQuestions(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const questions: string[] = [];
-  for (const value of raw) {
-    if (typeof value !== "string") continue;
-    const question = value.trim();
-    if (!question) continue;
-    const normalized = question.toLowerCase();
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    questions.push(question);
-    if (questions.length >= 3) break;
-  }
-  return questions;
-}
-
-const followUpQuestions = computed<string[]>(() => {
-  if (!content.aiFeatures.agentFollowUps || busy.value || conversationLoading.value) return [];
-  return normalizeFollowUpQuestions(latestAssistantMessage.value?.metadata?.followUpQuestions);
-});
-
 function withFollowUpQuestions(message: AgentUIMessage, questions: string[]): AgentUIMessage {
-  const existing = normalizeFollowUpQuestions(message.metadata?.followUpQuestions);
+  const existing = normalizeAgentFollowUpQuestions(message.metadata?.followUpQuestions);
   if (existing.length === questions.length && existing.every((item, index) => item === questions[index])) {
     return message;
   }
@@ -1237,7 +1216,7 @@ function applyFollowUpQuestionsReady(event: AgentFollowUpQuestionsReadyEvent): v
     ? event.conversationId.trim()
     : "";
   const messageId = typeof event?.messageId === "string" ? event.messageId.trim() : "";
-  const questions = normalizeFollowUpQuestions(event?.questions);
+  const questions = normalizeAgentFollowUpQuestions(event?.questions);
   if (!conversationId || !messageId || questions.length === 0) return;
   const activeId = activeConversationId.value?.trim() || "";
   if (!activeId || activeId === conversationId) {
@@ -2437,7 +2416,7 @@ onBeforeUnmount(() => {
         :resizable="fullscreen"
         :has-more="conversationHasMore"
         :loading-older="conversationLoadingOlder"
-        :follow-up-questions="followUpQuestions"
+        :follow-ups-enabled="content.aiFeatures.agentFollowUps"
         :save-artifact="onSaveArtifact"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"

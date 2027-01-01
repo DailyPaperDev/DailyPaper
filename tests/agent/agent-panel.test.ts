@@ -2304,7 +2304,7 @@ describe("AgentPanel", () => {
       "agent-follow-up-questions-ready",
       expect.any(Function),
     );
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
 
     dispatchFollowUpQuestionsReady({
       conversationId: "conv-follow",
@@ -2313,8 +2313,9 @@ describe("AgentPanel", () => {
     });
     await settle(3);
 
-    const questions = wrapper.findAll(".agent-conversation__follow-up");
-    expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
+    const assistantMessage = wrapper.find(".agent-message.is-assistant");
+    const questions = assistantMessage.findAll(".agent-message__follow-up");
+    expect(questions.map((question) => question.find(".agent-message__follow-up-text").text()))
       .toEqual(["Question one?", "Question two?", "Question three?"]);
 
     const textarea = wrapper.find<HTMLTextAreaElement>(".agent-composer__textarea");
@@ -2375,7 +2376,7 @@ describe("AgentPanel", () => {
     await settle(3);
 
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
   });
 
   it("does not request post-turn maintenance or show questions when both features are disabled", async () => {
@@ -2427,7 +2428,7 @@ describe("AgentPanel", () => {
     await settle(3);
 
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
   });
 
   it("does not request follow-up questions for cancelled or failed runs", async () => {
@@ -2494,7 +2495,7 @@ describe("AgentPanel", () => {
       questions: ["Stale message?"],
     });
     await settle(3);
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
 
     dispatchFollowUpQuestionsReady({
       conversationId: "conv-routing",
@@ -2502,7 +2503,7 @@ describe("AgentPanel", () => {
       questions: ["Current message?"],
     });
     await settle(3);
-    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
       .toEqual(["Current message?"]);
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
   });
@@ -2534,16 +2535,44 @@ describe("AgentPanel", () => {
       questions: ["Arrived early?"],
     });
     await settle(3);
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.find(".agent-message__follow-ups").exists()).toBe(false);
 
     channel!.emit({ type: "finish", messageId: "assistant-race", finishReason: "stop" });
     await settle(4);
-    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Arrived early?"]);
 
     runDeferred.resolve();
     await settle(4);
-    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
       .toEqual(["Arrived early?"]);
+  });
+
+  it("shows inline follow-up questions as soon as finish arrives", async () => {
+    configureProvider(["gpt-4o"]);
+    setHandler("start_agent_run", (args) => {
+      const channel = channelOf(args);
+      channel.emit({ type: "run-start", runId: "run-inline", conversationId: "conv-inline" });
+      channel.emit({ type: "text-start", id: "text-inline" });
+      channel.emit({ type: "text-delta", id: "text-inline", delta: "Answer." });
+      channel.emit({ type: "text-end", id: "text-inline" });
+      channel.emit({
+        type: "finish",
+        messageId: "assistant-inline",
+        finishReason: "stop",
+        followUpQuestions: ["Inline next?", "Inline second?"],
+      });
+      return undefined;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Explain");
+    await settle(4);
+
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Inline next?", "Inline second?"]);
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
   });
 
   it("shows persisted follow-up questions when reopening history without regenerating", async () => {
@@ -2585,8 +2614,72 @@ describe("AgentPanel", () => {
     await wrapper.find(".agent-history__item").trigger("click");
     await settle(4);
 
-    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+    expect(wrapper.findAll(".agent-message__follow-up-text").map((item) => item.text()))
       .toEqual(["Persisted one?", "Persisted two?"]);
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+  });
+
+  it("binds follow-up events to the matching assistant message across multiple turns", async () => {
+    configureProvider();
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-multi-follow",
+        paperId: "paper-1",
+        title: "Multi-turn follow-ups",
+        messageCount: 4,
+      }],
+    }));
+    setHandler("get_agent_conversation", () => ({
+      ok: true,
+      conversation: {
+        meta: {
+          conversationId: "conv-multi-follow",
+          paperId: "paper-1",
+          title: "Multi-turn follow-ups",
+          messageCount: 4,
+        },
+        messages: [
+          { id: "u1", role: "user", parts: [{ type: "text", text: "First question" }] },
+          { id: "a1", role: "assistant", parts: [{ type: "text", text: "First answer" }] },
+          { id: "u2", role: "user", parts: [{ type: "text", text: "Second question" }] },
+          { id: "a2", role: "assistant", parts: [{ type: "text", text: "Second answer" }] },
+        ],
+      },
+    }));
+    const wrapper = mountPanel();
+    await settle();
+
+    await wrapper.find(".agent-panel__history-toggle").trigger("click");
+    await settle();
+    await wrapper.find(".agent-history__item").trigger("click");
+    await settle(4);
+
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-multi-follow",
+      messageId: "a1",
+      questions: ["Follow up on the first answer?"],
+    });
+    await settle(3);
+
+    let assistantMessages = wrapper.findAll(".agent-message.is-assistant");
+    expect(assistantMessages).toHaveLength(2);
+    expect(assistantMessages[0]!.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Follow up on the first answer?"]);
+    expect(assistantMessages[1]!.find(".agent-message__follow-ups").exists()).toBe(false);
+
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-multi-follow",
+      messageId: "a2",
+      questions: ["Follow up on the second answer?"],
+    });
+    await settle(3);
+
+    assistantMessages = wrapper.findAll(".agent-message.is-assistant");
+    expect(assistantMessages[0]!.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Follow up on the first answer?"]);
+    expect(assistantMessages[1]!.findAll(".agent-message__follow-up-text").map((item) => item.text()))
+      .toEqual(["Follow up on the second answer?"]);
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
   });
 

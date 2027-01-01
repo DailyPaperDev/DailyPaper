@@ -4,6 +4,7 @@ import {
   formatAgentToolName,
   isToolPart,
   normalizeAgentModel,
+  normalizeAgentFollowUpQuestions,
   normalizeAgentTokenUsage,
 } from "@dailypaper/agent-ui-core";
 import type {
@@ -47,6 +48,7 @@ const props = defineProps<{
   toolRenderers?: AgentToolRendererRegistry;
   toolTitles?: Record<string, string>;
   saveArtifact?: AgentArtifactSaveHandler;
+  followUpsEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -55,6 +57,7 @@ const emit = defineEmits<{
   (event: "keep", payload: AgentHighlightActionPayload): void;
   (event: "discard", payload: AgentHighlightActionPayload): void;
   (event: "focus-source", payload: AgentSourceFocusPayload): void;
+  (event: "select-follow-up", question: string): void;
 }>();
 
 const resolvedLabels = computed(() => resolveAgentUiLabels(props.labels));
@@ -444,6 +447,12 @@ const messageUsage = computed(() => {
     usage,
     ...(normalizedModel ? { model: normalizedModel } : {}),
   };
+});
+
+const followUpQuestions = computed(() => {
+  if (props.followUpsEnabled === false) return [];
+  if (props.message.role !== "assistant" || hasActivePart(props.message.parts)) return [];
+  return normalizeAgentFollowUpQuestions(props.message.metadata?.followUpQuestions);
 });
 
 const copyableText = computed(() => {
@@ -1735,6 +1744,45 @@ function toolSlotHandlers(part: AgentDynamicToolPart): ToolSlotHandlers {
       </template>
     </div>
 
+    <section
+      v-if="followUpQuestions.length > 0"
+      class="agent-message__follow-ups"
+      :aria-label="resolvedLabels.followUpTitle"
+      aria-live="polite"
+    >
+      <div class="agent-message__follow-ups-head">
+        <span class="agent-message__follow-ups-title">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 1.8 9.5 6l4.2 1.5-4.2 1.5L8 13.2 6.5 9 2.3 7.5 6.5 6 8 1.8Z" fill="currentColor" />
+          </svg>
+          {{ resolvedLabels.followUpTitle }}
+        </span>
+        <span class="agent-message__follow-ups-hint">
+          {{ resolvedLabels.followUpHint }}
+        </span>
+      </div>
+      <div class="agent-message__follow-up-list">
+        <button
+          v-for="(question, index) in followUpQuestions"
+          :key="question"
+          type="button"
+          class="agent-message__follow-up"
+          @click="emit('select-follow-up', question)"
+        >
+          <span class="agent-message__follow-up-index" aria-hidden="true">{{ index + 1 }}</span>
+          <span class="agent-message__follow-up-text">{{ question }}</span>
+          <svg
+            class="agent-message__follow-up-arrow"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M3.5 8h9m-3.5-3.5L12.5 8 9 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </section>
+
     <p v-if="messageError" class="agent-message__error" role="alert">{{ messageError }}</p>
 
     <footer v-if="hasMessageFooter" class="agent-message__footer">
@@ -2472,6 +2520,124 @@ a.agent-message__card-title:hover {
   animation: agent-message-enter 240ms ease both;
 }
 
+.agent-message__follow-ups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--agent-border, #dfe3ea) 86%, transparent);
+  animation: agent-message-follow-ups-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.agent-message__follow-ups-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.agent-message__follow-ups-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--agent-accent, #2563eb) 76%, var(--agent-text, #1c2430));
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 18px;
+}
+
+.agent-message__follow-ups-title svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.agent-message__follow-ups-hint {
+  flex: none;
+  color: var(--agent-muted, #657083);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.agent-message__follow-up-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-message__follow-up {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--agent-radius-sm, 8px);
+  background: transparent;
+  color: var(--agent-text, #1c2430);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.agent-message__follow-up:hover {
+  border-color: color-mix(in srgb, var(--agent-accent, #2563eb) 20%, var(--agent-border, #dfe3ea));
+  background: color-mix(in srgb, var(--agent-accent-soft, rgba(37, 99, 235, 0.1)) 34%, transparent);
+}
+
+.agent-message__follow-up:focus-visible {
+  outline: 2px solid var(--agent-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.agent-message__follow-up-index {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--agent-accent-soft, rgba(37, 99, 235, 0.1));
+  color: var(--agent-accent, #2563eb);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.agent-message__follow-up-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-message__follow-up-arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  color: var(--agent-muted, #657083);
+  opacity: 0.72;
+  transition: color 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.agent-message__follow-up:hover .agent-message__follow-up-arrow {
+  color: var(--agent-accent, #2563eb);
+  opacity: 1;
+  transform: translateX(2px);
+}
+
 .agent-message__footer {
   display: flex;
   flex-wrap: wrap;
@@ -2833,13 +2999,25 @@ a.agent-message__card-title:hover {
   }
 }
 
+@keyframes agent-message-follow-ups-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-message,
   .agent-message.is-user .agent-message__parts,
   .agent-message__text.is-streaming .agent-message__plain::after,
   .agent-reasoning__preview.is-streaming .agent-reasoning__preview-text,
   .agent-reasoning__body,
-  .agent-message__error {
+  .agent-message__error,
+  .agent-message__follow-ups {
     animation: none;
   }
 
@@ -2856,7 +3034,9 @@ a.agent-message__card-title:hover {
   .agent-message__section-toggle,
   .agent-message__section-chevron,
   .agent-message__actions,
-  .agent-message__copy {
+  .agent-message__copy,
+  .agent-message__follow-up,
+  .agent-message__follow-up-arrow {
     transition: none;
   }
 

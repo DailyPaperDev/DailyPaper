@@ -38,6 +38,7 @@ use crate::{
     },
     conversation::{AgentStoredMessage, ContextEvent, ContextEventKind, ConversationStore},
     error::AgentError,
+    followups::{FollowUpBlockFilter, extract_follow_up_block},
     prompt::{
         estimate_request_overhead_tokens, minimal_history_group_tokens,
         shrink_history_group_to_budget,
@@ -155,6 +156,7 @@ pub struct RunOutput {
     pub usage: Value,
     pub finish_reason: String,
     pub final_text: String,
+    pub follow_up_questions: Option<Vec<String>>,
     pub error: Option<AgentError>,
     pub step_count: usize,
     pub tool_call_count: usize,
@@ -163,6 +165,7 @@ pub struct RunOutput {
 struct RunResult {
     final_text: String,
     usage: Value,
+    follow_up_questions: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -530,7 +533,11 @@ impl AgentHook for FinalAnswerRecoveryHook {
         ctx: &HookContext,
         event: ModelTurnFinished<'_>,
     ) -> ModelTurnAction {
-        if event.content.iter().any(|content| content.is_answer()) {
+        if event
+            .content
+            .iter()
+            .any(assistant_content_has_visible_answer)
+        {
             return ModelTurnAction::continue_run();
         }
         let attempt = ctx
@@ -545,6 +552,66 @@ impl AgentHook for FinalAnswerRecoveryHook {
         ModelTurnAction::retry_with_feedback(
             "Your previous turn ended without a user-visible answer. Continue now: call the necessary tools if more evidence is needed, or write the complete final answer in the user's language using only the paper evidence and completed tool results already available. Do not end a turn with reasoning only.",
         )
+    }
+}
+
+fn assistant_content_has_visible_answer(content: &AssistantContent) -> bool {
+    if !content.is_answer() {
+        return false;
+    }
+    match content {
+        AssistantContent::Text(text) => {
+            let (visible, _) = extract_follow_up_block(&text.text);
+            !visible.trim().is_empty()
+        }
+        _ => true,
+    }
+}
+
+struct ActiveTextPart {
+    id: String,
+    filter: FollowUpBlockFilter,
+    started: bool,
+}
+
+impl ActiveTextPart {
+    fn new(id: String) -> Self {
+        Self {
+            id,
+            filter: FollowUpBlockFilter::default(),
+            started: false,
+        }
+    }
+
+    fn emit_visible(&mut self, visible: String, sink: &RunEventSink) {
+        if visible.is_empty() {
+            return;
+        }
+        if !self.started {
+            sink.emit_chunk(AgentStreamChunk::TextStart {
+                id: self.id.clone(),
+            });
+            self.started = true;
+        }
+        sink.emit_chunk(AgentStreamChunk::TextDelta {
+            id: self.id.clone(),
+            delta: visible,
+        });
+    }
+
+    fn push(&mut self, delta: &str, sink: &RunEventSink) {
+        let visible = self.filter.push(delta);
+        self.emit_visible(visible, sink);
+    }
+
+    fn finish(&mut self, sink: &RunEventSink) {
+        let visible = self.filter.finish();
+        self.emit_visible(visible, sink);
+        if self.started {
+            sink.emit_chunk(AgentStreamChunk::TextEnd {
+                id: self.id.clone(),
+            });
+        }
     }
 }
 
@@ -922,6 +989,7 @@ impl RunEventSink {
             usage,
             finish_reason: finish_reason.to_owned(),
             final_text,
+            follow_up_questions: None,
             error: None,
             step_count: telemetry.step_count,
             tool_call_count: telemetry.tool_call_count,
@@ -1166,6 +1234,7 @@ pub async fn execute_agent_run_with_context(
             if !result.final_text.trim().is_empty() && output.final_text.trim().is_empty() {
                 output.final_text = result.final_text;
             }
+            output.follow_up_questions = result.follow_up_questions;
             output
         }
         Err(error) => sink.finish_with_error(run_id, AgentError::Ai(error), stats),
@@ -1255,6 +1324,7 @@ async fn run_agent_stream_inner(
     let mut turn = 0usize;
     let mut current_turn_started = false;
     let mut part_ids: HashMap<(usize, usize), String> = HashMap::new();
+    let mut text_parts: HashMap<(usize, usize), ActiveTextPart> = HashMap::new();
     let mut emitted_calls: HashSet<String> = HashSet::new();
     let mut final_result: Option<RunResult> = None;
 
@@ -1283,8 +1353,7 @@ async fn run_agent_stream_inner(
                     StreamEvent::Start { part, kind, .. } => match kind {
                         PartKind::Text => {
                             let id = format!("text-{turn}-{}", part.index());
-                            part_ids.insert((turn, part.index()), id.clone());
-                            sink.emit_chunk(AgentStreamChunk::TextStart { id });
+                            text_parts.insert((turn, part.index()), ActiveTextPart::new(id));
                         }
                         PartKind::Reasoning => {
                             let id = format!("reasoning-{turn}-{}", part.index());
@@ -1294,11 +1363,8 @@ async fn run_agent_stream_inner(
                         _ => {}
                     },
                     StreamEvent::Text { part, text } => {
-                        if let Some(id) = part_ids.get(&(turn, part.index())) {
-                            sink.emit_chunk(AgentStreamChunk::TextDelta {
-                                id: id.clone(),
-                                delta: text,
-                            });
+                        if let Some(active) = text_parts.get_mut(&(turn, part.index())) {
+                            active.push(&text, &sink);
                         }
                     }
                     StreamEvent::Reasoning { part, text } => {
@@ -1311,8 +1377,8 @@ async fn run_agent_stream_inner(
                     }
                     StreamEvent::End { part, content } => match content {
                         AssistantContent::Text(_) => {
-                            if let Some(id) = part_ids.remove(&(turn, part.index())) {
-                                sink.emit_chunk(AgentStreamChunk::TextEnd { id });
+                            if let Some(mut active) = text_parts.remove(&(turn, part.index())) {
+                                active.finish(&sink);
                             }
                         }
                         AssistantContent::Reasoning(_) => {
@@ -1373,9 +1439,17 @@ async fn run_agent_stream_inner(
                 turn = call_index + 1;
                 current_turn_started = false;
                 part_ids.clear();
+                text_parts.clear();
             }
             MultiTurnStreamItem::FinalResponse(response) => {
-                if !response.content().iter().any(|content| content.is_answer()) {
+                let raw_output = response.output();
+                let (visible_output, follow_up_questions) = extract_follow_up_block(&raw_output);
+                if !response
+                    .content()
+                    .iter()
+                    .any(assistant_content_has_visible_answer)
+                    || visible_output.trim().is_empty()
+                {
                     return Err(AiError::new(
                         AiErrorCategory::Empty,
                         "论文阅读 Agent 未生成最终回答（只返回了思考内容），请重试。",
@@ -1385,8 +1459,9 @@ async fn run_agent_stream_inner(
                     serde_json::to_value(response.usage).unwrap_or_else(|_| json!({})),
                 );
                 final_result = Some(RunResult {
-                    final_text: response.output(),
+                    final_text: visible_output,
                     usage,
+                    follow_up_questions,
                 });
             }
             _ => {}
@@ -1441,6 +1516,41 @@ mod tests {
             .await
             .expect("write mock response");
         let _ = stream.shutdown().await;
+    }
+
+    fn sse_text_response(chunks: &[&str]) -> String {
+        let mut body = String::new();
+        for content in chunks {
+            let chunk = json!({
+                "id": "chatcmpl-inline",
+                "object": "chat.completion.chunk",
+                "model": "test-model",
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": content},
+                    "finish_reason": null
+                }]
+            });
+            body.push_str(&format!("data: {chunk}\n\n"));
+        }
+        let finish = json!({
+            "id": "chatcmpl-inline",
+            "object": "chat.completion.chunk",
+            "model": "test-model",
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 8,
+                "total_tokens": 20
+            }
+        });
+        body.push_str(&format!("data: {finish}\n\n"));
+        body.push_str("data: [DONE]\n\n");
+        body
     }
 
     async fn read_http_request_body(stream: &mut tokio::net::TcpStream) -> Option<String> {
@@ -1795,6 +1905,77 @@ mod tests {
             ))),
             "error"
         );
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_filters_hidden_follow_ups_from_stream_and_returns_questions() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let response = sse_text_response(&[
+            "Visible answer.",
+            "\n\n<dailypaper_",
+            "followups>\n{\"questions\":[\"First?\",\"Second?\"]}\n</dailypaper_",
+            "followups>",
+        ]);
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept request");
+            let _ = read_http_request_body(&mut stream)
+                .await
+                .expect("read request body");
+            write_sse_response(&mut stream, &response).await;
+        });
+        let chunks = Arc::new(Mutex::new(Vec::new()));
+        let sink_chunks = Arc::clone(&chunks);
+        let sink = Arc::new(RunEventSink::new(Arc::new(move |chunk| {
+            sink_chunks.lock().unwrap().push(chunk);
+        })));
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "test-model",
+            "test-key",
+        );
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "system preamble",
+            Vec::new(),
+            Message::user("Explain the result."),
+            Vec::new(),
+            AgentReasoningLevel::Off,
+            "conv-inline-followups",
+            "run-inline-followups",
+            sink,
+            cancel,
+        )
+        .await;
+
+        assert_eq!(output.finish_reason, "stop", "error={:?}", output.error);
+        assert_eq!(output.final_text, "Visible answer.\n\n");
+        assert_eq!(
+            output.follow_up_questions,
+            Some(vec!["First?".to_owned(), "Second?".to_owned()])
+        );
+        {
+            let chunks = chunks.lock().unwrap();
+            let streamed = chunks
+                .iter()
+                .filter_map(|chunk| match chunk {
+                    AgentStreamChunk::TextDelta { delta, .. } => Some(delta.as_str()),
+                    _ => None,
+                })
+                .collect::<String>();
+            assert_eq!(streamed, "Visible answer.\n\n");
+            assert!(!streamed.contains("dailypaper_followups"));
+            assert!(
+                chunks
+                    .iter()
+                    .any(|chunk| matches!(chunk, AgentStreamChunk::TextEnd { .. }))
+            );
+        }
+        server.await.expect("mock server task");
     }
 
     #[test]

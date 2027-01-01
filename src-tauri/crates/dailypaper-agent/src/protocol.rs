@@ -240,6 +240,8 @@ pub enum AgentStreamChunk {
         step_count: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
         tool_call_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        follow_up_questions: Option<Vec<String>>,
     },
     Error {
         error_text: String,

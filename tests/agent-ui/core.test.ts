@@ -12,6 +12,7 @@ import {
   isAgentContextStatusChunk,
   isAgentNonMessageStreamChunk,
   isToolPart,
+  normalizeAgentFollowUpQuestions,
   normalizeAgentCount,
   normalizeAgentDurationMs,
   normalizeAgentModel,
@@ -40,6 +41,19 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe("agent-ui-core messages", () => {
+  it("normalizes follow-up questions to three unique non-empty items", () => {
+    expect(normalizeAgentFollowUpQuestions([
+      " First? ",
+      "",
+      "first?",
+      "Second?",
+      "Third?",
+      "Fourth?",
+      42,
+    ])).toEqual(["First?", "Second?", "Third?"]);
+    expect(normalizeAgentFollowUpQuestions(undefined)).toEqual([]);
+  });
+
   it("creates user messages with files, text and optional metadata", () => {
     const message = createUserMessage(
       "What is this figure?",
@@ -167,6 +181,20 @@ describe("agent-ui-core messages", () => {
       metadata: { runId: "r1" },
       createdAt: "2026-12-26T00:00:00.000Z",
     });
+  });
+
+  it("normalizes follow-up question metadata when loading stored messages", () => {
+    const normalized = normalizeAgentMessages([
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Answer" }],
+        metadata: {
+          followUpQuestions: [" Same? ", "same?", "", "Second?", "Third?", "Fourth?"],
+        },
+      },
+    ]);
+    expect(normalized[0].metadata?.followUpQuestions).toEqual(["Same?", "Second?", "Third?"]);
   });
 
   it("normalizes telemetry usage and duration metadata on stored messages", () => {
@@ -422,6 +450,26 @@ describe("agent-ui-core reducer", () => {
       stepCount: 2,
       toolCallCount: 1,
     });
+  });
+
+  it("applies inline follow-up questions from finish immediately", () => {
+    const user = createUserMessage("Hi", [], { id: "u1" });
+    const withRun = reduceAgentStream([user], {
+      type: "run-start",
+      runId: "r-followups",
+      conversationId: "c1",
+    });
+    const finished = reduceAgentStream(withRun, {
+      type: "finish",
+      messageId: "assistant-server",
+      finishReason: "stop",
+      followUpQuestions: [" First? ", "first?", "Second?", "Third?", "Fourth?"],
+    });
+    expect(finished[1].metadata?.followUpQuestions).toEqual([
+      "First?",
+      "Second?",
+      "Third?",
+    ]);
   });
 
   it("is immutable for every chunk type", () => {
