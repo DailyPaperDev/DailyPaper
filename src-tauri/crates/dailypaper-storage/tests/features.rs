@@ -8,7 +8,9 @@ fn ai_features_default_and_merge_only_boolean_values() {
             translation: false,
             insights: true,
             recommendation: true,
-            agent_follow_ups: true
+            agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true
         }
     );
     assert_eq!(parse_ai_features(Some("invalid")), AiFeatures::default());

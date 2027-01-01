@@ -1,6 +1,7 @@
 import {
   normalizeAgentCount,
   normalizeAgentDurationMs,
+  normalizeAgentFollowUpQuestions,
   normalizeAgentModel,
   normalizeAgentTokenUsage,
 } from "./reducer";
@@ -373,6 +374,11 @@ export function normalizeAgentMessages(messages: readonly unknown[]): AgentUIMes
       const toolCallCount = normalizeAgentCount(metadata.toolCallCount)
         ?? normalizeAgentCount(metadata.tool_call_count);
       if (toolCallCount !== undefined) metadata.toolCallCount = toolCallCount;
+      if (metadata.followUpQuestions !== undefined) {
+        const followUpQuestions = normalizeAgentFollowUpQuestions(metadata.followUpQuestions);
+        if (followUpQuestions.length > 0) metadata.followUpQuestions = followUpQuestions;
+        else delete metadata.followUpQuestions;
+      }
       message.metadata = metadata;
     }
     const createdAt = normalizeOptionalString(raw.createdAt);

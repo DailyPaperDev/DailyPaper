@@ -1,10 +1,14 @@
-use std::sync::Arc;
+use std::{str::FromStr, sync::Arc};
 
 use dailypaper_agent::{
-    AgentConversationDetail, AgentConversationSummary, AgentConversationUserMessage,
-    AgentRunRequest, AgentService, AgentSnapshotSubmission, AgentStreamChunk,
+    AgentCompaction, AgentCompactionOutcome, AgentConversationDetail, AgentConversationSummary,
+    AgentConversationUserMessage, AgentRunRequest, AgentService, AgentSnapshotSubmission,
+    AgentStreamChunk, ContextStatus,
 };
-use dailypaper_storage::{AgentSearchHit, PdfAnnotation};
+use dailypaper_storage::{
+    AgentMemoryKind, AgentMemoryListQuery, AgentMemoryRecord, AgentMemoryScope,
+    AgentMemorySearchHit, AgentMemorySearchQuery, AgentSearchHit, PdfAnnotation,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{State, ipc::Channel};
 
@@ -64,6 +68,55 @@ pub struct AgentResolveAnnotationsResponse {
     pub annotations: Vec<PdfAnnotation>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentContextStatusResponse {
+    pub ok: bool,
+    pub status: ContextStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCompactConversationResponse {
+    pub ok: bool,
+    pub outcome: AgentCompactionOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<AgentCompaction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub status: ContextStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSearchMemoriesResponse {
+    pub ok: bool,
+    pub hits: Vec<AgentMemorySearchHit>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentListMemoriesResponse {
+    pub ok: bool,
+    pub memories: Vec<AgentMemoryRecord>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDeleteMemoryResponse {
+    pub ok: bool,
+    pub deleted: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentResetMemoriesResponse {
+    pub ok: bool,
+    pub deleted: u64,
+}
+
 #[tauri::command]
 pub async fn start_agent_run(
     service: State<'_, Arc<AgentService>>,
@@ -77,7 +130,7 @@ pub async fn start_agent_run(
     });
     service
         .inner()
-        .run(request, emit)
+        .run_with_post_turn(request, emit)
         .await
         .map_err(|error| error.to_string())
 }
@@ -287,4 +340,233 @@ pub async fn generate_agent_follow_up_questions(
         ok: true,
         questions,
     })
+}
+
+#[tauri::command]
+pub async fn get_agent_context_status(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+) -> Result<AgentContextStatusResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let provider_id = clean_agent_filter(provider_id);
+    let model = clean_agent_filter(model);
+    let status = service
+        .inner()
+        .get_context_status(conversation_id, provider_id.as_deref(), model.as_deref())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentContextStatusResponse { ok: true, status })
+}
+
+#[tauri::command]
+pub async fn compact_agent_conversation(
+    service: State<'_, Arc<AgentService>>,
+    conversation_id: String,
+    mode: Option<String>,
+    provider_id: Option<String>,
+    model: Option<String>,
+) -> Result<AgentCompactConversationResponse, String> {
+    let conversation_id = conversation_id.trim();
+    if conversation_id.is_empty() {
+        return Err("conversationId 不能为空".to_owned());
+    }
+    let mode = clean_agent_filter(mode);
+    let provider_id = clean_agent_filter(provider_id);
+    let model = clean_agent_filter(model);
+    let result = service
+        .inner()
+        .compact_conversation(
+            conversation_id,
+            mode.as_deref(),
+            provider_id.as_deref(),
+            model.as_deref(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentCompactConversationResponse {
+        ok: true,
+        outcome: result.outcome,
+        compaction: result.compaction,
+        reason: result.reason,
+        message: result.message,
+        status: result.status,
+    })
+}
+
+#[tauri::command]
+pub async fn search_agent_memories(
+    service: State<'_, Arc<AgentService>>,
+    mut query: AgentMemorySearchQuery,
+) -> Result<AgentSearchMemoriesResponse, String> {
+    query.query = query.query.trim().to_owned();
+    query.scope_id = clean_agent_filter(query.scope_id);
+    query.paper_id = clean_optional_paper_id(query.paper_id)?;
+    query.conversation_id = clean_agent_filter(query.conversation_id);
+    let hits = service
+        .inner()
+        .search_memories(&query)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentSearchMemoriesResponse { ok: true, hits })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn list_agent_memories(
+    service: State<'_, Arc<AgentService>>,
+    paper_id: Option<String>,
+    conversation_id: Option<String>,
+    scope: Option<String>,
+    scope_id: Option<String>,
+    kind: Option<String>,
+    include_inactive: Option<bool>,
+    limit: Option<usize>,
+) -> Result<AgentListMemoriesResponse, String> {
+    let scope = parse_agent_memory_scope(scope)?;
+    let kind = parse_agent_memory_kind(kind)?;
+    let paper_id = clean_optional_paper_id(paper_id)?;
+    let conversation_id = clean_agent_filter(conversation_id);
+    let mut scope_id = clean_agent_filter(scope_id);
+    if scope_id.is_none() {
+        scope_id = match scope {
+            Some(AgentMemoryScope::Paper) => paper_id.clone(),
+            Some(AgentMemoryScope::Conversation) => conversation_id.clone(),
+            _ => None,
+        };
+    }
+    let query = AgentMemoryListQuery {
+        scope,
+        scope_id,
+        paper_id,
+        conversation_id,
+        kind,
+        status: None,
+        include_inactive: include_inactive.unwrap_or(false),
+        limit: limit.unwrap_or(50),
+    };
+    let memories = service
+        .inner()
+        .list_memories(&query)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentListMemoriesResponse { ok: true, memories })
+}
+
+#[tauri::command]
+pub async fn delete_agent_memory(
+    service: State<'_, Arc<AgentService>>,
+    memory_id: String,
+) -> Result<AgentDeleteMemoryResponse, String> {
+    let memory_id = memory_id.trim();
+    if memory_id.is_empty() {
+        return Err("memoryId 不能为空".to_owned());
+    }
+    let deleted = service
+        .inner()
+        .delete_memory(memory_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(AgentDeleteMemoryResponse { ok: true, deleted })
+}
+
+#[tauri::command]
+pub async fn reset_agent_memories(
+    service: State<'_, Arc<AgentService>>,
+    scope: Option<String>,
+    scope_id: Option<String>,
+    paper_id: Option<String>,
+    conversation_id: Option<String>,
+) -> Result<AgentResetMemoriesResponse, String> {
+    let scope = parse_agent_memory_scope(scope)?;
+    let scope_id = clean_agent_filter(scope_id);
+    let paper_id = clean_optional_paper_id(paper_id)?;
+    let conversation_id = clean_agent_filter(conversation_id);
+    let deleted = if let Some(scope) = scope {
+        let scoped_id = match scope {
+            AgentMemoryScope::Paper => scope_id
+                .or(paper_id)
+                .ok_or_else(|| "重置论文记忆时必须提供 scopeId 或 paperId".to_owned())?,
+            AgentMemoryScope::Conversation => scope_id
+                .or(conversation_id)
+                .ok_or_else(|| "重置对话记忆时必须提供 scopeId 或 conversationId".to_owned())?,
+            AgentMemoryScope::User => scope_id.unwrap_or_default(),
+        };
+        service
+            .inner()
+            .reset_memories(Some(scope), Some(scoped_id.as_str()))
+            .await
+            .map_err(|error| error.to_string())?
+    } else if scope_id.is_some() {
+        service
+            .inner()
+            .reset_memories(None, scope_id.as_deref())
+            .await
+            .map_err(|error| error.to_string())?
+    } else if paper_id.is_some() || conversation_id.is_some() {
+        let mut total = 0u64;
+        if let Some(paper_id) = paper_id.as_deref() {
+            total = total.saturating_add(
+                service
+                    .inner()
+                    .reset_memories(Some(AgentMemoryScope::Paper), Some(paper_id))
+                    .await
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        if let Some(conversation_id) = conversation_id.as_deref() {
+            total = total.saturating_add(
+                service
+                    .inner()
+                    .reset_memories(Some(AgentMemoryScope::Conversation), Some(conversation_id))
+                    .await
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        total
+    } else {
+        service
+            .inner()
+            .reset_memories(None, None)
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    Ok(AgentResetMemoriesResponse { ok: true, deleted })
+}
+
+fn clean_agent_filter(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn clean_optional_paper_id(value: Option<String>) -> Result<Option<String>, String> {
+    clean_agent_filter(value)
+        .map(|value| clean_paper_id(&value))
+        .transpose()
+}
+
+fn parse_agent_memory_scope(value: Option<String>) -> Result<Option<AgentMemoryScope>, String> {
+    let Some(value) = clean_agent_filter(value) else {
+        return Ok(None);
+    };
+    if value.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    AgentMemoryScope::from_str(&value.to_ascii_lowercase())
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+fn parse_agent_memory_kind(value: Option<String>) -> Result<Option<AgentMemoryKind>, String> {
+    let Some(value) = clean_agent_filter(value) else {
+        return Ok(None);
+    };
+    AgentMemoryKind::from_str(&value.to_ascii_lowercase())
+        .map(Some)
+        .map_err(|error| error.to_string())
 }

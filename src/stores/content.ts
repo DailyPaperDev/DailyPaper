@@ -34,6 +34,8 @@ const DEFAULT_AI_FEATURES: AiFeatures = {
   insights: true,
   recommendation: true,
   agentFollowUps: true,
+  agentMemory: true,
+  agentAutoCompact: true,
 };
 
 export const useContentStore = defineStore("content", () => {

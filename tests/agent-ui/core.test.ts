@@ -7,7 +7,12 @@ import {
   createUserMessage,
   extractConversationText,
   formatAgentToolName,
+  isAgentCompactionEndChunk,
+  isAgentCompactionStartChunk,
+  isAgentContextStatusChunk,
+  isAgentNonMessageStreamChunk,
   isToolPart,
+  normalizeAgentFollowUpQuestions,
   normalizeAgentCount,
   normalizeAgentDurationMs,
   normalizeAgentModel,
@@ -36,6 +41,19 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe("agent-ui-core messages", () => {
+  it("normalizes follow-up questions to three unique non-empty items", () => {
+    expect(normalizeAgentFollowUpQuestions([
+      " First? ",
+      "",
+      "first?",
+      "Second?",
+      "Third?",
+      "Fourth?",
+      42,
+    ])).toEqual(["First?", "Second?", "Third?"]);
+    expect(normalizeAgentFollowUpQuestions(undefined)).toEqual([]);
+  });
+
   it("creates user messages with files, text and optional metadata", () => {
     const message = createUserMessage(
       "What is this figure?",
@@ -163,6 +181,20 @@ describe("agent-ui-core messages", () => {
       metadata: { runId: "r1" },
       createdAt: "2026-12-26T00:00:00.000Z",
     });
+  });
+
+  it("normalizes follow-up question metadata when loading stored messages", () => {
+    const normalized = normalizeAgentMessages([
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Answer" }],
+        metadata: {
+          followUpQuestions: [" Same? ", "same?", "", "Second?", "Third?", "Fourth?"],
+        },
+      },
+    ]);
+    expect(normalized[0].metadata?.followUpQuestions).toEqual(["Same?", "Second?", "Third?"]);
   });
 
   it("normalizes telemetry usage and duration metadata on stored messages", () => {
@@ -420,6 +452,26 @@ describe("agent-ui-core reducer", () => {
     });
   });
 
+  it("applies inline follow-up questions from finish immediately", () => {
+    const user = createUserMessage("Hi", [], { id: "u1" });
+    const withRun = reduceAgentStream([user], {
+      type: "run-start",
+      runId: "r-followups",
+      conversationId: "c1",
+    });
+    const finished = reduceAgentStream(withRun, {
+      type: "finish",
+      messageId: "assistant-server",
+      finishReason: "stop",
+      followUpQuestions: [" First? ", "first?", "Second?", "Third?", "Fourth?"],
+    });
+    expect(finished[1].metadata?.followUpQuestions).toEqual([
+      "First?",
+      "Second?",
+      "Third?",
+    ]);
+  });
+
   it("is immutable for every chunk type", () => {
     const message = deepFreeze<AgentUIMessage>({
       id: "a1",
@@ -562,5 +614,81 @@ describe("agent-ui-core reducer", () => {
       approval: { id: "approval-1", approved: true },
     });
     expect(message.parts[0]).toMatchObject({ state: "approval-requested" });
+  });
+
+  it("ignores context-status and compaction stream chunks in the message reducer", () => {
+    const messages: AgentUIMessage[] = [
+      createUserMessage("Summarize", [], { id: "u1" }),
+      createAssistantMessage({ id: "a1" }),
+    ];
+    const chunks: AgentStreamChunk[] = [
+      {
+        type: "context-status",
+        status: { conversationId: "conv-1", estimatedInputTokens: 1200 },
+      },
+      {
+        type: "compaction-start",
+        conversationId: "conv-1",
+        mode: "auto",
+        upToIndex: 8,
+        tokenBefore: 42000,
+      },
+      {
+        type: "compaction-end",
+        conversationId: "conv-1",
+        compaction: {
+          id: "cmp-1",
+          summary: "Earlier messages compacted",
+          upToIndex: 8,
+          tokenBefore: 42000,
+          tokenAfter: 8000,
+        },
+      },
+      {
+        type: "compaction-end",
+        conversationId: "conv-1",
+      },
+    ];
+
+    for (const chunk of chunks) {
+      const next = reduceAgentStream(messages, chunk);
+      expect(next).toEqual(messages);
+      expect(next).not.toBe(messages);
+    }
+    expect(reduceAgentStream([], chunks[0]!)).toEqual([]);
+  });
+
+  it("identifies non-message stream chunks with type guards", () => {
+    const status: AgentStreamChunk = {
+      type: "context-status",
+      status: { conversationId: "conv-1" },
+    };
+    const start: AgentStreamChunk = {
+      type: "compaction-start",
+      conversationId: "conv-1",
+      mode: "manual",
+    };
+    const end: AgentStreamChunk = {
+      type: "compaction-end",
+      conversationId: "conv-1",
+      compaction: { id: "cmp-1", summary: "Summary" },
+    };
+    const endWithoutCheckpoint: AgentStreamChunk = {
+      type: "compaction-end",
+      conversationId: "conv-1",
+    };
+    const text: AgentStreamChunk = { type: "text-delta", id: "t1", delta: "Hi" };
+
+    expect(isAgentContextStatusChunk(status)).toBe(true);
+    expect(isAgentCompactionStartChunk(start)).toBe(true);
+    expect(isAgentCompactionEndChunk(end)).toBe(true);
+    expect(isAgentCompactionEndChunk(endWithoutCheckpoint)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(status)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(start)).toBe(true);
+    expect(isAgentNonMessageStreamChunk(end)).toBe(true);
+    expect(isAgentContextStatusChunk(text)).toBe(false);
+    expect(isAgentCompactionStartChunk(text)).toBe(false);
+    expect(isAgentCompactionEndChunk(text)).toBe(false);
+    expect(isAgentNonMessageStreamChunk(text)).toBe(false);
   });
 });

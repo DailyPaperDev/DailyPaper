@@ -20,14 +20,14 @@
 ## PDF 阅读器与标注
 
 - `App.vue` 按 `ui.pdfTabIds` 为每个标签常驻挂载独立 `PdfViewer`（`active` 控制可见性，隐藏实例保留 DOM/滚动/缩放/缩略图/标注状态）；`overlayVisible` 隔离快捷键、全屏、URL 同步、全局 class/DOM ID 与标注请求；`stores/pdf.ts` 的 `annotationCache` 按论文隔离。
-- `PdfViewer` 经 `services/pdf` 的 `read_local_pdf` 或 `library_read_attachment` 获取字节，校验 `%PDF-` 后创建 Blob URL；卸载/切换回收 URL。无外部 CDN，资源全部本机。
+- `PdfViewer` 经 `services/pdf` 的 `readLocalPdfBytes` 调用 `resolve_pdf_source_url` 获取 `127.0.0.1` 短时令牌回环地址，再由 `fetch` 读取字节并校验 `%PDF-` 后创建 Blob URL；卸载/切换回收 URL。无外部 CDN，资源全部本机，PDF 字节不经过 Tauri 二进制 IPC。
 - 渲染支持 PDFium WASM 高清瓦片、连续滚动、自定义横纵滚动条、缩略图侧栏（2 worker 并发生成、宽度 180/96/360 持久化、≤96 隐藏并可拖出、当前页高亮滚动、滚动条默认隐藏 hover/focus 显示）；锁定/失败时显示兼容 iframe 降级。
 - 跨页文本选区经 `domain/pdfAnnotations` 生成 page-space quads，调色板/类型/备注工具条阻止 `pointerdown` 冒泡；`usePdfMarkColor` 管理颜色，`usePdfNotes` 管理 650ms 防抖/失焦保存与 `flushAllNotesComplete`，切换标签、分离、关闭前等待落库。
 - `PdfToolbarControls` 仅保留标注与备注、分离/还原切换、最右 info；`PdfPageInput` 支持页码输入夹取/非法恢复/Escape 停止冒泡；缩放胶囊 `pdf-zoom-dock` 点击百分比恢复 100%；`PdfMetadataDialog` 按需调用 `get_pdf_metadata` 显示 loading/重试/空态。
 - 快捷键：PageUp/←、PageDown/→ 翻页，↑/↓ 平滑滚动，+/- 缩放，0 适应宽度，F11 全屏，Escape 退出全屏/覆盖层；输入框聚焦时不拦截。
 - 独立 PDF 窗口 `PdfWindowPage.vue` 复用 `PdfViewer standalone` 与极简 `DesktopTitleBar`；通过 `Teleport` 将页码胶囊与控件放入标题栏，页面无工具栏。分离前 flush 备注并从主窗口标签移除；还原经 `pdf-restore-to-main` 恢复页码、缩放/锚点、备注面板、选中标注与附件 ID。
 - URL 状态同步 `pdf` 及页码、缩放、适合宽度、备注侧栏、选中标注、阅读锚点和 `pdfAttachment`；关闭时清理 `pdf*` 参数并保留底层列表状态。
-- Library 多附件通过 `ui.pdfAttachmentByPaper` 选择；读取字节走 `library_read_attachment`，元信息走 `library_attachment_metadata`，无选择时回退 `read_local_pdf`/`get_pdf_metadata`。
+- Library 多附件通过 `ui.pdfAttachmentByPaper` 选择；读取字节统一走 `resolve_pdf_source_url` + 回环 `fetch`，元信息走 `library_attachment_metadata`，无选择时解析本地 PDF 回环地址并通过 `get_pdf_metadata` 获取元信息。
 
 ## 测试入口
 

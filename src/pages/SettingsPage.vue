@@ -102,6 +102,8 @@ const AI_FEATURES: Array<{ key: AiFeatureKey; id: string; labelKey: string }> = 
   { key: "insights", id: "ai-feature-insights", labelKey: "settingsPage.ai.featureInsights" },
   { key: "recommendation", id: "ai-feature-recommendation", labelKey: "settingsPage.ai.featureRecommendation" },
   { key: "agentFollowUps", id: "ai-feature-agent-follow-ups", labelKey: "settingsPage.ai.featureAgentFollowUps" },
+  { key: "agentMemory", id: "ai-feature-agent-memory", labelKey: "settingsPage.ai.featureAgentMemory" },
+  { key: "agentAutoCompact", id: "ai-feature-agent-auto-compact", labelKey: "settingsPage.ai.featureAgentAutoCompact" },
 ];
 
 const route = useRoute();

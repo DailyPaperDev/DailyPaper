@@ -6,37 +6,53 @@ use std::{
 };
 
 use dailypaper_ai::{AiProviderConfig, AiProviderType};
-use dailypaper_pdf::PdfService;
-use dailypaper_storage::{AgentSearchHit, PdfAnnotation, Storage, StorageError};
-use rig::tool::ToolContext;
+use dailypaper_pdf::{PdfPageDocument, PdfService};
+use dailypaper_storage::{
+    AgentMemoryInput, AgentMemoryListQuery, AgentMemoryRecord, AgentMemoryScope,
+    AgentMemorySearchHit, AgentMemorySearchQuery, AgentMemorySourceInput, AgentMemorySourceKind,
+    AgentMemoryStatus, AgentSearchHit, PdfAnnotation, Storage, StorageError,
+};
+use rig::{
+    completion::Message,
+    message::{AssistantContent, ToolResultContent, UserContent},
+    tool::ToolContext,
+};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as TokioMutex, watch};
 
 use crate::{
     artifacts::ArtifactStore,
-    compact::{
-        CompactPolicy, compaction_cutoff, llm_compaction_summary_with_cancel,
-        merge_compaction_summary, range_has_assistant,
+    compact::{CompactionEngine, CompactionMode, CompactionOutcome, CompactionRequest},
+    context::{
+        BudgetPolicy, ContextCheckpointSummary, ContextManager, ContextProjectionInput,
+        ContextStatus, UsageAnchor, build_memory_context,
+        overflow::{OverflowRecoveryState, shrink_output_tokens},
     },
     conversation::{
         AgentCompaction, AgentConversationDetail, AgentConversationMeta, AgentConversationSummary,
-        AgentConversationUserMessage, AgentConversationWindow, AgentStoredMessage,
-        ConversationStore, conversation_user_messages, ensure_search_index_ready,
-        latest_compaction, paginate_conversation, sanitize_parts, sync_conversation_index,
+        AgentConversationUserMessage, AgentConversationWindow, AgentStoredMessage, ContextEvent,
+        ContextEventKind, ConversationStore, conversation_user_messages, ensure_search_index_ready,
+        latest_compaction, message_text, paginate_conversation, sanitize_parts,
+        sync_conversation_index,
     },
     error::AgentError,
     followups::{
-        FollowUpPaperContext, MAX_FOLLOW_UP_QUESTIONS, follow_up_questions_from_metadata,
-        generate_follow_up_questions, set_follow_up_questions,
+        FollowUpPaperContext, MAX_FOLLOW_UP_QUESTIONS, MaintenanceMemoryCandidate, clean_questions,
+        follow_up_questions_from_metadata, generate_post_turn_maintenance, set_follow_up_questions,
     },
     pdf_context::{IndexedPdf, paper_references, resolve_active_pdf},
     prompt::{
-        AgentPromptImage, build_prompt_message, build_system_prompt, build_user_prompt,
-        estimate_compaction_summary_tokens, estimate_request_overhead_tokens,
-        estimate_stored_messages_tokens, history_messages_with_budget, summary_text,
-        user_requests_annotation_delete, user_requests_annotation_update, user_requests_highlight,
+        AgentPromptImage, build_prompt_message_with_memory,
+        build_system_prefix_and_paper_context_with_follow_ups, build_system_prompt,
+        build_user_prompt, build_user_prompt_with_pinned_state, estimate_request_overhead_tokens,
+        history_messages_with_budget, user_requests_annotation_delete,
+        user_requests_annotation_update, user_requests_highlight,
     },
-    protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
+    protocol::{
+        AgentFollowUpQuestionsReadyEvent, AgentRunContext, AgentRunRequest,
+        AgentSnapshotSubmission, AgentStreamChunk,
+    },
+    run_ledger::RunLedger,
     runner::{AgentCache, RunContextBudget, RunEventSink, execute_agent_run_with_context},
     search::LiteratureSearch,
     tools::{SnapshotHub, ToolRuntime, build_tools, prewarm_read_cache},
@@ -46,13 +62,54 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+use crate::prompt::summary_text;
+
 const MAX_SEARCH_LIMIT: usize = 100;
+#[cfg(test)]
 const FALLBACK_SUMMARY_MAX_CHARS: usize = 6_000;
+const MEMORY_TOOL_NAMES: [&str; 4] = ["search_memory", "read_memory", "remember", "search_history"];
+const POST_TURN_MAINTENANCE_MARKER: &str = "postTurnMaintenance";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentCompactionOutcome {
+    Compacted,
+    Skipped,
+    NoEligibleMessages,
+    Busy,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCompactionResult {
+    pub outcome: AgentCompactionOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<AgentCompaction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub status: ContextStatus,
+}
 
 struct ActiveRun {
     conversation_id: String,
     cancel: watch::Sender<bool>,
 }
+
+#[derive(Default)]
+struct RunTerminalState {
+    conversation_id: Option<String>,
+    message_id: Option<String>,
+    finish_reason: Option<String>,
+}
+
+type PostTurnLockMap = HashMap<(String, String), Weak<TokioMutex<()>>>;
+
+pub type AgentPostTurnListener = Arc<dyn Fn(AgentFollowUpQuestionsReadyEvent) + Send + Sync>;
 
 pub struct AgentService {
     storage: Arc<Storage>,
@@ -60,8 +117,10 @@ pub struct AgentService {
     snapshots: Arc<SnapshotHub>,
     agent_cache: AgentCache,
     literature_search: Option<Arc<dyn LiteratureSearch>>,
+    post_turn_listener: Mutex<Option<AgentPostTurnListener>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
-    follow_ups: Mutex<HashSet<(String, String)>>,
+    compacting_conversations: Mutex<HashSet<String>>,
+    follow_ups: Arc<Mutex<PostTurnLockMap>>,
     conversation_writes: TokioMutex<()>,
     conversation_run_locks: Mutex<HashMap<String, Weak<TokioMutex<()>>>>,
 }
@@ -72,17 +131,34 @@ struct RunGuard<'a> {
     run_id: String,
 }
 
-struct FollowUpGuard<'a> {
-    follow_ups: &'a Mutex<HashSet<(String, String)>>,
-    key: (String, String),
+struct CompactionStatusGuard<'a> {
+    compacting: &'a Mutex<HashSet<String>>,
+    conversation_id: String,
+    inserted: bool,
 }
 
-impl Drop for FollowUpGuard<'_> {
-    fn drop(&mut self) {
-        self.follow_ups
+impl<'a> CompactionStatusGuard<'a> {
+    fn acquire(compacting: &'a Mutex<HashSet<String>>, conversation_id: &str) -> Self {
+        let inserted = compacting
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .remove(&self.key);
+            .insert(conversation_id.to_owned());
+        Self {
+            compacting,
+            conversation_id: conversation_id.to_owned(),
+            inserted,
+        }
+    }
+}
+
+impl Drop for CompactionStatusGuard<'_> {
+    fn drop(&mut self) {
+        if self.inserted {
+            self.compacting
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&self.conversation_id);
+        }
     }
 }
 
@@ -104,8 +180,10 @@ impl AgentService {
             snapshots: Arc::new(SnapshotHub::new()),
             agent_cache: AgentCache::new(build_tools()),
             literature_search: None,
+            post_turn_listener: Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
-            follow_ups: Mutex::new(HashSet::new()),
+            compacting_conversations: Mutex::new(HashSet::new()),
+            follow_ups: Arc::new(Mutex::new(HashMap::new())),
             conversation_writes: TokioMutex::new(()),
             conversation_run_locks: Mutex::new(HashMap::new()),
         }
@@ -125,8 +203,28 @@ impl AgentService {
         lock
     }
 
+    fn post_turn_lock(&self, conversation_id: &str, message_id: &str) -> Arc<TokioMutex<()>> {
+        let key = (conversation_id.to_owned(), message_id.to_owned());
+        let mut locks = self
+            .follow_ups
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(TokioMutex::new(()));
+        locks.insert(key, Arc::downgrade(&lock));
+        lock
+    }
+
     pub fn with_literature_search(mut self, literature_search: Arc<dyn LiteratureSearch>) -> Self {
         self.literature_search = Some(literature_search);
+        self
+    }
+
+    pub fn with_post_turn_listener(mut self, listener: AgentPostTurnListener) -> Self {
+        self.post_turn_listener = Mutex::new(Some(listener));
         self
     }
 
@@ -215,6 +313,324 @@ impl AgentService {
         paginate_conversation(detail, before_message_id, limit)
     }
 
+    pub async fn get_context_status(
+        &self,
+        conversation_id: &str,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<ContextStatus, AgentError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Err(AgentError::validation("conversationId 不能为空"));
+        }
+        let store = self.conversation_store();
+        let detail = store.load(conversation_id).await?;
+        let features = self.storage.ai_features().await?;
+        let config = self
+            .context_provider(provider_id, model)
+            .await
+            .unwrap_or_else(|_| {
+                AiProviderConfig::new(
+                    AiProviderType::OpenAiCompatible,
+                    "https://example.invalid/v1",
+                    model.unwrap_or("未配置模型"),
+                    "",
+                )
+            });
+        let policy = BudgetPolicy::from_config(&config);
+        let active_pdf = self.resolve_status_pdf(&detail).await;
+        let (system_prefix, paper_workspace) = self
+            .status_prompt_context(&detail, active_pdf.as_ref(), features.agent_follow_ups)
+            .await;
+        let latest_question = detail
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(user_question_text)
+            .unwrap_or_default();
+        let active_tools = active_tools_for_run(
+            self.agent_cache.tool_names(),
+            features.agent_memory,
+            &latest_question,
+        );
+        let tool_tokens = self
+            .agent_cache
+            .tool_token_estimate_for(active_tools.as_deref());
+        let used_memory_ids = if features.agent_memory {
+            latest_used_memory_ids(&detail)
+        } else {
+            Vec::new()
+        };
+        let memory_content = if features.agent_memory && !used_memory_ids.is_empty() {
+            let mut records = Vec::new();
+            for memory_id in &used_memory_ids {
+                if let Ok(Some(record)) = self.storage.agent_get_memory(memory_id).await {
+                    records.push(record);
+                }
+            }
+            build_memory_context(&records, policy.memory_budget).map(|block| block.content)
+        } else {
+            None
+        };
+        let pending_user = detail
+            .messages
+            .last()
+            .filter(|message| message.role == "user");
+        let current_turn = pending_user.map(user_question_text).unwrap_or_default();
+        let history_budget = projected_history_budget(
+            &detail,
+            &policy,
+            &UsageAnchor::default(),
+            &system_prefix,
+            &paper_workspace,
+            memory_content.as_deref(),
+            &current_turn,
+            tool_tokens,
+        );
+        let history = history_messages_with_budget(
+            &detail,
+            pending_user.map(|message| message.id.as_str()),
+            history_budget,
+        );
+        let compacting = self
+            .compacting_conversations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(conversation_id);
+        Ok(project_context_status(
+            &detail,
+            &config,
+            &policy,
+            &UsageAnchor::default(),
+            &system_prefix,
+            &paper_workspace,
+            &history,
+            memory_content.as_deref(),
+            &current_turn,
+            tool_tokens,
+            features.agent_memory,
+            &used_memory_ids,
+            compacting,
+            None,
+        ))
+    }
+
+    pub async fn compact_conversation(
+        &self,
+        conversation_id: &str,
+        mode: Option<&str>,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<AgentCompactionResult, AgentError> {
+        let conversation_id = conversation_id.trim();
+        if conversation_id.is_empty() {
+            return Err(AgentError::validation("conversationId 不能为空"));
+        }
+        let mode = parse_compaction_mode(mode)?;
+        let config = self.active_provider(provider_id, model).await?;
+        let run_lock = self.conversation_run_lock(conversation_id);
+        let Some(_run_guard) = run_lock.try_lock_owned().ok() else {
+            return self
+                .compaction_result_with_status(
+                    conversation_id,
+                    provider_id,
+                    model,
+                    AgentCompactionOutcome::Busy,
+                    None,
+                )
+                .await;
+        };
+        if self
+            .runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .any(|run| run.conversation_id == conversation_id)
+            || self
+                .compacting_conversations
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains(conversation_id)
+        {
+            return self
+                .compaction_result_with_status(
+                    conversation_id,
+                    provider_id,
+                    model,
+                    AgentCompactionOutcome::Busy,
+                    None,
+                )
+                .await;
+        }
+        let store = self.conversation_store();
+        let mut detail = store.load(conversation_id).await?;
+        if detail
+            .messages
+            .last()
+            .is_some_and(|message| message.role == "user")
+        {
+            return self
+                .compaction_result_with_status(
+                    conversation_id,
+                    provider_id,
+                    model,
+                    AgentCompactionOutcome::NoEligibleMessages,
+                    None,
+                )
+                .await;
+        }
+        let active_pdf = self.resolve_status_pdf(&detail).await;
+        let preamble = active_pdf
+            .as_ref()
+            .map(build_system_prompt)
+            .unwrap_or_else(|| self.fallback_system_prompt(&detail));
+        let tool_tokens = self.agent_cache.tool_token_estimate();
+        let overhead = estimate_request_overhead_tokens(&preamble, &Message::user(""), tool_tokens);
+        let outcome = self
+            .run_compaction(&store, &mut detail, &config, mode, overhead, None, None)
+            .await?;
+        let (outcome, compaction) = match outcome {
+            CompactionOutcome::Compacted { compaction } => {
+                (AgentCompactionOutcome::Compacted, Some(compaction))
+            }
+            CompactionOutcome::Skipped { .. } => (AgentCompactionOutcome::Skipped, None),
+            CompactionOutcome::NoEligibleMessages => {
+                (AgentCompactionOutcome::NoEligibleMessages, None)
+            }
+            CompactionOutcome::Busy => (AgentCompactionOutcome::Busy, None),
+            CompactionOutcome::Cancelled => (AgentCompactionOutcome::Cancelled, None),
+            CompactionOutcome::Failed => (AgentCompactionOutcome::Failed, None),
+        };
+        self.compaction_result_with_status(conversation_id, provider_id, model, outcome, compaction)
+            .await
+    }
+
+    async fn compaction_result_with_status(
+        &self,
+        conversation_id: &str,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+        outcome: AgentCompactionOutcome,
+        compaction: Option<AgentCompaction>,
+    ) -> Result<AgentCompactionResult, AgentError> {
+        let status = self
+            .get_context_status(conversation_id, provider_id, model)
+            .await?;
+        let (reason, message) = compaction_explanation(outcome);
+        Ok(AgentCompactionResult {
+            outcome,
+            compaction,
+            reason,
+            message,
+            status,
+        })
+    }
+
+    pub async fn search_memories(
+        &self,
+        query: &AgentMemorySearchQuery,
+    ) -> Result<Vec<AgentMemorySearchHit>, AgentError> {
+        Ok(self.storage.agent_search_memories(query).await?)
+    }
+
+    pub async fn list_memories(
+        &self,
+        query: &AgentMemoryListQuery,
+    ) -> Result<Vec<AgentMemoryRecord>, AgentError> {
+        Ok(self.storage.agent_list_memories(query).await?)
+    }
+
+    pub async fn delete_memory(&self, memory_id: &str) -> Result<bool, AgentError> {
+        let memory_id = memory_id.trim();
+        if memory_id.is_empty() {
+            return Err(AgentError::validation("memoryId 不能为空"));
+        }
+        Ok(self.storage.agent_delete_memory(memory_id).await?)
+    }
+
+    pub async fn reset_memories(
+        &self,
+        scope: Option<AgentMemoryScope>,
+        scope_id: Option<&str>,
+    ) -> Result<u64, AgentError> {
+        let scope_id = scope_id.map(str::trim).filter(|value| !value.is_empty());
+        if matches!(
+            scope,
+            Some(AgentMemoryScope::Paper | AgentMemoryScope::Conversation)
+        ) && scope_id.is_none()
+        {
+            return Err(AgentError::validation(
+                "重置论文或对话记忆时必须提供 scopeId",
+            ));
+        }
+        Ok(self.storage.agent_reset_memories(scope, scope_id).await?)
+    }
+
+    async fn context_provider(
+        &self,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<AiProviderConfig, AgentError> {
+        match self.active_provider(provider_id, model).await {
+            Ok(config) => Ok(config),
+            Err(error)
+                if provider_id
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .is_none()
+                    && model
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .is_none() =>
+            {
+                Err(error)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn resolve_status_pdf(&self, detail: &AgentConversationDetail) -> Option<IndexedPdf> {
+        if detail.meta.paper_id.is_none() && detail.meta.attachment_id.is_none() {
+            return None;
+        }
+        let context = AgentRunContext {
+            paper_id: detail.meta.paper_id.clone(),
+            attachment_id: detail.meta.attachment_id.clone(),
+            ..AgentRunContext::default()
+        };
+        resolve_active_pdf(&self.pdf, &self.storage, &context)
+            .await
+            .ok()
+    }
+
+    async fn status_prompt_context(
+        &self,
+        detail: &AgentConversationDetail,
+        active_pdf: Option<&IndexedPdf>,
+        follow_ups_enabled: bool,
+    ) -> (String, String) {
+        if let Some(active_pdf) = active_pdf {
+            return build_system_prefix_and_paper_context_with_follow_ups(
+                active_pdf,
+                follow_ups_enabled,
+            );
+        }
+        (
+            self.fallback_system_prompt(detail),
+            conversation_workspace_summary(detail),
+        )
+    }
+
+    fn fallback_system_prompt(&self, detail: &AgentConversationDetail) -> String {
+        format!(
+            "You are the embedded paper-reading agent inside DailyPaper. Answer only from the paper and its attachments, and state when evidence is unavailable.\nConversation ID: {}\nPaper ID: {}\nTitle: {}",
+            detail.meta.conversation_id,
+            detail.meta.paper_id.as_deref().unwrap_or("无"),
+            detail.meta.title,
+        )
+    }
+
     pub async fn list_conversation_user_messages(
         &self,
         conversation_id: &str,
@@ -243,20 +659,8 @@ impl AgentService {
         if message_id.is_empty() {
             return Err(AgentError::validation("messageId 不能为空"));
         }
-        let key = (conversation_id.to_owned(), message_id.to_owned());
-        {
-            let mut follow_ups = self
-                .follow_ups
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if !follow_ups.insert(key.clone()) {
-                return Ok(Vec::new());
-            }
-        }
-        let _guard = FollowUpGuard {
-            follow_ups: &self.follow_ups,
-            key,
-        };
+        let follow_up_lock = self.post_turn_lock(conversation_id, message_id);
+        let _guard = follow_up_lock.lock().await;
         let store = self.conversation_store();
         let detail = store.load(conversation_id).await?;
         let target_index = detail
@@ -267,15 +671,32 @@ impl AgentService {
         if detail.messages[target_index].role != "assistant" {
             return Err(AgentError::validation("只能为 Agent 回复生成延伸问题"));
         }
-        let existing =
-            follow_up_questions_from_metadata(detail.messages[target_index].metadata.as_ref());
-        if !existing.is_empty() {
-            return Ok(existing);
-        }
-        if !self.storage.ai_features().await?.agent_follow_ups {
+        let features = self.storage.ai_features().await?;
+        let want_questions = features.agent_follow_ups;
+        let want_memory = features.agent_memory;
+        if !want_questions && !want_memory {
             return Ok(Vec::new());
         }
-        let config = self.active_provider(provider_id, model).await?;
+        let existing =
+            follow_up_questions_from_metadata(detail.messages[target_index].metadata.as_ref());
+        let memory_done =
+            post_turn_memory_extracted(detail.messages[target_index].metadata.as_ref());
+        let questions_done =
+            post_turn_questions_done(detail.messages[target_index].metadata.as_ref());
+        let questions_complete = questions_done || !existing.is_empty();
+        let need_questions = want_questions && !questions_complete;
+        let need_memory = want_memory && !memory_done;
+        if !need_questions && !need_memory {
+            return Ok(existing);
+        }
+        let config = match self.active_provider(provider_id, model).await {
+            Ok(config) => config,
+            Err(error) if need_questions => return Err(error),
+            Err(error) => {
+                tracing::warn!("post-turn memory maintenance unavailable: {error}");
+                return Ok(existing);
+            }
+        };
         let paper_info = match detail
             .meta
             .paper_id
@@ -296,25 +717,81 @@ impl AgentService {
             doi: paper_info.as_ref().map(|info| info.doi.as_str()),
             journal: paper_info.as_ref().map(|info| info.journal.as_str()),
         };
-        let questions =
-            generate_follow_up_questions(&config, &detail, target_index, context, language).await;
+        let result = generate_post_turn_maintenance(
+            &config,
+            &detail,
+            target_index,
+            context,
+            language,
+            need_questions,
+            need_memory,
+        )
+        .await;
+        let questions = if need_questions && result.questions_completed {
+            result
+                .questions
+                .into_iter()
+                .take(MAX_FOLLOW_UP_QUESTIONS)
+                .collect::<Vec<_>>()
+        } else {
+            existing.clone()
+        };
+        let questions_completed = need_questions && result.questions_completed;
+        let questions_changed = questions_completed && !questions.is_empty();
+        let mut memory_completed = false;
+        if need_memory && result.memories_completed {
+            match self
+                .persist_maintenance_memories(&detail, target_index, &config, &result.memories)
+                .await
+            {
+                Ok(true) => memory_completed = true,
+                Ok(false) => {
+                    tracing::warn!("post-turn memory candidates failed validation; retry later");
+                }
+                Err(error) => tracing::warn!("post-turn memory persistence failed: {error}"),
+            }
+        }
+        if questions_changed || questions_completed || memory_completed {
+            self.persist_post_turn_maintenance(
+                conversation_id,
+                message_id,
+                questions_changed.then_some(questions.as_slice()),
+                questions_completed,
+                memory_completed,
+            )
+            .await?;
+        }
         let questions = questions
             .into_iter()
             .take(MAX_FOLLOW_UP_QUESTIONS)
             .collect::<Vec<_>>();
-        if questions.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.persist_follow_up_questions(conversation_id, message_id, &questions)
-            .await?;
         Ok(questions)
     }
 
+    #[cfg(test)]
     async fn persist_follow_up_questions(
         &self,
         conversation_id: &str,
         message_id: &str,
         questions: &[String],
+    ) -> Result<bool, AgentError> {
+        self.persist_post_turn_maintenance(
+            conversation_id,
+            message_id,
+            Some(questions),
+            !questions.is_empty(),
+            false,
+        )
+        .await
+    }
+
+    async fn persist_post_turn_maintenance(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        questions: Option<&[String]>,
+        questions_done: bool,
+        memory_extracted: bool,
     ) -> Result<bool, AgentError> {
         let _guard = self.conversation_writes.lock().await;
         let store = self.conversation_store();
@@ -329,7 +806,17 @@ impl AgentService {
         else {
             return Ok(false);
         };
-        if !set_follow_up_questions(message, questions) {
+        let mut changed = false;
+        if let Some(questions) = questions {
+            changed |= set_follow_up_questions(message, questions);
+        }
+        if questions_done {
+            changed |= set_post_turn_questions_done(message);
+        }
+        if memory_extracted {
+            changed |= set_post_turn_memory_extracted(message);
+        }
+        if !changed {
             return Ok(true);
         }
         store.append_message(conversation_id, message).await?;
@@ -337,6 +824,74 @@ impl AgentService {
             tracing::warn!("agent conversation compression failed: {error}");
         }
         Ok(true)
+    }
+
+    async fn persist_maintenance_memories(
+        &self,
+        detail: &AgentConversationDetail,
+        target_index: usize,
+        config: &AiProviderConfig,
+        candidates: &[MaintenanceMemoryCandidate],
+    ) -> Result<bool, AgentError> {
+        if candidates.is_empty() {
+            return Ok(true);
+        }
+        let target = detail
+            .messages
+            .get(target_index)
+            .filter(|message| message.role == "assistant")
+            .ok_or_else(|| AgentError::not_found("消息不存在"))?;
+        let active_pdf = if candidates
+            .iter()
+            .any(|candidate| candidate.scope == AgentMemoryScope::Paper)
+        {
+            self.resolve_status_pdf(detail).await
+        } else {
+            None
+        };
+        let allowed_attachment_ids = if candidates
+            .iter()
+            .any(|candidate| candidate.scope == AgentMemoryScope::Paper)
+        {
+            let paper_id = detail
+                .meta
+                .paper_id
+                .as_deref()
+                .or_else(|| active_pdf.as_ref().and_then(|pdf| pdf.paper_id.as_deref()));
+            match paper_id {
+                Some(paper_id) => self
+                    .storage
+                    .library_attachments_for_paper(paper_id)
+                    .await?
+                    .into_iter()
+                    .map(|attachment| attachment.id)
+                    .collect::<Vec<_>>(),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let mut all_valid = true;
+        for candidate in candidates {
+            let Some(input) = build_maintenance_memory_input(
+                detail,
+                target_index,
+                active_pdf.as_ref(),
+                &allowed_attachment_ids,
+                config,
+                candidate,
+            ) else {
+                all_valid = false;
+                tracing::warn!(
+                    conversation_id = %detail.meta.conversation_id,
+                    message_id = %target.id,
+                    "maintenance memory candidate failed source validation"
+                );
+                continue;
+            };
+            self.storage.agent_upsert_memory(&input).await?;
+        }
+        Ok(all_valid)
     }
 
     pub async fn rename_conversation(
@@ -371,6 +926,16 @@ impl AgentService {
         self.artifact_store()
             .delete_conversation(conversation_id)
             .await?;
+        if let Err(error) = self
+            .storage
+            .agent_cleanup_conversation_memories(conversation_id)
+            .await
+        {
+            tracing::warn!(
+                conversation_id = %conversation_id,
+                "cleanup conversation memories failed: {error}"
+            );
+        }
         self.storage
             .agent_delete_conversation(conversation_id)
             .await?;
@@ -595,6 +1160,7 @@ impl AgentService {
             model: None,
             step_count: None,
             tool_call_count: None,
+            follow_up_questions: None,
         });
     }
 
@@ -805,6 +1371,7 @@ impl AgentService {
             .await
     }
 
+    #[cfg(test)]
     async fn maybe_compact_with_cancel(
         &self,
         store: &ConversationStore,
@@ -813,103 +1380,108 @@ impl AgentService {
         overhead_tokens: u64,
         cancel: Option<&watch::Receiver<bool>>,
     ) -> Result<(), AgentError> {
-        let policy = CompactPolicy::from_config(config);
-        let last_compaction = latest_compaction(detail).cloned();
-        let already_covered = last_compaction
-            .as_ref()
-            .map(|compaction| compaction.up_to_index.min(detail.messages.len()))
-            .unwrap_or(0);
-        let summary_tokens = last_compaction
-            .as_ref()
-            .map(|compaction| estimate_compaction_summary_tokens(&compaction.summary))
-            .unwrap_or(0);
-        let uncovered_tokens = detail
-            .messages
-            .get(already_covered..)
-            .map(estimate_stored_messages_tokens)
-            .unwrap_or(0);
-        let used_tokens = summary_tokens.saturating_add(uncovered_tokens);
-        let should_compact = if policy.context_window.is_some() {
-            let history_budget = u64::try_from(policy.history_budget_for_overhead(overhead_tokens))
-                .unwrap_or(u64::MAX);
-            used_tokens > history_budget
-        } else {
-            used_tokens >= policy.threshold_tokens
-        };
-        if !should_compact {
-            return Ok(());
-        }
-        let cutoff = compaction_cutoff(&detail.messages, already_covered, policy.retain_tail);
-        if cutoff <= already_covered
-            || !range_has_assistant(&detail.messages, already_covered, cutoff)
-        {
-            return Ok(());
-        }
-        let previous_summary = last_compaction
-            .as_ref()
-            .map(|compaction| compaction.summary.as_str());
-        let compacted = &detail.messages[already_covered..cutoff];
-        let summary = match llm_compaction_summary_with_cancel(
+        self.run_compaction(
+            store,
+            detail,
             config,
-            previous_summary,
-            compacted,
-            cancel.cloned(),
+            CompactionMode::Auto,
+            overhead_tokens,
+            cancel,
+            None,
         )
-        .await
-        {
-            Some(summary) => summary,
-            None => {
-                if cancel.is_some_and(|receiver| *receiver.borrow()) {
-                    return Ok(());
-                }
-                tracing::warn!(
-                    conversation_id = %detail.meta.conversation_id,
-                    model = %config.model,
-                    "agent compaction LLM summary unavailable; using deterministic fallback"
-                );
-                let fresh = summarize_messages(compacted);
-                if fresh.trim().is_empty() {
-                    return Ok(());
-                }
-                merge_compaction_summary(previous_summary, &fresh)
-            }
-        };
-        if summary.trim().is_empty() {
-            return Ok(());
-        }
-        let now = utc_now_rfc3339();
-        let compaction = AgentCompaction {
-            id: unique_id("compact"),
-            summary,
-            up_to_index: cutoff,
-            created_at: now.clone(),
-            model: Some(config.model.clone()),
-        };
-        let _write_guard = self.conversation_writes.lock().await;
-        if cancel.is_some_and(|receiver| *receiver.borrow()) {
-            return Ok(());
-        }
-        if !store.exists(&detail.meta.conversation_id).await? {
-            return Ok(());
-        }
-        let latest_covered = latest_compaction(detail)
-            .map(|item| item.up_to_index)
-            .unwrap_or(0);
-        if cutoff <= latest_covered {
-            return Ok(());
-        }
-        if cancel.is_some_and(|receiver| *receiver.borrow()) {
-            return Ok(());
-        }
-        store
-            .append_compaction(&detail.meta.conversation_id, &compaction)
-            .await?;
-        detail.compactions.push(compaction);
-        if now > detail.meta.updated_at {
-            detail.meta.updated_at = now.clone();
-        }
-        detail.meta.compacted_at = Some(now);
+        .await?;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_compaction(
+        &self,
+        store: &ConversationStore,
+        detail: &mut AgentConversationDetail,
+        config: &AiProviderConfig,
+        mode: CompactionMode,
+        overhead_tokens: u64,
+        cancel: Option<&watch::Receiver<bool>>,
+        emit: Option<&Arc<dyn Fn(AgentStreamChunk) + Send + Sync>>,
+    ) -> Result<CompactionOutcome, AgentError> {
+        let cancel_receiver = cancel.cloned();
+        {
+            let mut acquire_write = Box::pin(self.conversation_writes.lock());
+            let write_guard = if let Some(mut receiver) = cancel_receiver.clone() {
+                loop {
+                    if *receiver.borrow() {
+                        return Ok(CompactionOutcome::Cancelled);
+                    }
+                    tokio::select! {
+                        biased;
+                        changed = receiver.changed() => {
+                            if changed.is_err() || *receiver.borrow() {
+                                return Ok(CompactionOutcome::Cancelled);
+                            }
+                        }
+                        guard = &mut acquire_write => break guard,
+                    }
+                }
+            } else {
+                acquire_write.await
+            };
+            drop(write_guard);
+        }
+        if cancel_receiver
+            .as_ref()
+            .is_some_and(|receiver| *receiver.borrow())
+        {
+            return Ok(CompactionOutcome::Cancelled);
+        }
+        let _status_guard = CompactionStatusGuard::acquire(
+            &self.compacting_conversations,
+            &detail.meta.conversation_id,
+        );
+
+        let mut request = CompactionRequest::new(
+            &detail.meta.conversation_id,
+            &detail.messages,
+            latest_compaction(detail),
+            config,
+            mode,
+        )
+        .with_overhead_tokens(overhead_tokens)
+        .with_protect_pending_user_message(mode != CompactionMode::Manual);
+        if let Some(receiver) = cancel_receiver.clone() {
+            request = request.with_cancel(receiver);
+        }
+        let engine = CompactionEngine::new();
+        let plan = engine.plan(&request);
+        let outcome = engine.compact(store, request).await?;
+        if let CompactionOutcome::Compacted { compaction } = &outcome {
+            let _write_guard = self.conversation_writes.lock().await;
+            if store.exists(&detail.meta.conversation_id).await? {
+                detail.compactions.push(compaction.clone());
+                if compaction.created_at > detail.meta.updated_at {
+                    detail.meta.updated_at = compaction.created_at.clone();
+                }
+                detail.meta.compacted_at = Some(compaction.created_at.clone());
+                store.append_meta(&detail.meta).await?;
+            }
+            if let Some(emit) = emit {
+                emit(AgentStreamChunk::CompactionStart {
+                    conversation_id: detail.meta.conversation_id.clone(),
+                    mode: match mode {
+                        CompactionMode::Auto => "auto",
+                        CompactionMode::Manual => "manual",
+                        CompactionMode::Overflow => "overflow",
+                    }
+                    .to_owned(),
+                    up_to_index: Some(plan.cutoff),
+                    token_before: Some(plan.used_tokens),
+                });
+                emit(AgentStreamChunk::CompactionEnd {
+                    conversation_id: detail.meta.conversation_id.clone(),
+                    compaction: compaction.clone(),
+                });
+            }
+        }
+        Ok(outcome)
     }
 
     pub async fn run(
@@ -1047,6 +1619,13 @@ impl AgentService {
                 return Ok(());
             }
         };
+        let features = match self.storage.ai_features().await {
+            Ok(features) => features,
+            Err(error) => {
+                Self::emit_error(&emit, &AgentError::Storage(error));
+                return Ok(());
+            }
+        };
         let agent = match self.agent_cache.agent_for(&config) {
             Ok(agent) => agent,
             Err(error) => {
@@ -1076,18 +1655,86 @@ impl AgentService {
                 return Ok(());
             }
         };
-        let preamble = build_system_prompt(&active_pdf);
-        let user_prompt = build_user_prompt(
+        let (system_prefix, paper_workspace) =
+            build_system_prefix_and_paper_context_with_follow_ups(
+                &active_pdf,
+                features.agent_follow_ups,
+            );
+        let preamble = format!("{system_prefix}\n\n{paper_workspace}");
+        let base_user_prompt = build_user_prompt(
             &question,
             &request.context,
             &active_pdf,
             &prompt_images,
             references.len(),
         );
-        let prompt = build_prompt_message(&user_prompt, &prompt_images);
-        let compact_policy = CompactPolicy::from_config(&config);
-        let tool_tokens = self.agent_cache.tool_token_estimate();
-        let request_overhead = estimate_request_overhead_tokens(&preamble, &prompt, tool_tokens);
+        let budget_policy = BudgetPolicy::from_config(&config);
+        let active_tools = active_tools_for_run(
+            self.agent_cache.tool_names(),
+            features.agent_memory,
+            &question,
+        );
+        let tool_tokens = self
+            .agent_cache
+            .tool_token_estimate_for(active_tools.as_deref());
+        let memory_query = if features.agent_memory {
+            memory_recall_query(
+                &question,
+                &active_pdf,
+                existing_detail.as_ref(),
+                &request.context,
+            )
+        } else {
+            String::new()
+        };
+        let mut recalled_memories = Vec::new();
+        let memory_block = if features.agent_memory && !memory_query.is_empty() {
+            let search_query = AgentMemorySearchQuery {
+                query: memory_query.clone(),
+                scopes: vec![
+                    AgentMemoryScope::User,
+                    AgentMemoryScope::Paper,
+                    AgentMemoryScope::Conversation,
+                ],
+                paper_id: paper_id.clone(),
+                conversation_id: Some(conversation_id.clone()),
+                limit: usize::try_from(budget_policy.max_memory_items)
+                    .unwrap_or(8)
+                    .max(1),
+                ..AgentMemorySearchQuery::default()
+            };
+            match self.storage.agent_search_memories(&search_query).await {
+                Ok(hits) => {
+                    let records = hits.into_iter().map(|hit| hit.memory).collect::<Vec<_>>();
+                    match build_memory_context(&records, budget_policy.memory_budget) {
+                        Some(block) => {
+                            let used = block.memory_ids.iter().cloned().collect::<HashSet<_>>();
+                            recalled_memories = records
+                                .into_iter()
+                                .filter(|record| used.contains(&record.id))
+                                .collect();
+                            Some(block)
+                        }
+                        None => None,
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        "agent memory recall failed: {error}"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let memory_content = memory_block.as_ref().map(|block| block.content.as_str());
+        let used_memory_ids = memory_block
+            .as_ref()
+            .map(|block| block.memory_ids.clone())
+            .unwrap_or_default();
+        let usage_anchor = Arc::new(Mutex::new(UsageAnchor::default()));
         let default_page_index = request
             .context
             .page_index
@@ -1095,7 +1742,6 @@ impl AgentService {
             .min(active_pdf.page_count().saturating_sub(1));
         let read_cache =
             prewarm_cache_for_attachment(existing_detail.as_ref(), &active_pdf, default_page_index);
-        set_user_model_prompt(&mut user_message, &user_prompt);
 
         let now = utc_now_rfc3339();
         let is_new_conversation = existing_detail.is_none();
@@ -1122,15 +1768,31 @@ impl AgentService {
         if detail.meta.title.trim().is_empty() {
             detail.meta.title = truncate_chars(question.trim(), 48);
         }
+        let pinned_state = pinned_state_summary(&detail, &question, &budget_policy);
+        let user_prompt = build_user_prompt_with_pinned_state(
+            &question,
+            &request.context,
+            &active_pdf,
+            &prompt_images,
+            references.len(),
+            Some(&pinned_state),
+        );
+        let prompt = build_prompt_message_with_memory(&user_prompt, &prompt_images, memory_content);
+        let request_overhead = estimate_request_overhead_tokens(&preamble, &prompt, tool_tokens);
+        set_user_model_prompt(&mut user_message, &user_prompt);
+        let history_budget = ContextManager::new(budget_policy, UsageAnchor::default())
+            .raw_history_budget_for_raw_overhead(request_overhead);
         let run_started = Instant::now();
-        if !is_new_conversation {
+        if !is_new_conversation && features.agent_auto_compact {
             if let Err(error) = self
-                .maybe_compact_with_cancel(
+                .run_compaction(
                     &store,
                     &mut detail,
                     &config,
+                    CompactionMode::Auto,
                     request_overhead,
                     Some(&cancel_receiver),
+                    Some(&emit),
                 )
                 .await
             {
@@ -1174,12 +1836,60 @@ impl AgentService {
         detail.meta.message_count = u32::try_from(detail.messages.len()).unwrap_or(u32::MAX);
         detail.meta.updated_at = utc_now_rfc3339();
 
-        let history_budget = compact_policy.history_budget_for_overhead(request_overhead);
+        if features.agent_memory && !used_memory_ids.is_empty() {
+            if let Err(error) = self
+                .storage
+                .agent_record_memory_recall(&used_memory_ids)
+                .await
+            {
+                tracing::warn!("agent memory recall record failed: {error}");
+            }
+            let mut event = ContextEvent::new(ContextEventKind::MemoryRecalled);
+            event.message_ids = vec![user_message.id.clone()];
+            event.payload = Some(json!({
+                "query": memory_query,
+                "memoryIds": used_memory_ids,
+                "paperId": paper_id,
+                "conversationId": conversation_id,
+            }));
+            append_context_event_best_effort(&store, &conversation_id, &event).await;
+        }
+        let mut pinned_event = ContextEvent::new(ContextEventKind::PinnedState);
+        pinned_event.message_ids = vec![user_message.id.clone()];
+        pinned_event.payload = Some(json!({
+            "summary": pinned_state.clone(),
+        }));
+        append_context_event_best_effort(&store, &conversation_id, &pinned_event).await;
+
         let history = history_messages_with_budget(&detail, Some(&user_message.id), history_budget);
+        let mut context_history = history.clone();
+        let anchor = usage_anchor
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        emit(AgentStreamChunk::ContextStatus {
+            status: project_context_status(
+                &detail,
+                &config,
+                &budget_policy,
+                &anchor,
+                &system_prefix,
+                &paper_workspace,
+                &history,
+                memory_content,
+                &base_user_prompt,
+                tool_tokens,
+                features.agent_memory,
+                &used_memory_ids,
+                false,
+                None,
+            ),
+        });
         let reasoning = request.reasoning;
         let use_cache_retention = config.supports_prompt_cache_retention();
-        let max_tokens = effective_max_tokens(&config, compact_policy);
+        let max_tokens = effective_max_tokens(&config, budget_policy);
         let sink = Arc::new(RunEventSink::new(Arc::clone(&emit)));
+        let run_ledger = Arc::new(RunLedger::new());
         let runtime = Arc::new(ToolRuntime {
             storage: Arc::clone(&self.storage),
             pdf: Arc::clone(&self.pdf),
@@ -1201,27 +1911,133 @@ impl AgentService {
             read_cache,
             figure_locations: Arc::new(Mutex::new(None)),
             sections_cache: Arc::new(Mutex::new(None)),
+            run_ledger: Arc::clone(&run_ledger),
+            tool_result_inline_limit: usize::try_from(budget_policy.inline_tool_result_limit)
+                .unwrap_or(4_000),
+            memory_enabled: features.agent_memory,
+            user_message_id: user_message.id.clone(),
         });
-        let tool_context = ToolContext::new().with_scope(runtime);
+        let runtime_scope: Arc<dyn std::any::Any + Send + Sync> = runtime.clone();
         let mut output = execute_agent_run_with_context(
-            agent,
-            tool_context,
+            agent.clone(),
+            ToolContext::new().with_scope(runtime_scope),
             &preamble,
             RunContextBudget {
-                policy: compact_policy,
+                policy: budget_policy,
                 tool_tokens,
+                usage_anchor: Arc::clone(&usage_anchor),
+                active_tools: active_tools.clone(),
             },
-            history,
-            prompt,
+            history.clone(),
+            prompt.clone(),
             reasoning,
             use_cache_retention,
             max_tokens,
             &conversation_id,
             &run_id,
             Arc::clone(&sink),
-            cancel_receiver,
+            cancel_receiver.clone(),
         )
         .await;
+        let mut overflow_recovery = OverflowRecoveryState::new();
+        let overflow_kind = output
+            .error
+            .as_ref()
+            .and_then(|error| match error {
+                AgentError::Ai(error) => Some(error),
+                _ => None,
+            })
+            .and_then(|error| overflow_recovery.take_recovery(error));
+        if let Some(kind) = overflow_kind {
+            tracing::warn!(
+                conversation_id = %conversation_id,
+                run_id = %run_id,
+                kind = ?kind,
+                "agent context overflow; applying one recovery attempt"
+            );
+            let mut event = ContextEvent::new(ContextEventKind::ContextOverflow);
+            event.message_ids = vec![user_message.id.clone()];
+            event.payload = Some(json!({
+                "kind": format!("{kind:?}"),
+                "runId": run_id,
+                "conversationId": conversation_id,
+            }));
+            append_context_event_best_effort(&store, &conversation_id, &event).await;
+            usage_anchor
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .record_overflow();
+            let recovery_overhead = estimate_request_overhead_tokens(
+                &preamble,
+                &prompt,
+                tool_tokens.saturating_add(tool_tokens.min(1_024)),
+            );
+            if let Err(error) = self
+                .run_compaction(
+                    &store,
+                    &mut detail,
+                    &config,
+                    CompactionMode::Overflow,
+                    recovery_overhead,
+                    Some(&cancel_receiver),
+                    Some(&emit),
+                )
+                .await
+            {
+                tracing::warn!("agent overflow compaction failed: {error}");
+            }
+            let anchor = usage_anchor
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            let retry_budget = ContextManager::new(budget_policy, anchor.clone())
+                .raw_history_budget_for_raw_overhead(request_overhead);
+            let retry_history =
+                history_messages_with_budget(&detail, Some(&user_message.id), retry_budget);
+            context_history = retry_history.clone();
+            emit(AgentStreamChunk::ContextStatus {
+                status: project_context_status(
+                    &detail,
+                    &config,
+                    &budget_policy,
+                    &anchor,
+                    &system_prefix,
+                    &paper_workspace,
+                    &retry_history,
+                    memory_content,
+                    &base_user_prompt,
+                    tool_tokens,
+                    features.agent_memory,
+                    &used_memory_ids,
+                    false,
+                    None,
+                ),
+            });
+            let retry_max_tokens = shrink_output_tokens(max_tokens, config.context_window);
+            run_ledger.begin_recovery();
+            let retry_runtime_scope: Arc<dyn std::any::Any + Send + Sync> = runtime;
+            output = execute_agent_run_with_context(
+                agent,
+                ToolContext::new().with_scope(retry_runtime_scope),
+                &preamble,
+                RunContextBudget {
+                    policy: budget_policy,
+                    tool_tokens,
+                    usage_anchor: Arc::clone(&usage_anchor),
+                    active_tools: active_tools.clone(),
+                },
+                retry_history,
+                prompt,
+                reasoning,
+                use_cache_retention,
+                retry_max_tokens,
+                &conversation_id,
+                &run_id,
+                Arc::clone(&sink),
+                cancel_receiver,
+            )
+            .await;
+        }
         let duration_ms = u64::try_from(run_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let finished_at = utc_now_rfc3339();
         apply_run_telemetry(
@@ -1234,6 +2050,41 @@ impl AgentService {
             output.step_count,
             output.tool_call_count,
         );
+        let actual_prompt_tokens = usage_prompt_tokens(&output.usage);
+        let anchor = usage_anchor
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let final_status = project_context_status(
+            &detail,
+            &config,
+            &budget_policy,
+            &anchor,
+            &system_prefix,
+            &paper_workspace,
+            &context_history,
+            memory_content,
+            &base_user_prompt,
+            tool_tokens,
+            features.agent_memory,
+            &used_memory_ids,
+            false,
+            actual_prompt_tokens,
+        );
+        apply_context_usage_metadata(
+            &mut output.message,
+            &used_memory_ids,
+            &recalled_memories,
+            final_status.estimated_input_tokens,
+            actual_prompt_tokens,
+            latest_compaction(&detail).map(|compaction| compaction.id.clone()),
+        );
+        let raw_inline_follow_ups = output.follow_up_questions.take();
+        let inline_follow_ups = if features.agent_follow_ups {
+            apply_inline_follow_up_questions(&mut output.message, raw_inline_follow_ups)
+        } else {
+            Vec::new()
+        };
 
         {
             let _write_guard = self.conversation_writes.lock().await;
@@ -1275,9 +2126,13 @@ impl AgentService {
                 model: Some(config.model.clone()),
                 step_count: Some(output.step_count),
                 tool_call_count: Some(output.tool_call_count),
+                follow_up_questions: None,
             });
             return Ok(());
         }
+        emit(AgentStreamChunk::ContextStatus {
+            status: final_status,
+        });
 
         let message_id = output.message.as_ref().map(|message| message.id.clone());
         let usage = output.usage;
@@ -1296,6 +2151,7 @@ impl AgentService {
                     model: Some(model),
                     step_count: Some(step_count),
                     tool_call_count: Some(tool_call_count),
+                    follow_up_questions: None,
                 });
             } else {
                 emit(AgentStreamChunk::Error {
@@ -1320,9 +2176,892 @@ impl AgentService {
             model: Some(model),
             step_count: Some(step_count),
             tool_call_count: Some(tool_call_count),
+            follow_up_questions: (!inline_follow_ups.is_empty()).then_some(inline_follow_ups),
         });
         Ok(())
     }
+
+    pub async fn run_with_post_turn(
+        self: &Arc<Self>,
+        request: AgentRunRequest,
+        emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
+    ) -> Result<(), AgentError> {
+        let provider_id = request.provider_id.clone();
+        let model = request.model.clone();
+        let language = request.context.language.clone();
+        let terminal = Arc::new(Mutex::new(RunTerminalState::default()));
+        let terminal_for_emit = Arc::clone(&terminal);
+        let tracking_emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync> = Arc::new(move |chunk| {
+            {
+                let mut state = terminal_for_emit
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                match &chunk {
+                    AgentStreamChunk::RunStart {
+                        conversation_id, ..
+                    } => {
+                        state.conversation_id = Some(conversation_id.clone());
+                    }
+                    AgentStreamChunk::Finish {
+                        message_id,
+                        finish_reason,
+                        ..
+                    } => {
+                        state.message_id = message_id.clone();
+                        state.finish_reason = finish_reason.clone();
+                    }
+                    AgentStreamChunk::Error { .. } => {
+                        state.message_id = None;
+                        state.finish_reason = None;
+                    }
+                    _ => {}
+                }
+            }
+            emit(chunk);
+        });
+        self.run(request, tracking_emit).await?;
+        let (finish_reason, conversation_id, message_id) = {
+            let state = terminal.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                state.finish_reason.clone(),
+                state.conversation_id.clone(),
+                state.message_id.clone(),
+            )
+        };
+        if finish_reason.as_deref() == Some("stop")
+            && let (Some(conversation_id), Some(message_id)) = (conversation_id, message_id)
+        {
+            self.schedule_post_turn_maintenance(
+                conversation_id,
+                message_id,
+                provider_id,
+                model,
+                language,
+            );
+        }
+        Ok(())
+    }
+
+    fn schedule_post_turn_maintenance(
+        self: &Arc<Self>,
+        conversation_id: String,
+        message_id: String,
+        provider_id: Option<String>,
+        model: Option<String>,
+        language: Option<String>,
+    ) {
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let features = match service.storage.ai_features().await {
+                Ok(features) => features,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        "post-turn maintenance feature check failed: {error}"
+                    );
+                    return;
+                }
+            };
+            if !features.agent_follow_ups && !features.agent_memory {
+                return;
+            }
+            let questions = match service
+                .generate_follow_up_questions(
+                    &conversation_id,
+                    &message_id,
+                    provider_id.as_deref(),
+                    model.as_deref(),
+                    language.as_deref(),
+                )
+                .await
+            {
+                Ok(questions) => questions,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        message_id = %message_id,
+                        "post-turn maintenance failed: {error}"
+                    );
+                    return;
+                }
+            };
+            if questions.is_empty() {
+                return;
+            }
+            let follow_ups_enabled = match service.storage.ai_features().await {
+                Ok(features) => features.agent_follow_ups,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        "post-turn event feature check failed: {error}"
+                    );
+                    false
+                }
+            };
+            if !follow_ups_enabled {
+                return;
+            }
+            service.emit_follow_up_questions_ready(AgentFollowUpQuestionsReadyEvent {
+                conversation_id,
+                message_id,
+                questions,
+            });
+        });
+    }
+
+    fn emit_follow_up_questions_ready(&self, event: AgentFollowUpQuestionsReadyEvent) {
+        let listener = self
+            .post_turn_listener
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(listener) = listener {
+            listener(event);
+        }
+    }
+}
+
+fn parse_compaction_mode(mode: Option<&str>) -> Result<CompactionMode, AgentError> {
+    let mode = mode
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("manual")
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "auto" => Ok(CompactionMode::Auto),
+        "manual" => Ok(CompactionMode::Manual),
+        "overflow" => Ok(CompactionMode::Overflow),
+        _ => Err(AgentError::validation(
+            "压缩模式无效，仅支持 auto、manual 或 overflow",
+        )),
+    }
+}
+
+fn compaction_explanation(outcome: AgentCompactionOutcome) -> (Option<String>, Option<String>) {
+    match outcome {
+        AgentCompactionOutcome::Compacted => (None, None),
+        AgentCompactionOutcome::Skipped => (
+            Some("below_threshold".to_owned()),
+            Some("当前上下文低于压缩阈值，无需压缩。".to_owned()),
+        ),
+        AgentCompactionOutcome::NoEligibleMessages => (
+            Some("no_eligible_messages".to_owned()),
+            Some("当前没有可压缩的已完成消息。".to_owned()),
+        ),
+        AgentCompactionOutcome::Busy => (
+            Some("busy".to_owned()),
+            Some("对话正在运行或压缩中，请稍后再试。".to_owned()),
+        ),
+        AgentCompactionOutcome::Cancelled => (
+            Some("cancelled".to_owned()),
+            Some("压缩已取消，原始消息保持不变。".to_owned()),
+        ),
+        AgentCompactionOutcome::Failed => (
+            Some("failed".to_owned()),
+            Some("上下文压缩失败，请重试。".to_owned()),
+        ),
+    }
+}
+
+fn active_tools_for_run(
+    tool_names: Vec<String>,
+    memory_enabled: bool,
+    question: &str,
+) -> Option<Vec<String>> {
+    let allow_highlight = user_requests_highlight(question);
+    let allow_update_annotation = user_requests_annotation_update(question);
+    let allow_delete_annotation = user_requests_annotation_delete(question);
+    let all = tool_names.clone();
+    let filtered = tool_names
+        .into_iter()
+        .filter(|name| {
+            let name = name.as_str();
+            if MEMORY_TOOL_NAMES.contains(&name) {
+                return memory_enabled;
+            }
+            match name {
+                "highlight_passage" => allow_highlight,
+                "update_annotation" => allow_update_annotation,
+                "delete_annotation" => allow_delete_annotation,
+                _ => true,
+            }
+        })
+        .collect::<Vec<_>>();
+    (filtered != all).then_some(filtered)
+}
+
+fn memory_recall_query(
+    question: &str,
+    active: &IndexedPdf,
+    detail: Option<&AgentConversationDetail>,
+    context: &AgentRunContext,
+) -> String {
+    let mut parts = vec![question.trim().to_owned()];
+    if let Some(detail) = detail {
+        for message in detail
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+            .take(4)
+        {
+            let text = message_text(message, false, false);
+            let text = text.trim();
+            if !text.is_empty() {
+                parts.push(format!(
+                    "Recent {}: {}",
+                    message.role,
+                    truncate_chars(text, 420)
+                ));
+            }
+        }
+    }
+    if let Some(page_index) = context.page_index {
+        parts.push(format!("Current page: {}", page_index.saturating_add(1)));
+    }
+    if let Some(selection) = context.selection.as_ref() {
+        if let Some(quote) = selection
+            .get("quote")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            parts.push(format!("Selected text: {}", truncate_chars(quote, 500)));
+        }
+        if let Some(page_index) = selection.get("pageIndex").and_then(Value::as_u64) {
+            parts.push(format!("Selection page: {}", page_index.saturating_add(1)));
+        }
+    }
+    if let Some(focus) = context.focus.as_ref() {
+        if let Some(quote) = focus
+            .get("quote")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            parts.push(format!("Focused text: {}", truncate_chars(quote, 500)));
+        }
+        if let Some(figure_number) = focus
+            .get("figureNumber")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            parts.push(format!(
+                "Focused figure: {}",
+                truncate_chars(figure_number, 40)
+            ));
+        }
+        if let Some(page_index) = focus.get("pageIndex").and_then(Value::as_u64) {
+            parts.push(format!("Focused page: {}", page_index.saturating_add(1)));
+        }
+    }
+    let title = active.display_title();
+    let title = title.trim();
+    if !title.is_empty() {
+        parts.push(truncate_chars(title, 240));
+    }
+    if let Some(doi) = active
+        .doi
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        parts.push(doi.to_owned());
+    }
+    truncate_chars(&parts.join("\n"), 2_000)
+}
+
+async fn append_context_event_best_effort(
+    store: &ConversationStore,
+    conversation_id: &str,
+    event: &ContextEvent,
+) {
+    if let Err(error) = store.append_context_event(conversation_id, event).await {
+        tracing::warn!(
+            conversation_id,
+            event = ?event.event,
+            "agent context event append failed: {error}"
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_context_usage_metadata(
+    message: &mut Option<AgentStoredMessage>,
+    used_memory_ids: &[String],
+    used_memories: &[AgentMemoryRecord],
+    estimated_input_tokens: u64,
+    actual_prompt_tokens: Option<u64>,
+    latest_checkpoint_id: Option<String>,
+) {
+    let Some(message) = message.as_mut() else {
+        return;
+    };
+    if !message.metadata.as_ref().is_some_and(Value::is_object) {
+        message.metadata = Some(json!({}));
+    }
+    let Some(metadata) = message.metadata.as_mut().and_then(Value::as_object_mut) else {
+        return;
+    };
+    metadata.insert("usedMemoryIds".to_owned(), json!(used_memory_ids));
+    metadata.insert(
+        "usedMemories".to_owned(),
+        serde_json::to_value(used_memories).unwrap_or_else(|_| json!([])),
+    );
+    let mut context = serde_json::Map::new();
+    context.insert(
+        "estimatedInputTokens".to_owned(),
+        json!(estimated_input_tokens),
+    );
+    if let Some(actual_prompt_tokens) = actual_prompt_tokens {
+        context.insert("actualPromptTokens".to_owned(), json!(actual_prompt_tokens));
+    }
+    context.insert("usedMemoryIds".to_owned(), json!(used_memory_ids));
+    if let Some(checkpoint_id) = latest_checkpoint_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        context.insert("latestCheckpointId".to_owned(), json!(checkpoint_id));
+    }
+    metadata.insert("context".to_owned(), Value::Object(context));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_context_status(
+    detail: &AgentConversationDetail,
+    config: &AiProviderConfig,
+    policy: &BudgetPolicy,
+    anchor: &UsageAnchor,
+    system_prefix: &str,
+    paper_workspace: &str,
+    history: &[Message],
+    memory_content: Option<&str>,
+    current_turn: &str,
+    tool_schema_tokens: u64,
+    memory_enabled: bool,
+    used_memory_ids: &[String],
+    compacting: bool,
+    actual_prompt_tokens: Option<u64>,
+) -> ContextStatus {
+    let input = build_context_projection_input(
+        detail,
+        policy,
+        system_prefix,
+        paper_workspace,
+        history,
+        memory_content,
+        current_turn,
+        tool_schema_tokens,
+    );
+    let model = config.model.trim();
+    let manager = ContextManager::new(*policy, anchor.clone());
+    let mut status = manager
+        .project(&input)
+        .status()
+        .with_identity(
+            Some(detail.meta.conversation_id.clone()),
+            detail.meta.paper_id.clone(),
+            (!model.is_empty()).then(|| model.to_owned()),
+        )
+        .with_budget(policy)
+        .with_compaction_state(compacting, context_checkpoint_summary(detail))
+        .with_memory_state(memory_enabled, used_memory_ids.to_vec())
+        .with_memory_count(used_memory_ids.len());
+    if let Some(prompt_tokens) = actual_prompt_tokens {
+        status = status.with_actual_prompt_tokens(prompt_tokens);
+    }
+    status
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_context_projection_input(
+    detail: &AgentConversationDetail,
+    policy: &BudgetPolicy,
+    system_prefix: &str,
+    paper_workspace: &str,
+    history: &[Message],
+    memory_content: Option<&str>,
+    current_turn: &str,
+    tool_schema_tokens: u64,
+) -> ContextProjectionInput {
+    let (compaction_checkpoint, recent_history) = projection_history_layers(history);
+    ContextProjectionInput {
+        system_prefix: system_prefix.to_owned(),
+        paper_workspace: paper_workspace.to_owned(),
+        pinned_state: pinned_state_summary(detail, current_turn, policy),
+        memories: memory_content
+            .map(|content| vec![content.to_owned()])
+            .unwrap_or_default(),
+        compaction_checkpoint,
+        recent_history,
+        current_turn: current_turn.to_owned(),
+        tool_schema_tokens,
+    }
+}
+
+fn projection_history_layers(history: &[Message]) -> (Option<String>, Vec<String>) {
+    const COMPACTION_PREFIX: &str =
+        "[Summary of earlier conversation; original turns remain stored in history]";
+    let mut texts = history
+        .iter()
+        .map(projection_message_text)
+        .collect::<Vec<_>>();
+    let compaction_checkpoint = if texts
+        .first()
+        .is_some_and(|text| text.trim_start().starts_with(COMPACTION_PREFIX))
+    {
+        Some(texts.remove(0))
+    } else {
+        None
+    };
+    (compaction_checkpoint, texts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn projected_history_budget(
+    detail: &AgentConversationDetail,
+    policy: &BudgetPolicy,
+    anchor: &UsageAnchor,
+    system_prefix: &str,
+    paper_workspace: &str,
+    memory_content: Option<&str>,
+    current_turn: &str,
+    tool_schema_tokens: u64,
+) -> usize {
+    let input = build_context_projection_input(
+        detail,
+        policy,
+        system_prefix,
+        paper_workspace,
+        &[],
+        memory_content,
+        current_turn,
+        tool_schema_tokens,
+    );
+    let manager = ContextManager::new(*policy, anchor.clone());
+    let scaled_budget = manager.project(&input).history_budget_tokens;
+    let scale = anchor.estimate_scale();
+    let raw_budget = if scale > 0.0 {
+        (scaled_budget as f64 / scale).floor() as u64
+    } else {
+        scaled_budget
+    };
+    usize::try_from(raw_budget).unwrap_or(usize::MAX)
+}
+
+fn projection_message_text(message: &Message) -> String {
+    match message {
+        Message::System { content } => content.clone(),
+        Message::User { content } => content
+            .iter()
+            .map(|item| match item {
+                UserContent::Text(text) => text.text.clone(),
+                UserContent::ToolResult(result) => result
+                    .content
+                    .iter()
+                    .map(|content| match content {
+                        ToolResultContent::Text(text) => text.text.clone(),
+                        ToolResultContent::Json { value } => value.to_string(),
+                        ToolResultContent::Image(_) => "[tool image]".to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                UserContent::Image(_) => "[image]".to_owned(),
+                UserContent::Audio(_) => "[audio]".to_owned(),
+                UserContent::Video(_) => "[video]".to_owned(),
+                UserContent::Document(_) => "[document]".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Message::Assistant(turn) => turn
+            .content
+            .iter()
+            .map(|item| match item {
+                AssistantContent::Text(text) => text.text.clone(),
+                AssistantContent::Reasoning(reasoning) => reasoning.text.clone(),
+                AssistantContent::ToolCall(call) => format!(
+                    "tool_call:{} {}",
+                    call.function.name,
+                    serde_json::to_string(&call.function.arguments).unwrap_or_default()
+                ),
+                AssistantContent::Image(_) => "[image]".to_owned(),
+                AssistantContent::Opaque(value) => serde_json::to_string(value).unwrap_or_default(),
+                _ => "[content]".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+fn conversation_workspace_summary(detail: &AgentConversationDetail) -> String {
+    let mut lines = Vec::new();
+    let title = detail.meta.title.trim();
+    if !title.is_empty() {
+        lines.push(format!("Conversation: {}", truncate_chars(title, 240)));
+    }
+    if let Some(paper_id) = detail
+        .meta
+        .paper_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("Paper ID: {paper_id}"));
+    }
+    if let Some(attachment_id) = detail
+        .meta
+        .attachment_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("Attachment ID: {attachment_id}"));
+    }
+    lines.join("\n")
+}
+
+fn pinned_state_summary(
+    detail: &AgentConversationDetail,
+    _current_turn: &str,
+    policy: &BudgetPolicy,
+) -> String {
+    let mut lines = Vec::new();
+    let goal = detail.meta.title.trim();
+    if !goal.is_empty() {
+        lines.push(format!("Reading goal: {}", truncate_chars(goal, 160)));
+    }
+    lines.push(
+        "Constraints: answer from the current paper and its explicitly attached files only; respond in the user's language."
+            .to_owned(),
+    );
+    let budget_chars = usize::try_from(policy.pinned_state_budget)
+        .unwrap_or(300)
+        .clamp(32, 300);
+    truncate_chars(&lines.join("\n"), budget_chars)
+}
+
+fn context_checkpoint_summary(
+    detail: &AgentConversationDetail,
+) -> Option<ContextCheckpointSummary> {
+    let compaction = latest_compaction(detail)?;
+    Some(ContextCheckpointSummary {
+        id: compaction.id.clone(),
+        summary: truncate_chars(compaction.summary.trim(), 600),
+        up_to_index: compaction.up_to_index,
+        covered_message_count: if compaction.covered_message_ids.is_empty() {
+            compaction.up_to_index
+        } else {
+            compaction.covered_message_ids.len()
+        },
+        token_before: compaction.token_before,
+        token_after: compaction.token_after,
+        model: compaction.model.clone(),
+        created_at: compaction.created_at.clone(),
+        status: compaction.status.clone(),
+    })
+}
+
+fn latest_used_memory_ids(detail: &AgentConversationDetail) -> Vec<String> {
+    let Some(metadata) = detail
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .and_then(|message| message.metadata.as_ref())
+    else {
+        return Vec::new();
+    };
+    let candidates = [
+        metadata.get("usedMemoryIds"),
+        metadata.get("used_memory_ids"),
+        metadata
+            .get("context")
+            .and_then(|context| context.get("usedMemoryIds")),
+        metadata
+            .get("context")
+            .and_then(|context| context.get("used_memory_ids")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find_map(parse_memory_ids)
+        .unwrap_or_default()
+}
+
+fn parse_memory_ids(value: &Value) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    for item in items {
+        let Some(id) = item.as_str().map(str::trim).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if seen.insert(id.to_owned()) {
+            ids.push(id.to_owned());
+        }
+    }
+    Some(ids)
+}
+
+fn usage_prompt_tokens(usage: &Value) -> Option<u64> {
+    usage
+        .get("inputTokens")
+        .or_else(|| usage.get("input_tokens"))
+        .or_else(|| usage.get("promptTokens"))
+        .or_else(|| usage.get("prompt_tokens"))
+        .and_then(Value::as_u64)
+}
+
+fn post_turn_memory_extracted(metadata: Option<&Value>) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(POST_TURN_MAINTENANCE_MARKER))
+        .and_then(|marker| marker.get("memoryExtracted"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn post_turn_questions_done(metadata: Option<&Value>) -> bool {
+    metadata
+        .and_then(|metadata| metadata.get(POST_TURN_MAINTENANCE_MARKER))
+        .and_then(|marker| marker.get("questionsDone"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn set_post_turn_memory_extracted(message: &mut AgentStoredMessage) -> bool {
+    set_post_turn_marker(message, "memoryExtracted")
+}
+
+fn set_post_turn_questions_done(message: &mut AgentStoredMessage) -> bool {
+    set_post_turn_marker(message, "questionsDone")
+}
+
+fn apply_inline_follow_up_questions(
+    message: &mut Option<AgentStoredMessage>,
+    raw_questions: Option<Vec<String>>,
+) -> Vec<String> {
+    let Some(raw_questions) = raw_questions else {
+        return Vec::new();
+    };
+    let questions = clean_questions(raw_questions);
+    if let Some(message) = message.as_mut() {
+        if !questions.is_empty() {
+            set_follow_up_questions(message, &questions);
+        }
+        set_post_turn_questions_done(message);
+    }
+    questions
+}
+
+fn set_post_turn_marker(message: &mut AgentStoredMessage, key: &str) -> bool {
+    if !message.metadata.as_ref().is_some_and(Value::is_object) {
+        message.metadata = Some(json!({}));
+    }
+    let Some(metadata) = message.metadata.as_mut().and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let marker = metadata
+        .entry(POST_TURN_MAINTENANCE_MARKER.to_owned())
+        .or_insert_with(|| json!({}));
+    if !marker.is_object() {
+        *marker = json!({});
+    }
+    let Some(marker) = marker.as_object_mut() else {
+        return false;
+    };
+    if marker.get(key).and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    marker.insert(key.to_owned(), Value::Bool(true));
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_maintenance_memory_input(
+    detail: &AgentConversationDetail,
+    target_index: usize,
+    active_pdf: Option<&IndexedPdf>,
+    allowed_attachment_ids: &[String],
+    config: &AiProviderConfig,
+    candidate: &MaintenanceMemoryCandidate,
+) -> Option<AgentMemoryInput> {
+    let target = detail
+        .messages
+        .get(target_index)
+        .filter(|message| message.role == "assistant")?;
+    let text = candidate.text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let conversation_id = detail.meta.conversation_id.trim();
+    if conversation_id.is_empty() {
+        return None;
+    }
+    let run_id = target
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.get("runId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    let mut metadata = json!({
+        "origin": "post_turn_maintenance",
+        "sourceType": "post_turn_maintenance",
+        "model": config.model,
+        "conversationId": conversation_id,
+        "messageId": target.id,
+        "paperId": detail.meta.paper_id,
+    });
+
+    let (scope_id, source) = match candidate.scope {
+        AgentMemoryScope::Paper => {
+            let active_pdf = active_pdf?;
+            let paper_id = detail
+                .meta
+                .paper_id
+                .clone()
+                .or_else(|| active_pdf.paper_id.clone())?;
+            if active_pdf
+                .paper_id
+                .as_deref()
+                .is_some_and(|value| value != paper_id)
+            {
+                return None;
+            }
+            let page_index = candidate.page_index?;
+            if paper_id.trim().is_empty() || page_index as usize >= active_pdf.page_count() {
+                return None;
+            }
+            let quote = candidate
+                .quote
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            let normalized_quote = normalize_maintenance_whitespace(quote);
+            if normalized_quote.chars().count() < 4 || normalized_quote.chars().count() > 4_000 {
+                return None;
+            }
+            let attachment_id = match candidate.attachment_id.as_deref() {
+                Some(attachment_id) => {
+                    if !allowed_attachment_ids
+                        .iter()
+                        .any(|allowed| allowed == attachment_id)
+                        || active_pdf.attachment_id.as_deref() != Some(attachment_id)
+                    {
+                        return None;
+                    }
+                    Some(attachment_id.to_owned())
+                }
+                None => active_pdf.attachment_id.clone(),
+            };
+            let document = active_pdf.page_document(page_index as usize).ok()?;
+            let page_text = normalize_maintenance_whitespace(&maintenance_page_text(&document));
+            if !page_text.contains(&normalized_quote) {
+                return None;
+            }
+            metadata["pageIndex"] = json!(page_index);
+            if let Some(attachment_id) = attachment_id.as_ref() {
+                metadata["attachmentId"] = json!(attachment_id);
+            }
+            (
+                paper_id.clone(),
+                AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::PaperPage,
+                    paper_id: Some(paper_id),
+                    conversation_id: Some(conversation_id.to_owned()),
+                    run_id,
+                    message_id: Some(target.id.clone()),
+                    attachment_id,
+                    source_id: candidate.source_id.clone(),
+                    page_index: Some(page_index),
+                    section: candidate.section.clone(),
+                    locator: candidate.locator.clone(),
+                    quote: Some(quote.to_owned()),
+                    url: None,
+                },
+            )
+        }
+        AgentMemoryScope::Conversation => {
+            metadata["sourceType"] = json!("post_turn_conversation");
+            (
+                conversation_id.to_owned(),
+                AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::Message,
+                    paper_id: detail.meta.paper_id.clone(),
+                    conversation_id: Some(conversation_id.to_owned()),
+                    run_id,
+                    message_id: Some(target.id.clone()),
+                    attachment_id: None,
+                    source_id: None,
+                    page_index: None,
+                    section: None,
+                    locator: None,
+                    quote: None,
+                    url: None,
+                },
+            )
+        }
+        AgentMemoryScope::User => {
+            metadata["sourceType"] = json!("post_turn_user");
+            (
+                "global".to_owned(),
+                AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::Message,
+                    paper_id: detail.meta.paper_id.clone(),
+                    conversation_id: Some(conversation_id.to_owned()),
+                    run_id,
+                    message_id: Some(target.id.clone()),
+                    attachment_id: None,
+                    source_id: None,
+                    page_index: None,
+                    section: None,
+                    locator: None,
+                    quote: None,
+                    url: None,
+                },
+            )
+        }
+    };
+
+    Some(AgentMemoryInput {
+        scope: candidate.scope,
+        scope_id,
+        kind: candidate.kind,
+        text: text.to_owned(),
+        importance: candidate.importance.clamp(0.0, 1.0),
+        confidence: candidate.confidence.clamp(0.0, 1.0),
+        status: AgentMemoryStatus::Active,
+        metadata,
+        sources: vec![source],
+        entities: Vec::new(),
+        conflicts_with: Vec::new(),
+        superseded_by: None,
+    })
+}
+
+fn normalize_maintenance_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn maintenance_page_text(document: &PdfPageDocument) -> String {
+    let mut parts = Vec::new();
+    if !document.markdown.trim().is_empty() {
+        parts.push(document.markdown.as_str());
+    }
+    let span_text = document
+        .page
+        .spans
+        .iter()
+        .map(|span| span.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !span_text.is_empty() {
+        parts.push(span_text.as_str());
+    }
+    parts.join("\n")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1486,7 +3225,7 @@ fn user_question_text(message: &AgentStoredMessage) -> String {
         .to_owned()
 }
 
-fn effective_max_tokens(config: &AiProviderConfig, policy: CompactPolicy) -> Option<u64> {
+fn effective_max_tokens(config: &AiProviderConfig, policy: BudgetPolicy) -> Option<u64> {
     config
         .max_output_tokens
         .or(policy.max_output_tokens)
@@ -1494,6 +3233,7 @@ fn effective_max_tokens(config: &AiProviderConfig, policy: CompactPolicy) -> Opt
         .map(u64::from)
 }
 
+#[cfg(test)]
 fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
     let entries = messages
         .iter()
@@ -1538,6 +3278,7 @@ fn summarize_messages(messages: &[AgentStoredMessage]) -> String {
     }
 }
 
+#[cfg(test)]
 fn truncate_summary_text(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
@@ -1581,10 +3322,15 @@ fn truncate_summary_text(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compact::compaction_cutoff;
+    use crate::prompt::estimate_stored_messages_tokens;
     use crate::{
         pdf_context::IndexedPdf, protocol::AgentContextSnapshot, tools::build_tools_with_runtime,
     };
-    use dailypaper_storage::{AiProviderModelSpec, AiProviderPatch};
+    use dailypaper_storage::{AgentMemoryKind, AiProviderModelSpec, AiProviderPatch};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    type TestEmitter = Arc<dyn Fn(AgentStreamChunk) + Send + Sync>;
 
     async fn test_service() -> (tempfile::TempDir, AgentService) {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -1598,6 +3344,30 @@ mod tests {
             temp.path().join("pdfs"),
         ));
         (temp, AgentService::new(storage, pdf))
+    }
+
+    fn recording_emitter() -> (Arc<Mutex<Vec<AgentStreamChunk>>>, TestEmitter) {
+        let chunks = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&chunks);
+        let emit: TestEmitter = Arc::new(move |chunk| {
+            sink.lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(chunk);
+        });
+        (chunks, emit)
+    }
+
+    async fn seed_compaction_detail(store: &ConversationStore, detail: &AgentConversationDetail) {
+        store
+            .create(&detail.meta)
+            .await
+            .expect("create conversation");
+        for message in &detail.messages {
+            store
+                .append_message(&detail.meta.conversation_id, message)
+                .await
+                .expect("append message");
+        }
     }
 
     #[tokio::test]
@@ -1936,7 +3706,7 @@ mod tests {
         let config = compact_config(None, None);
         assert!(
             estimate_stored_messages_tokens(&detail.messages)
-                < CompactPolicy::from_config(&config).threshold_tokens
+                < BudgetPolicy::from_config(&config).threshold_tokens
         );
 
         service
@@ -1945,6 +3715,278 @@ mod tests {
             .expect("small history compaction check");
         assert!(detail.compactions.is_empty());
         assert_eq!(detail.meta.updated_at, "2026-01-01T00:00:00.000Z");
+    }
+
+    #[tokio::test]
+    async fn run_compaction_emits_paired_start_and_end_with_compaction_payload() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-stream-compact",
+            (0..24)
+                .map(|index| {
+                    let role = if index % 2 == 0 { "user" } else { "assistant" };
+                    stored_message(
+                        &format!("m{index}"),
+                        role,
+                        &format!("message {index} {}", "detail ".repeat(140)),
+                    )
+                })
+                .collect(),
+        );
+        seed_compaction_detail(&store, &detail).await;
+        let config = compact_config(Some(4_096), None);
+        let (chunks, emit) = recording_emitter();
+
+        let outcome = service
+            .run_compaction(
+                &store,
+                &mut detail,
+                &config,
+                CompactionMode::Auto,
+                0,
+                None,
+                Some(&emit),
+            )
+            .await
+            .expect("compaction succeeds");
+        let CompactionOutcome::Compacted { compaction } = outcome else {
+            panic!("expected compacted outcome, got {outcome:?}");
+        };
+
+        let chunks = chunks.lock().unwrap_or_else(|error| error.into_inner());
+        assert_eq!(chunks.len(), 2, "expected one start/end pair: {chunks:?}");
+        match &chunks[0] {
+            AgentStreamChunk::CompactionStart {
+                conversation_id,
+                mode,
+                up_to_index,
+                token_before,
+            } => {
+                assert_eq!(conversation_id, "conv-stream-compact");
+                assert_eq!(mode, "auto");
+                assert_eq!(*up_to_index, Some(compaction.up_to_index));
+                assert_eq!(*token_before, compaction.token_before);
+            }
+            other => panic!("expected compaction start, got {other:?}"),
+        }
+        match &chunks[1] {
+            AgentStreamChunk::CompactionEnd {
+                conversation_id,
+                compaction: ended,
+            } => {
+                assert_eq!(conversation_id, "conv-stream-compact");
+                assert_eq!(ended, &compaction);
+            }
+            other => panic!("expected compaction end, got {other:?}"),
+        }
+        assert_eq!(detail.compactions, vec![compaction]);
+    }
+
+    #[tokio::test]
+    async fn run_compaction_emits_no_events_when_summary_fails() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-stream-failed",
+            vec![
+                stored_message("m0", "assistant", ""),
+                stored_message("m1", "user", "pending question"),
+            ],
+        );
+        seed_compaction_detail(&store, &detail).await;
+        let config = compact_config(Some(1), None);
+        let (chunks, emit) = recording_emitter();
+
+        let outcome = service
+            .run_compaction(
+                &store,
+                &mut detail,
+                &config,
+                CompactionMode::Manual,
+                0,
+                None,
+                Some(&emit),
+            )
+            .await
+            .expect("failed compaction returns outcome");
+
+        assert_eq!(outcome, CompactionOutcome::Failed);
+        assert!(detail.compactions.is_empty());
+        assert!(
+            chunks
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_compaction_emits_no_events_when_cancelled() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-stream-cancel",
+            vec![
+                stored_message("m0", "assistant", "answer"),
+                stored_message("m1", "user", &format!("pending {}", "detail ".repeat(400))),
+            ],
+        );
+        seed_compaction_detail(&store, &detail).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept request");
+            let _ = request_tx.send(());
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            drop(stream);
+        });
+        let config = AiProviderConfig::new(
+            AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "test-model",
+            "test-key",
+        )
+        .with_limits(Some(4_096), Some(512));
+        let (cancel_sender, cancel_receiver) = watch::channel(false);
+        let cancel_task = tokio::spawn(async move {
+            request_rx.await.expect("provider request");
+            cancel_sender
+                .send(true)
+                .expect("request cancellation during compaction");
+        });
+        let (chunks, emit) = recording_emitter();
+
+        let outcome = service
+            .run_compaction(
+                &store,
+                &mut detail,
+                &config,
+                CompactionMode::Manual,
+                0,
+                Some(&cancel_receiver),
+                Some(&emit),
+            )
+            .await
+            .expect("cancelled compaction returns outcome");
+        cancel_task.await.expect("cancel task");
+        server.abort();
+        let _ = server.await;
+
+        assert_eq!(outcome, CompactionOutcome::Cancelled);
+        assert!(detail.compactions.is_empty());
+        assert!(
+            chunks
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_compaction_emits_no_events_when_busy() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-stream-busy",
+            vec![
+                stored_message("m0", "assistant", "answer"),
+                stored_message("m1", "user", "pending question"),
+            ],
+        );
+        seed_compaction_detail(&store, &detail).await;
+        let _lease = store
+            .begin_compaction("conv-stream-busy", "external-lease")
+            .await
+            .expect("external compaction lease");
+        let config = compact_config(Some(1), None);
+        let (chunks, emit) = recording_emitter();
+
+        let outcome = service
+            .run_compaction(
+                &store,
+                &mut detail,
+                &config,
+                CompactionMode::Manual,
+                0,
+                None,
+                Some(&emit),
+            )
+            .await
+            .expect("busy compaction returns outcome");
+
+        assert_eq!(outcome, CompactionOutcome::Busy);
+        assert!(detail.compactions.is_empty());
+        assert!(
+            chunks
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_compaction_emits_no_events_when_skipped_or_ineligible() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+
+        let mut skipped = compact_detail(
+            "conv-stream-skipped",
+            vec![
+                stored_message("m0", "user", "short"),
+                stored_message("m1", "assistant", "short answer"),
+            ],
+        );
+        seed_compaction_detail(&store, &skipped).await;
+        let (skipped_chunks, skipped_emit) = recording_emitter();
+        let skipped_outcome = service
+            .run_compaction(
+                &store,
+                &mut skipped,
+                &compact_config(Some(128_000), None),
+                CompactionMode::Auto,
+                0,
+                None,
+                Some(&skipped_emit),
+            )
+            .await
+            .expect("skipped compaction returns outcome");
+        assert!(matches!(skipped_outcome, CompactionOutcome::Skipped { .. }));
+        assert!(
+            skipped_chunks
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
+
+        let mut ineligible = compact_detail(
+            "conv-stream-ineligible",
+            vec![stored_message("m0", "user", "pending question")],
+        );
+        seed_compaction_detail(&store, &ineligible).await;
+        let (ineligible_chunks, ineligible_emit) = recording_emitter();
+        let ineligible_outcome = service
+            .run_compaction(
+                &store,
+                &mut ineligible,
+                &compact_config(Some(1), None),
+                CompactionMode::Manual,
+                0,
+                None,
+                Some(&ineligible_emit),
+            )
+            .await
+            .expect("ineligible compaction returns outcome");
+        assert_eq!(ineligible_outcome, CompactionOutcome::NoEligibleMessages);
+        assert!(
+            ineligible_chunks
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1983,7 +4025,7 @@ mod tests {
                 .expect("append message");
         }
         let config = compact_config(Some(4_096), None);
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
         let expected_cutoff = compaction_cutoff(&detail.messages, 0, policy.retain_tail);
         assert!(expected_cutoff > 0 && expected_cutoff < detail.messages.len());
@@ -2049,7 +4091,7 @@ mod tests {
                 .collect(),
         );
         let config = compact_config(Some(4_096), None);
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
         store
             .create(&detail.meta)
@@ -2103,7 +4145,7 @@ mod tests {
                 .collect(),
         );
         let config = compact_config(None, None);
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
         store
             .create(&detail.meta)
@@ -2150,7 +4192,7 @@ mod tests {
                 .collect(),
         );
         let config = compact_config(None, None);
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         assert!(estimate_stored_messages_tokens(&detail.messages) >= policy.threshold_tokens);
         store
             .create(&detail.meta)
@@ -2209,7 +4251,7 @@ mod tests {
         ));
         let mut detail = compact_detail("conv-wide-fallback", messages);
         let config = compact_config(Some(4_096), Some(512));
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         let expected_cutoff = compaction_cutoff(&detail.messages, 0, policy.retain_tail);
         assert_eq!(expected_cutoff, 41);
 
@@ -2230,14 +4272,18 @@ mod tests {
 
         assert_eq!(detail.compactions.len(), 1);
         let compaction = &detail.compactions[0];
-        assert_eq!(compaction.up_to_index, 41);
+        assert_eq!(compaction.up_to_index, 40);
         assert!(compaction.summary.chars().count() <= FALLBACK_SUMMARY_MAX_CHARS);
-        for index in [0, 19, 39, 40] {
+        for index in [0, 19, 39] {
             assert!(
                 compaction.summary.contains(&format!("message-{index:02}")),
                 "message {index} missing from fallback summary"
             );
         }
+        assert!(
+            !compaction.summary.contains("message-40"),
+            "pending user message must remain outside the checkpoint"
+        );
     }
 
     #[tokio::test]
@@ -2258,18 +4304,12 @@ mod tests {
                 .collect(),
         );
         let config = compact_config(Some(4_096), Some(512));
-        let policy = CompactPolicy::from_config(&config);
+        let policy = BudgetPolicy::from_config(&config);
         let used_tokens = estimate_stored_messages_tokens(&detail.messages);
-        assert!(
-            used_tokens < u64::try_from(policy.history_budget_for_overhead(0)).unwrap_or(u64::MAX)
-        );
+        assert!(used_tokens < policy.history_budget_for_overhead(0));
         let request_overhead = policy.input_budget.saturating_sub(used_tokens);
         assert!(request_overhead > 0);
-        assert!(
-            used_tokens
-                > u64::try_from(policy.history_budget_for_overhead(request_overhead))
-                    .unwrap_or(u64::MAX)
-        );
+        assert!(used_tokens > policy.history_budget_for_overhead(request_overhead));
 
         store
             .create(&detail.meta)
@@ -2297,18 +4337,18 @@ mod tests {
     #[test]
     fn effective_max_tokens_filters_zero_values() {
         let zero_config = compact_config(Some(32_000), Some(0));
-        let zero_policy = CompactPolicy::from_config(&zero_config);
+        let zero_policy = BudgetPolicy::from_config(&zero_config);
         assert_eq!(effective_max_tokens(&zero_config, zero_policy), None);
 
         let valid_config = compact_config(Some(32_000), Some(1_024));
-        let valid_policy = CompactPolicy::from_config(&valid_config);
+        let valid_policy = BudgetPolicy::from_config(&valid_config);
         assert_eq!(
             effective_max_tokens(&valid_config, valid_policy),
             Some(1_024)
         );
 
         let fallback_config = compact_config(Some(32_000), None);
-        let fallback_policy = CompactPolicy::from_config(&fallback_config);
+        let fallback_policy = BudgetPolicy::from_config(&fallback_config);
         assert_eq!(
             effective_max_tokens(&fallback_config, fallback_policy),
             fallback_policy.max_output_tokens.map(u64::from)
@@ -2705,6 +4745,10 @@ mod tests {
             read_cache: prewarm_read_cache(&[], 0, 1),
             figure_locations: Arc::new(Mutex::new(None)),
             sections_cache: Arc::new(Mutex::new(None)),
+            run_ledger: Arc::new(crate::run_ledger::RunLedger::new()),
+            tool_result_inline_limit: 4_000,
+            memory_enabled: true,
+            user_message_id: "user-test".to_owned(),
         })
     }
 
@@ -3133,5 +5177,539 @@ mod tests {
             metadata["followUpQuestions"],
             json!(["One?", "Two?", "Three?"])
         );
+    }
+
+    #[test]
+    fn active_tools_gate_memory_and_annotation_tools_for_current_turn() {
+        let tool_names = [
+            "read_page",
+            "search",
+            "highlight_passage",
+            "update_annotation",
+            "delete_annotation",
+            "search_memory",
+            "read_memory",
+            "remember",
+            "search_history",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+
+        let ordinary = active_tools_for_run(tool_names.clone(), true, "解释这张图")
+            .expect("some tools are gated");
+        assert!(ordinary.iter().any(|name| name == "read_page"));
+        assert!(ordinary.iter().any(|name| name == "search"));
+        assert!(ordinary.iter().any(|name| name == "search_memory"));
+        assert!(ordinary.iter().any(|name| name == "read_memory"));
+        assert!(ordinary.iter().any(|name| name == "remember"));
+        assert!(ordinary.iter().any(|name| name == "search_history"));
+        assert!(!ordinary.iter().any(|name| name == "highlight_passage"));
+        assert!(!ordinary.iter().any(|name| name == "update_annotation"));
+        assert!(!ordinary.iter().any(|name| name == "delete_annotation"));
+
+        let memory_disabled =
+            active_tools_for_run(tool_names, false, "解释这张图").expect("memory tools are gated");
+        assert!(memory_disabled.iter().any(|name| name == "read_page"));
+        assert!(!memory_disabled.iter().any(|name| name == "search_memory"));
+        assert!(!memory_disabled.iter().any(|name| name == "read_memory"));
+        assert!(!memory_disabled.iter().any(|name| name == "remember"));
+        assert!(!memory_disabled.iter().any(|name| name == "search_history"));
+    }
+
+    #[tokio::test]
+    async fn context_status_hides_history_memory_ids_when_memory_is_disabled() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let mut detail = compact_detail("conv-status-memory", vec![]);
+        detail.meta.paper_id = None;
+        detail.meta.attachment_id = None;
+        let mut assistant = stored_message("a1", "assistant", "Grounded answer.");
+        assistant.metadata = Some(json!({"usedMemoryIds": []}));
+        detail.messages.push(assistant);
+        seed_compaction_detail(&store, &detail).await;
+
+        let memory = service
+            .storage
+            .agent_upsert_memory(&AgentMemoryInput {
+                scope: AgentMemoryScope::Conversation,
+                scope_id: "conv-status-memory".to_owned(),
+                kind: AgentMemoryKind::Fact,
+                text: "The trial reported reduced readmission after treatment.".to_owned(),
+                importance: 0.7,
+                confidence: 0.8,
+                status: AgentMemoryStatus::Active,
+                metadata: json!({}),
+                sources: vec![AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::Message,
+                    paper_id: None,
+                    conversation_id: Some("conv-status-memory".to_owned()),
+                    run_id: Some("run-1".to_owned()),
+                    message_id: Some("a1".to_owned()),
+                    attachment_id: None,
+                    source_id: None,
+                    page_index: None,
+                    section: None,
+                    locator: None,
+                    quote: None,
+                    url: None,
+                }],
+                entities: Vec::new(),
+                conflicts_with: Vec::new(),
+                superseded_by: None,
+            })
+            .await
+            .expect("store memory");
+        let mut detail = store
+            .load("conv-status-memory")
+            .await
+            .expect("reload conversation");
+        detail.messages[0].metadata = Some(json!({"usedMemoryIds": [memory.id]}));
+        store
+            .append_message("conv-status-memory", &detail.messages[0])
+            .await
+            .expect("update assistant memory metadata");
+
+        let mut updates = serde_json::Map::new();
+        updates.insert("agentMemory".to_owned(), json!(false));
+        service
+            .storage
+            .update_ai_features(&updates)
+            .await
+            .expect("disable memory");
+        let disabled = service
+            .get_context_status("conv-status-memory", None, None)
+            .await
+            .expect("disabled status");
+        assert_eq!(disabled.memory_enabled, Some(false));
+        assert_eq!(disabled.memory_count, 0);
+        assert!(disabled.used_memory_ids.is_empty());
+        assert_eq!(
+            disabled
+                .layers
+                .iter()
+                .find(|layer| layer.kind == crate::context::ContextLayerKind::Memory)
+                .map(|layer| layer.tokens),
+            Some(0)
+        );
+
+        updates.insert("agentMemory".to_owned(), json!(true));
+        service
+            .storage
+            .update_ai_features(&updates)
+            .await
+            .expect("enable memory");
+        let enabled = service
+            .get_context_status("conv-status-memory", None, None)
+            .await
+            .expect("enabled status");
+        assert_eq!(enabled.memory_enabled, Some(true));
+        assert_eq!(enabled.memory_count, 1);
+        assert_eq!(enabled.used_memory_ids, vec![memory.id]);
+        assert!(
+            enabled
+                .layers
+                .iter()
+                .find(|layer| layer.kind == crate::context::ContextLayerKind::Memory)
+                .is_some_and(|layer| layer.tokens > 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_conversation_cleans_conversation_memory_and_paper_sources() {
+        let (_temp, service) = test_service().await;
+        let store = service.conversation_store();
+        let detail = compact_detail(
+            "conv-delete-memory",
+            vec![stored_message("a1", "assistant", "Answer")],
+        );
+        seed_compaction_detail(&store, &detail).await;
+
+        let conversation_memory = service
+            .storage
+            .agent_upsert_memory(&AgentMemoryInput {
+                scope: AgentMemoryScope::Conversation,
+                scope_id: "conv-delete-memory".to_owned(),
+                kind: AgentMemoryKind::Decision,
+                text: "Conversation-only decision.".to_owned(),
+                importance: 0.5,
+                confidence: 0.7,
+                status: AgentMemoryStatus::Active,
+                metadata: json!({}),
+                sources: vec![AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::Message,
+                    paper_id: Some("paper-1".to_owned()),
+                    conversation_id: Some("conv-delete-memory".to_owned()),
+                    run_id: Some("run-1".to_owned()),
+                    message_id: Some("a1".to_owned()),
+                    attachment_id: None,
+                    source_id: None,
+                    page_index: None,
+                    section: None,
+                    locator: None,
+                    quote: None,
+                    url: None,
+                }],
+                entities: Vec::new(),
+                conflicts_with: Vec::new(),
+                superseded_by: None,
+            })
+            .await
+            .expect("conversation memory");
+        let paper_memory = service
+            .storage
+            .agent_upsert_memory(&AgentMemoryInput {
+                scope: AgentMemoryScope::Paper,
+                scope_id: "paper-1".to_owned(),
+                kind: AgentMemoryKind::Fact,
+                text: "Paper fact sourced only from this conversation.".to_owned(),
+                importance: 0.6,
+                confidence: 0.8,
+                status: AgentMemoryStatus::Active,
+                metadata: json!({}),
+                sources: vec![AgentMemorySourceInput {
+                    kind: AgentMemorySourceKind::PaperPage,
+                    paper_id: Some("paper-1".to_owned()),
+                    conversation_id: Some("conv-delete-memory".to_owned()),
+                    run_id: Some("run-1".to_owned()),
+                    message_id: Some("a1".to_owned()),
+                    attachment_id: None,
+                    source_id: None,
+                    page_index: Some(0),
+                    section: None,
+                    locator: None,
+                    quote: Some("Verified paper quote.".to_owned()),
+                    url: None,
+                }],
+                entities: Vec::new(),
+                conflicts_with: Vec::new(),
+                superseded_by: None,
+            })
+            .await
+            .expect("paper memory");
+
+        service
+            .delete_conversation("conv-delete-memory")
+            .await
+            .expect("delete conversation");
+        assert!(
+            service
+                .storage
+                .agent_get_memory(&conversation_memory.id)
+                .await
+                .expect("load conversation memory")
+                .is_none()
+        );
+        let archived = service
+            .storage
+            .agent_get_memory(&paper_memory.id)
+            .await
+            .expect("load paper memory")
+            .expect("paper memory remains archived");
+        assert_eq!(archived.status, AgentMemoryStatus::Archived);
+        assert_eq!(archived.source_count, 0);
+        assert!(archived.sources.is_empty());
+    }
+
+    struct MockCompletionServer {
+        base_url: String,
+        requests: Arc<Mutex<Vec<String>>>,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl MockCompletionServer {
+        async fn start(response_text: String) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind mock provider");
+            let address = listener.local_addr().expect("mock address");
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let recorded = Arc::clone(&requests);
+            let response_body = json!({
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "test-model",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": response_text},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
+            })
+            .to_string();
+            let handle = tokio::spawn(async move {
+                loop {
+                    let Ok((mut stream, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let body = read_test_http_body(&mut stream).await.unwrap_or_default();
+                    recorded
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .push(body);
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        response_body.len(),
+                        response_body
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            });
+            Self {
+                base_url: format!("http://{address}/v1"),
+                requests,
+                handle,
+            }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        }
+    }
+
+    impl Drop for MockCompletionServer {
+        fn drop(&mut self) {
+            self.handle.abort();
+        }
+    }
+
+    async fn read_test_http_body(stream: &mut tokio::net::TcpStream) -> Option<String> {
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_end = loop {
+            let count = stream.read(&mut chunk).await.ok()?;
+            if count == 0 {
+                return None;
+            }
+            buffer.extend_from_slice(&chunk[..count]);
+            if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buffer[..header_end]);
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        let mut body = buffer[header_end + 4..].to_vec();
+        while body.len() < content_length {
+            let count = stream.read(&mut chunk).await.ok()?;
+            if count == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..count]);
+        }
+        body.truncate(content_length);
+        Some(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    async fn configure_mock_provider(service: &AgentService, base_url: &str) {
+        service
+            .storage
+            .create_ai_provider(AiProviderPatch {
+                name: Some("Mock Provider".to_owned()),
+                provider_type: Some("openai-completions".to_owned()),
+                base_url: Some(base_url.to_owned()),
+                model: Some("test-model".to_owned()),
+                models: None,
+                model_specs: None,
+                api_key: Some("test-key".to_owned()),
+                is_default: Some(true),
+                clear_api_key: None,
+            })
+            .await
+            .expect("create mock provider");
+    }
+
+    #[tokio::test]
+    async fn post_turn_maintenance_persists_questions_and_memories_once() {
+        let (_temp, service) = test_service().await;
+        let payload = json!({
+            "questions": ["Question one?", "Question two?", "Question three?", "Question four?"],
+            "memories": [{
+                "scope": "conversation",
+                "kind": "decision",
+                "text": "The user prefers methods grounded in direct evidence.",
+                "importance": 0.8,
+                "confidence": 0.9
+            }]
+        })
+        .to_string();
+        let server = MockCompletionServer::start(payload).await;
+        configure_mock_provider(&service, &server.base_url).await;
+
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-post-turn",
+            vec![
+                stored_message("u1", "user", "What did the study find?"),
+                stored_message("a1", "assistant", "The intervention improved outcomes."),
+            ],
+        );
+        detail.meta.paper_id = None;
+        detail.meta.attachment_id = None;
+        detail.messages[1].metadata = Some(json!({"runId": "run-1"}));
+        seed_compaction_detail(&store, &detail).await;
+
+        let questions = service
+            .generate_follow_up_questions("conv-post-turn", "a1", None, None, Some("zh-CN"))
+            .await
+            .expect("post-turn maintenance");
+        assert_eq!(questions.len(), 3);
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "two logical fields share one request"
+        );
+        let request = &server.requests()[0];
+        assert!(request.contains("post-turn maintenance"));
+        assert!(request.contains("durable memory candidates"));
+
+        let loaded = store
+            .load("conv-post-turn")
+            .await
+            .expect("reload conversation");
+        let metadata = loaded.messages[1].metadata.as_ref().expect("metadata");
+        assert_eq!(
+            metadata["followUpQuestions"].as_array().map(Vec::len),
+            Some(3)
+        );
+        assert_eq!(metadata["postTurnMaintenance"]["questionsDone"], true);
+        assert_eq!(metadata["postTurnMaintenance"]["memoryExtracted"], true);
+        let memories = service
+            .storage
+            .agent_list_memories(&AgentMemoryListQuery {
+                scope: Some(AgentMemoryScope::Conversation),
+                scope_id: Some("conv-post-turn".to_owned()),
+                ..AgentMemoryListQuery::default()
+            })
+            .await
+            .expect("list memories");
+        assert_eq!(memories.len(), 1);
+        assert!(memories[0].text.contains("direct evidence"));
+
+        let repeated = service
+            .generate_follow_up_questions("conv-post-turn", "a1", None, None, Some("zh-CN"))
+            .await
+            .expect("repeat post-turn maintenance");
+        assert_eq!(repeated, questions);
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "completed maintenance must not issue another provider request"
+        );
+    }
+
+    #[tokio::test]
+    async fn post_turn_maintenance_skips_memory_when_memory_feature_is_disabled() {
+        let (_temp, service) = test_service().await;
+        let payload = json!({
+            "questions": ["Follow-up question?"],
+            "memories": [{
+                "scope": "conversation",
+                "kind": "decision",
+                "text": "This memory must not be persisted."
+            }]
+        })
+        .to_string();
+        let server = MockCompletionServer::start(payload).await;
+        configure_mock_provider(&service, &server.base_url).await;
+
+        let mut updates = serde_json::Map::new();
+        updates.insert("agentMemory".to_owned(), json!(false));
+        service
+            .storage
+            .update_ai_features(&updates)
+            .await
+            .expect("disable memory");
+
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-post-turn-no-memory",
+            vec![
+                stored_message("u1", "user", "Summarize the result."),
+                stored_message("a1", "assistant", "The result was positive."),
+            ],
+        );
+        detail.meta.paper_id = None;
+        detail.meta.attachment_id = None;
+        seed_compaction_detail(&store, &detail).await;
+
+        let questions = service
+            .generate_follow_up_questions(
+                "conv-post-turn-no-memory",
+                "a1",
+                None,
+                None,
+                Some("en-US"),
+            )
+            .await
+            .expect("questions only");
+        assert_eq!(questions, vec!["Follow-up question?"]);
+        assert_eq!(server.requests().len(), 1);
+        assert!(!server.requests()[0].contains("durable memory candidates"));
+        let loaded = store
+            .load("conv-post-turn-no-memory")
+            .await
+            .expect("reload conversation");
+        let metadata = loaded.messages[1].metadata.as_ref().expect("metadata");
+        assert_eq!(metadata["postTurnMaintenance"]["questionsDone"], true);
+        assert_ne!(
+            metadata["postTurnMaintenance"]["memoryExtracted"].as_bool(),
+            Some(true)
+        );
+        let memories = service
+            .storage
+            .agent_list_memories(&AgentMemoryListQuery {
+                scope: Some(AgentMemoryScope::Conversation),
+                scope_id: Some("conv-post-turn-no-memory".to_owned()),
+                ..AgentMemoryListQuery::default()
+            })
+            .await
+            .expect("list memories");
+        assert!(memories.is_empty());
+    }
+
+    #[tokio::test]
+    async fn post_turn_maintenance_makes_no_request_when_both_features_are_disabled() {
+        let (_temp, service) = test_service().await;
+        let server = MockCompletionServer::start("{}".to_owned()).await;
+        configure_mock_provider(&service, &server.base_url).await;
+
+        let mut updates = serde_json::Map::new();
+        updates.insert("agentFollowUps".to_owned(), json!(false));
+        updates.insert("agentMemory".to_owned(), json!(false));
+        service
+            .storage
+            .update_ai_features(&updates)
+            .await
+            .expect("disable post-turn features");
+
+        let store = service.conversation_store();
+        let mut detail = compact_detail(
+            "conv-post-turn-off",
+            vec![stored_message("a1", "assistant", "Answer.")],
+        );
+        detail.meta.paper_id = None;
+        detail.meta.attachment_id = None;
+        seed_compaction_detail(&store, &detail).await;
+
+        let questions = service
+            .generate_follow_up_questions("conv-post-turn-off", "a1", None, None, None)
+            .await
+            .expect("disabled maintenance is a no-op");
+        assert!(questions.is_empty());
+        assert!(server.requests().is_empty());
     }
 }

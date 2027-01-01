@@ -15,6 +15,7 @@ use sqlx::{
 };
 
 mod agent;
+mod agent_memory;
 mod ai;
 mod annotations;
 mod collection;
@@ -35,6 +36,12 @@ mod recommendation_profile;
 mod sql;
 
 pub use agent::{AgentConversationIndexRow, AgentMessageIndexEntry, AgentSearchHit};
+pub use agent_memory::{
+    AgentConversationMemoryCleanup, AgentMemoryCandidate, AgentMemoryInput, AgentMemoryKind,
+    AgentMemoryListQuery, AgentMemoryRecord, AgentMemoryScope, AgentMemoryScoreComponents,
+    AgentMemorySearchHit, AgentMemorySearchQuery, AgentMemorySource, AgentMemorySourceInput,
+    AgentMemorySourceKind, AgentMemoryStatus,
+};
 pub use ai::{
     AiFeaturesUpdateError, AiProviderModelSpec, AiProviderPatch, AiProviderPublic,
     AiProviderSecret, AiProvidersState, DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL,
@@ -119,6 +126,8 @@ pub struct AiFeatures {
     pub insights: bool,
     pub recommendation: bool,
     pub agent_follow_ups: bool,
+    pub agent_memory: bool,
+    pub agent_auto_compact: bool,
 }
 
 impl Default for AiFeatures {
@@ -128,6 +137,8 @@ impl Default for AiFeatures {
             insights: true,
             recommendation: true,
             agent_follow_ups: true,
+            agent_memory: true,
+            agent_auto_compact: true,
         }
     }
 }
@@ -306,6 +317,7 @@ impl Storage {
         }
 
         MIGRATOR.run(&pool).await?;
+        agent_memory::ensure_memory_schema(&pool).await?;
         set_private_file_permissions(&absolute_path)?;
         Ok(StorageState {
             pool,
@@ -500,7 +512,9 @@ impl Storage {
             ai_features.translation,
             ai_features.insights,
             ai_features.recommendation,
-            ai_features.agent_follow_ups
+            ai_features.agent_follow_ups,
+            ai_features.agent_memory,
+            ai_features.agent_auto_compact
         ]))?;
         Ok(Sha1::digest(raw)
             .iter()
@@ -606,6 +620,18 @@ pub fn parse_ai_features(raw: Option<&str>) -> AiFeatures {
             .and_then(serde_json::Value::as_bool)
         {
             features.agent_follow_ups = value;
+        }
+        if let Some(value) = object
+            .get("agentMemory")
+            .and_then(serde_json::Value::as_bool)
+        {
+            features.agent_memory = value;
+        }
+        if let Some(value) = object
+            .get("agentAutoCompact")
+            .and_then(serde_json::Value::as_bool)
+        {
+            features.agent_auto_compact = value;
         }
     }
     features

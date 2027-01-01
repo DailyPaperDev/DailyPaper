@@ -101,7 +101,12 @@ impl Storage {
         for (key, value) in values {
             if !matches!(
                 key.as_str(),
-                "translation" | "insights" | "recommendation" | "agentFollowUps"
+                "translation"
+                    | "insights"
+                    | "recommendation"
+                    | "agentFollowUps"
+                    | "agentMemory"
+                    | "agentAutoCompact"
             ) {
                 return Err(AiFeaturesUpdateError::Validation(format!(
                     "不支持的 AI 功能：{key}"
@@ -127,6 +132,8 @@ impl Storage {
                 "insights" => features.insights = enabled,
                 "recommendation" => features.recommendation = enabled,
                 "agentFollowUps" => features.agent_follow_ups = enabled,
+                "agentMemory" => features.agent_memory = enabled,
+                "agentAutoCompact" => features.agent_auto_compact = enabled,
                 _ => {}
             }
         }

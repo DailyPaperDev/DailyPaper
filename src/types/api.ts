@@ -423,13 +423,21 @@ interface BootstrapSummary {
   latestRun: string | null;
 }
 
-export type AiFeatureKey = "translation" | "insights" | "recommendation" | "agentFollowUps";
+export type AiFeatureKey =
+  | "translation"
+  | "insights"
+  | "recommendation"
+  | "agentFollowUps"
+  | "agentMemory"
+  | "agentAutoCompact";
 
 export interface AiFeatures {
   translation: boolean;
   insights: boolean;
   recommendation: boolean;
   agentFollowUps: boolean;
+  agentMemory: boolean;
+  agentAutoCompact: boolean;
 }
 
 export interface AiFeaturesResponse {

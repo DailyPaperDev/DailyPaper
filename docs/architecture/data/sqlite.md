@@ -17,6 +17,7 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 - `0013_title_translation.sql`：`papers` 增加独立标题翻译缓存 `title_zh`、`title_translated_at`、`title_translation_model`，不改摘要翻译列。
 - `0014_ai_provider_completions.sql`：重建 `ai_providers` 以扩展 `provider_type` 的 `CHECK` 约束，支持 `openai-completions`，完整保留既有 provider 行、Key、默认项与 `models_json`。
 - `0015_ai_provider_model_specs.sql`：`ai_providers` 增加 `model_specs_json TEXT NOT NULL DEFAULT '[]'`，按模型保存可选 `contextWindow`/`maxOutputTokens`，既有 Provider 默认空数组保持兼容。
+- `0016_agent_memory.sql`：新增长期记忆 `agent_memories`、来源 `agent_memory_sources`、实体 `agent_memory_entities` 及 scope/status、lookup、kind/updated、last_recalled、source/entity 索引；创建 `agent_memory_fts_word`（FTS5 `unicode61` external-content 与同步触发器）及 `agent_conversations` 删除清理触发器。`agent_memory_fts_trigram` 不在迁移中硬创建，由存储运行时探测 SQLite tokenizer 支持后再建表/触发器，不支持则移除并降级。
 
 ## 数据域与读写职责
 
@@ -28,4 +29,11 @@ SQLite 数据库是论文与读者状态的唯一运行时来源，由 `src-taur
 - **推荐**：`recommendation_profile` 保存偏好关键词/描述/AI 派生字段与错误；`daily_recommendations` 以 `recommend_date` 为主键保存 `created_at`、`pool_count`、`target_size` 与 `recommended_json`。
 - **AI 与配置**：`ai_providers` 保存 Provider 配置、多模型 `models_json` 与逐模型 `model_specs_json`（模型 ID、`contextWindow`、`maxOutputTokens`），模型与规格均不设固定数量上限。写入路径严格校验并拒绝未知模型、空 ID、`0`、超出 `1..=4_294_967_295` 的值、同时填写时最大输出不小于上下文，重复模型 ID 去重；读取路径容错，过滤非法/未知/重复条目，损坏 JSON 回退空数组。更新 Provider 省略 `modelSpecs` 且主模型变化时，存储会将旧主模型规格迁移到新主模型（即使同时提供 `models` 也执行）；旧主模型仍在最终列表时不迁移，新主模型已有规格时保留既有规格不覆盖；之后规格过滤为最终模型集合；`app_settings`（功能开关/legacy Key）、`meta`（引导/同步状态）、`journals`（期刊范围/分组）。应用配置中心写入私有 `config/app.json`，不以 SQLite 为主。
 - **期刊指标**：2026 IF（2025 JIF）是前端静态只读数据，不写数据库、不参与推荐；采集配置 `config/collector.json` v4 持有追踪期刊与 ISSN 映射及 arXiv/bioRxiv 来源/默认分区（用户分区选择分别保存在私有 `collector-arxiv-categories.json` 与 `collector-biorxiv-categories.json`）。
+
+## Agent 长期记忆
+
+- 写入与冲突：`agent_memory.rs` 对记忆文本做 NFKC、小写与字母数字归一化，按 `scope + scope_id + kind + normalized_text` 生成 40 位 SHA-1 `fingerprint`；精确重复按 `scope/scope_id/kind/fingerprint` 合并（跳过 superseded），近似重复在同 scope/kind 最近 500 条 active 记录中按 token Jaccard ≥ 0.82 判断。合并保留原记录并取 importance/confidence 最大值、合并 metadata、去重 sources/entities、重算 `source_count`；否定极性变化或显式 `conflicts_with` 命中时标记双方 `conflict=1` 并保留两条记录。
+- 来源与 scope：`user` scope 缺省 `scope_id` 归一为 `global`，`paper`/`conversation` 必须有非空 `scope_id`。paper 记忆必须至少含一条可验证论文或附件来源（`paper_page`/`paper_section`/`figure`/`attachment_page`/`annotation`，且 `paper_id` 等于 `scope_id`），拒绝 web-only、message-only 或 compaction-only 作为论文证明；web 来源必须带 `url` 或 `sourceId`，其他来源需 locator、quote、页码等可验证字段。`source_key` 由归一化来源字段哈希并受 `UNIQUE(memory_id, source_key)` 约束；实体来自显式输入、文本内标识、来源论文标题与别名，最多 64 个。
+- FTS、检索与清理：`agent_memory_fts_word` 随迁移建立并由触发器同步，`agent_memory_fts_trigram` 在打开库/重建时探测支持后创建，不支持则删除并降级；检索组合 word FTS、CJK trigram、实体索引与 `normalized_text LIKE`，在 FTS 缺失/报错、短词或候选为空时回退 `LIKE`。默认只检索 active，可按 scope/paper/conversation/kind 过滤；评分权重为 lexical 0.45、scope 0.20、recency 0.10（30 天半衰期）、importance 0.10、confidence 0.07、entity 0.08，search 默认 8 条（上限 100）、list 默认 50 条（上限 200）、snippet 截取 300 字符窗口。删除记忆由外键级联清理 sources/entities 并经 FTS 触发器同步，`agent_reset_memories` 可按 scope/scope_id 过滤。删除会话时，触发器 `agent_conversations_memory_cleanup` 与服务层 `agent_cleanup_conversation_memories` 均执行幂等清理：删除 conversation scope 记忆和该会话的全部 memory source（含共享 paper 记忆来源）、重算 `source_count`，并将失去全部来源的 active paper 记忆归档，保留 user scope 与其他来源。
+- 离线评测：`tests/agent_memory.rs` 覆盖 schema 初始化与 `0016` 幂等升级、精确/近似去重、冲突保留、中英实体检索、FTS/LIKE 回退与重建、来源隔离、事务回滚、会话删除清理及 list/recall/delete/reset；`tests/agent_memory_eval.rs` 使用中英/混合语料与 paper/user 干扰条目，要求 Recall@5、MRR、nDCG@5 均 ≥ 0.90、不低于 naive lexical baseline 且至少一项严格优于 baseline，并验证 paper/scope 隔离。
 

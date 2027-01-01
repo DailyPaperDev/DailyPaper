@@ -18,8 +18,7 @@ withDefaults(defineProps<{
   resizable?: boolean;
   hasMore?: boolean;
   loadingOlder?: boolean;
-  followUpQuestions?: string[];
-  followUpLoading?: boolean;
+  followUpsEnabled?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -29,8 +28,7 @@ withDefaults(defineProps<{
   resizable: false,
   hasMore: false,
   loadingOlder: false,
-  followUpQuestions: () => [],
-  followUpLoading: false,
+  followUpsEnabled: true,
   saveArtifact: undefined,
 });
 
@@ -57,8 +55,7 @@ const emit = defineEmits<{
     :resizable="resizable"
     :has-more="hasMore"
     :loading-older="loadingOlder"
-    :follow-up-questions="followUpQuestions"
-    :follow-up-loading="followUpLoading"
+    :follow-ups-enabled="followUpsEnabled"
     :save-artifact="saveArtifact"
     @approve="emit('approve', $event)"
     @reject="emit('reject', $event)"
@@ -70,6 +67,9 @@ const emit = defineEmits<{
     @load-older="emit('load-older')"
     @select-follow-up="emit('select-follow-up', $event)"
   >
+    <template v-if="$slots['before-messages']" #before-messages>
+      <slot name="before-messages" />
+    </template>
     <template v-if="$slots.composer" #composer="scope">
       <slot name="composer" v-bind="scope" />
     </template>

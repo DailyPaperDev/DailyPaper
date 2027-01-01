@@ -17,10 +17,10 @@
 | [architecture/backend/browser.md](architecture/backend/browser.md) | Tauri 隐藏 WebView 多出版社采集、发布商策略/默认强制与授权白名单、限速缓存、挑战检测与页面提取 |
 | [architecture/backend/ai.md](architecture/backend/ai.md) | AI provider、模型发现、Rig 模型与单轮任务 |
 | [architecture/backend/pdf.md](architecture/backend/pdf.md) | PDF 来源发现、下载、元信息/全文与预解析索引 |
-| [architecture/backend/agent.md](architecture/backend/agent.md) | 阅读 Agent、JSONL 对话、工具与产物/标注 |
+| [architecture/backend/agent.md](architecture/backend/agent.md) | 阅读 Agent、分层上下文、JSONL 对话、长期记忆、工具与产物/标注 |
 | [architecture/backend/ga.md](architecture/backend/ga.md) | Google Analytics 4 Loopback WebView 隔离传输、`client_id` 持久化与安全约束 |
 | [architecture/data.md](architecture/data.md) | 数据架构概览与跨层约束 |
-| [architecture/data/sqlite.md](architecture/data/sqlite.md) | SQLite migrations、数据域与读模型 |
+| [architecture/data/sqlite.md](architecture/data/sqlite.md) | SQLite migrations、数据域、Agent 长期记忆与读模型 |
 | [architecture/data/directories.md](architecture/data/directories.md) | 数据目录解析、位置指针与运行时布局 |
 | [architecture/data/migration.md](architecture/data/migration.md) | 在线数据目录迁移与原子安装 |
 | [architecture/data/security.md](architecture/data/security.md) | 私有文件权限/路径校验与隐私边界 |
@@ -55,7 +55,7 @@
 | `crates/dailypaper-runtime/` | 运行时初始化、目录、日志与外链 | [runtime-config](architecture/backend/runtime-config.md) |
 | `crates/dailypaper-paths/` | 数据目录解析与路径覆盖 | [directories](architecture/data/directories.md) |
 | `crates/dailypaper-storage/` | SQLx SQLite、读模型、迁移与私有文件 | [storage](architecture/backend/storage.md)、[sqlite](architecture/data/sqlite.md) |
-| `crates/dailypaper-storage/migrations/` | SQLite 增量迁移（`0001`–`0015`；`0015_ai_provider_model_specs.sql` 为 `ai_providers` 增加 `model_specs_json`） | [sqlite](architecture/data/sqlite.md) |
+| `crates/dailypaper-storage/migrations/` | SQLite 增量迁移（`0001`–`0016`；`0016_agent_memory.sql` 新增长期记忆/来源/实体表、word FTS5 与会话删除清理触发器） | [sqlite](architecture/data/sqlite.md) |
 | `crates/dailypaper-recommend/` | 推荐引擎、论文池与偏好读模型 | [recommendations](architecture/backend/recommendations.md) |
 | `crates/dailypaper-collector/` | 公开来源采集、去重、并发编排与调度 | [collector](architecture/backend/collector.md) |
 | `crates/dailypaper-browser/` | 多出版社策略、域名限速/退避、缓存、挑战检测、文献检索与页面提取 | [browser](architecture/backend/browser.md) |
@@ -71,13 +71,26 @@ AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
 | --- | --- | --- |
 | `discovery.rs` | 模型列表发现、15 秒超时、去重与最多 500 条截断、结果规范化 | [ai](architecture/backend/ai.md) |
 
-阅读 Agent compact 策略、章节读取与延伸问题源码（`src-tauri/crates/dailypaper-agent/src/`）：
+阅读 Agent 上下文、compact、章节读取与 post-turn maintenance 源码（`src-tauri/crates/dailypaper-agent/src/`）：
 
 | 路径 | 职责 | 详情 |
 | --- | --- | --- |
-| `compact.rs` | 动态 token compact 策略：`context_window` 决定阈值（缺失回退 48K/32K/12K，不受 `max_output_tokens` 影响）；`max_output_tokens` 约束有效输出与摘要输出上限，配置上下文窗口时还影响输入/历史预算与尾部保留；自动 compact 仅由 token 压力触发、不再按固定消息数触发，含摘要裁剪/取消与确定性回退 | [agent](architecture/backend/agent.md) |
-| `followups.rs` | 回复后延伸问题：目标与功能开关校验、对话/论文上下文裁剪、独立完成请求、严格 JSON/按行回退解析、去重与最多 3 题、metadata 持久化 | [agent](architecture/backend/agent.md) |
+| `context/mod.rs` | `ContextManager` 组合预算、usage 校准与投影，输出上下文状态和历史预算 | [agent](architecture/backend/agent.md) |
+| `context/budget.rs` | 窗口/输出/历史/工具/记忆预算推导、CJK token 估算与 usage EWMA/overflow pressure | [agent](architecture/backend/agent.md) |
+| `context/projection.rs` | 七层上下文投影、cache-stable prefix、pinned state 与 `ContextStatus` | [agent](architecture/backend/agent.md) |
+| `context/memory.rs` | 长期记忆召回块的 untrusted reference 格式与预算裁剪 | [agent](architecture/backend/agent.md) |
+| `context/overflow.rs` | length overflow 分类、单次恢复状态与输出上限缩放 | [agent](architecture/backend/agent.md) |
+| `context/tool_result.rs` | 工具结果内联/spill/prune 策略、路径与内联图片清洗、确定性截断 | [agent](architecture/backend/agent.md) |
+| `run_ledger.rs` | 按工具名、canonical 参数与 occurrence 记录/重放工具成功或错误结果 | [agent](architecture/backend/agent.md) |
+| `compact.rs` | 动态 token compact、auto/manual/overflow 模式、checkpoint 元数据与租约/上下文事件配对 | [agent](architecture/backend/agent.md) |
+| `followups.rs` | post-turn maintenance：延伸问题与记忆候选生成、解析、预算/校验及 metadata 持久化 | [agent](architecture/backend/agent.md) |
 | `sections.rs` | 论文章节识别（Abstract/Introduction/Methods/Results/Discussion/References 等）、页码与行范围定位、完整章节文本提取及字符切片 | [agent](architecture/backend/agent.md) |
+
+Agent 长期记忆存储源码（`src-tauri/crates/dailypaper-storage/src/`）：
+
+| 路径 | 职责 | 详情 |
+| --- | --- | --- |
+| `agent_memory.rs` | 长期记忆 schema/FTS 初始化、归一化与去重/冲突写入、来源与实体索引、检索/召回及会话清理 | [sqlite](architecture/data/sqlite.md) |
 
 采集器分区选择与预印本来源源码（`src-tauri/crates/dailypaper-collector/src/`）：
 
@@ -100,7 +113,7 @@ AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
 | --- | --- |
 | `dailypaper-agent` | `conversation.rs`, `pdf_context.rs`, `service.rs` |
 | `dailypaper-ai` | `client.rs`, `discovery.rs`, `errors.rs`, `provider.rs`, `recommendation.rs`, `tasks.rs` |
-| `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_window.rs`, `runtime.rs` |
+| `dailypaper-api` | `agent.rs`, `library.rs`, `pdf_source.rs`, `pdf_window.rs`, `runtime.rs` |
 | `dailypaper-browser` | `cache.rs`, `challenge.rs`, `extract.rs`, `publishers.rs`, `rate_limit.rs`, `search.rs` |
 | `dailypaper-collector` | `arxiv.rs`, `arxiv_selection.rs`, `biorxiv.rs`, `biorxiv_selection.rs`, `browser_provider.rs`, `config.rs`, `config_store.rs`, `europepmc.rs`, `http.rs`, `journals.rs`, `manager.rs`, `models.rs`, `normalize.rs`, `openalex.rs`, `progress.rs`, `providers.rs`, `pubmed.rs`, `scheduler.rs`, `service.rs`, `state.rs`, `text.rs`, `time.rs` |
 | `dailypaper-ga` | `client_id.rs`, `protocol.rs`, `server.rs`, `transport.rs` |
@@ -109,6 +122,6 @@ AI Provider 模型发现源码（`src-tauri/crates/dailypaper-ai/src/`）：
 | `dailypaper-pdf` | `download.rs`, `fulltext.rs`, `fulltext_service.rs`, `local.rs`, `lookup.rs`, `metadata.rs`, `paper_metadata.rs`, `pdf_index.rs`, `resolver.rs`, `service.rs`, `url_policy.rs` |
 | `dailypaper-recommend` | `daily.rs`, `engine.rs`, `pool_page.rs`, `preferences.rs`, `recommendations.rs` |
 | `dailypaper-runtime` | `external.rs`, `runtime.rs` |
-| `dailypaper-storage` | `agent.rs`, `ai_providers.rs`, `ai_records.rs`, `annotations.rs`, `bootstrap.rs`, `collection.rs`, `favorites.rs`, `favorites_page.rs`, `features.rs`, `feedback.rs`, `library.rs`, `migration.rs`, `onboarding.rs`, `paper_sources.rs`, `papers.rs`, `pdf_records.rs`, `private_files.rs`, `recommendation_profile.rs`, `storage_swap.rs` |
+| `dailypaper-storage` | `agent.rs`, `agent_memory.rs`, `agent_memory_eval.rs`, `ai_providers.rs`, `ai_records.rs`, `annotations.rs`, `bootstrap.rs`, `collection.rs`, `favorites.rs`, `favorites_page.rs`, `features.rs`, `feedback.rs`, `library.rs`, `migration.rs`, `onboarding.rs`, `paper_sources.rs`, `papers.rs`, `pdf_records.rs`, `private_files.rs`, `recommendation_profile.rs`, `storage_swap.rs` |
 
 `dailypaper-api` 集成测试共享临时 SQLite，必须使用 `--test-threads=1`；各 crate 共享 mock HTTP/临时数据库辅助放在 `tests/support/mod.rs`。

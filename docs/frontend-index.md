@@ -83,6 +83,10 @@
 | `components/library/LibraryDetailsPanel.vue` | Library 详情面板 | [library](architecture/frontend/library.md) |
 | `components/agent/AgentPanel.vue` | PDF 阅读 Agent 侧栏面板 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `components/agent/AgentMessageFeed.vue` | Agent 高频消息渲染边界 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `components/agent/AgentContextMeter.vue` | Agent 头部上下文占用器 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `components/agent/AgentContextPanel.vue` | 上下文预算、压缩与记忆管理面板 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `components/agent/AgentCompactionCard.vue` | 可折叠 compaction checkpoint 卡片 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `components/agent/AgentMemoryPanel.vue` | 长期记忆搜索、范围筛选与删除面板 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `components/ui/ContextMenu.vue` | 可复用右键菜单 | [desktop-shell](architecture/frontend/desktop-shell.md) |
 | `components/ui/ConfirmDialog.vue` | 全局二次确认弹窗 | [desktop-shell](architecture/frontend/desktop-shell.md) |
 | `components/ui/AppSelect.vue` | 统一自定义下拉组件 | [desktop-shell](architecture/frontend/desktop-shell.md) |
@@ -112,12 +116,12 @@
 | `stores/settings.ts` | AI provider 设置与功能开关 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
 | `stores/theme.ts` | 全局 light/dark 主题偏好与系统监听 | [desktop-shell](architecture/frontend/desktop-shell.md) |
 | `stores/ui.ts` | toast、页面大小、隐藏、PDF 标签/附件与阅读视图暂存 | [frontend](architecture/frontend.md)、[paper-reading](architecture/frontend/paper-reading.md) |
-| `stores/agent.ts` | Agent 会话、搜索与标注状态 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `stores/agent.ts` | Agent 会话、搜索、上下文/压缩与记忆状态 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `services/desktop.ts` | Tauri IPC invoke/listen 唯一封装 | [frontend](architecture/frontend.md) |
 | `services/analytics.ts` | GA4 事件批量队列（600ms/25 条）、限流去重、IPC 转发与失败隔离 | [analytics](features/analytics.md)、[frontend analytics](architecture/frontend/analytics.md) |
 | `services/analytics-instrumentation.ts` | 无侵入路由/DOM/Pinia 白名单插桩与匿名页上下文 | [frontend analytics](architecture/frontend/analytics.md) |
 | `services/system.ts` | 系统对话框与开机自启封装 | [onboarding-settings](architecture/frontend/onboarding-settings.md) |
-| `services/agent.ts` | Agent IPC 与产物保存对话框 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `services/agent.ts` | Agent IPC（含上下文/压缩/记忆）与产物保存对话框 | [reading-agent](architecture/frontend/reading-agent.md) |
 | `services/*.ts` | 其余按功能划分的薄 IPC 服务（`aiproviders`/`collector`/`content`/`daily`/`favorites`/`feedback`/`insights`/`library`/`paths`/`pdf`/`pool`/`preferences`/`recommendation`/`settings`/`setup`/`translation`） | [frontend](architecture/frontend.md) |
 | `composables/useDocumentTitle.ts` | 页面标题同步 | [frontend](architecture/frontend.md) |
 | `composables/usePagedRequest.ts` | 服务端分页、竞态保护与页码收敛 | [frontend](architecture/frontend.md) |
@@ -136,7 +140,8 @@
 | `domain/journalImpactFactors.ts` | 193 本期刊影响因子静态数据 | [journal-metrics](architecture/frontend/journal-metrics.md) |
 | `domain/*.ts` | 其余纯逻辑与 DOM 辅助（`changelog`/`collectRange`/`constants`/`dom`/`errors`/`fit`/`format`/`icons`/`index`/`insights`/`library`/`libraryIcons`/`pdfAnnotations`/`prompt`/`providers`/`storage`/`tooltip`） | [frontend](architecture/frontend.md) |
 | `types/api.ts` | IPC 数据模型 TypeScript 类型 | [frontend](architecture/frontend.md) |
-| `styles.css`, `styles/*.css` | 全局样式入口与分片（`base`/`controls`/`papers`/`paper-actions`/`views`/`titlebar`/`pages`/`pdf`/`onboarding`/`settings`/`collect-range`/`insights`/`utilities`/`library`/`ui-kit`） | [design](ui/design.md)、[desktop-shell](architecture/frontend/desktop-shell.md) |
+| `types/agentContext.ts` | Agent 上下文、压缩与长期记忆前端类型及兼容归一化辅助 | [reading-agent](architecture/frontend/reading-agent.md) |
+| `styles.css`, `styles/*.css` | 全局样式入口与分片（`base`/`controls`/`papers`/`paper-actions`/`views`/`titlebar`/`pages`/`pdf`/`onboarding`/`settings`/`collect-range`/`insights`/`utilities`/`library`/`ui-kit`/`agent-context`） | [design](ui/design.md)、[desktop-shell](architecture/frontend/desktop-shell.md) |
 
 ## 前端测试（`tests/`）
 
@@ -154,3 +159,4 @@
 | `tests/unit/` | domain、composables、services 与 Pinia stores 单元测试 | [testing](workflows/testing.md) |
 | `tests/agent-ui/` | Agent UI 四包 reducer/组件/工具/transport 与产物契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |
 | `tests/agent/` | AgentPanel、Agent IPC/service/store 与 PDF 侧栏/高亮契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |
+| `tests/agent/agent-context-components.test.ts` | 上下文 meter/panel、压缩卡片、记忆面板与样式契约 | [testing](workflows/testing.md)、[reading-agent](architecture/frontend/reading-agent.md) |

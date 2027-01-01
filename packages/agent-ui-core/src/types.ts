@@ -131,6 +131,73 @@ export interface AgentRunStartChunk {
   conversationId: string;
 }
 
+export interface AgentCompactionStreamCheckpoint {
+  id: string;
+  summary: string;
+  upToIndex?: number;
+  coveredMessageIds?: string[];
+  sourceMessageIds?: string[];
+  coveredMessageCount?: number;
+  tokenBefore?: number;
+  tokenAfter?: number;
+  model?: string | null;
+  createdAt?: string;
+  status?: string;
+  trigger?: string;
+  policyVersion?: string | number;
+  toolResultLimits?: unknown;
+  usage?: unknown;
+  [key: string]: unknown;
+}
+
+export interface AgentContextStatusStream {
+  conversationId?: string;
+  paperId?: string | null;
+  model?: string | null;
+  contextWindow?: number | null;
+  outputReserveTokens?: number | null;
+  thresholdTokens?: number | null;
+  inputBudgetTokens?: number | null;
+  historyBudgetTokens?: number | null;
+  safetyMarginTokens?: number | null;
+  retainTailTokens?: number | null;
+  estimatedInputTokens?: number | null;
+  toolSchemaTokens?: number | null;
+  actualPromptTokens?: number | null;
+  usageRatio?: number | null;
+  thresholdRatio?: number | null;
+  compacting?: boolean;
+  layers?: unknown[];
+  latestCheckpoint?: AgentCompactionStreamCheckpoint | null;
+  memoryCount?: number;
+  memoryEnabled?: boolean;
+  usedMemoryIds?: string[];
+  usedMemories?: unknown[];
+  compactionStatus?: string;
+  updatedAt?: string;
+  error?: string | null;
+  [key: string]: unknown;
+}
+
+export interface AgentContextStatusChunk {
+  type: "context-status";
+  status: AgentContextStatusStream;
+}
+
+export interface AgentCompactionStartChunk {
+  type: "compaction-start";
+  conversationId: string;
+  mode: string;
+  upToIndex?: number;
+  tokenBefore?: number;
+}
+
+export interface AgentCompactionEndChunk {
+  type: "compaction-end";
+  conversationId: string;
+  compaction?: AgentCompactionStreamCheckpoint;
+}
+
 export interface AgentTextStartChunk {
   type: "text-start";
   id: string;
@@ -240,6 +307,7 @@ export interface AgentFinishChunk {
   usage?: AgentTokenUsage;
   createdAt?: string;
   durationMs?: number;
+  followUpQuestions?: string[];
 }
 
 export interface AgentErrorChunk {
@@ -256,6 +324,9 @@ export interface AgentErrorChunk {
 
 export type AgentStreamChunk =
   | AgentRunStartChunk
+  | AgentContextStatusChunk
+  | AgentCompactionStartChunk
+  | AgentCompactionEndChunk
   | AgentTextStartChunk
   | AgentTextDeltaChunk
   | AgentTextEndChunk
@@ -272,6 +343,32 @@ export type AgentStreamChunk =
   | AgentStepStartChunk
   | AgentFinishChunk
   | AgentErrorChunk;
+
+export function isAgentContextStatusChunk(
+  chunk: AgentStreamChunk,
+): chunk is AgentContextStatusChunk {
+  return chunk.type === "context-status";
+}
+
+export function isAgentCompactionStartChunk(
+  chunk: AgentStreamChunk,
+): chunk is AgentCompactionStartChunk {
+  return chunk.type === "compaction-start";
+}
+
+export function isAgentCompactionEndChunk(
+  chunk: AgentStreamChunk,
+): chunk is AgentCompactionEndChunk {
+  return chunk.type === "compaction-end";
+}
+
+export function isAgentNonMessageStreamChunk(
+  chunk: AgentStreamChunk,
+): chunk is AgentContextStatusChunk | AgentCompactionStartChunk | AgentCompactionEndChunk {
+  return chunk.type === "context-status"
+    || chunk.type === "compaction-start"
+    || chunk.type === "compaction-end";
+}
 
 export const AGENT_TOOL_STATE_LABEL_KEYS: Record<AgentToolPartState, string> = {
   "input-streaming": "agentUi.toolState.inputStreaming",

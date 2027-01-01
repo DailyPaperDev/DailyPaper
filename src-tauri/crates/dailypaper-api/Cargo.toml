@@ -20,6 +20,7 @@ dailypaper-pdf = { workspace = true }
 dailypaper-recommend = { workspace = true }
 dailypaper-runtime = { workspace = true }
 dailypaper-storage = { workspace = true }
+rand = { workspace = true }
 tauri = { workspace = true }
 tokio = { workspace = true }
 

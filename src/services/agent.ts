@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { AgentArtifactSavePayload } from "@dailypaper/agent-ui-vue";
 import type {
@@ -10,6 +11,15 @@ import type {
   AgentTauriRunRequest,
   AgentTauriSnapshotSubmission,
 } from "@dailypaper/agent-ui-tauri";
+import type {
+  AgentCompactionCheckpoint,
+  AgentContextStatus,
+  AgentMemoryRecord,
+  AgentMemoryScope,
+  AgentMemoryScopeFilter,
+  AgentMemorySearchHit,
+  AgentMemorySearchQuery,
+} from "../types/agentContext";
 import type { PdfAnnotation } from "../types/api";
 
 export type AgentResolveAction = "keep" | "discard";
@@ -36,12 +46,11 @@ export interface AgentConversationMeta {
   compactedAt?: string;
 }
 
-export interface AgentCompaction {
+export interface AgentCompaction extends AgentCompactionCheckpoint {
   id: string;
   summary: string;
   upToIndex: number;
   createdAt: string;
-  model?: string;
 }
 
 export interface AgentConversationDetail {
@@ -73,6 +82,75 @@ export interface AgentConversationResponse {
   hasMore?: boolean;
 }
 
+export interface AgentContextStatusParams {
+  conversationId: string;
+  providerId?: string;
+  model?: string;
+}
+
+export interface AgentContextStatusResponse {
+  ok: boolean;
+  status: AgentContextStatus;
+}
+
+export type AgentCompactionOutcome =
+  | "compacted"
+  | "skipped"
+  | "noEligibleMessages"
+  | "busy"
+  | "cancelled"
+  | "failed";
+
+export interface AgentCompactConversationParams extends AgentContextStatusParams {
+  mode?: "manual" | (string & {});
+}
+
+export interface AgentCompactConversationResponse {
+  ok: boolean;
+  outcome: AgentCompactionOutcome;
+  compaction?: AgentCompaction;
+  status: AgentContextStatus;
+  reason?: string;
+  message?: string;
+}
+
+export interface AgentListMemoriesParams {
+  paperId?: string | null;
+  conversationId?: string | null;
+  scope?: AgentMemoryScope | AgentMemoryScopeFilter | null;
+  scopeId?: string | null;
+  kind?: string | null;
+  includeInactive?: boolean;
+  limit?: number;
+}
+
+export interface AgentListMemoriesResponse {
+  ok: boolean;
+  memories: AgentMemoryRecord[];
+}
+
+export interface AgentSearchMemoriesResponse {
+  ok: boolean;
+  hits: AgentMemorySearchHit[];
+}
+
+export interface AgentDeleteMemoryResponse {
+  ok: boolean;
+  deleted: boolean;
+}
+
+export interface AgentResetMemoriesParams {
+  scope?: AgentMemoryScope | AgentMemoryScopeFilter | null;
+  scopeId?: string | null;
+  paperId?: string | null;
+  conversationId?: string | null;
+}
+
+export interface AgentResetMemoriesResponse {
+  ok: boolean;
+  deleted: number;
+}
+
 export interface AgentConversationUserMessage {
   id: string;
   text: string;
@@ -99,6 +177,14 @@ export interface AgentFollowUpQuestionsParams {
 
 export interface AgentFollowUpQuestionsResponse {
   ok: boolean;
+  questions: string[];
+}
+
+export const AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT = "agent-follow-up-questions-ready";
+
+export interface AgentFollowUpQuestionsReadyEvent {
+  conversationId: string;
+  messageId: string;
   questions: string[];
 }
 
@@ -217,6 +303,142 @@ export function generateAgentFollowUpQuestionsApi(
   if (model) args.model = model;
   if (language) args.language = language;
   return invoke<AgentFollowUpQuestionsResponse>("generate_agent_follow_up_questions", args);
+}
+
+export function onAgentFollowUpQuestionsReady(
+  handler: (event: AgentFollowUpQuestionsReadyEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<AgentFollowUpQuestionsReadyEvent>(
+    AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT,
+    (event) => handler(event.payload),
+  );
+}
+
+function trimmedString(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+export function getAgentContextStatusApi(
+  params: AgentContextStatusParams | string,
+  providerId?: string,
+  model?: string,
+): Promise<AgentContextStatusResponse> {
+  const conversationId = (typeof params === "string" ? params : params.conversationId).trim();
+  const args: Record<string, unknown> = { conversationId };
+  const normalizedProviderId = trimmedString(
+    typeof params === "string" ? providerId : params.providerId,
+  );
+  const normalizedModel = trimmedString(typeof params === "string" ? model : params.model);
+  if (normalizedProviderId) args.providerId = normalizedProviderId;
+  if (normalizedModel) args.model = normalizedModel;
+  return invoke<AgentContextStatusResponse>("get_agent_context_status", args);
+}
+
+export function compactAgentConversationApi(
+  params: AgentCompactConversationParams | string,
+  providerId?: string,
+  model?: string,
+): Promise<AgentCompactConversationResponse> {
+  const conversationId = (typeof params === "string" ? params : params.conversationId).trim();
+  const args: Record<string, unknown> = {
+    conversationId,
+    mode: trimmedString(typeof params === "string" ? undefined : params.mode) ?? "manual",
+  };
+  const normalizedProviderId = trimmedString(
+    typeof params === "string" ? providerId : params.providerId,
+  );
+  const normalizedModel = trimmedString(typeof params === "string" ? model : params.model);
+  if (normalizedProviderId) args.providerId = normalizedProviderId;
+  if (normalizedModel) args.model = normalizedModel;
+  return invoke<AgentCompactConversationResponse>("compact_agent_conversation", args);
+}
+
+function cleanMemorySearchQuery(
+  input: AgentMemorySearchQuery | string,
+): AgentMemorySearchQuery {
+  if (typeof input === "string") {
+    return { query: input.trim() };
+  }
+  const cleaned: AgentMemorySearchQuery = {};
+  if (input.query !== undefined) cleaned.query = input.query.trim();
+  const scopes = input.scopes ?? (
+    input.scope && input.scope !== "all" ? [input.scope as AgentMemoryScope] : undefined
+  );
+  if (scopes !== undefined) {
+    cleaned.scopes = [...new Set(
+      scopes
+        .map((scope) => trimmedString(scope))
+        .filter((scope): scope is AgentMemoryScope => Boolean(scope)),
+    )];
+  }
+  const scopeId = trimmedString(input.scopeId ?? input.scope_id);
+  if (scopeId) cleaned.scopeId = scopeId;
+  const paperId = trimmedString(input.paperId ?? input.paper_id);
+  if (paperId) cleaned.paperId = paperId;
+  const conversationId = trimmedString(input.conversationId ?? input.conversation_id);
+  if (conversationId) cleaned.conversationId = conversationId;
+  const kind = trimmedString(input.kind ?? input.kinds?.[0]);
+  if (kind) cleaned.kind = kind;
+  const status = trimmedString(input.status);
+  if (status) cleaned.status = status;
+  const includeInactive = input.includeInactive ?? input.include_inactive ?? input.includeArchived;
+  if (typeof includeInactive === "boolean") cleaned.includeInactive = includeInactive;
+  if (typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0) {
+    cleaned.limit = Math.floor(input.limit);
+  }
+  return cleaned;
+}
+
+export function searchAgentMemoriesApi(
+  query: AgentMemorySearchQuery | string,
+): Promise<AgentSearchMemoriesResponse> {
+  return invoke<AgentSearchMemoriesResponse>("search_agent_memories", {
+    query: cleanMemorySearchQuery(query),
+  });
+}
+
+export function listAgentMemoriesApi(
+  params: AgentListMemoriesParams = {},
+): Promise<AgentListMemoriesResponse> {
+  const args: Record<string, unknown> = {};
+  const paperId = trimmedString(params.paperId);
+  if (paperId) args.paperId = paperId;
+  const conversationId = trimmedString(params.conversationId);
+  if (conversationId) args.conversationId = conversationId;
+  const scope = trimmedString(params.scope);
+  if (scope && scope !== "all") args.scope = scope;
+  const scopeId = trimmedString(params.scopeId);
+  if (scopeId) args.scopeId = scopeId;
+  const kind = trimmedString(params.kind);
+  if (kind) args.kind = kind;
+  if (typeof params.includeInactive === "boolean") args.includeInactive = params.includeInactive;
+  if (typeof params.limit === "number" && Number.isFinite(params.limit) && params.limit > 0) {
+    args.limit = Math.floor(params.limit);
+  }
+  return invoke<AgentListMemoriesResponse>("list_agent_memories", args);
+}
+
+export function deleteAgentMemoryApi(
+  memoryId: string | { memoryId: string },
+): Promise<AgentDeleteMemoryResponse> {
+  const id = (typeof memoryId === "string" ? memoryId : memoryId.memoryId).trim();
+  return invoke<AgentDeleteMemoryResponse>("delete_agent_memory", { memoryId: id });
+}
+
+export function resetAgentMemoriesApi(
+  params: AgentResetMemoriesParams = {},
+): Promise<AgentResetMemoriesResponse> {
+  const args: Record<string, unknown> = {};
+  const scope = trimmedString(params.scope);
+  if (scope && scope !== "all") args.scope = scope;
+  const scopeId = trimmedString(params.scopeId);
+  if (scopeId) args.scopeId = scopeId;
+  const paperId = trimmedString(params.paperId);
+  if (paperId) args.paperId = paperId;
+  const conversationId = trimmedString(params.conversationId);
+  if (conversationId) args.conversationId = conversationId;
+  return invoke<AgentResetMemoriesResponse>("reset_agent_memories", args);
 }
 
 export function deleteAgentConversationApi(

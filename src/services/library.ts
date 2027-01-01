@@ -11,7 +11,6 @@ export {
   getDesktopLibraryPdfSources as getLibraryPdfSourcesApi,
   getDesktopLibraryTrash as getLibraryTrashApi,
   importDesktopLibraryPdf as importLibraryPdfApi,
-  readDesktopLibraryAttachment as readLibraryAttachmentBytes,
   refreshDesktopLibraryMetadata as refreshLibraryMetadataApi,
   renameDesktopLibraryCollection as renameLibraryCollectionApi,
   setDesktopLibraryCollectionIcon as setLibraryCollectionIconApi,

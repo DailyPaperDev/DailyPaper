@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::conversation::AgentStoredMessage;
+use crate::{
+    context::ContextStatus,
+    conversation::{AgentCompaction, AgentStoredMessage},
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -136,6 +139,21 @@ pub enum AgentStreamChunk {
         run_id: String,
         conversation_id: String,
     },
+    ContextStatus {
+        status: ContextStatus,
+    },
+    CompactionStart {
+        conversation_id: String,
+        mode: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        up_to_index: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_before: Option<u64>,
+    },
+    CompactionEnd {
+        conversation_id: String,
+        compaction: AgentCompaction,
+    },
     StepStart,
     TextStart {
         id: String,
@@ -222,6 +240,8 @@ pub enum AgentStreamChunk {
         step_count: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
         tool_call_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        follow_up_questions: Option<Vec<String>>,
     },
     Error {
         error_text: String,
@@ -246,6 +266,9 @@ impl AgentStreamChunk {
     pub fn event_name(&self) -> &'static str {
         match self {
             Self::RunStart { .. } => "run-start",
+            Self::ContextStatus { .. } => "context-status",
+            Self::CompactionStart { .. } => "compaction-start",
+            Self::CompactionEnd { .. } => "compaction-end",
             Self::StepStart => "step-start",
             Self::TextStart { .. } => "text-start",
             Self::TextDelta { .. } => "text-delta",
@@ -264,6 +287,16 @@ impl AgentStreamChunk {
             Self::Error { .. } => "error",
         }
     }
+}
+
+pub const AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT: &str = "agent-follow-up-questions-ready";
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentFollowUpQuestionsReadyEvent {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub questions: Vec<String>,
 }
 
 #[cfg(test)]

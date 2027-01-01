@@ -101,7 +101,14 @@ function setup() {
   const content = useContentStore();
   content.applyBootstrap(makeBootstrap({
     aiConfigured: false,
-    aiFeatures: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
+    aiFeatures: {
+      translation: true,
+      insights: true,
+      recommendation: true,
+      agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
+    },
   }));
   const ui = useUiStore();
   const settings = useSettingsStore();
@@ -114,7 +121,14 @@ beforeEach(() => {
   hoisted.clearAiKey = vi.fn().mockResolvedValue({ ok: true, configured: false });
   hoisted.getAiFeatures = vi.fn().mockResolvedValue({
     ok: true,
-    features: { translation: true, insights: true, recommendation: true, agentFollowUps: true },
+    features: {
+      translation: true,
+      insights: true,
+      recommendation: true,
+      agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
+    },
   });
   hoisted.saveAiFeatures = vi.fn();
   hoisted.getProviders = vi.fn().mockResolvedValue(providersResponse());
@@ -165,7 +179,14 @@ describe("useSettingsStore providers and refresh", () => {
     hoisted.getProviders.mockResolvedValueOnce(providersResponse({ defaultId: "missing" }));
     hoisted.getAiFeatures.mockResolvedValueOnce({
       ok: true,
-      features: { translation: false, insights: true, recommendation: false, agentFollowUps: true },
+      features: {
+        translation: false,
+        insights: true,
+        recommendation: false,
+        agentFollowUps: true,
+        agentMemory: true,
+        agentAutoCompact: true,
+      },
     });
     const { settings, content } = setup();
 
@@ -178,6 +199,8 @@ describe("useSettingsStore providers and refresh", () => {
       insights: true,
       recommendation: false,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     });
 
     hoisted.getProviders.mockResolvedValueOnce(providersResponse({ defaultId: "prov-2", configured: false }));

@@ -16,6 +16,7 @@ mod library;
 mod pages;
 mod paths;
 mod pdf;
+mod pdf_source;
 mod pdf_window;
 mod recommendation;
 mod runtime;
@@ -24,12 +25,16 @@ mod storage;
 mod validation;
 
 pub use agent::{
-    AgentConversationResponse, AgentConversationUserMessagesResponse, AgentConversationsResponse,
-    AgentDeleteConversationResponse, AgentFollowUpQuestionsResponse,
-    AgentResolveAnnotationsResponse, AgentSearchResponse, cancel_agent_run,
-    delete_agent_conversation, generate_agent_follow_up_questions, get_agent_conversation,
-    list_agent_conversation_user_messages, list_agent_conversations, rename_agent_conversation,
-    resolve_agent_annotations, search_agent_conversations, start_agent_run, submit_agent_snapshot,
+    AgentCompactConversationResponse, AgentContextStatusResponse, AgentConversationResponse,
+    AgentConversationUserMessagesResponse, AgentConversationsResponse,
+    AgentDeleteConversationResponse, AgentDeleteMemoryResponse, AgentFollowUpQuestionsResponse,
+    AgentListMemoriesResponse, AgentResetMemoriesResponse, AgentResolveAnnotationsResponse,
+    AgentSearchMemoriesResponse, AgentSearchResponse, cancel_agent_run, compact_agent_conversation,
+    delete_agent_conversation, delete_agent_memory, generate_agent_follow_up_questions,
+    get_agent_context_status, get_agent_conversation, list_agent_conversation_user_messages,
+    list_agent_conversations, list_agent_memories, rename_agent_conversation, reset_agent_memories,
+    resolve_agent_annotations, search_agent_conversations, search_agent_memories, start_agent_run,
+    submit_agent_snapshot,
 };
 pub use ai::{
     AiOperationLocks, DiscoverAiModelsRequest, create_ai_provider, delete_ai_provider,
@@ -97,6 +102,7 @@ pub use pdf::{
     download_paper_pdf, find_favorite_pdf, get_pdf_metadata, get_pdf_settings, list_annotations,
     list_annotations_with_service, read_local_pdf, save_pdf_settings, update_annotation,
 };
+pub use pdf_source::{PdfSourceServer, PdfSourceUrlResponse, resolve_pdf_source_url};
 pub use pdf_window::{
     PDF_RESTORE_EVENT, PdfRestorePayload, PdfWindowResponse, PdfWindowView, build_pdf_window_route,
     clean_pdf_window_title, open_pdf_window, pdf_window_label, restore_pdf_window,

@@ -439,6 +439,32 @@ impl PdfService {
         Ok(path)
     }
 
+    pub async fn verified_library_attachment_path(
+        &self,
+        attachment_id: &str,
+    ) -> Result<PathBuf, PdfServiceError> {
+        use tokio::io::AsyncReadExt;
+
+        let Some(file) = self.storage.library_attachment_file(attachment_id).await? else {
+            return Err(PdfServiceError::NotFound("PDF 附件不存在".to_owned()));
+        };
+        let library_dir = self.pdf_dir().join("library");
+        let path = resolve_pdf_path(&library_dir, &file.file_name)
+            .map_err(|error| PdfServiceError::Validation(error.message))?;
+        let mut pdf_file = match tokio::fs::File::open(&path).await {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(PdfServiceError::NotFound("PDF 附件文件不存在".to_owned()));
+            }
+            Err(_) => return Err(PdfServiceError::NotFound("PDF 附件无法读取".to_owned())),
+        };
+        let mut header = [0u8; 5];
+        if pdf_file.read_exact(&mut header).await.is_err() || !crate::validate_pdf_header(&header) {
+            return Err(PdfServiceError::Validation("附件不是有效 PDF".to_owned()));
+        }
+        Ok(path)
+    }
+
     pub async fn read_local_pdf(&self, paper_id: &str) -> Result<Vec<u8>, PdfServiceError> {
         let path = self.verified_local_pdf_path(paper_id).await?;
         tokio::fs::read(path)
@@ -460,25 +486,7 @@ impl PdfService {
         &self,
         attachment_id: &str,
     ) -> Result<PdfIndexManifest, PdfServiceError> {
-        use tokio::io::AsyncReadExt;
-
-        let Some(file) = self.storage.library_attachment_file(attachment_id).await? else {
-            return Err(PdfServiceError::NotFound("PDF 附件不存在".to_owned()));
-        };
-        let library_dir = self.pdf_dir().join("library");
-        let path = resolve_pdf_path(&library_dir, &file.file_name)
-            .map_err(|error| PdfServiceError::Validation(error.message))?;
-        let mut pdf_file = match tokio::fs::File::open(&path).await {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(PdfServiceError::NotFound("PDF 附件文件不存在".to_owned()));
-            }
-            Err(_) => return Err(PdfServiceError::NotFound("PDF 附件无法读取".to_owned())),
-        };
-        let mut header = [0u8; 5];
-        if pdf_file.read_exact(&mut header).await.is_err() || !crate::validate_pdf_header(&header) {
-            return Err(PdfServiceError::Validation("附件不是有效 PDF".to_owned()));
-        }
+        let path = self.verified_library_attachment_path(attachment_id).await?;
         let source_id = format!("attachment:{attachment_id}");
         let _guard = self.paper_lock(&format!("pdf-index:{source_id}")).await;
         self.ensure_index_blocking(source_id, path).await

@@ -6,11 +6,16 @@ import type { AgentTauriSnapshotSubmission } from "@dailypaper/agent-ui-tauri";
 const hoisted = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveDialog: vi.fn(),
+  listen: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: hoisted.invoke,
   Channel: class FakeChannel {},
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: hoisted.listen,
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -19,15 +24,22 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 import {
   cancelAgentRunApi,
+  compactAgentConversationApi,
+  deleteAgentMemoryApi,
   deleteAgentConversationApi,
   generateAgentFollowUpQuestionsApi,
+  getAgentContextStatusApi,
   getAgentConversationApi,
+  listAgentMemoriesApi,
   listAgentConversationUserMessagesApi,
   listAgentConversationsApi,
+  onAgentFollowUpQuestionsReady,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
+  resetAgentMemoriesApi,
   saveAgentArtifactApi,
   saveAgentArtifactWithDialog,
+  searchAgentMemoriesApi,
   searchAgentConversationsApi,
   startAgentRunApi,
   submitAgentSnapshotApi,
@@ -43,6 +55,7 @@ beforeEach(() => {
   hoisted.invoke.mockReset();
   hoisted.invoke.mockResolvedValue({ ok: true });
   hoisted.saveDialog.mockReset();
+  hoisted.listen.mockReset();
 });
 
 describe("agent service IPC wrappers", () => {
@@ -164,6 +177,34 @@ describe("agent service IPC wrappers", () => {
     });
   });
 
+  it("subscribes to background follow-up ready events", async () => {
+    const unlisten = vi.fn();
+    let handler: ((event: { payload: unknown }) => void) | undefined;
+    hoisted.listen.mockImplementationOnce(async (
+      eventName: string,
+      callback: (event: { payload: unknown }) => void,
+    ) => {
+      expect(eventName).toBe("agent-follow-up-questions-ready");
+      handler = callback;
+      return unlisten;
+    });
+    const onReady = vi.fn();
+
+    await expect(onAgentFollowUpQuestionsReady(onReady)).resolves.toBe(unlisten);
+    handler?.({
+      payload: {
+        conversationId: "conv-1",
+        messageId: "msg-1",
+        questions: ["Next?"],
+      },
+    });
+    expect(onReady).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      messageId: "msg-1",
+      questions: ["Next?"],
+    });
+  });
+
   it("deletes a conversation by conversationId", async () => {
     await deleteAgentConversationApi("conv-7");
     expect(hoisted.invoke).toHaveBeenCalledWith("delete_agent_conversation", {
@@ -277,6 +318,151 @@ describe("agent service IPC wrappers", () => {
     expect(hoisted.invoke).toHaveBeenCalledWith("save_agent_artifact", {
       path: "/home/user/Preview.html",
       content: "<p>Hello</p>",
+    });
+  });
+
+  it("loads agent context status with trimmed optional provider and model", async () => {
+    const response = { ok: true, status: { conversationId: "conv-1", contextWindow: 128000 } };
+    hoisted.invoke.mockResolvedValueOnce(response);
+
+    await expect(getAgentContextStatusApi({
+      conversationId: " conv-1 ",
+      providerId: " provider-1 ",
+      model: " gpt-5 ",
+    })).resolves.toEqual(response);
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("get_agent_context_status", {
+      conversationId: "conv-1",
+      providerId: "provider-1",
+      model: "gpt-5",
+    });
+
+    await getAgentContextStatusApi(" conv-2 ");
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("get_agent_context_status", {
+      conversationId: "conv-2",
+    });
+  });
+
+  it("compacts a conversation with a default manual mode and camelCase arguments", async () => {
+    const response = {
+      ok: true,
+      outcome: "compacted",
+      status: { conversationId: "conv-1" },
+      compaction: { id: "cmp-1", summary: "Summary", upToIndex: 4, createdAt: "2026-12-31T00:00:00Z" },
+    };
+    hoisted.invoke.mockResolvedValueOnce(response);
+
+    await expect(compactAgentConversationApi({
+      conversationId: " conv-1 ",
+      providerId: " provider-1 ",
+      model: " gpt-5 ",
+    })).resolves.toEqual(response);
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("compact_agent_conversation", {
+      conversationId: "conv-1",
+      mode: "manual",
+      providerId: "provider-1",
+      model: "gpt-5",
+    });
+
+    await compactAgentConversationApi({ conversationId: "conv-1", mode: "auto", providerId: " ", model: "" });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("compact_agent_conversation", {
+      conversationId: "conv-1",
+      mode: "auto",
+    });
+  });
+
+  it("searches agent memories with a cleaned query object", async () => {
+    const response = { ok: true, hits: [] };
+    hoisted.invoke.mockResolvedValueOnce(response);
+
+    await expect(searchAgentMemoriesApi("  attention mechanism ")).resolves.toEqual(response);
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("search_agent_memories", {
+      query: { query: "attention mechanism" },
+    });
+
+    await searchAgentMemoriesApi({
+      query: "  attention  ",
+      scope: "paper",
+      scope_id: " paper-1 ",
+      paper_id: " paper-1 ",
+      conversation_id: " conv-1 ",
+      kind: "fact",
+      status: "active",
+      include_inactive: true,
+      limit: 24.9,
+    });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("search_agent_memories", {
+      query: {
+        query: "attention",
+        scopes: ["paper"],
+        scopeId: "paper-1",
+        paperId: "paper-1",
+        conversationId: "conv-1",
+        kind: "fact",
+        status: "active",
+        includeInactive: true,
+        limit: 24,
+      },
+    });
+
+    await searchAgentMemoriesApi({
+      query: "memory",
+      scopes: ["paper", "conversation"],
+      includeInactive: false,
+    });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("search_agent_memories", {
+      query: {
+        query: "memory",
+        scopes: ["paper", "conversation"],
+        includeInactive: false,
+      },
+    });
+  });
+
+  it("lists, deletes and resets agent memories with camelCase arguments", async () => {
+    hoisted.invoke.mockResolvedValueOnce({ ok: true, memories: [] });
+    await expect(listAgentMemoriesApi()).resolves.toEqual({ ok: true, memories: [] });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("list_agent_memories", {});
+
+    await listAgentMemoriesApi({
+      paperId: " paper-1 ",
+      conversationId: " conv-1 ",
+      scope: "paper",
+      scopeId: " paper-1 ",
+      kind: "fact",
+      includeInactive: false,
+      limit: 12.8,
+    });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("list_agent_memories", {
+      paperId: "paper-1",
+      conversationId: "conv-1",
+      scope: "paper",
+      scopeId: "paper-1",
+      kind: "fact",
+      includeInactive: false,
+      limit: 12,
+    });
+
+    await listAgentMemoriesApi({ scope: "all", paperId: "  " });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("list_agent_memories", {});
+
+    hoisted.invoke.mockResolvedValueOnce({ ok: true, deleted: true });
+    await expect(deleteAgentMemoryApi({ memoryId: " mem-1 " }))
+      .resolves.toEqual({ ok: true, deleted: true });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("delete_agent_memory", { memoryId: "mem-1" });
+
+    await deleteAgentMemoryApi(" mem-2 ");
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("delete_agent_memory", { memoryId: "mem-2" });
+
+    hoisted.invoke.mockResolvedValueOnce({ ok: true, deleted: 3 });
+    await expect(resetAgentMemoriesApi({
+      scope: "all",
+      scopeId: " ",
+      paperId: " paper-1 ",
+      conversationId: " conv-1 ",
+    })).resolves.toEqual({ ok: true, deleted: 3 });
+    expect(hoisted.invoke).toHaveBeenLastCalledWith("reset_agent_memories", {
+      paperId: "paper-1",
+      conversationId: "conv-1",
     });
   });
 });

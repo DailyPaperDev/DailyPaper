@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
 };
 
 use dailypaper_paths::set_private_directory_permissions;
@@ -9,6 +10,7 @@ use dailypaper_storage::{AgentConversationIndexRow, AgentMessageIndexEntry, Stor
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::{Mutex as TokioMutex, OwnedMutexGuard};
 
 use crate::{
     error::AgentError,
@@ -26,6 +28,7 @@ pub const CONVERSATION_PAGE_MAX_LIMIT: usize = 200;
 const CONVERSATION_SEGMENT_PREFIX: &str = ".part-";
 const CONVERSATION_SEGMENT_SUFFIX: &str = ".jsonl.zst";
 const ZSTD_COMPRESSION_LEVEL: i32 = 3;
+type CompactionLockMap = HashMap<(PathBuf, String), Weak<TokioMutex<()>>>;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +88,7 @@ pub struct AgentStoredMessage {
     pub created_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCompaction {
     pub id: String,
@@ -94,6 +97,94 @@ pub struct AgentCompaction {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covered_message_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_message_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_result_limits: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[allow(dead_code)]
+pub enum ContextEventKind {
+    #[serde(rename = "compaction/start")]
+    CompactionStart,
+    #[serde(rename = "compaction/end")]
+    CompactionEnd,
+    #[serde(rename = "tool-result/pruned")]
+    ToolResultPruned,
+    #[serde(rename = "tool-result/spilled")]
+    ToolResultSpilled,
+    #[serde(rename = "context/overflow")]
+    ContextOverflow,
+    #[serde(rename = "pinned-state")]
+    PinnedState,
+    #[serde(rename = "memory/recalled")]
+    MemoryRecalled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextEvent {
+    #[serde(alias = "kind")]
+    pub event: ContextEventKind,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+}
+
+impl ContextEvent {
+    pub(crate) fn new(event: ContextEventKind) -> Self {
+        Self {
+            event,
+            created_at: utc_now_rfc3339(),
+            compaction_id: None,
+            message_ids: Vec::new(),
+            tool_call_id: None,
+            payload: None,
+        }
+    }
+
+    fn compaction_start(compaction_id: impl Into<String>, payload: Option<Value>) -> Self {
+        let mut event = Self::new(ContextEventKind::CompactionStart);
+        event.compaction_id = Some(compaction_id.into());
+        event.payload = payload;
+        event
+    }
+
+    #[allow(dead_code)]
+    fn compaction_end(compaction_id: impl Into<String>, payload: Option<Value>) -> Self {
+        let mut event = Self::new(ContextEventKind::CompactionEnd);
+        event.compaction_id = Some(compaction_id.into());
+        event.payload = payload;
+        event
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContextEventReplay {
+    pub events: Vec<ContextEvent>,
+    pub orphaned_compaction_ids: Vec<String>,
+    pub completed_compaction_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -106,10 +197,12 @@ pub struct AgentConversationDetail {
 }
 
 pub fn latest_compaction(detail: &AgentConversationDetail) -> Option<&AgentCompaction> {
-    detail
-        .compactions
-        .iter()
-        .max_by_key(|compaction| compaction.up_to_index)
+    detail.compactions.iter().max_by(|left, right| {
+        left.up_to_index
+            .cmp(&right.up_to_index)
+            .then_with(|| left.created_at.cmp(&right.created_at))
+            .then_with(|| left.id.cmp(&right.id))
+    })
 }
 
 pub fn conversation_user_messages(
@@ -153,9 +246,24 @@ pub struct AgentConversationWindow {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ConversationLine {
-    Meta { meta: AgentConversationMeta },
-    Message { message: AgentStoredMessage },
-    Compaction { compaction: AgentCompaction },
+    Meta {
+        meta: AgentConversationMeta,
+    },
+    Message {
+        message: AgentStoredMessage,
+    },
+    Compaction {
+        compaction: AgentCompaction,
+    },
+    #[serde(
+        rename = "context_event",
+        alias = "contextEvent",
+        alias = "context-event"
+    )]
+    ContextEvent {
+        #[serde(flatten)]
+        event: ContextEvent,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -244,18 +352,119 @@ impl ConversationStore {
         .await
     }
 
-    pub async fn append_compaction(
+    pub async fn append_context_event(
         &self,
         conversation_id: &str,
-        compaction: &AgentCompaction,
+        event: &ContextEvent,
     ) -> Result<(), AgentError> {
-        self.append_line(
-            conversation_id,
-            &ConversationLine::Compaction {
-                compaction: compaction.clone(),
-            },
-        )
-        .await
+        let mut event = event.clone();
+        if event.created_at.trim().is_empty() {
+            event.created_at = utc_now_rfc3339();
+        }
+        self.append_line(conversation_id, &ConversationLine::ContextEvent { event })
+            .await
+    }
+
+    #[allow(dead_code)]
+    pub async fn read_context_events(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<ContextEvent>, AgentError> {
+        let content = self
+            .read_content(conversation_id)
+            .await?
+            .ok_or_else(|| AgentError::not_found("对话不存在"))?;
+        Ok(context_events_from_jsonl(&content))
+    }
+
+    #[allow(dead_code)]
+    pub async fn read_context_replay(
+        &self,
+        conversation_id: &str,
+    ) -> Result<ContextEventReplay, AgentError> {
+        let content = self
+            .read_content(conversation_id)
+            .await?
+            .ok_or_else(|| AgentError::not_found("对话不存在"))?;
+        Ok(context_event_replay_from_jsonl(&content))
+    }
+
+    #[allow(dead_code)]
+    pub async fn try_begin_compaction(
+        &self,
+        conversation_id: &str,
+        compaction_id: &str,
+    ) -> Result<Option<CompactionLease>, AgentError> {
+        self.begin_compaction_inner(conversation_id, compaction_id, None, false)
+            .await
+    }
+
+    #[allow(dead_code)]
+    pub async fn try_begin_compaction_with_payload(
+        &self,
+        conversation_id: &str,
+        compaction_id: &str,
+        payload: Option<Value>,
+    ) -> Result<Option<CompactionLease>, AgentError> {
+        self.begin_compaction_inner(conversation_id, compaction_id, payload, false)
+            .await
+    }
+
+    #[allow(dead_code)]
+    pub async fn begin_compaction(
+        &self,
+        conversation_id: &str,
+        compaction_id: &str,
+    ) -> Result<CompactionLease, AgentError> {
+        self.begin_compaction_inner(conversation_id, compaction_id, None, true)
+            .await?
+            .ok_or_else(|| AgentError::internal("无法获取 compaction 锁"))
+    }
+
+    async fn begin_compaction_inner(
+        &self,
+        conversation_id: &str,
+        compaction_id: &str,
+        payload: Option<Value>,
+        wait: bool,
+    ) -> Result<Option<CompactionLease>, AgentError> {
+        validate_conversation_id(conversation_id)?;
+        let compaction_id = compaction_id.trim();
+        if compaction_id.is_empty() || compaction_id.len() > MAX_CONVERSATION_ID_CHARS {
+            return Err(AgentError::validation("压缩 ID 无效"));
+        }
+        let mutex = self.compaction_mutex(conversation_id);
+        let guard = if wait {
+            mutex.lock_owned().await
+        } else {
+            match mutex.try_lock_owned() {
+                Ok(guard) => guard,
+                Err(_) => return Ok(None),
+            }
+        };
+        let event = ContextEvent::compaction_start(compaction_id, payload);
+        self.append_context_event(conversation_id, &event).await?;
+        Ok(Some(CompactionLease {
+            conversation_id: conversation_id.to_owned(),
+            compaction_id: compaction_id.to_owned(),
+            _guard: guard,
+        }))
+    }
+
+    fn compaction_mutex(&self, conversation_id: &str) -> Arc<TokioMutex<()>> {
+        static LOCKS: OnceLock<StdMutex<CompactionLockMap>> = OnceLock::new();
+        let mut locks = LOCKS
+            .get_or_init(|| StdMutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let key = (self.root.clone(), conversation_id.to_owned());
+        if let Some(mutex) = locks.get(&key).and_then(Weak::upgrade) {
+            return mutex;
+        }
+        let mutex = Arc::new(TokioMutex::new(()));
+        locks.insert(key, Arc::downgrade(&mutex));
+        mutex
     }
 
     async fn append_line(
@@ -263,10 +472,25 @@ impl ConversationStore {
         conversation_id: &str,
         line: &ConversationLine,
     ) -> Result<(), AgentError> {
+        self.append_lines(conversation_id, std::slice::from_ref(line))
+            .await
+    }
+
+    async fn append_lines(
+        &self,
+        conversation_id: &str,
+        lines: &[ConversationLine],
+    ) -> Result<(), AgentError> {
+        if lines.is_empty() {
+            return Ok(());
+        }
         let path = self.conversation_path(conversation_id)?;
         ensure_private_dir(&self.root)?;
-        let mut payload = serde_json::to_vec(line)?;
-        payload.push(b'\n');
+        let mut payload = Vec::new();
+        for line in lines {
+            serde_json::to_writer(&mut payload, line)?;
+            payload.push(b'\n');
+        }
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -335,6 +559,14 @@ impl ConversationStore {
     }
 
     pub async fn load(&self, conversation_id: &str) -> Result<AgentConversationDetail, AgentError> {
+        let content = self
+            .read_content(conversation_id)
+            .await?
+            .ok_or_else(|| AgentError::not_found("对话不存在"))?;
+        conversation_from_jsonl(conversation_id, &content)
+    }
+
+    async fn read_content(&self, conversation_id: &str) -> Result<Option<String>, AgentError> {
         let segments = self.segment_paths(conversation_id).await?;
         let active_path = self.conversation_path(conversation_id)?;
         let active_content = match tokio::fs::read(&active_path).await {
@@ -343,7 +575,7 @@ impl ConversationStore {
             Err(error) => return Err(AgentError::Io(error)),
         };
         if segments.is_empty() && active_content.is_none() {
-            return Err(AgentError::not_found("对话不存在"));
+            return Ok(None);
         }
         let mut content = String::new();
         for (_, path) in segments {
@@ -354,7 +586,7 @@ impl ConversationStore {
         if let Some(active_content) = active_content {
             append_jsonl_content(&mut content, active_content);
         }
-        conversation_from_jsonl(conversation_id, &content)
+        Ok(Some(content))
     }
 
     pub async fn exists(&self, conversation_id: &str) -> Result<bool, AgentError> {
@@ -444,6 +676,64 @@ impl ConversationStore {
     }
 }
 
+#[allow(dead_code)]
+pub struct CompactionLease {
+    conversation_id: String,
+    compaction_id: String,
+    _guard: OwnedMutexGuard<()>,
+}
+
+#[allow(dead_code)]
+impl CompactionLease {
+    pub async fn commit(
+        self,
+        store: &ConversationStore,
+        compaction: &AgentCompaction,
+    ) -> Result<(), AgentError> {
+        if compaction.id != self.compaction_id {
+            return Err(AgentError::validation("压缩 checkpoint ID 与锁不一致"));
+        }
+        let mut end = ContextEvent::compaction_end(
+            self.compaction_id.clone(),
+            Some(serde_json::json!({
+                "checkpointId": compaction.id,
+                "upToIndex": compaction.up_to_index,
+                "status": compaction.status.as_deref().unwrap_or("completed"),
+                "tokenBefore": compaction.token_before,
+                "tokenAfter": compaction.token_after,
+            })),
+        );
+        end.message_ids = compaction.covered_message_ids.clone();
+        store
+            .append_lines(
+                &self.conversation_id,
+                &[
+                    ConversationLine::Compaction {
+                        compaction: compaction.clone(),
+                    },
+                    ConversationLine::ContextEvent { event: end },
+                ],
+            )
+            .await
+    }
+
+    pub async fn cancel(self, store: &ConversationStore, status: &str) -> Result<(), AgentError> {
+        let status = status.trim();
+        let status = if status.is_empty() {
+            "cancelled"
+        } else {
+            status
+        };
+        let end = ContextEvent::compaction_end(
+            self.compaction_id.clone(),
+            Some(serde_json::json!({ "status": status })),
+        );
+        store
+            .append_context_event(&self.conversation_id, &end)
+            .await
+    }
+}
+
 pub fn paginate_conversation(
     mut conversation: AgentConversationDetail,
     before_message_id: Option<&str>,
@@ -529,7 +819,7 @@ pub fn conversation_from_jsonl(
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(parsed) = serde_json::from_str::<ConversationLine>(trimmed) else {
+        let Some(parsed) = parse_conversation_line(trimmed) else {
             continue;
         };
         match parsed {
@@ -542,13 +832,22 @@ pub fn conversation_from_jsonl(
                 }
             }
             ConversationLine::Compaction { compaction } => {
-                if !compactions.iter().any(|item| item.id == compaction.id) {
+                if let Some(existing) = compactions.iter_mut().find(|item| item.id == compaction.id)
+                {
+                    *existing = compaction;
+                } else {
                     compactions.push(compaction);
                 }
             }
+            ConversationLine::ContextEvent { .. } => {}
         }
     }
-    compactions.sort_by_key(|compaction| compaction.up_to_index);
+    compactions.sort_by(|left, right| {
+        left.up_to_index
+            .cmp(&right.up_to_index)
+            .then_with(|| left.created_at.cmp(&right.created_at))
+            .then_with(|| left.id.cmp(&right.id))
+    });
     let mut meta = meta.unwrap_or_else(|| AgentConversationMeta {
         conversation_id: conversation_id.to_owned(),
         paper_id: None,
@@ -577,14 +876,16 @@ pub fn conversation_from_jsonl(
     {
         meta.updated_at = latest.to_owned();
     }
-    if let Some(last) = compactions.last() {
-        if last.created_at > meta.updated_at {
-            meta.updated_at = last.created_at.clone();
+    if let Some(last_created_at) = compactions
+        .iter()
+        .map(|compaction| compaction.created_at.as_str())
+        .max()
+    {
+        if last_created_at > meta.updated_at.as_str() {
+            meta.updated_at = last_created_at.to_owned();
         }
-        if meta.compacted_at.is_none()
-            || meta.compacted_at.as_deref() < Some(last.created_at.as_str())
-        {
-            meta.compacted_at = Some(last.created_at.clone());
+        if meta.compacted_at.is_none() || meta.compacted_at.as_deref() < Some(last_created_at) {
+            meta.compacted_at = Some(last_created_at.to_owned());
         }
     }
     Ok(AgentConversationDetail {
@@ -592,6 +893,80 @@ pub fn conversation_from_jsonl(
         messages,
         compactions,
     })
+}
+
+fn parse_conversation_line(line: &str) -> Option<ConversationLine> {
+    if let Ok(parsed) = serde_json::from_str::<ConversationLine>(line) {
+        return Some(parsed);
+    }
+    let Value::Object(mut object) = serde_json::from_str::<Value>(line).ok()? else {
+        return None;
+    };
+    let line_type = object.get("type")?.as_str()?.to_owned();
+    serde_json::from_value::<ContextEventKind>(Value::String(line_type.clone())).ok()?;
+    object.remove("type");
+    object.insert("event".to_owned(), Value::String(line_type));
+    let event = serde_json::from_value::<ContextEvent>(Value::Object(object)).ok()?;
+    Some(ConversationLine::ContextEvent { event })
+}
+
+#[allow(dead_code)]
+pub fn context_events_from_jsonl(content: &str) -> Vec<ContextEvent> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let Some(ConversationLine::ContextEvent { event }) = parse_conversation_line(trimmed)
+            else {
+                return None;
+            };
+            Some(event)
+        })
+        .collect()
+}
+
+#[allow(dead_code)]
+pub fn context_event_replay_from_jsonl(content: &str) -> ContextEventReplay {
+    let events = context_events_from_jsonl(content);
+    let mut open_starts = Vec::<String>::new();
+    let mut completed_compaction_ids = Vec::<String>::new();
+    for event in &events {
+        let Some(compaction_id) = event.compaction_id.as_deref() else {
+            continue;
+        };
+        match event.event {
+            ContextEventKind::CompactionStart => open_starts.push(compaction_id.to_owned()),
+            ContextEventKind::CompactionEnd => {
+                if let Some(index) = open_starts
+                    .iter()
+                    .rposition(|candidate| candidate == compaction_id)
+                {
+                    open_starts.remove(index);
+                    let status = event
+                        .payload
+                        .as_ref()
+                        .and_then(|payload| payload.get("status"))
+                        .and_then(Value::as_str);
+                    if !matches!(status, Some("cancelled" | "failed"))
+                        && !completed_compaction_ids
+                            .iter()
+                            .any(|candidate| candidate == compaction_id)
+                    {
+                        completed_compaction_ids.push(compaction_id.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ContextEventReplay {
+        events,
+        orphaned_compaction_ids: open_starts,
+        completed_compaction_ids,
+    }
 }
 
 fn summary_from_detail(detail: &AgentConversationDetail) -> AgentConversationSummary {
@@ -910,6 +1285,7 @@ mod tests {
                     up_to_index: 1,
                     created_at: "2026-01-01T00:00:02.000Z".to_owned(),
                     model: None,
+                    ..Default::default()
                 },
             })
             .unwrap(),
@@ -941,6 +1317,7 @@ mod tests {
                         up_to_index: cutoff,
                         created_at: "2026-01-01T00:00:02.000Z".to_owned(),
                         model: None,
+                        ..Default::default()
                     },
                 })
                 .unwrap(),
@@ -995,6 +1372,7 @@ mod tests {
                     up_to_index: 1,
                     created_at: "2026-01-01T00:00:09.000Z".to_owned(),
                     model: None,
+                    ..Default::default()
                 },
             })
             .unwrap(),
@@ -1268,6 +1646,391 @@ mod tests {
         assert_eq!(
             messages[2].text,
             format!("{}…", "x".repeat(MAX_OUTLINE_TEXT_CHARS))
+        );
+    }
+
+    fn sample_message(id: &str, role: &str, text: &str) -> AgentStoredMessage {
+        AgentStoredMessage {
+            id: id.to_owned(),
+            role: role.to_owned(),
+            parts: vec![json!({"type": "text", "text": text})],
+            metadata: None,
+            created_at: Some("2026-01-01T00:00:01.000Z".to_owned()),
+        }
+    }
+
+    #[test]
+    fn legacy_compaction_jsonl_deserializes_with_default_extensions() {
+        let content = [
+            serde_json::to_string(&ConversationLine::Meta {
+                meta: sample_meta("conv-legacy"),
+            })
+            .unwrap(),
+            json!({
+                "type": "compaction",
+                "compaction": {
+                    "id": "legacy",
+                    "summary": "legacy summary",
+                    "upToIndex": 2,
+                    "createdAt": "2026-01-01T00:00:02.000Z",
+                    "model": "legacy-model"
+                }
+            })
+            .to_string(),
+        ]
+        .join("\n");
+        let detail = conversation_from_jsonl("conv-legacy", &content).expect("legacy replay");
+        let compaction = &detail.compactions[0];
+        assert_eq!(compaction.id, "legacy");
+        assert!(compaction.covered_message_ids.is_empty());
+        assert!(compaction.source_message_ids.is_empty());
+        assert_eq!(compaction.token_before, None);
+        assert_eq!(compaction.token_after, None);
+        assert_eq!(compaction.tool_result_limits, None);
+        assert_eq!(compaction.policy_version, None);
+        assert_eq!(compaction.usage, None);
+        assert_eq!(compaction.status, None);
+        let serialized = serde_json::to_value(compaction).expect("serialize legacy");
+        assert!(serialized.get("coveredMessageIds").is_none());
+        assert_eq!(serialized["upToIndex"], 2);
+    }
+
+    #[test]
+    fn compaction_extension_fields_round_trip_in_camel_case() {
+        let compaction = AgentCompaction {
+            id: "compact-meta".to_owned(),
+            summary: "checkpoint".to_owned(),
+            up_to_index: 3,
+            created_at: "2026-01-01T00:00:03.000Z".to_owned(),
+            model: Some("model-a".to_owned()),
+            covered_message_ids: vec!["m1".to_owned(), "m2".to_owned(), "m3".to_owned()],
+            source_message_ids: vec!["m2".to_owned(), "m3".to_owned()],
+            token_before: Some(1200),
+            token_after: Some(420),
+            tool_result_limits: Some(json!({"inlineTokens": 1024, "retainTokens": 256})),
+            policy_version: Some("dp-073.v1".to_owned()),
+            usage: Some(json!({"inputTokens": 900, "outputTokens": 80})),
+            status: Some("completed".to_owned()),
+        };
+        let line = serde_json::to_string(&ConversationLine::Compaction {
+            compaction: compaction.clone(),
+        })
+        .expect("serialize compaction");
+        let value = serde_json::from_str::<Value>(&line).expect("json");
+        assert_eq!(value["compaction"]["coveredMessageIds"][0], "m1");
+        assert_eq!(value["compaction"]["sourceMessageIds"][1], "m3");
+        assert_eq!(value["compaction"]["tokenBefore"], 1200);
+        assert_eq!(value["compaction"]["tokenAfter"], 420);
+        assert_eq!(value["compaction"]["policyVersion"], "dp-073.v1");
+        assert_eq!(value["compaction"]["status"], "completed");
+        assert_eq!(
+            value["compaction"]["toolResultLimits"]["inlineTokens"],
+            1024
+        );
+
+        let content = format!(
+            "{}\n{}",
+            serde_json::to_string(&ConversationLine::Meta {
+                meta: sample_meta("conv-roundtrip"),
+            })
+            .unwrap(),
+            line
+        );
+        let detail = conversation_from_jsonl("conv-roundtrip", &content).expect("replay");
+        assert_eq!(detail.compactions, vec![compaction]);
+    }
+
+    #[test]
+    fn unknown_context_event_rows_are_skipped_without_affecting_history() {
+        let content = [
+            serde_json::to_string(&ConversationLine::Meta {
+                meta: sample_meta("conv-events"),
+            })
+            .unwrap(),
+            serde_json::to_string(&ConversationLine::Message {
+                message: sample_message("m1", "user", "question"),
+            })
+            .unwrap(),
+            json!({
+                "type": "context_event",
+                "event": "future/event",
+                "createdAt": "2026-01-01T00:00:01.000Z"
+            })
+            .to_string(),
+            json!({
+                "type": "context_event",
+                "event": "memory/recalled",
+                "createdAt": "2026-01-01T00:00:02.000Z",
+                "messageIds": ["m1"],
+                "payload": {"count": 1}
+            })
+            .to_string(),
+            json!({
+                "type": "pinned-state",
+                "createdAt": "2026-01-01T00:00:03.000Z",
+                "payload": {"goal": "keep this"}
+            })
+            .to_string(),
+            json!({"type": "future_line", "payload": "ignored"}).to_string(),
+            serde_json::to_string(&ConversationLine::Message {
+                message: sample_message("m2", "assistant", "answer"),
+            })
+            .unwrap(),
+        ]
+        .join("\n");
+
+        let detail = conversation_from_jsonl("conv-events", &content).expect("replay");
+        assert_eq!(
+            detail
+                .messages
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m1", "m2"]
+        );
+        let events = context_events_from_jsonl(&content);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].event, ContextEventKind::MemoryRecalled);
+        assert_eq!(events[0].message_ids, vec!["m1"]);
+        assert_eq!(events[1].event, ContextEventKind::PinnedState);
+        assert_eq!(events[1].payload.as_ref().unwrap()["goal"], "keep this");
+    }
+
+    #[tokio::test]
+    async fn store_context_events_survive_segments_without_breaking_replay() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(root.path().join("conversations"));
+        store
+            .create(&sample_meta("conv-segment-events"))
+            .await
+            .expect("create");
+        store
+            .append_message(
+                "conv-segment-events",
+                &sample_message("m1", "user", "first"),
+            )
+            .await
+            .expect("append message");
+        let mut recalled = ContextEvent::new(ContextEventKind::MemoryRecalled);
+        recalled.message_ids = vec!["m1".to_owned()];
+        recalled.payload = Some(json!({"memoryIds": ["mem-1"]}));
+        store
+            .append_context_event("conv-segment-events", &recalled)
+            .await
+            .expect("append recalled");
+        assert!(
+            store
+                .seal_active("conv-segment-events")
+                .await
+                .expect("seal")
+        );
+        store
+            .append_message(
+                "conv-segment-events",
+                &sample_message("m2", "assistant", "second"),
+            )
+            .await
+            .expect("append later message");
+        let pinned = ContextEvent::new(ContextEventKind::PinnedState);
+        store
+            .append_context_event("conv-segment-events", &pinned)
+            .await
+            .expect("append pinned");
+
+        let detail = store
+            .load("conv-segment-events")
+            .await
+            .expect("load conversation");
+        assert_eq!(detail.messages.len(), 2);
+        assert!(detail.compactions.is_empty());
+        let events = store
+            .read_context_events("conv-segment-events")
+            .await
+            .expect("read events");
+        assert_eq!(
+            events.iter().map(|event| event.event).collect::<Vec<_>>(),
+            vec![
+                ContextEventKind::MemoryRecalled,
+                ContextEventKind::PinnedState
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn orphan_compaction_start_is_ignored_and_does_not_block_new_compaction() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(root.path().join("conversations"));
+        store
+            .create(&sample_meta("conv-orphan"))
+            .await
+            .expect("create");
+        store
+            .append_message("conv-orphan", &sample_message("m1", "user", "question"))
+            .await
+            .expect("append");
+
+        let orphan = store
+            .try_begin_compaction("conv-orphan", "orphan-start")
+            .await
+            .expect("begin")
+            .expect("lock");
+        drop(orphan);
+
+        let replay = store
+            .read_context_replay("conv-orphan")
+            .await
+            .expect("replay");
+        assert_eq!(replay.orphaned_compaction_ids, vec!["orphan-start"]);
+        let detail = store.load("conv-orphan").await.expect("load not blocked");
+        assert_eq!(detail.messages.len(), 1);
+
+        let lease = store
+            .try_begin_compaction("conv-orphan", "fresh-start")
+            .await
+            .expect("begin fresh")
+            .expect("lock fresh");
+        let compaction = AgentCompaction {
+            id: "fresh-start".to_owned(),
+            summary: "fresh checkpoint".to_owned(),
+            up_to_index: 1,
+            created_at: "2026-01-01T00:00:02.000Z".to_owned(),
+            covered_message_ids: vec!["m1".to_owned()],
+            status: Some("completed".to_owned()),
+            ..Default::default()
+        };
+        lease
+            .commit(&store, &compaction)
+            .await
+            .expect("commit checkpoint");
+
+        let replay = store
+            .read_context_replay("conv-orphan")
+            .await
+            .expect("replay after commit");
+        assert_eq!(replay.orphaned_compaction_ids, vec!["orphan-start"]);
+        assert_eq!(replay.completed_compaction_ids, vec!["fresh-start"]);
+        let detail = store.load("conv-orphan").await.expect("load checkpoint");
+        assert_eq!(detail.compactions, vec![compaction]);
+    }
+
+    #[tokio::test]
+    async fn compaction_lock_is_shared_across_store_instances() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let conversations = root.path().join("conversations");
+        let first_store = ConversationStore::new(conversations.clone());
+        let second_store = ConversationStore::new(conversations);
+        first_store
+            .create(&sample_meta("conv-lock"))
+            .await
+            .expect("create");
+        let lease = first_store
+            .try_begin_compaction("conv-lock", "lock-1")
+            .await
+            .expect("begin")
+            .expect("lock");
+        assert!(
+            second_store
+                .try_begin_compaction("conv-lock", "lock-2")
+                .await
+                .expect("contended begin")
+                .is_none()
+        );
+        lease
+            .cancel(&first_store, "cancelled")
+            .await
+            .expect("release");
+        let lease = second_store
+            .try_begin_compaction("conv-lock", "lock-3")
+            .await
+            .expect("begin after release")
+            .expect("lock after release");
+        lease
+            .cancel(&second_store, "cancelled")
+            .await
+            .expect("release second");
+    }
+
+    #[tokio::test]
+    async fn cancelled_compaction_writes_end_event_without_checkpoint() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = ConversationStore::new(root.path().join("conversations"));
+        store
+            .create(&sample_meta("conv-cancel"))
+            .await
+            .expect("create");
+        let lease = store
+            .try_begin_compaction("conv-cancel", "cancel-start")
+            .await
+            .expect("begin")
+            .expect("lock");
+        lease
+            .cancel(&store, "cancelled")
+            .await
+            .expect("cancel lease");
+
+        let detail = store.load("conv-cancel").await.expect("load");
+        assert!(detail.compactions.is_empty());
+        let replay = store
+            .read_context_replay("conv-cancel")
+            .await
+            .expect("replay");
+        assert!(replay.orphaned_compaction_ids.is_empty());
+        assert!(replay.completed_compaction_ids.is_empty());
+        let events = store
+            .read_context_events("conv-cancel")
+            .await
+            .expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].event, ContextEventKind::CompactionEnd);
+        assert_eq!(events[1].payload.as_ref().unwrap()["status"], "cancelled");
+    }
+
+    #[test]
+    fn duplicate_compactions_use_latest_definition_and_stable_order() {
+        let compaction_line = |id: &str, cutoff: usize, summary: &str, created_at: &str| {
+            serde_json::to_string(&ConversationLine::Compaction {
+                compaction: AgentCompaction {
+                    id: id.to_owned(),
+                    summary: summary.to_owned(),
+                    up_to_index: cutoff,
+                    created_at: created_at.to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+        };
+        let content = [
+            serde_json::to_string(&ConversationLine::Meta {
+                meta: sample_meta("conv-order"),
+            })
+            .unwrap(),
+            compaction_line("c-b", 2, "old b", "2026-01-01T00:00:02.000Z"),
+            compaction_line("c-a", 2, "a", "2026-01-01T00:00:01.000Z"),
+            compaction_line("c-b", 2, "new b", "2026-01-01T00:00:02.000Z"),
+            compaction_line("c-c", 1, "c", "2026-01-01T00:00:03.000Z"),
+            compaction_line("c-d", 2, "d", "2026-01-01T00:00:02.000Z"),
+        ]
+        .join("\n");
+        let detail = conversation_from_jsonl("conv-order", &content).expect("replay");
+        assert_eq!(
+            detail
+                .compactions
+                .iter()
+                .map(|compaction| compaction.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["c-c", "c-a", "c-b", "c-d"]
+        );
+        assert_eq!(
+            detail
+                .compactions
+                .iter()
+                .find(|compaction| compaction.id == "c-b")
+                .map(|compaction| compaction.summary.as_str()),
+            Some("new b")
+        );
+        assert_eq!(
+            latest_compaction(&detail).map(|compaction| compaction.id.as_str()),
+            Some("c-d")
         );
     }
 }

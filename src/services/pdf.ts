@@ -15,14 +15,14 @@ import {
   downloadDesktopPaperPdf,
   getDesktopPdfMetadata,
   getDesktopPdfSettings,
+  getDesktopPdfSourceUrl,
   openDesktopPdfWindow,
   listDesktopAnnotations,
-  readDesktopLocalPdf,
   restoreDesktopPdfWindow,
   saveDesktopPdfSettings,
   updateDesktopAnnotation,
 } from "./desktop";
-import { getLibraryAttachmentMetadata, readLibraryAttachmentBytes } from "./library";
+import { getLibraryAttachmentMetadata } from "./library";
 
 export function getPdfSettingsApi(): Promise<PdfSettingsResponse> {
   return getDesktopPdfSettings();
@@ -65,9 +65,18 @@ export async function readLocalPdfBytes(
   signal?: AbortSignal,
   attachmentId?: string | null,
 ): Promise<Uint8Array> {
-  const buffer = attachmentId
-    ? await readLibraryAttachmentBytes(attachmentId)
-    : await readDesktopLocalPdf(paperId);
+  const url = await getDesktopPdfSourceUrl(paperId, attachmentId);
+  if (signal?.aborted) {
+    const error = new Error("Aborted");
+    error.name = "AbortError";
+    throw error;
+  }
+  const response = await fetch(url, { method: "GET", cache: "no-store", signal });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(detail.trim() || `PDF 加载失败（HTTP ${response.status}）`);
+  }
+  const buffer = await response.arrayBuffer();
   if (signal?.aborted) {
     const error = new Error("Aborted");
     error.name = "AbortError";

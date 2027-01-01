@@ -35,6 +35,8 @@ function setup(options: { aiConfigured?: boolean; translation?: boolean; insight
       insights: options.insights ?? true,
       recommendation: true,
       agentFollowUps: true,
+      agentMemory: true,
+      agentAutoCompact: true,
     },
   }));
   content.rememberPaper(makePaper({ id: "p1", title: "Paper 1", abstract: "Abstract one", method: "", contribution: "" }));
