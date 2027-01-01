@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { AgentArtifactSavePayload } from "@dailypaper/agent-ui-vue";
 import type {
@@ -179,6 +180,14 @@ export interface AgentFollowUpQuestionsResponse {
   questions: string[];
 }
 
+export const AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT = "agent-follow-up-questions-ready";
+
+export interface AgentFollowUpQuestionsReadyEvent {
+  conversationId: string;
+  messageId: string;
+  questions: string[];
+}
+
 export interface AgentDeleteConversationResponse {
   ok: boolean;
 }
@@ -294,6 +303,15 @@ export function generateAgentFollowUpQuestionsApi(
   if (model) args.model = model;
   if (language) args.language = language;
   return invoke<AgentFollowUpQuestionsResponse>("generate_agent_follow_up_questions", args);
+}
+
+export function onAgentFollowUpQuestionsReady(
+  handler: (event: AgentFollowUpQuestionsReadyEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<AgentFollowUpQuestionsReadyEvent>(
+    AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT,
+    (event) => handler(event.payload),
+  );
 }
 
 function trimmedString(value: string | null | undefined): string | undefined {

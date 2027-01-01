@@ -46,7 +46,9 @@ import { useContentStore } from "../../stores/content";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import {
+  onAgentFollowUpQuestionsReady,
   saveAgentArtifactWithDialog,
+  type AgentFollowUpQuestionsReadyEvent,
   type AgentConversationUserMessage,
   type AgentResolveAction,
   type AgentResetMemoriesParams,
@@ -202,8 +204,7 @@ const highlightedMessageId = ref<string | null>(null);
 const pageContextDismissed = ref(false);
 const selectionContextDismissed = ref(false);
 const composerRef = ref<{ focusInput: () => void } | null>(null);
-const followUpPendingKey = ref<string | null>(null);
-const followUpRequestedKeys = new Set<string>();
+const pendingFollowUpEvents = new Map<string, string[]>();
 const contextPanelOpen = ref(false);
 const compactNotice = ref<string | null>(null);
 const memoryResetting = ref(false);
@@ -222,6 +223,7 @@ let searchTimer: number | null = null;
 let highlightTimer: number | null = null;
 let highlightedElement: HTMLElement | null = null;
 const pendingAnnotationActions = new Set<string>();
+const MAX_PENDING_FOLLOW_UP_EVENTS = 32;
 
 const STREAM_FLUSH_INTERVAL_MS = 32;
 let pendingStreamChunks: AgentStreamChunk[] = [];
@@ -430,7 +432,6 @@ const uiLabels = computed<Partial<AgentUiLabels>>(() => ({
   downloadHtml: t("agent.ui.downloadHtml"),
   conversationResize: t("agent.ui.conversationResize"),
   followUpTitle: t("agent.ui.followUpTitle"),
-  followUpLoading: t("agent.ui.followUpLoading"),
   followUpHint: t("agent.ui.followUpHint"),
   scrollToBottom: t("agent.ui.scrollToBottom"),
   loadOlder: t("agent.ui.loadOlder"),
@@ -1167,9 +1168,7 @@ watch(
   },
 );
 
-const followUpQuestions = computed<string[]>(() => {
-  if (!content.aiFeatures.agentFollowUps || busy.value || conversationLoading.value) return [];
-  const raw = latestAssistantMessage.value?.metadata?.followUpQuestions;
+function normalizeFollowUpQuestions(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const questions: string[] = [];
@@ -1184,67 +1183,78 @@ const followUpQuestions = computed<string[]>(() => {
     if (questions.length >= 3) break;
   }
   return questions;
-});
-
-const activeFollowUpKey = computed(() => {
-  const conversationId = activeConversationId.value?.trim() || "";
-  const messageId = latestAssistantMessageId.value;
-  return conversationId && messageId ? followUpKey(conversationId, messageId) : "";
-});
-
-const followUpLoading = computed(() => (
-  content.aiFeatures.agentFollowUps
-  && !busy.value
-  && !conversationLoading.value
-  && Boolean(followUpPendingKey.value && followUpPendingKey.value === activeFollowUpKey.value)
-));
-
-function queueFollowUpGeneration(params: {
-  conversationId: string;
-  messageId: string;
-  providerId?: string;
-  model?: string;
-}): void {
-  if (!content.aiFeatures.agentFollowUps && !content.aiFeatures.agentMemory) return;
-  const conversationId = params.conversationId.trim();
-  const messageId = params.messageId.trim();
-  if (!conversationId || !messageId) return;
-  const key = followUpKey(conversationId, messageId);
-  if (followUpRequestedKeys.has(key)) return;
-  followUpRequestedKeys.add(key);
-  const requestConversationSeq = conversationSeq;
-  const requestLanguage = locale.value;
-  if (content.aiFeatures.agentFollowUps) followUpPendingKey.value = key;
-
-  void agentStore.generateFollowUpQuestions({
-    conversationId,
-    messageId,
-    ...(params.providerId ? { providerId: params.providerId } : {}),
-    ...(params.model ? { model: params.model } : {}),
-    language: requestLanguage,
-  }).then((questions) => {
-    if (requestConversationSeq !== conversationSeq) return;
-    if (activeConversationId.value !== conversationId) return;
-    if (content.aiFeatures.agentMemory && contextPanelOpen.value) {
-      void agentStore.loadMemories(props.paperId, conversationId);
-    }
-    if (!questions.length || !content.aiFeatures.agentFollowUps) return;
-    messages.value = messages.value.map((message) => {
-      if (message.role !== "assistant" || storedMessageId(message) !== messageId) return message;
-      return {
-        ...message,
-        metadata: {
-          ...(message.metadata ?? {}),
-          followUpQuestions: questions.slice(0, 3),
-        },
-      };
-    });
-  }).catch(() => {
-    followUpRequestedKeys.delete(key);
-  }).finally(() => {
-    if (followUpPendingKey.value === key) followUpPendingKey.value = null;
-  });
 }
+
+const followUpQuestions = computed<string[]>(() => {
+  if (!content.aiFeatures.agentFollowUps || busy.value || conversationLoading.value) return [];
+  return normalizeFollowUpQuestions(latestAssistantMessage.value?.metadata?.followUpQuestions);
+});
+
+function withFollowUpQuestions(message: AgentUIMessage, questions: string[]): AgentUIMessage {
+  const existing = normalizeFollowUpQuestions(message.metadata?.followUpQuestions);
+  if (existing.length === questions.length && existing.every((item, index) => item === questions[index])) {
+    return message;
+  }
+  return {
+    ...message,
+    metadata: {
+      ...(message.metadata ?? {}),
+      followUpQuestions: questions,
+    },
+  };
+}
+
+function rememberPendingFollowUpQuestions(key: string, questions: string[]): void {
+  pendingFollowUpEvents.set(key, questions);
+  while (pendingFollowUpEvents.size > MAX_PENDING_FOLLOW_UP_EVENTS) {
+    const oldest = pendingFollowUpEvents.keys().next().value;
+    if (oldest === undefined) break;
+    pendingFollowUpEvents.delete(oldest);
+  }
+}
+
+function drainPendingFollowUpQuestions(): void {
+  if (pendingFollowUpEvents.size === 0) return;
+  const conversationId = activeConversationId.value?.trim() || "";
+  if (!conversationId) return;
+  let changed = false;
+  const nextMessages = messages.value.map((message) => {
+    if (message.role !== "assistant") return message;
+    const key = followUpKey(conversationId, storedMessageId(message));
+    const pending = pendingFollowUpEvents.get(key);
+    if (!pending?.length) return message;
+    pendingFollowUpEvents.delete(key);
+    const next = withFollowUpQuestions(message, pending);
+    if (next !== message) changed = true;
+    return next;
+  });
+  if (changed) messages.value = nextMessages;
+}
+
+function applyFollowUpQuestionsReady(event: AgentFollowUpQuestionsReadyEvent): void {
+  if (!content.aiFeatures.agentFollowUps) return;
+  const conversationId = typeof event?.conversationId === "string"
+    ? event.conversationId.trim()
+    : "";
+  const messageId = typeof event?.messageId === "string" ? event.messageId.trim() : "";
+  const questions = normalizeFollowUpQuestions(event?.questions);
+  if (!conversationId || !messageId || questions.length === 0) return;
+  const activeId = activeConversationId.value?.trim() || "";
+  if (!activeId || activeId === conversationId) {
+    rememberPendingFollowUpQuestions(followUpKey(conversationId, messageId), questions);
+  }
+  if (activeId === conversationId && content.aiFeatures.agentMemory && contextPanelOpen.value) {
+    void agentStore.loadMemories(props.paperId, conversationId);
+  }
+  drainPendingFollowUpQuestions();
+}
+
+watch(
+  () => [activeConversationId.value, latestAssistantMessageId.value, messages.value.length] as const,
+  () => {
+    drainPendingFollowUpQuestions();
+  },
+);
 
 function onSelectFollowUp(question: string): void {
   const next = question.trim();
@@ -1705,6 +1715,7 @@ async function jumpToOutlineItem(item: AgentConversationUserMessage): Promise<vo
 function startNewConversation(): void {
   cancelActiveRun(true);
   conversationSeq += 1;
+  pendingFollowUpEvents.clear();
   activeConversationId.value = null;
   activeConversationPaperId.value = null;
   activeConversationTitle.value = "";
@@ -2088,8 +2099,6 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
   let runStarted = false;
   let terminalReceived = false;
   let completedConversationId: string | null = null;
-  let completedMessageId: string | null = null;
-  let completedFinishReason: string | null = null;
   const seenToolOutputs = new Set<string>();
   const runProviderId = payload.providerId?.trim() || selectedProviderId.value.trim();
   const runModel = payload.model?.trim() || selectedModel.value.trim();
@@ -2135,11 +2144,6 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
         }
         if (chunk.type === "finish") {
           completedConversationId = activeConversationId.value;
-          completedMessageId = chunk.messageId?.trim() || null;
-          completedFinishReason = chunk.finishReason?.trim() || null;
-        } else if (chunk.type === "error") {
-          completedMessageId = null;
-          completedFinishReason = null;
         }
         enqueueStreamChunk(chunk, token);
         handleChunkSideEffects(chunk, seenToolOutputs);
@@ -2196,18 +2200,6 @@ async function onSend(payload: AgentComposerSubmitPayload): Promise<void> {
       if (runStarted || activeConversationId.value) {
         reconcileConversationAfterRun(activeConversationId.value);
       }
-      if (
-        completedFinishReason === "stop"
-        && completedConversationId
-        && completedMessageId
-      ) {
-        queueFollowUpGeneration({
-          conversationId: completedConversationId,
-          messageId: completedMessageId,
-          providerId: runProviderId || undefined,
-          model: runModel || undefined,
-        });
-      }
     }
   }
 }
@@ -2258,13 +2250,32 @@ function onWindowFocus(): void {
   refreshSettingsProviders();
 }
 
+let followUpsDisposed = false;
+let unlistenFollowUps: (() => void) | null = null;
+
 onMounted(() => {
   refreshSettingsProviders();
   window.addEventListener("focus", onWindowFocus);
   void agentStore.ensureConversations(props.paperId);
+  void onAgentFollowUpQuestionsReady((event) => {
+    if (followUpsDisposed) return;
+    applyFollowUpQuestionsReady(event);
+  }).then((unlisten) => {
+    if (followUpsDisposed) {
+      unlisten();
+      return;
+    }
+    unlistenFollowUps = unlisten;
+  }).catch(() => {
+    // Persisted metadata still restores questions when a conversation is reopened.
+  });
 });
 
 onBeforeUnmount(() => {
+  followUpsDisposed = true;
+  unlistenFollowUps?.();
+  unlistenFollowUps = null;
+  pendingFollowUpEvents.clear();
   window.removeEventListener("focus", onWindowFocus);
   if (searchTimer !== null) window.clearTimeout(searchTimer);
   if (highlightTimer !== null) window.clearTimeout(highlightTimer);
@@ -2427,7 +2438,6 @@ onBeforeUnmount(() => {
         :has-more="conversationHasMore"
         :loading-older="conversationLoadingOlder"
         :follow-up-questions="followUpQuestions"
-        :follow-up-loading="followUpLoading"
         :save-artifact="onSaveArtifact"
         @keep="onKeepHighlight"
         @discard="onDiscardHighlight"

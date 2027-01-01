@@ -12,7 +12,7 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 ## Tauri 壳与能力配置
 
 - `src/main.rs` 在 WSL/WSLg 且未显式设置 `GDK_BACKEND` 时默认使用 `x11` 以便窗口精确居中；`src/lib.rs` 注册 `tauri-plugin-updater`、`tauri-plugin-process`、`tauri-plugin-dialog` 与 `tauri-plugin-autostart`，启用托盘特性并实现 `TrayController` 与 `set_minimize_to_tray`。
-- 应用启动时在 `tauri::async_runtime::spawn` 中完成后端初始化，再回到主线程创建窗口：加载 runtime/config/paths/storage、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`FavoritePdfJobs`、`FullTextService`、`AgentService` 与调度轮询；`setup` 同时注册 `GaRuntimeState`（默认启用 `G-HF70VPS5VB`，可用环境变量覆盖或关闭）与 `BrowserRuntimeState::from_env()`（默认强制发布商策略，可显式配置 robots 模式与精确授权主机白名单，非法配置回退强制模式）；初始化阶段将 `BrowserPageBridge` 注册到 `CollectorManager`，使 Frontiers/MDPI 手动与定时采集复用同一 WebView 运行时；随后根据 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口。
+- 应用启动时在 `tauri::async_runtime::spawn` 中完成后端初始化，再回到主线程创建窗口：加载 runtime/config/paths/storage、动态代理检测与后台 watcher、`CollectorManager`、`PdfService`、`PdfSourceServer`、`FavoritePdfJobs`、`FullTextService`、`AgentService` 与调度轮询；`setup` 同时注册 `GaRuntimeState`（默认启用 `G-HF70VPS5VB`，可用环境变量覆盖或关闭）与 `BrowserRuntimeState::from_env()`（默认强制发布商策略，可显式配置 robots 模式与精确授权主机白名单，非法配置回退强制模式）；初始化阶段将 `BrowserPageBridge` 注册到 `CollectorManager`，使 Frontiers/MDPI 手动与定时采集复用同一 WebView 运行时；随后根据 `should_open_onboarding` 创建 `onboarding` 或 `main` 窗口。
 - 主窗口、引导窗口与 `pdf_window.rs` 创建的独立 PDF 窗口统一使用 `.devtools(cfg!(debug_assertions))`：release 构建关闭 WebView 检查器，开发构建保留右键与调试工具。
 - `tauri.conf.json` 声明显式 `label` 的无原生边框主窗口与独立 `onboarding` 窗口（816×540 固定居中、无阴影、不可最大化），并配置 `bundle.createUpdaterArtifacts`、macOS ad-hoc 签名与 GitHub Release updater 端点。
 - `capabilities/default.json` 覆盖 `main`/`onboarding`，授予 updater/process/autostart 与窗口、对话框权限（含 `dialog:allow-open`/`allow-confirm`/`allow-message`/`allow-save`、`core:window:allow-hide` 等）；`capabilities/pdf-window.json` 以 `pdf-*` glob 覆盖独立 PDF 窗口，授予其自绘标题栏拖动/窗口控制、全屏与 `dialog:allow-save` 权限。
@@ -27,7 +27,7 @@ Rust 后端全部位于 `src-tauri/`，由 Tauri 应用壳、共享领域 crates
 | `config.rs` | 配置中心 `get_app_config`/`save_app_config`，持久化 `config/app.json` 并同步采集偏好 |
 | `storage.rs` / `pages.rs` / `recommendation.rs` | 存储摘要、论文池/每日推荐/偏好分页读模型、每日推荐 ensure/rebuild |
 | `favorites.rs` / `favorite_pdf.rs` / `feedback.rs` | 收藏、收藏页分页与导出、评分档案；收藏 PDF 后台任务去重/取消/自动重试状态机与 `favorite-pdf-progress` 事件；启动恢复与手动重试 |
-| `pdf.rs` / `pdf_window.rs` | PDF 设置/下载/重试/本地字节/后端元信息/标注 CRUD；独立 PDF 窗口的创建、路由参数与 `pdf-restore-to-main` 还原事件 |
+| `pdf.rs` / `pdf_source.rs` / `pdf_window.rs` | PDF 设置/下载/重试/本地字节/后端元信息/标注 CRUD；本地回环 PDF 字节端点与短时令牌 URL 解析；独立 PDF 窗口的创建、路由参数与 `pdf-restore-to-main` 还原事件 |
 | `library.rs` | Library 页面/分组/标签/多附件、导入 PDF 与重复决策、DOI 添加、发送到 Library、PDF 来源列表与手动下载、CrossRef 元信息刷新、回收站与彻底删除 |
 | `collector.rs` | 采集状态、日程、期刊与 arXiv/bioRxiv 分区选择、手动触发（支持可选 `range`）与实时进度结果 |
 | `browser.rs` | 隐藏 WebView 多出版社采集：`get_browser_publishers`/`browser_extract_page`、发布商域名白名单、串行加载与提取、可选 `maxPages` 顺序翻页、域名限速/退避、缓存、挑战检测与 `BrowserRuntimeState` |

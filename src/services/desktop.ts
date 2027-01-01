@@ -332,8 +332,21 @@ export function deleteDesktopFeedbackArchive(
   return invoke<FeedbackMutationResponse>("delete_feedback_archive", { archiveId });
 }
 
-export function readDesktopLocalPdf(paperId: string): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("read_local_pdf", { paperId });
+interface DesktopPdfSourceUrlResponse {
+  ok: boolean;
+  url: string;
+}
+
+export async function getDesktopPdfSourceUrl(
+  paperId: string,
+  attachmentId?: string | null,
+): Promise<string> {
+  const response = await invoke<DesktopPdfSourceUrlResponse>("resolve_pdf_source_url", {
+    paperId,
+    attachmentId: attachmentId ?? null,
+  });
+  if (!response.url) throw new Error("无法解析 PDF 地址");
+  return response.url;
 }
 
 export function getDesktopPdfMetadata(paperId: string): Promise<PdfMetadataResponse> {
@@ -468,10 +481,6 @@ export function addDesktopLibraryByDoi(
   autoDownloadPdf = true,
 ): Promise<LibraryDoiResponse> {
   return invoke<LibraryDoiResponse>("library_add_by_doi", { doi, autoDownloadPdf });
-}
-
-export function readDesktopLibraryAttachment(attachmentId: string): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("library_read_attachment", { attachmentId });
 }
 
 export function getDesktopLibraryAttachmentMetadata(attachmentId: string): Promise<PdfMetadataResponse> {

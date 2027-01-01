@@ -130,7 +130,7 @@ pub async fn start_agent_run(
     });
     service
         .inner()
-        .run(request, emit)
+        .run_with_post_turn(request, emit)
         .await
         .map_err(|error| error.to_string())
 }

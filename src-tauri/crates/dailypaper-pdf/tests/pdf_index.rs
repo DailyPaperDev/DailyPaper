@@ -602,6 +602,13 @@ async fn pdf_service_derives_index_dir_and_isolates_attachment_indexes() {
 
     let first = service.ensure_index_for_attachment("att-1").await.unwrap();
     let second = service.ensure_index_for_attachment("att-2").await.unwrap();
+    assert_eq!(
+        service
+            .verified_library_attachment_path("att-1")
+            .await
+            .unwrap(),
+        library_dir.join(safe_file_name("att-1"))
+    );
     assert_eq!(first.source_id, "attachment:att-1");
     assert_eq!(second.source_id, "attachment:att-2");
     assert_ne!(first.pdf_sha1, second.pdf_sha1);

@@ -27,6 +27,12 @@
 - `paper_metadata.rs` 通过共享动态代理查询 Crossref `/works`（DOI 路径与 `query.bibliographic`），默认不发送占位 `mailto`（避免 Crossref 429）；网络/限流/未收录失败时回退 OpenAlex（DOI 与 `search`），`MetadataLookup.source` 标注 `Crossref` 或 `OpenAlex`。解析字段覆盖标题、作者与 ORCID 链接、期刊、ISSN、出版商、文献类型、语言、发表日期与在线/印刷日期、卷/期/页码（回退 article-number）、摘要、URL、关键词与参考文献（含 DOI/链接、期刊与题目；CrossRef 缺 `article-title` 时从 `unstructured` 解析题目）。
 - `FullTextService` 解析本地或开放获取 PDF 为 Markdown/图片/meta，写入可重建的 `fulltext-cache/` 并校验缓存；解析失败时回退 Europe PMC JATS XML 正文（动态代理）。
 
+## PDF 字节回环传输
+
+- `dailypaper-api/src/pdf_source.rs` 在应用初始化时绑定 `127.0.0.1:0`，仅提供带随机 256-bit 令牌的 `GET /pdf/<token>`；令牌映射在内存中按 128 项上限 FIFO 淘汰，URL 不携带论文/附件 ID，也不暴露任意路径读取。
+- `resolve_pdf_source_url` 先经 `PdfService::verified_local_pdf_path` / `verified_library_attachment_path` 校验记录、安全文件名、文件存在与 `%PDF-` 头，再签发回环 URL；GET 再次解析并校验目标后流式返回文件字节，异步触发 PDF 预解析索引。
+- 响应带 `application/pdf`、`Cache-Control: no-store`、`Access-Control-Allow-Origin: *`、`Cross-Origin-Resource-Policy: cross-origin` 与私有网络预检允许头；非 GET/OPTIONS 返回 405。此通道替代阅读器对大数据 Raw Tauri IPC 的依赖，避免 WebKit 回退 `postMessage` 时的二进制递归卡死。
+
 ## 逐页预解析索引
 
 - `index.rs` 提供 `PdfIndexStore`/`PdfIndexManifest`/`PdfPageIndex`/`PdfPageDocument`/`PdfSearchHit`/`PdfRegionContext`/`PdfPassageMatch`；索引根目录为 `<dataDir>/pdf-index/<source>/<pdfSha1>/`，schema version 为 1，解析器为 `pdf_oxide`。`find_passage` 优先用完整 quote 规范化后跨多个文字 span 匹配，再回退内部检索命中的 `elementId`；跨 span 的 quote 按几何关系重建，同一行以空格分隔、换行以 `\n` 保留，并输出覆盖所有匹配 span 的 quads，支持多句/多行 Agent 标注。Agent 模型只传 quote，不接触 `elementId` 与几何字段。

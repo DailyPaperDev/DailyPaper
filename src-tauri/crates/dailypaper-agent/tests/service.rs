@@ -4,6 +4,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use dailypaper_agent::{
@@ -1157,6 +1158,97 @@ impl Drop for MockStreamingProvider {
     }
 }
 
+struct MockRunAndMaintenanceProvider {
+    base_url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+    maintenance_started: tokio::sync::mpsc::UnboundedReceiver<()>,
+    release_maintenance: Arc<tokio::sync::Notify>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl MockRunAndMaintenanceProvider {
+    async fn start(maintenance_content: Value) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&requests);
+        let (started_tx, maintenance_started) = tokio::sync::mpsc::unbounded_channel();
+        let release_maintenance = Arc::new(tokio::sync::Notify::new());
+        let release_server = Arc::clone(&release_maintenance);
+        let sse = provider_sse_response().to_owned();
+        let maintenance_body = json!({
+            "id": "chatcmpl-maintenance",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "test-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": maintenance_content.to_string()},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}
+        })
+        .to_string();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let request = read_mock_request_body(&mut stream)
+                    .await
+                    .unwrap_or_default();
+                captured
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .push(request.clone());
+                let parsed = serde_json::from_str::<Value>(&request).ok();
+                let is_agent_run = parsed
+                    .as_ref()
+                    .is_some_and(|body| body.get("tools").is_some())
+                    || parsed
+                        .as_ref()
+                        .and_then(|body| body.get("stream").and_then(Value::as_bool))
+                        .unwrap_or(false);
+                let (content_type, body) = if is_agent_run {
+                    ("text/event-stream", sse.clone())
+                } else {
+                    let _ = started_tx.send(());
+                    release_server.notified().await;
+                    ("application/json", maintenance_body.clone())
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        Self {
+            base_url: format!("http://{address}/v1"),
+            requests,
+            maintenance_started,
+            release_maintenance,
+            handle,
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+}
+
+impl Drop for MockRunAndMaintenanceProvider {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
 async fn configure_streaming_provider(context: &TestContext, base_url: &str) {
     context
         .storage
@@ -1475,4 +1567,179 @@ async fn run_skips_memory_recall_tools_and_events_when_memory_is_disabled() {
         .expect("memory exists");
     assert!(stored.last_recalled_at.is_none());
     assert!(memory_recall_events(&conversation_jsonl(&context, &conversation_id)).is_empty());
+}
+
+#[tokio::test]
+async fn run_with_post_turn_emits_background_ready_event_after_persisting_questions() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    let mut updates = serde_json::Map::new();
+    updates.insert("agentFollowUps".to_owned(), json!(true));
+    updates.insert("agentMemory".to_owned(), json!(false));
+    context
+        .storage
+        .update_ai_features(&updates)
+        .await
+        .expect("enable follow-ups");
+    let server = MockRunAndMaintenanceProvider::start(json!({
+        "questions": ["Question one?", "Question two?", "Question three?", "Question four?"]
+    }))
+    .await;
+    configure_streaming_provider(&context, &server.base_url).await;
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = Arc::new(
+        AgentService::new(context.storage.clone(), context.pdf.clone()).with_post_turn_listener(
+            Arc::new(move |event| {
+                let _ = event_tx.send(event);
+            }),
+        ),
+    );
+    let (chunks, emit) = recording_emitter();
+    service
+        .run_with_post_turn(
+            AgentRunRequest {
+                conversation_id: None,
+                message: Some(user_message("Summarize the result.")),
+                messages: Vec::new(),
+                reasoning: Default::default(),
+                provider_id: None,
+                model: None,
+                context: AgentRunContext {
+                    paper_id: Some(paper_id),
+                    attachment_id: Some("att-1".to_owned()),
+                    language: Some("zh-CN".to_owned()),
+                    page_index: Some(0),
+                    ..Default::default()
+                },
+            },
+            emit,
+        )
+        .await
+        .expect("run returns Ok");
+
+    let chunks = chunks
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let conversation_id = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::RunStart {
+                conversation_id, ..
+            } => Some(conversation_id.clone()),
+            _ => None,
+        })
+        .expect("run-start conversation id");
+    let message_id = chunks
+        .iter()
+        .find_map(|chunk| match chunk {
+            AgentStreamChunk::Finish { message_id, .. } => message_id.clone(),
+            _ => None,
+        })
+        .expect("finish message id");
+
+    let mut server = server;
+    tokio::time::timeout(Duration::from_secs(5), server.maintenance_started.recv())
+        .await
+        .expect("maintenance request timeout")
+        .expect("maintenance request started");
+    assert!(
+        event_rx.try_recv().is_err(),
+        "main run must return before the background maintenance finishes"
+    );
+
+    server.release_maintenance.notify_one();
+    let event = tokio::time::timeout(Duration::from_secs(5), event_rx.recv())
+        .await
+        .expect("ready event timeout")
+        .expect("ready event received");
+    assert_eq!(event.conversation_id, conversation_id);
+    assert_eq!(event.message_id, message_id);
+    assert_eq!(
+        event.questions,
+        vec!["Question one?", "Question two?", "Question three?"]
+    );
+
+    let detail = service
+        .get_conversation(&conversation_id)
+        .await
+        .expect("load conversation");
+    let metadata = detail
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .and_then(|message| message.metadata.as_ref())
+        .expect("assistant metadata");
+    assert_eq!(
+        metadata["followUpQuestions"],
+        json!(["Question one?", "Question two?", "Question three?"])
+    );
+    assert_eq!(
+        metadata["postTurnMaintenance"]["questionsDone"],
+        json!(true)
+    );
+
+    let requests = server.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "main run and post-turn maintenance requests"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("follow-up questions"))
+    );
+}
+
+#[tokio::test]
+async fn run_with_post_turn_skips_maintenance_when_features_are_disabled() {
+    let (context, paper_id) = seeded_paper_with_attachment().await;
+    let mut updates = serde_json::Map::new();
+    updates.insert("agentFollowUps".to_owned(), json!(false));
+    updates.insert("agentMemory".to_owned(), json!(false));
+    context
+        .storage
+        .update_ai_features(&updates)
+        .await
+        .expect("disable post-turn features");
+    let server = MockStreamingProvider::start().await;
+    configure_streaming_provider(&context, &server.base_url).await;
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = Arc::new(
+        AgentService::new(context.storage.clone(), context.pdf.clone()).with_post_turn_listener(
+            Arc::new(move |event| {
+                let _ = event_tx.send(event);
+            }),
+        ),
+    );
+    let (_chunks, emit) = recording_emitter();
+    service
+        .run_with_post_turn(
+            AgentRunRequest {
+                conversation_id: None,
+                message: Some(user_message("Summarize the result.")),
+                messages: Vec::new(),
+                reasoning: Default::default(),
+                provider_id: None,
+                model: None,
+                context: AgentRunContext {
+                    paper_id: Some(paper_id),
+                    attachment_id: Some("att-1".to_owned()),
+                    page_index: Some(0),
+                    ..Default::default()
+                },
+            },
+            emit,
+        )
+        .await
+        .expect("run returns Ok");
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "only the main agent request is sent"
+    );
+    assert!(event_rx.try_recv().is_err());
 }

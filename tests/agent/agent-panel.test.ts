@@ -8,27 +8,53 @@ import type {
   AgentTauriSnapshotRequestChunk,
 } from "@dailypaper/agent-ui-tauri";
 
-const hoisted = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  saveDialog: vi.fn(),
-  FakeChannel: class FakeChannel {
-    onmessage: (message: unknown) => void;
-    messages: unknown[] = [];
+const hoisted = vi.hoisted(() => {
+  const eventListeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
+  return {
+    invoke: vi.fn(),
+    saveDialog: vi.fn(),
+    listen: vi.fn(async (eventName: string, handler: (event: { payload: unknown }) => void) => {
+      let handlers = eventListeners.get(eventName);
+      if (!handlers) {
+        handlers = new Set();
+        eventListeners.set(eventName, handlers);
+      }
+      handlers.add(handler);
+      return () => {
+        handlers?.delete(handler);
+      };
+    }),
+    dispatchTauriEvent(eventName: string, payload: unknown): void {
+      const handlers = eventListeners.get(eventName);
+      if (!handlers) return;
+      for (const handler of Array.from(handlers)) handler({ payload });
+    },
+    clearTauriEvents(): void {
+      eventListeners.clear();
+    },
+    FakeChannel: class FakeChannel {
+      onmessage: (message: unknown) => void;
+      messages: unknown[] = [];
 
-    constructor(onmessage?: (message: unknown) => void) {
-      this.onmessage = onmessage ?? (() => undefined);
-    }
+      constructor(onmessage?: (message: unknown) => void) {
+        this.onmessage = onmessage ?? (() => undefined);
+      }
 
-    emit(message: unknown): void {
-      this.messages.push(message);
-      this.onmessage(message);
-    }
-  },
-}));
+      emit(message: unknown): void {
+        this.messages.push(message);
+        this.onmessage(message);
+      }
+    },
+  };
+});
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: hoisted.invoke,
   Channel: hoisted.FakeChannel,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: hoisted.listen,
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -195,10 +221,20 @@ function channelOf(args: Record<string, any> | undefined): EmittableChannel {
   return args?.onEvent as EmittableChannel;
 }
 
+function dispatchFollowUpQuestionsReady(payload: {
+  conversationId: string;
+  messageId: string;
+  questions: string[];
+}): void {
+  hoisted.dispatchTauriEvent("agent-follow-up-questions-ready", payload);
+}
+
 beforeEach(() => {
   i18n.global.locale.value = "zh-CN";
   invocations = [];
   handlers = new Map();
+  hoisted.clearTauriEvents();
+  hoisted.listen.mockClear();
   setHandler("list_agent_conversations", () => ({ ok: true, conversations: [] }));
   setHandler("list_agent_conversation_user_messages", () => ({ ok: true, messages: [] }));
   setHandler("get_agent_conversation", () => ({
@@ -2233,7 +2269,7 @@ describe("AgentPanel", () => {
     expect(rows.get("输出")).toContain("其中推理 80 tok");
   });
 
-  it("generates at most three follow-up questions after a successful run and fills the composer on click", async () => {
+  it("shows background follow-up questions when the ready event arrives and fills the composer on click", async () => {
     configureProvider(["gpt-4o"]);
     setHandler("list_agent_conversations", () => ({
       ok: true,
@@ -2243,10 +2279,6 @@ describe("AgentPanel", () => {
         title: "Follow-up",
         messageCount: 2,
       }],
-    }));
-    setHandler("generate_agent_follow_up_questions", () => ({
-      ok: true,
-      questions: ["Question one?", "Question two?", "Question three?", "Question four?"],
     }));
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
@@ -2267,14 +2299,20 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Explain the result");
     await settle(5);
 
-    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
-    expect(callsOf("generate_agent_follow_up_questions")[0]?.args).toEqual({
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+    expect(hoisted.listen).toHaveBeenCalledWith(
+      "agent-follow-up-questions-ready",
+      expect.any(Function),
+    );
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+
+    dispatchFollowUpQuestionsReady({
       conversationId: "conv-follow",
       messageId: "assistant-message-1",
-      providerId: "provider-1",
-      model: "gpt-4o",
-      language: "zh-CN",
+      questions: ["Question one?", "Question two?", "Question three?", "Question four?"],
     });
+    await settle(3);
+
     const questions = wrapper.findAll(".agent-conversation__follow-up");
     expect(questions.map((question) => question.find(".agent-conversation__follow-up-text").text()))
       .toEqual(["Question one?", "Question two?", "Question three?"]);
@@ -2288,12 +2326,8 @@ describe("AgentPanel", () => {
     expect(focusSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("runs post-turn memory maintenance without showing questions when follow-ups are disabled", async () => {
+  it("ignores follow-up ready events when follow-ups are disabled", async () => {
     configureProvider(["gpt-4o"]);
-    setHandler("generate_agent_follow_up_questions", () => ({
-      ok: true,
-      questions: ["Should not be shown?"],
-    }));
     setHandler("get_ai_features", () => ({
       ok: true,
       features: {
@@ -2333,15 +2367,18 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Explain");
     await settle();
 
-    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
-    expect(callsOf("generate_agent_follow_up_questions")[0]?.args).toMatchObject({
+    dispatchFollowUpQuestionsReady({
       conversationId: "conv-off",
       messageId: "assistant-off",
+      questions: ["Should not be shown?"],
     });
+    await settle(3);
+
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
     expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
   });
 
-  it("does not request post-turn maintenance when both follow-ups and memory are disabled", async () => {
+  it("does not request post-turn maintenance or show questions when both features are disabled", async () => {
     configureProvider(["gpt-4o"]);
     setHandler("get_ai_features", () => ({
       ok: true,
@@ -2382,6 +2419,13 @@ describe("AgentPanel", () => {
     await submitComposer(wrapper, "Explain");
     await settle();
 
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-off-both",
+      messageId: "assistant-off-both",
+      questions: ["Should not be shown?"],
+    });
+    await settle(3);
+
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
     expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
   });
@@ -2413,28 +2457,93 @@ describe("AgentPanel", () => {
     expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
   });
 
-  it("does not regenerate follow-up questions for the same persisted message", async () => {
+  it("ignores follow-up ready events for other conversations or stale messages", async () => {
     configureProvider(["gpt-4o"]);
-    let runIndex = 0;
+    setHandler("list_agent_conversations", () => ({
+      ok: true,
+      conversations: [{
+        id: "conv-routing",
+        paperId: "paper-1",
+        title: "Routing",
+        messageCount: 2,
+      }],
+    }));
     setHandler("start_agent_run", (args) => {
       const channel = channelOf(args);
-      runIndex += 1;
-      channel.emit({ type: "run-start", runId: `run-dedupe-${runIndex}`, conversationId: "conv-dedupe" });
-      channel.emit({ type: "text-start", id: `text-dedupe-${runIndex}` });
-      channel.emit({ type: "text-delta", id: `text-dedupe-${runIndex}`, delta: "Answer." });
-      channel.emit({ type: "text-end", id: `text-dedupe-${runIndex}` });
-      channel.emit({ type: "finish", messageId: "assistant-duplicate", finishReason: "stop" });
+      channel.emit({ type: "run-start", runId: "run-routing", conversationId: "conv-routing" });
+      channel.emit({ type: "text-start", id: "text-routing" });
+      channel.emit({ type: "text-delta", id: "text-routing", delta: "Answer." });
+      channel.emit({ type: "text-end", id: "text-routing" });
+      channel.emit({ type: "finish", messageId: "assistant-current", finishReason: "stop" });
       return undefined;
     });
     const wrapper = mountPanel();
     await settle();
 
-    await submitComposer(wrapper, "First");
-    await settle();
-    await submitComposer(wrapper, "Second");
+    await submitComposer(wrapper, "Explain");
     await settle();
 
-    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(1);
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-other",
+      messageId: "assistant-current",
+      questions: ["Other conversation?"],
+    });
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-routing",
+      messageId: "assistant-stale",
+      questions: ["Stale message?"],
+    });
+    await settle(3);
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-routing",
+      messageId: "assistant-current",
+      questions: ["Current message?"],
+    });
+    await settle(3);
+    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+      .toEqual(["Current message?"]);
+    expect(callsOf("generate_agent_follow_up_questions")).toHaveLength(0);
+  });
+
+  it("buffers a follow-up ready event until the finish chunk exposes the stored message id", async () => {
+    configureProvider(["gpt-4o"]);
+    let channel: EmittableChannel | null = null;
+    const runDeferred = deferred<void>();
+    setHandler("start_agent_run", (args) => {
+      channel = channelOf(args);
+      return runDeferred.promise;
+    });
+    const wrapper = mountPanel();
+    await settle();
+
+    await submitComposer(wrapper, "Explain");
+    await settle();
+    expect(channel).not.toBeNull();
+
+    channel!.emit({ type: "run-start", runId: "run-race", conversationId: "conv-race" });
+    channel!.emit({ type: "text-start", id: "text-race" });
+    channel!.emit({ type: "text-delta", id: "text-race", delta: "Answer." });
+    channel!.emit({ type: "text-end", id: "text-race" });
+    await settle();
+
+    dispatchFollowUpQuestionsReady({
+      conversationId: "conv-race",
+      messageId: "assistant-race",
+      questions: ["Arrived early?"],
+    });
+    await settle(3);
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+
+    channel!.emit({ type: "finish", messageId: "assistant-race", finishReason: "stop" });
+    await settle(4);
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+
+    runDeferred.resolve();
+    await settle(4);
+    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+      .toEqual(["Arrived early?"]);
   });
 
   it("shows persisted follow-up questions when reopening history without regenerating", async () => {

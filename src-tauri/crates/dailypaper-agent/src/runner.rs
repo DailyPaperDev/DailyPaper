@@ -15,7 +15,7 @@ use rig::{
     Agent, AgentBuilder,
     agent::{
         AgentHook, CompletionCall, CompletionCallAction, CompletionCallEvent, HookContext,
-        MultiTurnStreamItem, RequestPatch,
+        ModelTurnAction, ModelTurnFinished, MultiTurnStreamItem, RequestPatch,
     },
     completion::{
         CacheRetention, Effort, GenerationOptions, Message, OnUnsupported, PromptError, Reasoning,
@@ -50,6 +50,7 @@ use crate::{
 const UNLIMITED_AGENT_TURNS: usize = usize::MAX;
 const AGENT_RUN_TIMEOUT_SECONDS: u64 = 300;
 const MAX_CACHED_AGENTS: usize = 8;
+const MAX_FINAL_ANSWER_RETRIES: usize = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunTelemetry {
@@ -512,6 +513,38 @@ impl AgentReasoningLevel {
             options = options.cache_key(key.to_owned());
         }
         options
+    }
+}
+
+#[derive(Clone, Default)]
+struct FinalAnswerRetryState {
+    attempts: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct FinalAnswerRecoveryHook;
+
+impl AgentHook for FinalAnswerRecoveryHook {
+    async fn on_model_turn_finished(
+        &self,
+        ctx: &HookContext,
+        event: ModelTurnFinished<'_>,
+    ) -> ModelTurnAction {
+        if event.content.iter().any(|content| content.is_answer()) {
+            return ModelTurnAction::continue_run();
+        }
+        let attempt = ctx
+            .scratchpad()
+            .update::<FinalAnswerRetryState, _>(|state| {
+                state.attempts = state.attempts.saturating_add(1);
+                state.attempts
+            });
+        if attempt > MAX_FINAL_ANSWER_RETRIES {
+            return ModelTurnAction::continue_run();
+        }
+        ModelTurnAction::retry_with_feedback(
+            "Your previous turn ended without a user-visible answer. Continue now: call the necessary tools if more evidence is needed, or write the complete final answer in the user's language using only the paper evidence and completed tool results already available. Do not end a turn with reasoning only.",
+        )
     }
 }
 
@@ -1209,12 +1242,14 @@ async fn run_agent_stream_inner(
         runner = runner.max_tokens(max_tokens);
     }
     let last_estimated = Arc::new(AtomicU64::new(0));
-    runner = runner.add_hook(ContextBudgetHook::new(
-        &context_budget,
-        preamble,
-        Arc::clone(&last_estimated),
-        prune_events,
-    ));
+    runner = runner
+        .add_hook(ContextBudgetHook::new(
+            &context_budget,
+            preamble,
+            Arc::clone(&last_estimated),
+            prune_events,
+        ))
+        .add_hook(FinalAnswerRecoveryHook);
     let mut stream = runner.stream();
 
     let mut turn = 0usize;
@@ -1340,6 +1375,12 @@ async fn run_agent_stream_inner(
                 part_ids.clear();
             }
             MultiTurnStreamItem::FinalResponse(response) => {
+                if !response.content().iter().any(|content| content.is_answer()) {
+                    return Err(AiError::new(
+                        AiErrorCategory::Empty,
+                        "论文阅读 Agent 未生成最终回答（只返回了思考内容），请重试。",
+                    ));
+                }
                 let usage = normalize_usage(
                     serde_json::to_value(response.usage).unwrap_or_else(|_| json!({})),
                 );
@@ -2136,6 +2177,145 @@ mod tests {
         assert!(request.get("prompt_cache_retention").is_none());
         assert_eq!(request["prompt_cache_key"], "conv-max-tokens");
         server.await.expect("mock server task");
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_recovers_from_reasoning_only_final_turn() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let (body_tx, mut body_rx) = tokio::sync::mpsc::unbounded_channel();
+        let reasoning_only_response = concat!(
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"I have gathered enough evidence."},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let final_response = concat!(
+            r#"data: {"id":"chatcmpl-2","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Grounded final answer."},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-2","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let server = tokio::spawn(async move {
+            for response_body in [reasoning_only_response, final_response] {
+                let (mut stream, _) = listener.accept().await.expect("accept request");
+                let body = read_http_request_body(&mut stream)
+                    .await
+                    .expect("read request body");
+                body_tx.send(body).expect("send captured body");
+                write_sse_response(&mut stream, response_body).await;
+            }
+        });
+
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "deepseek-v4.1-flash",
+            "test-key",
+        )
+        .with_limits(Some(128_000), Some(4_096));
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "system preamble",
+            Vec::new(),
+            Message::user("Answer from the paper."),
+            Vec::new(),
+            AgentReasoningLevel::Off,
+            "conv-empty-final",
+            "run-empty-final",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+
+        assert_eq!(output.finish_reason, "stop", "error={:?}", output.error);
+        assert_eq!(output.final_text, "Grounded final answer.");
+        assert_eq!(output.step_count, 2);
+        let _first_body = body_rx.recv().await.expect("first request body");
+        let second_body = body_rx.recv().await.expect("second request body");
+        server.await.expect("mock server task");
+        let second_request: Value =
+            serde_json::from_str(&second_body).expect("second request json");
+        let messages = second_request["messages"]
+            .as_array()
+            .expect("second request messages");
+        assert!(
+            messages.iter().any(|message| {
+                message["role"] == "user"
+                    && message["content"]
+                        .to_string()
+                        .contains("without a user-visible answer")
+            }),
+            "second request body: {second_body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_agent_run_surfaces_error_when_final_answer_stays_empty() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let address = listener.local_addr().expect("mock address");
+        let reasoning_only_response = concat!(
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Still thinking."},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let server = tokio::spawn(async move {
+            for _ in 0..=MAX_FINAL_ANSWER_RETRIES {
+                let (mut stream, _) = listener.accept().await.expect("accept request");
+                let _ = read_http_request_body(&mut stream)
+                    .await
+                    .expect("read request body");
+                write_sse_response(&mut stream, reasoning_only_response).await;
+            }
+        });
+
+        let config = AiProviderConfig::new(
+            dailypaper_ai::AiProviderType::OpenAiCompletions,
+            format!("http://{address}/v1"),
+            "deepseek-v4.1-flash",
+            "test-key",
+        )
+        .with_limits(Some(128_000), Some(4_096));
+        let (_sender, cancel) = watch::channel(false);
+        let output = execute_agent_run(
+            &config,
+            "system preamble",
+            Vec::new(),
+            Message::user("Answer from the paper."),
+            Vec::new(),
+            AgentReasoningLevel::Off,
+            "conv-empty-final-failure",
+            "run-empty-final-failure",
+            empty_sink(),
+            cancel,
+        )
+        .await;
+
+        assert_eq!(output.finish_reason, "error");
+        assert_eq!(
+            output.error.as_ref().map(AgentError::category),
+            Some("empty")
+        );
+        assert!(
+            output
+                .error
+                .as_ref()
+                .is_some_and(|error| error.to_string().contains("未生成最终回答"))
+        );
+        assert_eq!(output.step_count, MAX_FINAL_ANSWER_RETRIES + 1);
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("mock server timeout")
+            .expect("mock server task");
     }
 
     #[tokio::test]

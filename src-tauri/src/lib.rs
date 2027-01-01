@@ -99,9 +99,18 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
         },
     ));
     let pdf_service = Arc::new(PdfService::new(Arc::clone(&shared_storage), pdf_dir));
+    let pdf_source_server =
+        Arc::new(dailypaper_api::PdfSourceServer::start(Arc::clone(&pdf_service)).await?);
+    let agent_event_handle = handle.clone();
     let agent_service = Arc::new(
         AgentService::new(shared_storage, Arc::clone(&pdf_service))
-            .with_literature_search(browser_literature_search),
+            .with_literature_search(browser_literature_search)
+            .with_post_turn_listener(Arc::new(move |event| {
+                let _ = agent_event_handle.emit(
+                    dailypaper_agent::AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT,
+                    event,
+                );
+            })),
     );
     let fulltext_service = Arc::new(FullTextService::new(Arc::clone(&pdf_service)));
     let desktop_paths = dailypaper_api::DesktopPathState::new(
@@ -115,6 +124,7 @@ async fn initialize_backend(handle: &tauri::AppHandle) -> Result<(), String> {
     handle.manage(storage);
     handle.manage(collector_manager.clone());
     handle.manage(pdf_service);
+    handle.manage(pdf_source_server);
     handle.manage(agent_service);
     handle.manage(Arc::new(dailypaper_api::FavoritePdfJobs::new()));
     handle.manage(fulltext_service);
@@ -430,6 +440,7 @@ pub fn run() {
             dailypaper_api::find_favorite_pdf,
             dailypaper_api::resume_favorite_pdf_downloads,
             dailypaper_api::read_local_pdf,
+            dailypaper_api::resolve_pdf_source_url,
             dailypaper_api::open_pdf_window,
             dailypaper_api::restore_pdf_window,
             dailypaper_api::list_annotations,

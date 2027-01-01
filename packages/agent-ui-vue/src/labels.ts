@@ -93,7 +93,6 @@ export interface AgentUiLabels {
   downloadHtml: string;
   conversationResize: string;
   followUpTitle: string;
-  followUpLoading: string;
   followUpHint: string;
   scrollToBottom: string;
   loadOlder: string;
@@ -250,7 +249,6 @@ export const defaultAgentUiLabels: AgentUiLabels = {
   downloadHtml: "Download HTML",
   conversationResize: "Resize conversation width",
   followUpTitle: "Explore further",
-  followUpLoading: "Preparing follow-up questions…",
   followUpHint: "Click to use",
   scrollToBottom: "Scroll to bottom",
   loadOlder: "Load earlier",

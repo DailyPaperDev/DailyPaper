@@ -47,7 +47,10 @@ use crate::{
         estimate_request_overhead_tokens, history_messages_with_budget,
         user_requests_annotation_delete, user_requests_annotation_update, user_requests_highlight,
     },
-    protocol::{AgentRunContext, AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk},
+    protocol::{
+        AgentFollowUpQuestionsReadyEvent, AgentRunContext, AgentRunRequest,
+        AgentSnapshotSubmission, AgentStreamChunk,
+    },
     run_ledger::RunLedger,
     runner::{AgentCache, RunContextBudget, RunEventSink, execute_agent_run_with_context},
     search::LiteratureSearch,
@@ -96,7 +99,16 @@ struct ActiveRun {
     cancel: watch::Sender<bool>,
 }
 
+#[derive(Default)]
+struct RunTerminalState {
+    conversation_id: Option<String>,
+    message_id: Option<String>,
+    finish_reason: Option<String>,
+}
+
 type PostTurnLockMap = HashMap<(String, String), Weak<TokioMutex<()>>>;
+
+pub type AgentPostTurnListener = Arc<dyn Fn(AgentFollowUpQuestionsReadyEvent) + Send + Sync>;
 
 pub struct AgentService {
     storage: Arc<Storage>,
@@ -104,6 +116,7 @@ pub struct AgentService {
     snapshots: Arc<SnapshotHub>,
     agent_cache: AgentCache,
     literature_search: Option<Arc<dyn LiteratureSearch>>,
+    post_turn_listener: Mutex<Option<AgentPostTurnListener>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
     compacting_conversations: Mutex<HashSet<String>>,
     follow_ups: Arc<Mutex<PostTurnLockMap>>,
@@ -166,6 +179,7 @@ impl AgentService {
             snapshots: Arc::new(SnapshotHub::new()),
             agent_cache: AgentCache::new(build_tools()),
             literature_search: None,
+            post_turn_listener: Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
             compacting_conversations: Mutex::new(HashSet::new()),
             follow_ups: Arc::new(Mutex::new(HashMap::new())),
@@ -205,6 +219,11 @@ impl AgentService {
 
     pub fn with_literature_search(mut self, literature_search: Arc<dyn LiteratureSearch>) -> Self {
         self.literature_search = Some(literature_search);
+        self
+    }
+
+    pub fn with_post_turn_listener(mut self, listener: AgentPostTurnListener) -> Self {
+        self.post_turn_listener = Mutex::new(Some(listener));
         self
     }
 
@@ -2141,6 +2160,145 @@ impl AgentService {
             tool_call_count: Some(tool_call_count),
         });
         Ok(())
+    }
+
+    pub async fn run_with_post_turn(
+        self: &Arc<Self>,
+        request: AgentRunRequest,
+        emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync>,
+    ) -> Result<(), AgentError> {
+        let provider_id = request.provider_id.clone();
+        let model = request.model.clone();
+        let language = request.context.language.clone();
+        let terminal = Arc::new(Mutex::new(RunTerminalState::default()));
+        let terminal_for_emit = Arc::clone(&terminal);
+        let tracking_emit: Arc<dyn Fn(AgentStreamChunk) + Send + Sync> = Arc::new(move |chunk| {
+            {
+                let mut state = terminal_for_emit
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                match &chunk {
+                    AgentStreamChunk::RunStart {
+                        conversation_id, ..
+                    } => {
+                        state.conversation_id = Some(conversation_id.clone());
+                    }
+                    AgentStreamChunk::Finish {
+                        message_id,
+                        finish_reason,
+                        ..
+                    } => {
+                        state.message_id = message_id.clone();
+                        state.finish_reason = finish_reason.clone();
+                    }
+                    AgentStreamChunk::Error { .. } => {
+                        state.message_id = None;
+                        state.finish_reason = None;
+                    }
+                    _ => {}
+                }
+            }
+            emit(chunk);
+        });
+        self.run(request, tracking_emit).await?;
+        let (finish_reason, conversation_id, message_id) = {
+            let state = terminal.lock().unwrap_or_else(|error| error.into_inner());
+            (
+                state.finish_reason.clone(),
+                state.conversation_id.clone(),
+                state.message_id.clone(),
+            )
+        };
+        if finish_reason.as_deref() == Some("stop")
+            && let (Some(conversation_id), Some(message_id)) = (conversation_id, message_id)
+        {
+            self.schedule_post_turn_maintenance(
+                conversation_id,
+                message_id,
+                provider_id,
+                model,
+                language,
+            );
+        }
+        Ok(())
+    }
+
+    fn schedule_post_turn_maintenance(
+        self: &Arc<Self>,
+        conversation_id: String,
+        message_id: String,
+        provider_id: Option<String>,
+        model: Option<String>,
+        language: Option<String>,
+    ) {
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let features = match service.storage.ai_features().await {
+                Ok(features) => features,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        "post-turn maintenance feature check failed: {error}"
+                    );
+                    return;
+                }
+            };
+            if !features.agent_follow_ups && !features.agent_memory {
+                return;
+            }
+            let questions = match service
+                .generate_follow_up_questions(
+                    &conversation_id,
+                    &message_id,
+                    provider_id.as_deref(),
+                    model.as_deref(),
+                    language.as_deref(),
+                )
+                .await
+            {
+                Ok(questions) => questions,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        message_id = %message_id,
+                        "post-turn maintenance failed: {error}"
+                    );
+                    return;
+                }
+            };
+            if questions.is_empty() {
+                return;
+            }
+            let follow_ups_enabled = match service.storage.ai_features().await {
+                Ok(features) => features.agent_follow_ups,
+                Err(error) => {
+                    tracing::warn!(
+                        conversation_id = %conversation_id,
+                        "post-turn event feature check failed: {error}"
+                    );
+                    false
+                }
+            };
+            if !follow_ups_enabled {
+                return;
+            }
+            service.emit_follow_up_questions_ready(AgentFollowUpQuestionsReadyEvent {
+                conversation_id,
+                message_id,
+                questions,
+            });
+        });
+    }
+
+    fn emit_follow_up_questions_ready(&self, event: AgentFollowUpQuestionsReadyEvent) {
+        let listener = self
+            .post_turn_listener
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(listener) = listener {
+            listener(event);
+        }
     }
 }
 

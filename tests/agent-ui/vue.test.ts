@@ -1555,19 +1555,20 @@ describe("AgentConversation", () => {
     expect(wrapper.emitted("select-follow-up")?.[0]).toEqual(["First?"]);
   });
 
-  it("shows follow-up loading placeholders without keeping an empty section", async () => {
+  it("keeps follow-up cards hidden until ready questions exist", async () => {
     const wrapper = mountTracked(AgentConversation, {
       props: {
         messages: [assistantWith([{ type: "text", text: "Answer" }])],
-        followUpLoading: true,
       },
     });
-    expect(wrapper.find(".agent-conversation__follow-ups-status").text())
-      .toBe("Preparing follow-up questions…");
-    expect(wrapper.findAll(".agent-conversation__follow-up-skeleton")).toHaveLength(3);
-
-    await wrapper.setProps({ followUpLoading: false });
     expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(false);
+
+    await wrapper.setProps({ followUpQuestions: ["Ready question?"] });
+    expect(wrapper.find(".agent-conversation__follow-ups").exists()).toBe(true);
+    expect(wrapper.findAll(".agent-conversation__follow-up-text").map((item) => item.text()))
+      .toEqual(["Ready question?"]);
+    expect(wrapper.find(".agent-conversation__follow-ups-status").exists()).toBe(false);
+    expect(wrapper.find(".agent-conversation__follow-up-skeleton").exists()).toBe(false);
   });
 
   it("styles follow-up cards with agent theme tokens and reduced-motion fallback", () => {
@@ -1584,7 +1585,8 @@ describe("AgentConversation", () => {
     const reducedMotion = source.slice(source.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reducedMotion).toContain(".agent-conversation__follow-ups");
     expect(reducedMotion).toContain(".agent-conversation__follow-up");
-    expect(reducedMotion).toContain(".agent-conversation__follow-up-skeleton");
+    expect(source).not.toContain("follow-up-skeleton");
+    expect(source).not.toContain("follow-up-shimmer");
   });
 });
 

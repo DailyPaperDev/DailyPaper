@@ -166,7 +166,7 @@ pub struct LibraryPdfSourcesResponse {
     pub error: Option<String>,
 }
 
-fn clean_library_id(value: &str, label: &str) -> Result<String, String> {
+pub(crate) fn clean_library_id(value: &str, label: &str) -> Result<String, String> {
     let cleaned = value.trim();
     if cleaned.is_empty() || cleaned.len() > 120 {
         return Err(format!("{label}无效"));

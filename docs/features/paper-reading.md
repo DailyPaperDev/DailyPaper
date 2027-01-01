@@ -39,7 +39,7 @@
 
 `src/components/paper/PdfViewer.vue` 为覆盖在页面上的懒加载阅读器，保持多标签挂载状态：
 
-- 打开本地 PDF 经 `read_local_pdf` IPC 取原始字节（raw ArrayBuffer），校验 `%PDF-` 头部后创建 Blob URL 供 EmbedPDF/PDFium WASM 渲染；关闭/切换时回收 URL；禁止外部 CDN，PDF 资源全部来自本机。
+- 打开本地 PDF 先经 `resolve_pdf_source_url` 解析带随机令牌的 `127.0.0.1` 回环 URL，再由前端 `fetch` 读取字节（不经 Tauri 大体积 Raw IPC），校验 `%PDF-` 头部后创建 Blob URL 供 EmbedPDF/PDFium WASM 渲染；关闭/切换时回收 URL；禁止外部 CDN，PDF 资源全部来自本机。
 - 渲染支持高分屏缩放瓦片（约 512px 深度缩放）、连续滚动、自定义纵向/横向滚动条与拖动；EmbedPDF 滚动条纵向 `left/right`、横向 `top/bottom` 分开定位，宽度复用全局 `--scrollbar-size` 与半透明 thumb；PDF 缩略图侧栏滚动条默认隐藏，hover/focus-within 时显示 6px 半透明滚动条。PDF 保持白底原色，界面工具栏随全局 light/dark 主题。
 - 文本选择显示图标式浮动工具条：当前色画笔圆点（hover/点击/触屏展开四色调色板，选区仅预览颜色不创建标注）、高亮/下划线/删除线/备注动作图标；工具条阻止 `pointerdown` 冒泡，避免选区在点击标记动作前被清空。跨页选区以单个标注保存 `pages`（各页 `quads`）；标注 CRUD 经 `list_annotations`/`create_annotation`/`update_annotation`/`delete_annotation`，独立存于 `pdf_annotations` 表，不修改原 PDF。Library 附件打开 PDF 后同样可创建标注，后端会先校验任一附件的安全文件名、文件存在与 `%PDF-` 头。
 - 备注输入自动保存（约 650ms 防抖或失焦），保留尾随空格输入；切换 PDF 标签/论文前先 `flushAllNotes()` 保存当前防抖草稿，避免切换时丢失未落库备注，仍 dirty 或保存失败的备注会在后续 flush 重试。侧栏卡片点击平滑滚动到对应页并选中标记，跨页标注定位首页；“注”徽标只在最后一页显示并可聚焦备注。
@@ -90,7 +90,7 @@
 
 ## DP-036：Library 多 PDF 附件阅读
 
-- 论文卡片/论文池筛选仍面向采集论文；Library 中的多 PDF 附件通过 `PdfViewer` 的附件选择（`ui.pdfAttachmentByPaper`）按论文打开对应附件，读取字节走 `library_read_attachment`，元信息弹窗走 `library_attachment_metadata`；无附件选择时保持原有 `read_local_pdf`/`get_pdf_metadata` 本地 PDF 路径。
+- 论文卡片/论文池筛选仍面向采集论文；Library 中的多 PDF 附件通过 `PdfViewer` 的附件选择（`ui.pdfAttachmentByPaper`）按论文打开对应附件，读取字节经 `resolve_pdf_source_url` 获取回环 URL 后 `fetch`，元信息弹窗走 `library_attachment_metadata`；无附件选择时仍由同一命令解析本地 PDF 回环 URL，元信息走 `get_pdf_metadata`。
 - 同一论文切换附件会重新加载查看器并按新附件更新 `documentId`；PDF 多标签仍以论文 ID 为键，批注数据沿用 `pdf_annotations.paper_id`。分离独立窗口与还原时 `PdfWindowViewState`/URL query 的 `pdfAttachment` 随页码、缩放、锚点、备注面板与选中标注一起传递并恢复。
 
 ## DP-048：PDF 阅读 Agent 侧栏

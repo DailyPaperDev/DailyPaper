@@ -19,7 +19,6 @@ withDefaults(defineProps<{
   hasMore?: boolean;
   loadingOlder?: boolean;
   followUpQuestions?: string[];
-  followUpLoading?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -30,7 +29,6 @@ withDefaults(defineProps<{
   hasMore: false,
   loadingOlder: false,
   followUpQuestions: () => [],
-  followUpLoading: false,
   saveArtifact: undefined,
 });
 
@@ -58,7 +56,6 @@ const emit = defineEmits<{
     :has-more="hasMore"
     :loading-older="loadingOlder"
     :follow-up-questions="followUpQuestions"
-    :follow-up-loading="followUpLoading"
     :save-artifact="saveArtifact"
     @approve="emit('approve', $event)"
     @reject="emit('reject', $event)"

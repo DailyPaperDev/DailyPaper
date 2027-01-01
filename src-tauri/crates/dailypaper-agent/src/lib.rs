@@ -34,8 +34,9 @@ pub use conversation::{
 pub use error::AgentError;
 pub use pdf_context::{IndexedPdf, paper_references, resolve_active_pdf};
 pub use protocol::{
-    AgentContextSnapshot, AgentPageSize, AgentReasoningLevel, AgentRect, AgentRunContext,
-    AgentRunRequest, AgentSnapshotSubmission, AgentStreamChunk,
+    AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT, AgentContextSnapshot, AgentFollowUpQuestionsReadyEvent,
+    AgentPageSize, AgentReasoningLevel, AgentRect, AgentRunContext, AgentRunRequest,
+    AgentSnapshotSubmission, AgentStreamChunk,
 };
 pub use search::{
     LiteratureSearch, LiteratureSearchItem, LiteratureSearchRequest, LiteratureSearchResponse,
@@ -45,5 +46,7 @@ pub use sections::{
     PaperSection, detect_paper_sections, find_paper_section, section_for_page, section_full_text,
     slice_section_text,
 };
-pub use service::{AgentCompactionOutcome, AgentCompactionResult, AgentService};
+pub use service::{
+    AgentCompactionOutcome, AgentCompactionResult, AgentPostTurnListener, AgentService,
+};
 pub use tools::SnapshotHub;

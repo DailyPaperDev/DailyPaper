@@ -287,6 +287,16 @@ impl AgentStreamChunk {
     }
 }
 
+pub const AGENT_FOLLOW_UP_QUESTIONS_READY_EVENT: &str = "agent-follow-up-questions-ready";
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentFollowUpQuestionsReadyEvent {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub questions: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

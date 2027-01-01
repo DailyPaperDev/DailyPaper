@@ -329,6 +329,25 @@ SQLite migration `0016_agent_memory.sql`：
 - `npm run build`
 - `git diff --check`
 
+### 2027-01-01：后台延伸问题
+
+- `AgentService::run_with_post_turn` 在主回复 `finishReason=stop` 且存在会话/消息 ID 后通过 `tokio::spawn` 执行 post-turn maintenance，不阻塞主回复；功能开关重新校验后复用 `generate_follow_up_questions`，先持久化 metadata/JSONL，再经 `AgentPostTurnListener` 发送 Tauri 全局事件 `agent-follow-up-questions-ready`。
+- 前端移除 `generateAgentFollowUpQuestions` 主流程调用、`followUpLoading` 状态、加载文案与骨架；改为挂载时订阅全局事件，按 `(conversationId, messageId)` 缓冲乱序事件，仅在就绪后自动展示最多 3 个问题。
+- 验证通过：`cargo fmt`、相关 Rust 测试（`dailypaper-agent` 单元/集成、`dailypaper-storage`、`dailypaper-api`）、相关 `clippy -D warnings`、`npm run typecheck`、Vitest 30 文件 591 项、`npm run build`、`git diff --check`。
+
+### 2027-01-01：修复“思考中但对话自动停止”
+
+- 根因：真实会话最后一条 assistant 消息为 `finishReason=stop`、`stepCount=13`、`toolCallCount=21`，但最后一个模型轮次只输出 reasoning（约 5k 字符）而没有 text；Rig 0.47.2 将该轮接受为最终回答，后端发送 `finish(stop)`，前端收不到正文因而表现为思考后静默停止。
+- 修复：`runner.rs` 新增 `FinalAnswerRecoveryHook`（Rig `on_model_turn_finished`）；无工具调用的轮次若 `AssistantContent::is_answer()` 全为 false，则在 run scratchpad 计入重试次数并通过 `retry_with_feedback` 要求模型补出最终回答或按需调用工具，最多 `MAX_FINAL_ANSWER_RETRIES = 2` 次；最终 `FinalResponse` 仍无回答时返回 `AiErrorCategory::Empty` 明确错误，不再静默停止。工具轮次（`is_answer()` 为 true）的无限循环语义保持不变。
+- 测试：`execute_agent_run_recovers_from_reasoning_only_final_turn` 与 `execute_agent_run_surfaces_error_when_final_answer_stays_empty` 覆盖恢复与超限报错；验证通过定向 Rust 测试。
+
+### 2027-01-01：修复 Cell/大体积 PDF 预览卡死
+
+- 根因：Tauri 2.13.1 + WebKitGTK 下 `ipc://` 自定义协议返回大体积 Raw 响应时会回退 `postMessage`，`library_read_attachment` / `read_local_pdf` 的 ArrayBuffer 分块又返回 Raw 响应，形成递归循环，前端 Promise 永不返回；PDF 文件本身可正常解析渲染。
+- 修复：新增 `dailypaper-api/src/pdf_source.rs` 本地回环端点，仅绑定 `127.0.0.1:0`，以随机 256-bit 短时令牌映射已校验的本地论文/附件 PDF；新增 `resolve_pdf_source_url` 命令及 `getDesktopPdfSourceUrl` 前端封装，阅读器改为 `fetch` 回环 URL 获取字节后创建 Blob URL，不再让 PDF 内容经过 Tauri 二进制 IPC。
+- 安全：URL 不包含论文/附件 ID，令牌映射上限 128 项 FIFO 淘汰；签发与 GET 均校验记录、安全文件名、文件存在与 `%PDF-` 头；响应提供 CORS/私有网络预检头并禁止缓存，GET 成功后触发现有 PDF 预解析索引。
+- 验证：`dailypaper-api/tests/pdf_source.rs` 覆盖论文与附件字节、CORS/OPTIONS、错误方法/令牌、缺失文件、非法 ID、路径穿越与无效 PDF 头；前端 `tests/unit/services/pdf.test.ts` 覆盖回环 URL 解析、附件/论文回退、HTTP 错误与取消信号；桌面端重启后验收 Cell 论文 PDF 正常加载渲染。
+
 ## 待确认项
 
 - 记忆管理入口放在 Agent 上下文面板，还是同时提供设置页的全局“记忆管理”入口；建议上下文面板负责当前论文，设置页负责全局开关和清理。

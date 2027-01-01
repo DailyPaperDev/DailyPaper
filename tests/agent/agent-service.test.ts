@@ -6,11 +6,16 @@ import type { AgentTauriSnapshotSubmission } from "@dailypaper/agent-ui-tauri";
 const hoisted = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveDialog: vi.fn(),
+  listen: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: hoisted.invoke,
   Channel: class FakeChannel {},
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: hoisted.listen,
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -28,6 +33,7 @@ import {
   listAgentMemoriesApi,
   listAgentConversationUserMessagesApi,
   listAgentConversationsApi,
+  onAgentFollowUpQuestionsReady,
   renameAgentConversationApi,
   resolveAgentAnnotationsApi,
   resetAgentMemoriesApi,
@@ -49,6 +55,7 @@ beforeEach(() => {
   hoisted.invoke.mockReset();
   hoisted.invoke.mockResolvedValue({ ok: true });
   hoisted.saveDialog.mockReset();
+  hoisted.listen.mockReset();
 });
 
 describe("agent service IPC wrappers", () => {
@@ -167,6 +174,34 @@ describe("agent service IPC wrappers", () => {
     expect(hoisted.invoke).toHaveBeenLastCalledWith("generate_agent_follow_up_questions", {
       conversationId: "conv-7",
       messageId: "msg-1",
+    });
+  });
+
+  it("subscribes to background follow-up ready events", async () => {
+    const unlisten = vi.fn();
+    let handler: ((event: { payload: unknown }) => void) | undefined;
+    hoisted.listen.mockImplementationOnce(async (
+      eventName: string,
+      callback: (event: { payload: unknown }) => void,
+    ) => {
+      expect(eventName).toBe("agent-follow-up-questions-ready");
+      handler = callback;
+      return unlisten;
+    });
+    const onReady = vi.fn();
+
+    await expect(onAgentFollowUpQuestionsReady(onReady)).resolves.toBe(unlisten);
+    handler?.({
+      payload: {
+        conversationId: "conv-1",
+        messageId: "msg-1",
+        questions: ["Next?"],
+      },
+    });
+    expect(onReady).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      messageId: "msg-1",
+      questions: ["Next?"],
     });
   });
 

@@ -28,7 +28,6 @@ const props = withDefaults(defineProps<{
   hasMore?: boolean;
   loadingOlder?: boolean;
   followUpQuestions?: string[];
-  followUpLoading?: boolean;
   saveArtifact?: AgentArtifactSaveHandler;
 }>(), {
   busy: false,
@@ -38,7 +37,6 @@ const props = withDefaults(defineProps<{
   hasMore: false,
   loadingOlder: false,
   followUpQuestions: () => [],
-  followUpLoading: false,
 });
 
 const emit = defineEmits<{
@@ -181,9 +179,7 @@ const visibleFollowUpQuestions = computed(() => {
   return questions;
 });
 
-const followUpsVisible = computed(() => (
-  visibleFollowUpQuestions.value.length > 0 || props.followUpLoading
-));
+const followUpsVisible = computed(() => visibleFollowUpQuestions.value.length > 0);
 
 const showRunningDivider = computed(() => (
   props.messages[props.messages.length - 1]?.role === "assistant"
@@ -485,7 +481,7 @@ watch(() => props.messages, (nextMessages, previousMessages) => {
 }, { flush: "pre" });
 
 watch(
-  () => [props.followUpQuestions, props.followUpLoading] as const,
+  () => props.followUpQuestions,
   () => {
     void nextTick(() => {
       measureComposer();
@@ -735,7 +731,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
             v-if="followUpsVisible"
             class="agent-conversation__follow-ups"
             :aria-label="resolvedLabels.followUpTitle"
-            :aria-busy="followUpLoading ? 'true' : 'false'"
             aria-live="polite"
           >
             <div class="agent-conversation__follow-ups-head">
@@ -745,19 +740,11 @@ defineExpose({ scrollToBottom, updatePinnedState });
                 </svg>
                 {{ resolvedLabels.followUpTitle }}
               </span>
-              <span
-                v-if="followUpLoading"
-                class="agent-conversation__follow-ups-status"
-                role="status"
-              >{{ resolvedLabels.followUpLoading }}</span>
-              <span v-else class="agent-conversation__follow-ups-hint">
+              <span class="agent-conversation__follow-ups-hint">
                 {{ resolvedLabels.followUpHint }}
               </span>
             </div>
-            <div
-              v-if="visibleFollowUpQuestions.length > 0"
-              class="agent-conversation__follow-up-list"
-            >
+            <div class="agent-conversation__follow-up-list">
               <button
                 v-for="(question, index) in visibleFollowUpQuestions"
                 :key="question"
@@ -778,18 +765,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
                   <path d="M3.5 8h9m-3.5-3.5L12.5 8 9 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
-            </div>
-            <div
-              v-else-if="followUpLoading"
-              class="agent-conversation__follow-up-loading"
-              aria-hidden="true"
-            >
-              <span
-                v-for="index in 3"
-                :key="index"
-                class="agent-conversation__follow-up-skeleton"
-                :style="{ '--agent-follow-up-index': String(index) }"
-              />
             </div>
           </section>
 
@@ -1263,16 +1238,11 @@ defineExpose({ scrollToBottom, updatePinnedState });
   height: 13px;
 }
 
-.agent-conversation__follow-ups-status,
 .agent-conversation__follow-ups-hint {
   flex: none;
   color: var(--agent-muted, #657083);
   font-size: 11.5px;
   line-height: 18px;
-}
-
-.agent-conversation__follow-ups-status {
-  color: color-mix(in srgb, var(--agent-accent, #2563eb) 58%, var(--agent-muted, #657083));
 }
 
 .agent-conversation__follow-up-list {
@@ -1353,27 +1323,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
   transform: translateX(2px);
 }
 
-.agent-conversation__follow-up-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.agent-conversation__follow-up-skeleton {
-  display: block;
-  height: 36px;
-  border-radius: var(--agent-radius-sm, 8px);
-  background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--agent-surface, #f7f8fa) 82%, var(--agent-border, #dfe3ea)) 20%,
-    color-mix(in srgb, var(--agent-bg, #ffffff) 92%, var(--agent-surface, #f7f8fa)) 40%,
-    color-mix(in srgb, var(--agent-surface, #f7f8fa) 82%, var(--agent-border, #dfe3ea)) 60%
-  );
-  background-size: 220% 100%;
-  opacity: calc(1 - (var(--agent-follow-up-index, 1) * 0.15));
-  animation: agent-follow-up-shimmer 1.4s ease-in-out infinite;
-}
-
 @keyframes agent-follow-ups-in {
   from {
     opacity: 0;
@@ -1382,15 +1331,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@keyframes agent-follow-up-shimmer {
-  0% {
-    background-position: 120% 0;
-  }
-  100% {
-    background-position: -120% 0;
   }
 }
 
@@ -1537,7 +1477,6 @@ defineExpose({ scrollToBottom, updatePinnedState });
   .agent-conversation__empty-title,
   .agent-conversation__empty-description,
   .agent-conversation__follow-ups,
-  .agent-conversation__follow-up-skeleton,
   .agent-conversation__running,
   .agent-conversation__running-page-back,
   .agent-conversation__running-page-front,
