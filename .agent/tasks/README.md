@@ -87,4 +87,4 @@
 | [DP-071](DP-071-agent-memory-telemetry-ui.md) | Agent 运行时复用、动态 token compact、Provider 模型上下文/输出规格、总结与复制 UI、多 Provider 模型发现与切换 | P1 | done |
 | [DP-072](DP-072-ai-provider-ui-alignment.md) | AI Provider 设置 UI 对齐 DeepSeek Harness | P1 | done |
 | [DP-073](DP-073-agent-context-memory-refactor.md) | Agent 上下文引擎与长期记忆系统重构（上下文投影、工具结果治理、溢出恢复、FTS 记忆召回与 UI） | P0 | done |
-| [DP-074](DP-074-release-v0.5.5.md) | 准备并发布 v0.5.5 | P1 | in_progress |
+| [DP-074](DP-074-release-v0.5.5.md) | 准备并发布 v0.5.5 | P1 | done |

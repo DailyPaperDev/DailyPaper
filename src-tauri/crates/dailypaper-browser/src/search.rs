@@ -279,7 +279,7 @@ fn parse_pubmed_item(block: &str, document_url: &Url) -> Option<SearchResultItem
     let year = citation.as_deref().and_then(extract_year);
     let journal = citation
         .as_deref()
-        .and_then(|value| journal_before_year(value));
+        .and_then(journal_before_year);
     let snippet = element_text(block, "div", "docsum-snippet")
         .or_else(|| element_text(block, "div", "full-view-snippet"))
         .map(|value| truncate_chars(&value, 1200));

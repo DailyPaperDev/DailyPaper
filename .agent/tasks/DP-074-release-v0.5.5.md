@@ -1,7 +1,7 @@
 ---
 id: DP-074
 title: 准备并发布 v0.5.5
-status: in_progress
+status: done
 priority: P1
 area: release
 created: 2027-01-01
@@ -40,8 +40,15 @@ claimed_at: 2027-01-01
 
 ## 实现记录
 
-- 待发布准备完成后回填。
+- 将应用、Rust workspace、全部 13 个 crate、`Cargo.lock` 中 14 个 `dailypaper-*` 包、PDF 解析 User-Agent 及发布工作流示例统一更新为 `0.5.5`。
+- 在 `changelog.json` 顶部新增 v0.5.5 中英文条目，共 9 条，覆盖 v0.5.4 之后合并的 Agent 上下文与记忆重构、模型发现、工具增强、浏览器采集、补充期刊、依赖升级和大 PDF 预览修复。
+- 更新 `docs/workflows/verification.md` 的发布触发示例与 DP-074 验证记录，并在 `.agent/tasks/README.md` 将 DP-074 标记为 `done`。
+- 修复 `dailypaper-browser/src/search.rs` 既有 `clippy::redundant_closure`，确保 workspace `-D warnings` 通过。
 
 ## 验证
 
-- 待发布准备完成后回填。
+- Changelog 与版本号：JSON 校验通过，v0.5.5 9 条均含 `zh-CN`/`en-US`；`cargo metadata --offline --no-deps --locked` 确认 14 个 workspace 包均为 `0.5.5`，Updater `latest.json` 端点未变。
+- 前端：`npm run typecheck`、`npm run build`、`npm test -- --testTimeout=15000`（88 文件 / 1365 项）与 `npm run test:css -- --testTimeout=15000`（8 文件 / 143 项）通过。
+- Rust：`cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` 与 `cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 代码检查：`git diff --check` 通过。
+- 发布状态：发布准备分支与 Draft PR #67 已就绪；未推送 `v0.5.5` 标签、未触发 Release 工作流或创建 GitHub Release。
