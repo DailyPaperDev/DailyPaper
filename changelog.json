@@ -1,6 +1,52 @@
 {
   "releases": [
     {
+      "version": "0.5.5",
+      "date": "2027-01-01",
+      "title": {
+        "zh-CN": "Agent 上下文引擎与长期记忆、模型发现、出版社浏览器采集与大 PDF 预览修复",
+        "en-US": "Agent context engine & long-term memory, model discovery, publisher browser collection & large-PDF preview fix"
+      },
+      "items": [
+        {
+          "zh-CN": "增强 Agent 多轮对话与缓存：移除 12 轮硬上限，稳定系统提示词并启用会话级 prompt cache，复用已读取页面和检索结果，历史保留工具调用/结果配对；模型只接触论文原文，图表、高亮与快照坐标改由后端根据引文和图号自动计算，避免读取和回传几何字段",
+          "en-US": "Enhanced multi-turn Agent conversations and caching: removed the 12-turn hard limit, stabilized system prompts and enabled session-level prompt caching, reused page and search results, and preserved tool-call/result pairing in history; the model now sees paper text only while chart, highlight and snapshot coordinates are computed server-side from quotes and figure numbers instead of being read or returned as geometry"
+        },
+        {
+          "zh-CN": "对齐 DeepSeek Harness 重构 AI Provider 设置：新增 19 个内置服务预设与 OpenAI-compatible/Completions 协议区分，支持保存 API Key 后自动发现全部可用模型、搜索、全选/全不选、模型排序与逐模型上下文/最大输出长度配置；默认折叠“添加 AI 服务”，模型数量按实际显示且不设上限，Agent 输入区可直接切换模型并按上下文窗口自动 compact",
+          "en-US": "Rebuilt AI provider settings to align with DeepSeek Harness: added 19 built-in service presets and separate OpenAI-compatible/Completions protocols, automatic discovery of all available models after entering an API key with search, select-all/clear, model reordering and per-model context/max-output limits; the add-service card starts collapsed, model counts show actual entries with no fixed cap, and the Agent composer can switch models with automatic context-window compaction"
+        },
+        {
+          "zh-CN": "强化论文阅读 Agent 工具与依据：系统提示要求每一句话严格依据论文原文、图注或当前论文附件；新增当前论文附件分析与跨附件检索、标准章节检测/批量读取、通用临时文本 `Read`、按 URL 在内置浏览器渲染并保存网页文本、标注新增/修改/删除与对话目录，搜索和引用均不向模型暴露坐标",
+          "en-US": "Strengthened paper-reading Agent tools and grounding: system prompts now require every statement to be grounded in paper text, captions or current-paper attachments; added current-paper attachment analysis and cross-attachment search, standard section detection and batch reading, generic temporary-text Read, URL rendering in the in-app browser with saved page text, annotation create/update/delete and conversation outline, while search and citations no longer expose geometry to the model"
+        },
+        {
+          "zh-CN": "延伸问题与主回答改为在同一次模型调用中生成并直接内联到对应 assistant 消息下方，最多 3 个同语言问题，失败时后台回退；同时修复 reasoning-only 最终轮导致“正在思考但对话停止”，在缺少最终回答时自动恢复或明确报错，并移除重复“本轮总结”，改为外侧时间、内侧耗时/用量/复制操作",
+          "en-US": "Follow-up questions are now generated in the same model call as the main answer and shown inline under the corresponding assistant message, with up to 3 questions in the response language and background fallback on failure; also fixed reasoning-only final turns that made the conversation stop while thinking, added automatic recovery or explicit errors for missing answers, removed duplicate turn-summary cards, and placed time outside with duration, usage and copy actions inside"
+        },
+        {
+          "zh-CN": "重构 Agent 上下文与长期记忆系统：按系统前缀、论文工作区、召回记忆、压缩摘要与最近消息分层组装上下文，工具大结果确定性裁剪或落盘后通过 `Read` 按需回读，自动、手动与上下文溢出共用一次恢复的 compaction 引擎；新增无 embedding 的 SQLite FTS5 长期记忆（user/paper/conversation 作用域）、记忆工具与检索，前端增加上下文占用、手动压缩、checkpoint 和记忆管理面板",
+          "en-US": "Refactored Agent context and long-term memory: layered context assembly across system prefix, paper workspace, recalled memory, compaction summary and recent messages; deterministic trimming or spill-to-Read for large tool results; and a shared compaction engine for automatic, manual and overflow recovery with a single retry; added embedding-free SQLite FTS5 long-term memory with user/paper/conversation scopes, memory tools and recall, plus frontend context occupancy, manual compaction, checkpoint and memory-management panels"
+        },
+        {
+          "zh-CN": "修复 Cell 等大体积 PDF 打开无响应：已校验的本地 PDF 改由仅绑定 127.0.0.1 的随机令牌回环端点传输，绕过 Tauri 大体积二进制 IPC 在 WebKitGTK 下的 postMessage 递归，并保留论文/附件校验、CORS 与短时令牌淘汰",
+          "en-US": "Fixed unresponsive opening of large PDFs such as Cell papers: validated local PDFs now use a random-token loopback endpoint bound only to 127.0.0.1, bypassing Tauri large-binary IPC postMessage recursion on WebKitGTK while preserving paper/attachment validation, CORS and short-lived token eviction"
+        },
+        {
+          "zh-CN": "补齐 PubMed/Europe PMC 未收录期刊的采集：复核追踪期刊并修正 11 本 ISSN，对 32 本未收录期刊接入 OpenAlex，按 ISSN 分批查询，应用论文类型、日期与关键词过滤，还原摘要并补查缺失期刊，覆盖设置页与调度",
+          "en-US": "Improved collection for journals not indexed by PubMed/Europe PMC: audited tracked journals and corrected 11 ISSNs, added OpenAlex for 32 unindexed journals with batched ISSN queries, article-type/date/keyword filters, abstract reconstruction and follow-up queries for missing journals, wired into settings and scheduling"
+        },
+        {
+          "zh-CN": "新增 Frontiers 与 MDPI 浏览器采集：基于 Tauri 内置隐藏 WebView 复用浏览器引擎，解析期刊列表、搜索与最新文章并自动翻页，受 `maxPages`、`totalItems`、循环检测与授权域名约束；纳入采集器手动/定时任务、论文池与推荐，来源扩展为七来源并升级配置 v7",
+          "en-US": "Added Frontiers and MDPI browser collection: uses Tauri's hidden WebView engine to parse journal lists, search and latest articles with automatic pagination bounded by maxPages, totalItems, loop detection and authorized hosts; integrated into manual/scheduled collection, paper pool and recommendations, expanding to seven sources with config v7"
+        },
+        {
+          "zh-CN": "将前端 Vue/Vite/EmbedPDF 等与 Rust 后端直接依赖及稳定传递依赖升级到当前最新正式版，不引入 rc/alpha 版本，并保持现有应用行为与发布配置兼容",
+          "en-US": "Upgraded frontend Vite/Vue/EmbedPDF and Rust backend direct and stable transitive dependencies to the latest stable releases without rc/alpha versions, while preserving existing behavior and release configuration"
+        }
+      ]
+    },
+    {
       "version": "0.5.4",
       "date": "2026-12-29",
       "title": {

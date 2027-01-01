@@ -73,7 +73,7 @@ git diff --check
 
 发布 workflow 位于 `.github/workflows/release.yml`，基于官方 `tauri-apps/tauri-action@v1`：
 
-- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.4`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
+- 触发方式：推送与 `src-tauri/tauri.conf.json` 版本一致的 `v*` 标签（如 `v0.5.5`），或在 GitHub Actions 手动运行 Release 并输入相同标签。
 - 必需 Secrets：`TAURI_SIGNING_PRIVATE_KEY`（Tauri updater 签名私钥内容或路径）；如私钥设置了密码，同时配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。更新公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，二者必须配对。
 - 工作流行为：`prepare` 校验标签与配置版本一致且签名密钥存在；`build` 在 Linux x86_64（`.deb`/`.AppImage`）、Windows x64（NSIS `.exe`）、macOS Apple Silicon/Intel（`.dmg` + `.app.tar.gz`）并行构建，由 `tauri-action` 上传安装包、更新签名与 `latest.json` 到草稿 Release；`publish` 校验 `.deb`/`.AppImage`/`.exe`/`.dmg` 与 `latest.json` 均存在后才将 Release 设为非草稿，任一平台失败时 Release 保持 Draft。
 - 更新端点为 `https://github.com/DailyPaperDev/DailyPaper/releases/latest/download/latest.json`；Linux 自动更新针对 AppImage（`.deb` 需手动下载新版）；仓库为私有仓库时匿名访问会失败，自动更新要求仓库公开或提供可匿名访问的镜像/代理更新源。
@@ -343,3 +343,12 @@ git diff --check
 - Rust：`cargo fmt --all -- --check`、清除代理后 `cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
 - 代码检查：`git diff --check` 通过。
 - 发布：PR #58 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.4` 标签触发 Release 工作流。当前未推送标签、未触发发布。
+
+## DP-074 v0.5.5 发布准备（2027-01-01）
+
+- 发布范围：汇总 `v0.5.4` 之后合并的 DP-066 至 DP-073，包括 Agent 多轮缓存与去重读取、无轮数限制与原文输入及后端坐标计算、AI Provider 模型发现与上下文/输出配置及自动 compact、Agent 工具与章节批量读取/附件分析/标注 CRUD/URL 搜索、延伸问题同轮生成、Agent 上下文与长期记忆重构、Cell 等大 PDF 预览修复、OpenAlex 补充期刊采集、Frontiers/MDPI WebView 浏览器采集与自动翻页以及前后端稳定版依赖升级；`changelog.json` 顶部新增 v0.5.5 中英文条目（9 条）。
+- 版本核对：`package.json`、`package-lock.json`（根包两处）、`src-tauri/tauri.conf.json`、workspace 根与 13 个 crate `Cargo.toml`、`src-tauri/Cargo.lock` 的 14 个 `dailypaper-*` 包及 PDF 解析 User-Agent 均为 `0.5.5`；`cargo metadata --offline --no-deps --locked` 与 JSON 解析校验通过，updater `latest.json` 端点不变。
+- 前端：`npm run typecheck`、`npm run build`、`npm run test:css -- --testTimeout=15000`（8 文件 / 143 项）、`npm test -- --testTimeout=15000`（88 文件 / 1365 项）通过。
+- Rust：`cargo fmt --all -- --check`、`cargo check --workspace --all-targets --offline --locked`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test --workspace --offline --locked -- --test-threads=1` 全部通过。
+- 代码检查：`git diff --check` 通过。
+- 发布：发布准备 PR #67 待合并；合并到 `main` 后推送与 `src-tauri/tauri.conf.json` 一致的 `v0.5.5` 标签即可触发 Release 工作流。当前未推送标签、未触发发布。
